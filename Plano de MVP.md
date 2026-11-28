@@ -227,7 +227,7 @@ Etapas:
 - [ ] **Erros (client):** adiado. O SDK de JS num app WASM dá frames ilegíveis e exige afrouxar a CSP
 - [ ] **Alertas:** servidor fora do ar por mais de 2 checagens; taxa de 5xx acima de 1% em 5 min; latência p95 acima de 500 ms; pico de falhas de login (possível força bruta); cotas acima de 80% (minutos do LiveKit, armazenamento do Neon, egress da Oracle); disco ou memória da VM acima de 85%
 - [ ] **Painel:** uma tela no Grafana com uso, erros, latência e cotas do mês
-- [ ] **Retenção dos logs:** prazo curto (14 dias, o do plano gratuito), coerente com o TTL das mensagens e com a Fase 5
+- [ ] **Retenção dos logs:** prazo curto (14 dias, o do plano gratuito), coerente com o TTL das mensagens e com a Fase 6
 
 Pronto quando: derrubar o servidor ou o Postgres de propósito gera um alerta em poucos minutos, um erro 500 aparece no Sentry com a requisição que o causou, e o painel mostra o consumo das cotas do mês.
 
@@ -237,7 +237,7 @@ Objetivo: o banco guarda só as mensagens recentes, e o custo de armazenamento p
 
 Decisões a tomar:
 
-- [x] **Prazo padrão.** 30 dias. Quanto menor o prazo, menor o custo e menos dado para proteger (Fase 5)
+- [x] **Prazo padrão.** 30 dias. Quanto menor o prazo, menor o custo e menos dado para proteger (Fase 6)
 - [x] **Quem escolhe.** Um prazo global (`MESSAGE_TTL_DAYS`). A outra opção era um prazo por servidor (guild), que o dono pode reduzir mas não aumentar além do global
 - [ ] **Limite por quantidade.** Opcional: manter no máximo N mensagens por canal, além do prazo
 
@@ -273,7 +273,23 @@ Etapas (um commit e um teste funcional por etapa):
 
 Pronto quando: o teste de aceite (cinco pessoas, 30 min) passa com o app nativo e a medição da 4e fica dentro das metas.
 
-### Fase 5: segurança dos dados (pós-MVP, data a definir)
+### Fase 5: ajustes do app desktop e primeira atualização (depois da Fase 4)
+
+As correções e melhorias anotadas durante a Fase 4 (issues em `.scratch/desktop-ajustes/issues/`),
+entregues como a primeira versão nova do app instalado. A versão sai pela atualização automática
+da 4d, o que testa o caminho de atualização de ponta a ponta.
+
+- [ ] **5a. Issues do app desktop.** Tab no login (01), copiar o texto das mensagens (02), volume
+  por pessoa de 0% a 200% (03), chiado curto ao desmutar (04) e configurações gerais com Áudio e
+  Sobre (05). Um commit e um teste por issue
+- [ ] **5b. Teste da atualização.** Publicar a v0.1.1 com as issues da 5a e conferir, num app
+  instalado com a v0.1.0, que ele se atualiza sozinho ao abrir (fora de uma chamada) e mostra o
+  aviso durante uma
+
+Pronto quando: as issues da 5a estão fechadas e um app instalado com a v0.1.0 chega à v0.1.1
+sozinho.
+
+### Fase 6: segurança dos dados (pós-MVP, data a definir)
 
 Hoje o texto das mensagens fica puro no Postgres, protegido só pelo TLS da conexão e pela criptografia de disco do provedor. O áudio já trafega cifrado (DTLS-SRTP do WebRTC) entre o client e o SFU, mas o SFU decifra cada pacote para encaminhar. Esta fase decide até onde ir, em dois níveis:
 
@@ -375,7 +391,7 @@ Como cada etapa é entregue: um PR por fase da branch `fase-N` para a `main`, co
 - **Uma sessão por navegador:** o cookie de refresh é um só. Para testar com dois usuários, use dois navegadores ou uma janela anônima.
 - **Transferência de dono** e **edição ou exclusão de mensagens** ainda não existem.
 - **Voz pelo endereço `http://[::1]:8080` no Firefox:** a entrada na chamada falha, e a tentativa nem chega ao LiveKit (o Chromium funciona nesse endereço). Só afeta o desenvolvimento local: use `http://localhost:8080`. Para investigar, abra o console do Firefox (F12) ao clicar no canal de voz por `[::1]`.
-- **Criptografia das mensagens de texto e de áudio:** planejada na Fase 5.
+- **Criptografia das mensagens de texto e de áudio:** planejada na Fase 6.
 - **`chrono` sem manutenção (RUSTSEC-2026-0543):** vem do `sqlx` e da `livekit-api`; a exceção está no `deny.toml`. Migrar para `time` ou `jiff` quando as dependências permitirem.
 
 ## Riscos técnicos e mitigação
