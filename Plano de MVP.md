@@ -295,9 +295,8 @@ Uma fase só de acabamento visual e de uso, sem funcionalidade nova. O app é de
 referência é uma janela de Windows com mouse e teclado, de 1280x720 até telas grandes, e não o
 celular. A web continua congelada e não entra.
 
-Base: o `DESIGN.md` da raiz (cores, tipografia e componentes). Sem logotipos nem marcas de outras
-empresas. As fontes citadas lá são proprietárias; usar equivalentes livres (licença OFL) embutidas
-no app.
+A direção visual (cores, tipografia e componentes) ainda vai ser pensada com calma, antes da 6b.
+Sem logotipos nem marcas de outras empresas, e só fontes livres (licença OFL) embutidas no app.
 
 - [ ] **6a. Inventário.** Capturas de cada tela e estado (login, lista de servidores, chat, voz,
   diálogos, erros, vazio, carregando) e uma lista de problemas, priorizada com o usuário
