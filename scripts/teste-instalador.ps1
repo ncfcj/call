@@ -1,4 +1,4 @@
-﻿# Teste da etapa 4d: instalador do Windows e atualização automática.
+﻿# Teste da etapa 4d: instalador do Windows (a atualização automática é testada na 5b).
 #
 # Uso:
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-instalador.ps1
@@ -34,6 +34,7 @@ $itens = @(
     "o instalador e o atalho do Menu Iniciar mostram o ícone do Call (o 'C' com o ponto verde)",
     "o app abre pelo atalho, sem janela de console, com o ícone na barra de tarefas",
     "dá para entrar, abrir um servidor e falar no canal de voz",
+    "nas configurações de Áudio, escolher um microfone e uma tecla de Push-to-Talk, fechar e abrir o app: ele abre logado e com as mesmas escolhas",
     "o app aparece em 'Aplicativos instalados' do Windows e desinstala por lá"
 )
 foreach ($item in $itens) {
