@@ -281,16 +281,18 @@ da 4d, o que testa o caminho de atualização de ponta a ponta.
 
 - [ ] **5a. Issues do app desktop.** Tab no login (01), copiar o texto das mensagens (02), volume
   por pessoa de 0% a 200% (03), chiado curto ao desmutar (04) e configurações gerais com Áudio e
-  Sobre (05). Um commit e um teste por issue
-- [ ] **5b. Teste da atualização.** Publicar a v0.1.1 com as issues da 5a e conferir, num app
+  Sobre (05). Um PR por issue, saindo da `main`, com um teste e a versão um passo acima (01 é a
+  v0.1.1, a seguinte a v0.1.2, e assim por diante), para cada merge poder virar uma release. A 04
+  fica para uma investigação à parte
+- [ ] **5b. Teste da atualização.** Publicar a primeira versão da 5a (v0.1.1) e conferir, num app
   instalado com a v0.1.0, que ele se atualiza sozinho ao abrir (fora de uma chamada) e mostra o
   aviso durante uma
 - [ ] **5c. Teste de aceite com o app nativo.** Cinco pessoas numa chamada por 30 min, com a
-  v0.1.1 instalada, em redes diferentes. Inclui medir a chamada com o microfone aberto e alguém
+  versão mais nova instalada, em redes diferentes. Inclui medir a chamada com o microfone aberto e alguém
   falando, o pior caso que a 4e não cobriu
 
-Pronto quando: as issues da 5a estão fechadas, um app instalado com a v0.1.0 chega à v0.1.1
-sozinho e o teste de aceite da 5c passa.
+Pronto quando: as issues 01, 02, 03 e 05 estão fechadas, um app instalado com a v0.1.0 chega
+à v0.1.1 sozinho e o teste de aceite da 5c passa.
 
 ### Fase 6: revisão da UI do app desktop (toques finais)
 

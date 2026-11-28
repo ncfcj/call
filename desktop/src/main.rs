@@ -112,6 +112,8 @@ enum Message {
     Password(String),
     InviteCode(String),
     Submit,
+    /// Tab (`false`) ou Shift+Tab (`true`) na tela de entrada: o iced não move o foco sozinho.
+    Tab(bool),
     Authed(Result<User, String>),
     LoggedOut,
     /// Mensagem do chat da sessão `epoch`; as de uma sessão anterior são descartadas.
@@ -213,6 +215,13 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
             return Task::batch([hang_up, logout]);
         }
         Message::LoggedOut => sync_session(state),
+        Message::Tab(back) => {
+            return if back {
+                iced::widget::operation::focus_previous()
+            } else {
+                iced::widget::operation::focus_next()
+            };
+        }
         Message::CheckUpdate => {
             if state.updating.is_none() {
                 return Task::perform(update::check(), |found| {
@@ -283,6 +292,9 @@ fn leave_voice(state: &mut State) -> Task<Message> {
 /// O WebSocket, a voz e o relógio do chat, só com a sessão aberta.
 fn subscription(state: &State) -> Subscription<Message> {
     let check = iced::time::every(UPDATE_EVERY).map(|_| Message::CheckUpdate);
+    if let Screen::Auth(_) = &state.screen {
+        return Subscription::batch([check, iced::keyboard::listen().filter_map(tab)]);
+    }
     let Screen::Home(chat) = &state.screen else { return check };
     let home = Subscription::batch([
         gateway::subscription(&state.api, state.epoch).map(chat::Msg::Gateway),
@@ -292,6 +304,18 @@ fn subscription(state: &State) -> Subscription<Message> {
     .with(state.epoch)
     .map(|(epoch, msg)| Message::Chat(epoch, msg));
     Subscription::batch([check, home])
+}
+
+/// Tab e Shift+Tab que nenhum campo usou viram troca de foco.
+#[allow(clippy::needless_pass_by_value, reason = "o filter_map do iced entrega o evento por valor")]
+fn tab(event: iced::keyboard::Event) -> Option<Message> {
+    use iced::keyboard::{Event, Key, key::Named};
+    match event {
+        Event::KeyPressed { key: Key::Named(Named::Tab), modifiers, .. } => {
+            Some(Message::Tab(modifiers.shift()))
+        }
+        _ => None,
+    }
 }
 
 /// De quanto em quanto tempo, com o app aberto, procura uma versão nova.
@@ -440,4 +464,33 @@ fn auth_view(auth: &Auth) -> Element<'_, Message> {
 
 fn card<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(content).padding(32).max_width(380).style(|_| chat::card_style()).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::keyboard::{Event, Key, Location, Modifiers, key};
+
+    fn press(key: Key, modifiers: Modifiers) -> Event {
+        Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: key::Physical::Code(key::Code::Tab),
+            location: Location::Standard,
+            modifiers,
+            text: None,
+            repeat: false,
+        }
+    }
+
+    #[test]
+    fn tab_moves_focus_forward_and_shift_tab_back() {
+        let tab_key = Key::Named(key::Named::Tab);
+        assert!(matches!(
+            tab(press(tab_key.clone(), Modifiers::empty())),
+            Some(Message::Tab(false))
+        ));
+        assert!(matches!(tab(press(tab_key, Modifiers::SHIFT)), Some(Message::Tab(true))));
+        assert!(tab(press(Key::Character("a".into()), Modifiers::empty())).is_none());
+    }
 }
