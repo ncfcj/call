@@ -268,7 +268,7 @@ Etapas (um commit e um teste funcional por etapa):
 - [x] **4b. Servidores, canais e chat.** Lista de servidores e canais, histórico com rolagem, envio, digitando e presença pelo WebSocket, com reconexão. Teste: conversar entre o app e um navegador na web
 - [x] **4c. Voz.** Entrar e sair do canal de voz, mudo, ensurdecer, quem está falando e escolha de microfone e saída. Teste: chamada entre o app e a web, em redes diferentes
 - [x] **4d. Instalador.** Instalador para Windows (MSI ou NSIS) com ícone e atalho. Teste: instalar numa máquina limpa, entrar e falar (feito no Windows Sandbox, sem GPU)
-- [ ] **4e. Medição.** CPU, GPU e memória parado e numa chamada, comparados com a web no Chrome. Metas iniciais: perto de 0% de CPU parado e abaixo de 150 MB de memória numa chamada
+- [x] **4e. Medição.** CPU, GPU e memória parado e numa chamada, comparados com a web no Chrome. Metas iniciais: perto de 0% de CPU parado e abaixo de 150 MB de memória numa chamada. Resultado (v0.1.0, 60 s): parado, CPU 0,25% e 121 MB; numa chamada, CPU 0,26% e 134 MB; GPU 0,1% nos dois. A comparação com o Chrome ficou de fora, com a web congelada
 - [x] **4f. Push-to-Talk.** Tecla configurável com atalho global (crate `global-hotkey`)
 
 Pronto quando: o teste de aceite (cinco pessoas, 30 min) passa com o app nativo e a medição da 4e fica dentro das metas.
