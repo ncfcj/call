@@ -227,7 +227,7 @@ Etapas:
 - [ ] **Erros (client):** adiado. O SDK de JS num app WASM dá frames ilegíveis e exige afrouxar a CSP
 - [ ] **Alertas:** servidor fora do ar por mais de 2 checagens; taxa de 5xx acima de 1% em 5 min; latência p95 acima de 500 ms; pico de falhas de login (possível força bruta); cotas acima de 80% (minutos do LiveKit, armazenamento do Neon, egress da Oracle); disco ou memória da VM acima de 85%
 - [ ] **Painel:** uma tela no Grafana com uso, erros, latência e cotas do mês
-- [ ] **Retenção dos logs:** prazo curto (14 dias, o do plano gratuito), coerente com o TTL das mensagens e com a Fase 5
+- [ ] **Retenção dos logs:** prazo curto (14 dias, o do plano gratuito), coerente com o TTL das mensagens e com a Fase 7
 
 Pronto quando: derrubar o servidor ou o Postgres de propósito gera um alerta em poucos minutos, um erro 500 aparece no Sentry com a requisição que o causou, e o painel mostra o consumo das cotas do mês.
 
@@ -237,7 +237,7 @@ Objetivo: o banco guarda só as mensagens recentes, e o custo de armazenamento p
 
 Decisões a tomar:
 
-- [x] **Prazo padrão.** 30 dias. Quanto menor o prazo, menor o custo e menos dado para proteger (Fase 5)
+- [x] **Prazo padrão.** 30 dias. Quanto menor o prazo, menor o custo e menos dado para proteger (Fase 7)
 - [x] **Quem escolhe.** Um prazo global (`MESSAGE_TTL_DAYS`). A outra opção era um prazo por servidor (guild), que o dono pode reduzir mas não aumentar além do global
 - [ ] **Limite por quantidade.** Opcional: manter no máximo N mensagens por canal, além do prazo
 
@@ -257,23 +257,71 @@ Objetivo: o app principal do Call, nativo, sem WebView, com consumo mínimo de C
 
 Stack:
 
-- **UI:** `iced` (MIT, arquitetura Elm, redesenha só quando o estado muda, GPU via `wgpu` com fallback em software). Visual do `DESIGN.md`.
+- **UI:** `iced` (MIT, arquitetura Elm, redesenha só quando o estado muda, GPU via `wgpu` com fallback em software). Mesmo visual da web; o visual muda só depois do MVP, e a Fase 4 foca na funcionalidade.
 - **Voz:** crate `livekit` (SDK Rust), que traz o libwebrtc nativo com o processamento de áudio dele (eco, ruído, ganho) e o Opus.
 - **Reaproveitado:** `proto`, `api-client` (precisa de transporte nativo para o WebSocket) e `core` (estado e regras, sem UI).
 - **Sessão:** o refresh token continua no cookie, guardado pelo próprio client (cookie jar do `reqwest`) e salvo no Cofre de Credenciais do Windows, não em arquivo.
 
 Etapas (um commit e um teste funcional por etapa):
 
-- [ ] **4a. Esqueleto e login.** Janela iced, cadastro e login na API de produção ou local, sessão que sobrevive a fechar e abrir o app. Teste: abrir o app, entrar, fechar, abrir de novo e continuar logado
-- [ ] **4b. Servidores, canais e chat.** Lista de servidores e canais, histórico com rolagem, envio, digitando e presença pelo WebSocket, com reconexão. Teste: conversar entre o app e um navegador na web
-- [ ] **4c. Voz.** Entrar e sair do canal de voz, mudo, ensurdecer, quem está falando e escolha de microfone e saída. Teste: chamada entre o app e a web, em redes diferentes
-- [ ] **4d. Instalador.** Instalador para Windows (MSI ou NSIS) com ícone e atalho. Teste: instalar numa máquina limpa, entrar e falar
-- [ ] **4e. Medição.** CPU, GPU e memória parado e numa chamada, comparados com a web no Chrome. Metas iniciais: perto de 0% de CPU parado e abaixo de 150 MB de memória numa chamada
-- [ ] **4f. Push-to-Talk.** Tecla configurável com atalho global (crate `global-hotkey`)
+- [x] **4a. Esqueleto e login.** Janela iced, cadastro e login na API de produção ou local, sessão que sobrevive a fechar e abrir o app. Teste: abrir o app, entrar, fechar, abrir de novo e continuar logado
+- [x] **4b. Servidores, canais e chat.** Lista de servidores e canais, histórico com rolagem, envio, digitando e presença pelo WebSocket, com reconexão. Teste: conversar entre o app e um navegador na web
+- [x] **4c. Voz.** Entrar e sair do canal de voz, mudo, ensurdecer, quem está falando e escolha de microfone e saída. Teste: chamada entre o app e a web, em redes diferentes
+- [x] **4d. Instalador.** Instalador para Windows (MSI ou NSIS) com ícone e atalho. Teste: instalar numa máquina limpa, entrar e falar (feito no Windows Sandbox, sem GPU)
+- [x] **4e. Medição.** CPU, GPU e memória parado e numa chamada, comparados com a web no Chrome. Metas iniciais: perto de 0% de CPU parado e abaixo de 150 MB de memória numa chamada. Resultado (v0.1.0, 60 s): parado, CPU 0,25% e 121 MB; numa chamada, CPU 0,26% e 134 MB; GPU 0,1% nos dois. A comparação com o Chrome ficou de fora, com a web congelada
+- [x] **4f. Push-to-Talk.** Tecla configurável com atalho global (crate `global-hotkey`)
 
-Pronto quando: o teste de aceite (cinco pessoas, 30 min) passa com o app nativo e a medição da 4e fica dentro das metas.
+Pronto quando: as etapas passam nos testes funcionais e a medição da 4e fica dentro das metas. O teste de aceite com o app nativo foi para a 5c.
 
-### Fase 5: segurança dos dados (pós-MVP, data a definir)
+### Fase 5: ajustes do app desktop e primeira atualização (depois da Fase 4)
+
+As correções e melhorias anotadas durante a Fase 4 (issues em `.scratch/desktop-ajustes/issues/`),
+entregues como a primeira versão nova do app instalado. A versão sai pela atualização automática
+da 4d, o que testa o caminho de atualização de ponta a ponta.
+
+- [ ] **5a. Issues do app desktop.** Tab no login (01), copiar o texto das mensagens (02), volume
+  por pessoa de 0% a 200% (03), chiado curto ao desmutar (04) e configurações gerais com Áudio e
+  Sobre (05). Um commit e um teste por issue
+- [ ] **5b. Teste da atualização.** Publicar a v0.1.1 com as issues da 5a e conferir, num app
+  instalado com a v0.1.0, que ele se atualiza sozinho ao abrir (fora de uma chamada) e mostra o
+  aviso durante uma
+- [ ] **5c. Teste de aceite com o app nativo.** Cinco pessoas numa chamada por 30 min, com a
+  v0.1.1 instalada, em redes diferentes. Inclui medir a chamada com o microfone aberto e alguém
+  falando, o pior caso que a 4e não cobriu
+
+Pronto quando: as issues da 5a estão fechadas, um app instalado com a v0.1.0 chega à v0.1.1
+sozinho e o teste de aceite da 5c passa.
+
+### Fase 6: revisão da UI do app desktop (toques finais)
+
+Uma fase só de acabamento visual e de uso, sem funcionalidade nova. O app é desktop first: a
+referência é uma janela de Windows com mouse e teclado, de 1280x720 até telas grandes, e não o
+celular. A web continua congelada e não entra.
+
+A direção visual (cores, tipografia e componentes) ainda vai ser pensada com calma, antes da 6b.
+Sem logotipos nem marcas de outras empresas, e só fontes livres (licença OFL) embutidas no app.
+
+- [ ] **6a. Inventário.** Capturas de cada tela e estado (login, lista de servidores, chat, voz,
+  diálogos, erros, vazio, carregando) e uma lista de problemas, priorizada com o usuário
+- [ ] **6b. Tema.** Paleta, tipografia, espaçamentos e raios num só lugar (`desktop/src/theme.rs`),
+  sem cor solta nas telas
+- [ ] **6c. Layout e janela.** Larguras das colunas, redimensionar a janela sem quebrar, tamanho
+  mínimo, e posição e tamanho lembrados entre aberturas
+- [ ] **6d. Teclado e foco.** Tab em ordem lógica em todas as telas, Enter e Esc nos diálogos,
+  atalhos visíveis nas dicas dos botões
+- [ ] **6e. Estados e mensagens.** Carregando, vazio, erro e sem conexão com o mesmo visual e texto
+  claro em todas as telas
+- [ ] **6f. Detalhes.** Ícones, dicas ao passar o mouse, animações leves (sem custo de CPU parado) e
+  revisão dos textos em português
+
+Testes: cada etapa tem um checklist em `scripts/teste-desktop-ui-*.ps1` com as capturas de antes e
+depois. Os scripts das Fases 4 e 5 rodam de novo no fim da fase, e a medição da 4e é repetida: o
+acabamento não pode subir a CPU parada nem a memória numa chamada.
+
+Pronto quando: a lista do inventário está fechada ou adiada com motivo, e os testes funcionais e a
+medição das fases anteriores continuam passando.
+
+### Fase 7: segurança dos dados (pós-MVP, data a definir)
 
 Hoje o texto das mensagens fica puro no Postgres, protegido só pelo TLS da conexão e pela criptografia de disco do provedor. O áudio já trafega cifrado (DTLS-SRTP do WebRTC) entre o client e o SFU, mas o SFU decifra cada pacote para encaminhar. Esta fase decide até onde ir, em dois níveis:
 
@@ -329,21 +377,24 @@ Próximas etapas sugeridas, em ordem de custo-benefício:
 
 Conceitos anotados para revisitar depois do MVP. Nenhum está planejado nem tem implementação decidida.
 
-### Controle remoto do computador compartilhado (estilo AnyDesk e TeamViewer)
+### Funcionalidades documentadas para depois da Fase 6
 
-Quem compartilha a tela pode dar a outra pessoa o controle do mouse e do teclado do seu computador, dentro de uma chamada.
+Cada uma tem uma spec própria, com dependências, pontos de atenção e plano de testes. Serão
+feitas uma por vez, na ordem que fizer sentido, depois de aprofundar a spec.
 
-- Depende de compartilhamento de tela, que está fora do MVP.
-- O host precisa autorizar cada sessão de controle e poder revogar na hora.
-- Exige o app desktop no host: o navegador não consegue injetar mouse e teclado no sistema.
+Regressão comum a todas: `cargo test --workspace` (inclui os testes de integração do servidor),
+os scripts de `scripts/` das etapas já entregues e a medição da 4e. Uma funcionalidade nova não
+muda o comportamento de outra, a menos que a spec diga isso na seção "Muda o que já existe"; aí o
+teste antigo é ajustado no mesmo commit, e não apagado.
 
-### Jogo e controle remoto (estilo Parsec)
-
-O convidado usa o próprio controle (gamepad), mouse e teclado, e o programa envia esses comandos ao host, que os aplica como se fossem um controle local. A ideia é jogar junto um jogo que roda só na máquina do host.
-
-- Precisa de vídeo com latência muito baixa e taxa de quadros alta, bem mais exigente que a voz.
-- No host, precisa de um controle virtual para o sistema reconhecer o gamepad remoto.
-- Também exige o app desktop no host e a autorização explícita dele.
+| Funcionalidade | Spec | Depende de |
+| --- | --- | --- |
+| Mensagens privadas entre usuários | `.scratch/mensagens-privadas/spec.md` | |
+| Chamadas de áudio privadas, fora de servidores | `.scratch/chamada-privada/spec.md` | Mensagens privadas |
+| Chamadas de vídeo, privadas e em servidores | `.scratch/chamada-de-video/spec.md` | Chamada privada (só a parte privada) |
+| Compartilhamento de tela | `.scratch/compartilhamento-de-tela/spec.md` | Captura de vídeo da chamada de vídeo |
+| Acesso à tela compartilhada (mouse e teclado do convidado, estilo AnyDesk) | `.scratch/acesso-a-tela-compartilhada/spec.md` | Compartilhamento de tela |
+| Jogo remoto com controle (estilo Parsec) | `.scratch/jogo-remoto/spec.md` | Acesso à tela compartilhada (permissão e envio de comandos) |
 
 ## Decisões tomadas na implementação
 
@@ -375,7 +426,7 @@ Como cada etapa é entregue: um PR por fase da branch `fase-N` para a `main`, co
 - **Uma sessão por navegador:** o cookie de refresh é um só. Para testar com dois usuários, use dois navegadores ou uma janela anônima.
 - **Transferência de dono** e **edição ou exclusão de mensagens** ainda não existem.
 - **Voz pelo endereço `http://[::1]:8080` no Firefox:** a entrada na chamada falha, e a tentativa nem chega ao LiveKit (o Chromium funciona nesse endereço). Só afeta o desenvolvimento local: use `http://localhost:8080`. Para investigar, abra o console do Firefox (F12) ao clicar no canal de voz por `[::1]`.
-- **Criptografia das mensagens de texto e de áudio:** planejada na Fase 5.
+- **Criptografia das mensagens de texto e de áudio:** planejada na Fase 7.
 - **`chrono` sem manutenção (RUSTSEC-2026-0543):** vem do `sqlx` e da `livekit-api`; a exceção está no `deny.toml`. Migrar para `time` ou `jiff` quando as dependências permitirem.
 
 ## Riscos técnicos e mitigação
