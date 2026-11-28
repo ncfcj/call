@@ -269,7 +269,7 @@ Etapas (um commit e um teste funcional por etapa):
 - [x] **4c. Voz.** Entrar e sair do canal de voz, mudo, ensurdecer, quem está falando e escolha de microfone e saída. Teste: chamada entre o app e a web, em redes diferentes
 - [ ] **4d. Instalador.** Instalador para Windows (MSI ou NSIS) com ícone e atalho. Teste: instalar numa máquina limpa, entrar e falar
 - [ ] **4e. Medição.** CPU, GPU e memória parado e numa chamada, comparados com a web no Chrome. Metas iniciais: perto de 0% de CPU parado e abaixo de 150 MB de memória numa chamada
-- [ ] **4f. Push-to-Talk.** Tecla configurável com atalho global (crate `global-hotkey`)
+- [x] **4f. Push-to-Talk.** Tecla configurável com atalho global (crate `global-hotkey`)
 
 Pronto quando: o teste de aceite (cinco pessoas, 30 min) passa com o app nativo e a medição da 4e fica dentro das metas.
 
