@@ -3,7 +3,7 @@
 //! ruído do libwebrtc. O áudio dos outros toca sozinho na saída escolhida.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fmt,
     hash::{Hash, Hasher},
     sync::{Arc, Mutex},
@@ -122,15 +122,15 @@ impl Call {
         }
     }
 
-    pub fn connected(&mut self, handle: Handle, deafened: bool) {
+    pub fn connected(&mut self, handle: Handle, deafened: bool, volumes: &Volumes) {
         self.mic_open = handle.mic_open;
         self.handle = Some(handle);
         self.status = Status::Connected;
-        self.refresh(deafened);
+        self.refresh(deafened, volumes);
     }
 
-    /// Relê quem está na sala e aplica o deaf a quem entrou.
-    pub fn refresh(&mut self, deafened: bool) {
+    /// Relê quem está na sala e aplica o deaf e o volume de cada um, inclusive a quem entrou.
+    pub fn refresh(&mut self, deafened: bool, volumes: &Volumes) {
         let Some(handle) = &self.handle else { return };
         let local = handle.room.local_participant();
         let mut list = vec![Participant {
@@ -141,16 +141,22 @@ impl Call {
         }];
         for remote in handle.room.remote_participants().values() {
             let mut mic = false;
+            let identity = remote.identity().to_string();
             for publication in remote.track_publications().values() {
                 if publication.source() == TrackSource::Microphone && !publication.is_muted() {
                     mic = true;
                 }
                 if let Some(RemoteTrack::Audio(track)) = publication.track() {
-                    if deafened { track.disable() } else { track.enable() }
+                    if deafened {
+                        track.disable();
+                    } else {
+                        track.enable();
+                    }
+                    // O WebRTC guarda o ganho e o reaplica quando o deaf solta a faixa.
+                    track.rtc_track().set_volume(gain(volumes, &identity));
                 }
             }
             let name = remote.name();
-            let identity = remote.identity().to_string();
             list.push(Participant {
                 name: if name.is_empty() { identity.clone() } else { name },
                 identity,
@@ -225,6 +231,17 @@ impl Call {
             None => Subscription::none(),
         }
     }
+}
+
+/// Volume de cada pessoa, em %, pela identidade (o id do usuário). Quem não está aqui fica em
+/// 100%.
+pub type Volumes = BTreeMap<String, u16>;
+
+pub const VOLUME_MAX: u16 = 200;
+
+/// O ganho que o WebRTC aplica no áudio da pessoa: 1.0 é o original.
+fn gain(volumes: &Volumes, identity: &str) -> f64 {
+    f64::from(volumes.get(identity).copied().unwrap_or(100).min(VOLUME_MAX)) / 100.0
 }
 
 /// Uma subscription por sala.
@@ -313,4 +330,19 @@ pub fn devices(audio: &PlatformAudio) -> (Vec<Device>, Vec<Device>) {
     let inputs = audio.recording_devices().map(|d| (d.id.as_str().to_owned(), d.name)).collect();
     let outputs = audio.playout_devices().map(|d| (d.id.as_str().to_owned(), d.name)).collect();
     (list(inputs, "Microfone"), list(outputs, "Saída"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gain_is_the_volume_over_100_and_stops_at_200() {
+        let volumes: Volumes =
+            [("a".to_owned(), 0), ("b".to_owned(), 150), ("c".to_owned(), 900)].into();
+        assert!((gain(&volumes, "a") - 0.0).abs() < f64::EPSILON);
+        assert!((gain(&volumes, "b") - 1.5).abs() < f64::EPSILON);
+        assert!((gain(&volumes, "c") - 2.0).abs() < f64::EPSILON);
+        assert!((gain(&volumes, "ninguém") - 1.0).abs() < f64::EPSILON);
+    }
 }

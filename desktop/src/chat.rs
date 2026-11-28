@@ -17,8 +17,8 @@ use iced::{
     font::Weight,
     futures::channel::mpsc::UnboundedSender,
     widget::{
-        Column, button, center, checkbox, column, container, pick_list, row, scrollable, text,
-        text_editor, text_input, tooltip,
+        Column, button, center, checkbox, column, container, pick_list, row, scrollable, slider,
+        text, text_editor, text_input, tooltip,
     },
 };
 use proto::{
@@ -97,6 +97,11 @@ pub enum Msg {
     PttOff,
     /// A tecla do Push-to-Talk foi apertada (`true`) ou solta.
     PttHeld(bool),
+    /// Abre ou fecha o controle de volume de uma pessoa da chamada (pela identidade).
+    VolumeOpen(String),
+    Volume(String, u16),
+    /// Soltou o controle de volume: só aí grava, e não a cada passo do arrasto.
+    VolumeSaved,
     /// Uma tarefa sem resposta terminou (ex.: fechar a sala).
     Done,
     /// Tratado pelo `main`, que é quem guarda a sessão.
@@ -153,6 +158,10 @@ pub struct Chat {
     /// Com o Push-to-Talk ligado, o microfone só abre com a tecla apertada.
     ptt: Option<Ptt>,
     capturing_key: bool,
+    /// Volume de cada pessoa na chamada. Só vale para você e fica guardado.
+    volumes: voice::Volumes,
+    /// De quem é o controle de volume aberto na lista da chamada.
+    volume_open: Option<String>,
 }
 
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
@@ -195,6 +204,8 @@ impl Chat {
             voice_states: HashMap::new(),
             ptt,
             capturing_key: false,
+            volumes: saved.volumes,
+            volume_open: None,
         };
         let task = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
         (chat, task)
@@ -409,7 +420,7 @@ impl Chat {
                 let current = self.call.as_mut().filter(|c| c.session == session);
                 match (current, result) {
                     (Some(call), Ok(handle)) => {
-                        call.connected(handle, self.controls.deafened);
+                        call.connected(handle, self.controls.deafened, &self.volumes);
                         self.send_voice_state();
                         // O mute ou a tecla podem ter mudado enquanto conectava.
                         self.apply_mic();
@@ -428,7 +439,7 @@ impl Chat {
                     return Task::none();
                 };
                 match event {
-                    voice::Event::Changed => call.refresh(self.controls.deafened),
+                    voice::Event::Changed => call.refresh(self.controls.deafened, &self.volumes),
                     voice::Event::Speakers(ids) => call.speaking = ids.into_iter().collect(),
                     voice::Event::Reconnecting => call.status = voice::Status::Reconnecting,
                     voice::Event::Reconnected => call.status = voice::Status::Connected,
@@ -503,6 +514,24 @@ impl Chat {
                     self.apply_mic();
                 }
             }
+            Msg::VolumeOpen(identity) => {
+                self.volume_open = if self.volume_open.as_ref() == Some(&identity) {
+                    None
+                } else {
+                    Some(identity)
+                };
+            }
+            Msg::Volume(identity, volume) => {
+                if volume == 100 {
+                    self.volumes.remove(&identity);
+                } else {
+                    self.volumes.insert(identity, volume.min(voice::VOLUME_MAX));
+                }
+                if let Some(call) = &mut self.call {
+                    call.refresh(self.controls.deafened, &self.volumes);
+                }
+            }
+            Msg::VolumeSaved => self.save_settings(),
             Msg::Done | Msg::Logout => {}
         }
         Task::none()
@@ -561,7 +590,7 @@ impl Chat {
         let open = self.mic_live();
         if let Some(call) = &mut self.call {
             call.set_mic(open);
-            call.refresh(self.controls.deafened);
+            call.refresh(self.controls.deafened, &self.volumes);
         }
     }
 
@@ -569,6 +598,7 @@ impl Chat {
         settings::save(&Settings {
             prefs: self.prefs.clone(),
             ptt: self.ptt.as_ref().map(|p| p.label.clone()),
+            volumes: self.volumes.clone(),
         });
     }
 
@@ -947,7 +977,36 @@ impl Chat {
                     } else {
                         ""
                     };
-                    side = side.push(row![line, text(flag).size(12).color(theme::MUTED)]);
+                    let Some(identity) = row.remote else {
+                        side = side.push(row![line, text(flag).size(12).color(theme::MUTED)]);
+                        continue;
+                    };
+                    let volume = self.volumes.get(&identity).copied().unwrap_or(100);
+                    let level = if volume == 100 { String::new() } else { format!(" {volume}%") };
+                    side = side.push(tooltip(
+                        button(row![line, text!("{flag}{level}").size(12).color(theme::MUTED)])
+                            .padding(0)
+                            .on_press(Msg::VolumeOpen(identity.clone()))
+                            .style(button::text),
+                        text("Volume desta pessoa (só para você)").size(12),
+                        tooltip::Position::Right,
+                    ));
+                    if self.volume_open.as_ref() == Some(&identity) {
+                        side = side.push(
+                            row![
+                                slider(0..=voice::VOLUME_MAX, volume, move |v| Msg::Volume(
+                                    identity.clone(),
+                                    v
+                                ))
+                                .step(5u16)
+                                .on_release(Msg::VolumeSaved),
+                                text!("{volume}%").size(12).width(40),
+                            ]
+                            .spacing(8)
+                            .padding([0, 16])
+                            .align_y(iced::Alignment::Center),
+                        );
+                    }
                 }
             }
             if guild.owner_id == self.me.id {
@@ -1045,6 +1104,7 @@ impl Chat {
                         speaking: call.speaking.contains(&p.identity),
                         muted,
                         deafened,
+                        remote: (!p.local).then(|| p.identity.clone()),
                     }
                 })
                 .collect();
@@ -1061,6 +1121,7 @@ impl Chat {
                         speaking: false,
                         muted: s.muted,
                         deafened: s.deafened,
+                        remote: None,
                     })
                     .collect()
             })
@@ -1292,6 +1353,8 @@ struct VoiceRow {
     speaking: bool,
     muted: bool,
     deafened: bool,
+    /// Outra pessoa na sua chamada, pela identidade: dá para mudar o volume dela.
+    remote: Option<String>,
 }
 
 fn bold() -> Font {

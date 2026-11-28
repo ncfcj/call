@@ -141,7 +141,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "api-client"
-version = "0.1.1"
+version = "0.1.3"
 dependencies = [
  "axum",
  "futures",
@@ -710,7 +710,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "call-core"
-version = "0.1.1"
+version = "0.1.3"
 dependencies = [
  "chrono",
  "proto",
@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "call-desktop"
-version = "0.1.1"
+version = "0.1.3"
 dependencies = [
  "api-client",
  "call-core",
@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "call-server"
-version = "0.1.1"
+version = "0.1.3"
 dependencies = [
  "anyhow",
  "argon2",
@@ -3623,8 +3623,6 @@ dependencies = [
 [[package]]
 name = "libwebrtc"
 version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b6e26fa08edbea52912e9cdf49703a0f6a1ca220bd2e355212d8d76103fe2c8"
 dependencies = [
  "cxx",
  "jni 0.21.1",
@@ -5232,7 +5230,7 @@ dependencies = [
 
 [[package]]
 name = "proto"
-version = "0.1.1"
+version = "0.1.3"
 dependencies = [
  "chrono",
  "serde",
@@ -7728,7 +7726,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voice"
-version = "0.1.1"
+version = "0.1.3"
 dependencies = [
  "js-sys",
  "serde",
@@ -8032,7 +8030,7 @@ dependencies = [
 
 [[package]]
 name = "web"
-version = "0.1.1"
+version = "0.1.3"
 dependencies = [
  "api-client",
  "call-core",
@@ -8097,8 +8095,6 @@ dependencies = [
 [[package]]
 name = "webrtc-sys"
 version = "0.3.55"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d849555a78b6cd7035ae7adb78fa2e427796cd4d84161cb1240a7d1f1ffc2f2c"
 dependencies = [
  "cc",
  "cxx",

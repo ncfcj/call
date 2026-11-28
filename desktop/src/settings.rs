@@ -1,16 +1,18 @@
-//! As escolhas do usuário que valem entre aberturas do app: microfone, saída e a tecla do
-//! Push-to-Talk. Ficam num arquivo de texto em `%APPDATA%\Call\config.txt`, uma `chave=valor`
+//! As escolhas do usuário que valem entre aberturas do app: microfone, saída, a tecla do
+//! Push-to-Talk e o volume de cada pessoa. Ficam num arquivo de texto em `%APPDATA%\Call\config.txt`, uma `chave=valor`
 //! por linha.
 
 use std::path::PathBuf;
 
-use crate::voice::Prefs;
+use crate::voice::{Prefs, VOLUME_MAX, Volumes};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub prefs: Prefs,
     /// O nome da tecla, como "F8".
     pub ptt: Option<String>,
+    /// `volume.<id do usuário>=<%>`; só os diferentes de 100%.
+    pub volumes: Volumes,
 }
 
 fn path() -> Option<PathBuf> {
@@ -37,8 +39,17 @@ fn parse(text: &str) -> Settings {
     let mut settings = Settings::default();
     for line in text.lines() {
         let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim();
+        if let Some(user) = key.strip_prefix("volume.") {
+            if let Ok(volume) = value.trim().parse::<u16>()
+                && volume != 100
+            {
+                settings.volumes.insert(user.to_owned(), volume.min(VOLUME_MAX));
+            }
+            continue;
+        }
         let value = Some(value.trim().to_owned()).filter(|v| !v.is_empty());
-        match key.trim() {
+        match key {
             "input" => settings.prefs.input = value,
             "output" => settings.prefs.output = value,
             "ptt" => settings.ptt = value,
@@ -51,12 +62,16 @@ fn parse(text: &str) -> Settings {
 fn format(settings: &Settings) -> String {
     let line =
         |key: &str, value: &Option<String>| format!("{key}={}\n", value.as_deref().unwrap_or(""));
-    [
+    let mut out = [
         line("input", &settings.prefs.input),
         line("output", &settings.prefs.output),
         line("ptt", &settings.ptt),
     ]
-    .concat()
+    .concat();
+    for (user, volume) in &settings.volumes {
+        out.push_str(&format!("volume.{user}={volume}\n"));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -68,8 +83,15 @@ mod tests {
         let settings = Settings {
             prefs: Prefs { input: Some("{0.0.1.00000000}.{6a1b-77}".into()), output: None },
             ptt: Some("F8".into()),
+            volumes: [("u1".to_owned(), 0), ("u2".to_owned(), 150)].into(),
         };
         assert_eq!(parse(&format(&settings)), settings);
+    }
+
+    #[test]
+    fn volumes_are_clamped_and_100_is_the_default() {
+        let settings = parse("volume.a=250\nvolume.b=100\nvolume.c=-3\nvolume.d=40\n");
+        assert_eq!(settings.volumes, [("a".to_owned(), 200), ("d".to_owned(), 40)].into());
     }
 
     #[test]

@@ -49,8 +49,9 @@ Testes do app: `scripts\teste-desktop.ps1` (login e sessão), `scripts\teste-des
 `scripts\teste-desktop-voz.ps1` (chamada de voz com a web, em outra rede) e
 `scripts\teste-desktop-ptt.ps1` (Push-to-Talk: no diálogo Áudio, uma tecla global que abre o
 microfone só enquanto está apertada) , `scripts\teste-desktop-tab.ps1` (Tab e Shift+Tab trocam de
-campo no login e no cadastro, e Enter entra) e `scripts\teste-desktop-copiar.ps1` (selecionar e
-copiar o texto das mensagens).
+campo no login e no cadastro, e Enter entra) , `scripts\teste-desktop-copiar.ps1` (selecionar e
+copiar o texto das mensagens) e `scripts\teste-desktop-volume.ps1` (volume de cada pessoa na
+chamada, de 0% a 200%).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):

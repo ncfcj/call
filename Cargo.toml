@@ -9,9 +9,12 @@ members = [
     "web",
     "desktop",
 ]
+# Cópias do SDK do LiveKit com patch (veja vendor/README.md): não são membros, para o clippy e
+# os testes do workspace não rodarem nelas.
+exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -63,6 +66,11 @@ console_error_panic_hook = "0.1"
 leptos = { version = "0.8", features = ["csr"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 wasm-bindgen = "0.2"
+
+# O SDK do LiveKit 0.12.1 não expõe o volume de uma faixa remota; o patch o liga ao Rust.
+[patch.crates-io]
+webrtc-sys = { path = "vendor/webrtc-sys" }
+libwebrtc = { path = "vendor/libwebrtc" }
 
 # Argon2 sem otimização leva segundos por hash; otimiza só ele no perfil de dev.
 [profile.dev.package.argon2]
