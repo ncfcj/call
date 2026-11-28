@@ -271,7 +271,7 @@ Etapas (um commit e um teste funcional por etapa):
 - [x] **4e. Medição.** CPU, GPU e memória parado e numa chamada, comparados com a web no Chrome. Metas iniciais: perto de 0% de CPU parado e abaixo de 150 MB de memória numa chamada. Resultado (v0.1.0, 60 s): parado, CPU 0,25% e 121 MB; numa chamada, CPU 0,26% e 134 MB; GPU 0,1% nos dois. A comparação com o Chrome ficou de fora, com a web congelada
 - [x] **4f. Push-to-Talk.** Tecla configurável com atalho global (crate `global-hotkey`)
 
-Pronto quando: o teste de aceite (cinco pessoas, 30 min) passa com o app nativo e a medição da 4e fica dentro das metas.
+Pronto quando: as etapas passam nos testes funcionais e a medição da 4e fica dentro das metas. O teste de aceite com o app nativo foi para a 5c.
 
 ### Fase 5: ajustes do app desktop e primeira atualização (depois da Fase 4)
 
@@ -285,9 +285,12 @@ da 4d, o que testa o caminho de atualização de ponta a ponta.
 - [ ] **5b. Teste da atualização.** Publicar a v0.1.1 com as issues da 5a e conferir, num app
   instalado com a v0.1.0, que ele se atualiza sozinho ao abrir (fora de uma chamada) e mostra o
   aviso durante uma
+- [ ] **5c. Teste de aceite com o app nativo.** Cinco pessoas numa chamada por 30 min, com a
+  v0.1.1 instalada, em redes diferentes. Inclui medir a chamada com o microfone aberto e alguém
+  falando, o pior caso que a 4e não cobriu
 
-Pronto quando: as issues da 5a estão fechadas e um app instalado com a v0.1.0 chega à v0.1.1
-sozinho.
+Pronto quando: as issues da 5a estão fechadas, um app instalado com a v0.1.0 chega à v0.1.1
+sozinho e o teste de aceite da 5c passa.
 
 ### Fase 6: revisão da UI do app desktop (toques finais)
 
