@@ -1,4 +1,5 @@
-﻿# Teste da issue 01 (desktop-ajustes): Tab e Shift+Tab trocam de campo no login e no cadastro.
+﻿# Teste da issue 01 (desktop-ajustes): Tab e Shift+Tab trocam de campo no login e no cadastro,
+# e Enter entra como o botão Entrar.
 #
 # Uso (com a API rodando; por padrão a local):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-tab.ps1
@@ -17,7 +18,8 @@ Write-Host "O app vai abrir. Faça os passos abaixo e feche a janela para respon
 Write-Host "  1. Clique no campo Usuário, digite o usuário, aperte Tab e digite a senha."
 Write-Host "  2. Aperte Shift+Tab: o foco volta para o Usuário. Tab de novo vai para a Senha."
 Write-Host "  3. Na aba Criar conta, Tab passa por Usuário, Nome de exibição, Senha e Código de convite."
-Write-Host "  4. Volte para Entrar, preencha e aperte Enter na senha: entra."
+Write-Host "  4. Volte para Entrar, preencha, clique numa área vazia da janela (fora dos campos) e aperte Enter: entra."
+Write-Host "     Se já entrou, clique em Sair e repita apertando Enter dentro do campo Senha."
 $env:CALL_API_URL = $Api
 cargo run -q -p call-desktop
 
@@ -25,7 +27,8 @@ $itens = @(
     "Tab leva do usuário para a senha",
     "Shift+Tab volta para o campo anterior",
     "no cadastro, Tab passa pelos quatro campos na ordem da tela",
-    "Enter na senha entra"
+    "Enter fora dos campos entra, como o botão Entrar",
+    "Enter dentro do campo Senha entra"
 )
 foreach ($item in $itens) {
     $resposta = Read-Host "Confere: $($item)? (s/n)"

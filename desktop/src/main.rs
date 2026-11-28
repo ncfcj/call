@@ -293,7 +293,7 @@ fn leave_voice(state: &mut State) -> Task<Message> {
 fn subscription(state: &State) -> Subscription<Message> {
     let check = iced::time::every(UPDATE_EVERY).map(|_| Message::CheckUpdate);
     if let Screen::Auth(_) = &state.screen {
-        return Subscription::batch([check, iced::keyboard::listen().filter_map(tab)]);
+        return Subscription::batch([check, iced::keyboard::listen().filter_map(auth_key)]);
     }
     let Screen::Home(chat) = &state.screen else { return check };
     let home = Subscription::batch([
@@ -306,14 +306,16 @@ fn subscription(state: &State) -> Subscription<Message> {
     Subscription::batch([check, home])
 }
 
-/// Tab e Shift+Tab que nenhum campo usou viram troca de foco.
+/// Teclas que nenhum campo usou na tela de entrada: Tab e Shift+Tab trocam de campo, e Enter
+/// entra (num campo, o Enter já chega pelo `on_submit` dele).
 #[allow(clippy::needless_pass_by_value, reason = "o filter_map do iced entrega o evento por valor")]
-fn tab(event: iced::keyboard::Event) -> Option<Message> {
+fn auth_key(event: iced::keyboard::Event) -> Option<Message> {
     use iced::keyboard::{Event, Key, key::Named};
     match event {
         Event::KeyPressed { key: Key::Named(Named::Tab), modifiers, .. } => {
             Some(Message::Tab(modifiers.shift()))
         }
+        Event::KeyPressed { key: Key::Named(Named::Enter), .. } => Some(Message::Submit),
         _ => None,
     }
 }
@@ -484,13 +486,15 @@ mod tests {
     }
 
     #[test]
-    fn tab_moves_focus_forward_and_shift_tab_back() {
-        let tab_key = Key::Named(key::Named::Tab);
+    fn tab_moves_focus_and_enter_submits() {
+        let tab = Key::Named(key::Named::Tab);
+        let none = Modifiers::empty();
+        assert!(matches!(auth_key(press(tab.clone(), none)), Some(Message::Tab(false))));
+        assert!(matches!(auth_key(press(tab, Modifiers::SHIFT)), Some(Message::Tab(true))));
         assert!(matches!(
-            tab(press(tab_key.clone(), Modifiers::empty())),
-            Some(Message::Tab(false))
+            auth_key(press(Key::Named(key::Named::Enter), none)),
+            Some(Message::Submit)
         ));
-        assert!(matches!(tab(press(tab_key, Modifiers::SHIFT)), Some(Message::Tab(true))));
-        assert!(tab(press(Key::Character("a".into()), Modifiers::empty())).is_none());
+        assert!(auth_key(press(Key::Character("a".into()), none)).is_none());
     }
 }

@@ -1,4 +1,4 @@
-# Tab não passa do usuário para a senha no login do app desktop
+# Tab não passa do usuário para a senha, e Enter não entra, no login do app desktop
 
 Status: ready-for-agent
 
@@ -14,8 +14,14 @@ sozinho.
   ordem da tela).
 - Caminho provável: escutar Tab com `iced::keyboard::listen`/`on_key_press` numa subscription da
   tela de login e responder com `iced::widget::operation::focus_next()` / `focus_previous()`.
-- Enter na senha continua enviando o formulário.
+- Enter entra (ou cria a conta) mesmo sem nenhum campo com o foco, como apertar o botão Entrar.
+  Dentro de um campo, o Enter já envia pelo `on_submit`.
 
 ## Como conferir
 
-Abrir o app, digitar o usuário, Tab, digitar a senha, Enter: entra.
+Abrir o app, digitar o usuário, Tab, digitar a senha, Enter: entra. Clicar fora dos campos e
+apertar Enter também entra.
+
+## Comments
+
+- Resolvida no PR #16 (v0.1.1).
