@@ -733,6 +733,7 @@ dependencies = [
  "proto",
  "rustls",
  "tokio",
+ "uuid",
  "winresource",
 ]
 

@@ -18,12 +18,13 @@ use iced::{
     futures::channel::mpsc::UnboundedSender,
     widget::{
         Column, button, center, checkbox, column, container, pick_list, row, scrollable, text,
-        text_input, tooltip,
+        text_editor, text_input, tooltip,
     },
 };
 use proto::{
     Channel, ChannelId, ChannelKind, ClientEvent, CreateChannelRequest, ErrorCode, Guild, GuildId,
-    Member, Message, MessagesQuery, PresenceStatus, ServerEvent, User, UserId, VoiceState,
+    Member, Message, MessageId, MessagesQuery, PresenceStatus, ServerEvent, User, UserId,
+    VoiceState,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 
@@ -66,6 +67,8 @@ pub enum Msg {
     SelectGuild(GuildId),
     SelectChannel(ChannelId),
     LoadOlder,
+    /// Clique, arrasto ou tecla no texto de uma mensagem: só a seleção vale, nada edita.
+    Select(MessageId, text_editor::Action),
     Draft(String),
     Send,
     Dialog(bool),
@@ -119,6 +122,8 @@ pub struct Chat {
     members: HashMap<GuildId, Vec<Member>>,
     online: HashMap<GuildId, HashSet<UserId>>,
     logs: HashMap<ChannelId, MessageLog>,
+    /// O texto selecionável de cada mensagem do canal aberto (só dele, para não pesar).
+    texts: HashMap<MessageId, text_editor::Content>,
     unread: HashSet<ChannelId>,
     typing: Typing,
     selected_guild: Option<GuildId>,
@@ -167,6 +172,7 @@ impl Chat {
             members: HashMap::new(),
             online: HashMap::new(),
             logs: HashMap::new(),
+            texts: HashMap::new(),
             unread: HashSet::new(),
             typing: Typing::default(),
             selected_guild: None,
@@ -232,6 +238,17 @@ impl Chat {
     }
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
+        let task = self.handle(msg);
+        let messages = self
+            .selected_channel
+            .and_then(|c| self.logs.get(&c))
+            .map(MessageLog::messages)
+            .unwrap_or_default();
+        sync_texts(&mut self.texts, messages);
+        task
+    }
+
+    fn handle(&mut self, msg: Msg) -> Task<Msg> {
         match msg {
             Msg::Gateway(event) => return self.on_gateway(event),
             Msg::Tick => {
@@ -321,6 +338,11 @@ impl Chat {
             Msg::SelectGuild(guild) => return self.select_guild(guild),
             Msg::SelectChannel(channel) => return self.select_channel(channel),
             Msg::LoadOlder => return self.load_older(),
+            Msg::Select(id, action) => {
+                if let Some(content) = self.texts.get_mut(&id) {
+                    select(content, action);
+                }
+            }
             Msg::Draft(value) => {
                 self.draft = value;
                 // Avisa que está digitando no máximo a cada 7 s.
@@ -1193,7 +1215,15 @@ impl Chat {
                     .align_y(iced::Alignment::Center),
                 );
             }
-            list = list.push(text(&message.content));
+            let id = message.id;
+            list = list.push(match self.texts.get(&id) {
+                Some(content) => text_editor(content)
+                    .on_action(move |action| Msg::Select(id, action))
+                    .padding(0)
+                    .style(message_text_style)
+                    .into(),
+                None => Element::from(text(&message.content)),
+            });
         }
 
         let typing: Vec<String> = self
@@ -1283,5 +1313,77 @@ pub fn card_style() -> container::Style {
         background: Some(theme::SURFACE_CARD.into()),
         border: Border { radius: 12.0.into(), ..Border::default() },
         ..container::Style::default()
+    }
+}
+
+/// Acompanha o canal aberto: cria o texto das mensagens novas e solta o das que saíram.
+fn sync_texts(texts: &mut HashMap<MessageId, text_editor::Content>, messages: &[Message]) {
+    if messages.len() == texts.len() && messages.iter().all(|m| texts.contains_key(&m.id)) {
+        return;
+    }
+    texts.retain(|id, _| messages.iter().any(|m| m.id == *id));
+    for message in messages {
+        texts
+            .entry(message.id)
+            .or_insert_with(|| text_editor::Content::with_text(&message.content));
+    }
+}
+
+/// Só a seleção vale no texto de uma mensagem: digitar, colar ou apagar não muda nada.
+fn select(content: &mut text_editor::Content, action: text_editor::Action) {
+    if !action.is_edit() {
+        content.perform(action);
+    }
+}
+
+/// O texto de uma mensagem: parece texto comum, mas dá para selecionar e copiar.
+fn message_text_style(theme: &iced::Theme, status: text_editor::Status) -> text_editor::Style {
+    text_editor::Style {
+        background: iced::Color::TRANSPARENT.into(),
+        border: Border::default(),
+        ..text_editor::default(theme, status)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced::widget::text_editor::{Action, Edit};
+    use proto::ChannelId;
+    use uuid::Uuid;
+
+    fn msg(n: u128) -> Message {
+        Message {
+            id: MessageId(Uuid::from_u128(n)),
+            channel_id: ChannelId(Uuid::nil()),
+            author: None,
+            content: format!("mensagem {n}"),
+            created_at: chrono::Utc::now(),
+            edited_at: None,
+        }
+    }
+
+    #[test]
+    fn texts_follow_the_open_channel() {
+        let mut texts = HashMap::new();
+        sync_texts(&mut texts, &[msg(1), msg(2)]);
+        assert_eq!(texts[&msg(2).id].text(), "mensagem 2");
+        // Outra página chegou e a 1 saiu (troca de canal): cria a 3 e solta a 1.
+        sync_texts(&mut texts, &[msg(2), msg(3)]);
+        let mut ids: Vec<_> = texts.keys().copied().collect();
+        ids.sort();
+        assert_eq!(ids, [msg(2).id, msg(3).id]);
+        sync_texts(&mut texts, &[]);
+        assert!(texts.is_empty());
+    }
+
+    #[test]
+    fn message_text_can_be_selected_but_not_edited() {
+        let mut content = text_editor::Content::with_text("olá mundo");
+        select(&mut content, Action::Edit(Edit::Insert('x')));
+        select(&mut content, Action::Edit(Edit::Delete));
+        assert_eq!(content.text(), "olá mundo");
+        select(&mut content, Action::SelectAll);
+        assert_eq!(content.selection().as_deref(), Some("olá mundo"));
     }
 }

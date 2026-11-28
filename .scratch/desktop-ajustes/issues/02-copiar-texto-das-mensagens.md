@@ -1,6 +1,6 @@
 # Não dá para selecionar nem copiar o texto das mensagens no app desktop
 
-Status: needs-triage
+Status: ready-for-human
 
 ## O problema
 
@@ -23,3 +23,13 @@ O mínimo esperado: selecionar um trecho de uma mensagem e copiar (Ctrl+C ou men
 
 Abrir um canal com mensagens, selecionar parte de uma, Ctrl+C e colar em outro programa: sai o
 trecho selecionado.
+
+## Comments
+
+- Triagem: o iced 0.14 não tem texto selecionável, mas o `text_editor` aceita só as ações que
+  não editam (clicar, arrastar, duplo e triplo clique, Ctrl+A e Ctrl+C) quando o `on_action`
+  ignora as de edição. Cada mensagem do canal aberto ganha um `text_editor::Content`; os dos
+  outros canais são soltos, então a memória acompanha só o canal na tela. A rolagem passa: dentro
+  da lista, o editor tem altura sem limite e não segura a roda do mouse.
+- Limite: a seleção fica dentro de uma mensagem; não dá para marcar várias de uma vez.
+- Feita no PR da issue 02 (v0.1.2). Falta o teste manual: `scripts\teste-desktop-copiar.ps1`.
