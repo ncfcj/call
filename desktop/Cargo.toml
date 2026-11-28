@@ -28,6 +28,9 @@ global-hotkey = "0.10"
 [target.'cfg(windows)'.dependencies]
 keyring = "4"
 
+[dev-dependencies]
+uuid.workspace = true
+
 [lints]
 workspace = true
 
