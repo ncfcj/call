@@ -58,7 +58,8 @@ cargo install cargo-packager --locked
 cargo packager --release -p call-desktop   # gera o ...-setup.exe no target, em release\
 ```
 
-Teste: `scripts\teste-instalador.ps1`. Uma release sai ao enviar uma tag `vX.Y.Z` igual à versão do
+Teste: `scripts\teste-instalador.ps1`; com `-Sandbox`, instala num Windows Sandbox, uma máquina
+limpa e sem GPU (precisa do recurso `Containers-DisposableClientVM`). Uma release sai ao enviar uma tag `vX.Y.Z` igual à versão do
 `Cargo.toml` (`.github/workflows/release.yml`). O app instalado confere a release mais nova ao
 abrir e a cada 6 h. Na abertura, fora de uma chamada, atualiza sozinho; depois, mostra um aviso
 com o botão de atualizar. Atualizar baixa o instalador, confere a assinatura com a chave pública
