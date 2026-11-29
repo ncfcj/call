@@ -406,6 +406,7 @@ teste antigo é ajustado no mesmo commit, e não apagado.
 | Sons de entrada e saída da sala de voz, escolhidos por cada pessoa | `.scratch/sons-de-entrada-e-saida/spec.md` | Sons do servidor (mixagem e validação do arquivo) |
 | Cancelamento de ruído no microfone, no estilo do Krisp (soluções em discussão na spec) | `.scratch/cancelamento-de-ruido/spec.md` | |
 | Limiar de acionamento do microfone (detecção de voz com sensibilidade manual ou automática) | `.scratch/limiar-do-microfone/spec.md` | |
+| Seleção de idioma, com pacotes de idioma (pt-BR e inglês pré-instalados) | `.scratch/selecao-de-idioma/spec.md` | Configurações gerais (issue 05 de `desktop-ajustes`); melhor depois da Fase 6 |
 
 ## Decisões tomadas na implementação
 
