@@ -437,10 +437,14 @@ impl Chat {
                 let current = self.call.as_mut().filter(|c| c.session == session);
                 match (current, result) {
                     (Some(call), Ok(handle)) => {
+                        let uplink = handle.clone().uplink();
                         call.connected(handle, self.controls.deafened, &self.volumes);
                         self.send_voice_state();
                         // O mute ou a tecla podem ter mudado enquanto conectava.
                         self.apply_mic();
+                        return Task::perform(uplink, move |ok| {
+                            Msg::Voice(session, voice::Event::Uplink(ok))
+                        });
                     }
                     (Some(_), Err(err)) => {
                         self.call = None;
@@ -459,7 +463,22 @@ impl Chat {
                     voice::Event::Changed => call.refresh(self.controls.deafened, &self.volumes),
                     voice::Event::Speakers(ids) => call.speaking = ids.into_iter().collect(),
                     voice::Event::Reconnecting => call.status = voice::Status::Reconnecting,
+                    // A reconexão do SDK só termina com o envio aberto (quando já publicou).
                     voice::Event::Reconnected => call.status = voice::Status::Connected,
+                    voice::Event::Uplink(true) => log::info!("voz: envio do áudio conectado"),
+                    // Reconectando, o estado e o aviso ficam com a reconexão.
+                    voice::Event::Uplink(false) if call.status == voice::Status::Connected => {
+                        log::error!(
+                            "voz: a conexão de envio não abriu em 15 s; os outros não te ouvem \
+                             (firewall, antivírus ou rede bloqueando o WebRTC?)"
+                        );
+                        call.status = voice::Status::NoUplink;
+                        self.notify(
+                            "Os outros não estão te ouvindo: a conexão de envio do áudio não abriu. \
+                             Veja o log em %APPDATA%\\Call\\log.txt.",
+                        );
+                    }
+                    voice::Event::Uplink(false) => {}
                     voice::Event::Disconnected => {
                         let task = self.leave_voice();
                         self.notify("Você saiu da chamada de voz: a conexão caiu.");
@@ -1185,6 +1204,7 @@ impl Chat {
             voice::Status::Connecting => ("Conectando à voz...", theme::MUTED),
             voice::Status::Connected => ("Voz conectada", theme::ONLINE),
             voice::Status::Reconnecting => ("Voz reconectando...", theme::DANGER),
+            voice::Status::NoUplink => ("Seu áudio não sai", theme::DANGER),
         };
         let name = self
             .channels

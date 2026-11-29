@@ -18,6 +18,7 @@ use livekit::{
         LocalAudioTrack, LocalTrack, RemoteTrack, Room, RoomEvent, RoomOptions,
         TrackPublishOptions, TrackSource,
     },
+    webrtc::stats::{DtlsTransportState, RtcStats},
 };
 use proto::{ChannelId, GuildId};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -27,6 +28,8 @@ pub enum Status {
     Connecting,
     Connected,
     Reconnecting,
+    /// Na sala, ouvindo, mas a conexão de envio não abriu: ninguém te ouve.
+    NoUplink,
 }
 
 /// Alguém na sala do LiveKit, com o estado do microfone.
@@ -75,7 +78,28 @@ impl Handle {
     pub async fn close(self) {
         let _ = self.room.close().await;
     }
+
+    /// Espera a conexão de envio abrir. O `Room::connect` do SDK 0.12 só espera a de recepção, e
+    /// o `publish_track` não espera nenhuma: sem esta conferência, quem não consegue enviar
+    /// (firewall, antivírus, rede) via "Voz conectada" e ninguém o ouvia.
+    pub async fn uplink(self) -> bool {
+        for _ in 0..UPLINK_WAIT_SECS {
+            if let Ok(stats) = self.room.get_stats().await
+                && stats.publisher_stats.iter().any(|s| {
+                    matches!(s, RtcStats::Transport(t)
+                        if t.transport.dtls_state == Some(DtlsTransportState::Connected))
+                })
+            {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        false
+    }
 }
+
+/// Quanto o [`Handle::uplink`] espera. Numa rede boa, o envio abre em 1 ou 2 s.
+const UPLINK_WAIT_SECS: u32 = 15;
 
 impl fmt::Debug for Handle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -92,6 +116,8 @@ pub enum Event {
     Reconnecting,
     Reconnected,
     Disconnected,
+    /// Resposta do [`Handle::uplink`]: a conexão de envio abriu (`true`) ou não.
+    Uplink(bool),
 }
 
 /// A chamada atual.

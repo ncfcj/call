@@ -15,8 +15,13 @@ pub struct Settings {
     pub volumes: Volumes,
 }
 
+/// `%APPDATA%\Call`: as configurações e o log.
+pub fn dir() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("Call"))
+}
+
 fn path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("Call").join("config.txt"))
+    dir().map(|dir| dir.join("config.txt"))
 }
 
 /// Sem arquivo (primeira abertura) ou ilegível, volta ao padrão.

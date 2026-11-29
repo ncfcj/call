@@ -12,6 +12,12 @@ mod theme;
 mod update;
 mod voice;
 
+use std::{
+    fs::{File, OpenOptions},
+    io::Write,
+    sync::Mutex,
+};
+
 use api_client::{ApiClient, ApiError};
 use chat::Chat;
 use iced::{
@@ -24,8 +30,10 @@ use proto::{LoginRequest, RegisterRequest, User};
 const DEFAULT_API_URL: &str = "https://call-70hr.onrender.com";
 
 fn main() -> iced::Result {
-    log::set_logger(&Logger).ok();
+    *LOGGER.file.lock().unwrap() = open_log();
+    log::set_logger(&LOGGER).ok();
     log::set_max_level(log::LevelFilter::Info);
+    log::info!("Call {} abrindo", env!("CARGO_PKG_VERSION"));
     // Sem isso, o rustls entra em pânico ao abrir a primeira conexão TLS do LiveKit.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     iced::application(boot, update, view)
@@ -45,8 +53,26 @@ fn main() -> iced::Result {
         .run()
 }
 
-/// Avisos e erros no console (o build de debug tem um): o que o LiveKit conta ao conectar.
-struct Logger;
+/// Avisos e erros no console (o build de debug tem um) e em `%APPDATA%\Call\log.txt`, que é o
+/// que a versão instalada tem: o que o LiveKit conta ao conectar.
+struct Logger {
+    file: Mutex<Option<File>>,
+}
+
+static LOGGER: Logger = Logger { file: Mutex::new(None) };
+
+/// Acima disso, o log vira `log.old.txt` e começa outro: guarda a sessão anterior sem crescer sem fim.
+const LOG_MAX_BYTES: u64 = 1024 * 1024;
+
+fn open_log() -> Option<File> {
+    let dir = settings::dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("log.txt");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_MAX_BYTES) {
+        let _ = std::fs::rename(&path, dir.join("log.old.txt"));
+    }
+    OpenOptions::new().create(true).append(true).open(path).ok()
+}
 
 impl log::Log for Logger {
     fn enabled(&self, meta: &log::Metadata<'_>) -> bool {
@@ -54,11 +80,22 @@ impl log::Log for Logger {
     }
 
     fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            #[allow(clippy::print_stderr, reason = "é o destino do log")]
-            {
-                eprintln!("[{}] {}: {}", record.level(), record.target(), record.args());
-            }
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let line = format!(
+            "{} [{}] {}: {}\n",
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+            record.level(),
+            record.target(),
+            record.args()
+        );
+        #[allow(clippy::print_stderr, reason = "é o destino do log")]
+        {
+            eprint!("{line}");
+        }
+        if let Some(file) = self.file.lock().unwrap().as_mut() {
+            let _ = file.write_all(line.as_bytes());
         }
     }
 
