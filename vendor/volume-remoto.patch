@@ -1,0 +1,67 @@
+--- a/webrtc-sys/include/livekit/audio_track.h
++++ b/webrtc-sys/include/livekit/audio_track.h
+@@ -57,6 +57,9 @@
+   void add_sink(const std::shared_ptr<NativeAudioSink>& sink) const;
+   void remove_sink(const std::shared_ptr<NativeAudioSink>& sink) const;
+ 
++  // Call: ganho da faixa remota (0 a 10; 1 é o original). Vale só para quem recebe.
++  void set_volume(double volume) const;
++
+  private:
+   webrtc::AudioTrackInterface* track() const {
+     return static_cast<webrtc::AudioTrackInterface*>(track_.get());
+--- a/webrtc-sys/src/audio_track.cpp
++++ b/webrtc-sys/src/audio_track.cpp
+@@ -79,6 +79,16 @@
+   sinks_.erase(std::remove(sinks_.begin(), sinks_.end(), sink), sinks_.end());
+ }
+ 
++// Call: a fonte remota repassa o ganho ao AudioRtpReceiver, que espera a thread de
++// sinalização. O receiver guarda o valor e o reaplica quando a faixa volta a ser ligada.
++void AudioTrack::set_volume(double volume) const {
++  rtc_runtime_->signaling_thread()->BlockingCall([this, volume] {
++    if (webrtc::AudioSourceInterface* source = track()->GetSource()) {
++      source->SetVolume(volume);
++    }
++  });
++}
++
+ NativeAudioSink::NativeAudioSink(rust::Box<AudioSinkWrapper> observer,
+                                  int sample_rate,
+                                  int num_channels)
+--- a/webrtc-sys/src/audio_track.rs
++++ b/webrtc-sys/src/audio_track.rs
+@@ -44,6 +44,7 @@
+ 
+         fn add_sink(self: &AudioTrack, sink: &SharedPtr<NativeAudioSink>);
+         fn remove_sink(self: &AudioTrack, sink: &SharedPtr<NativeAudioSink>);
++        fn set_volume(self: &AudioTrack, volume: f64);
+         fn new_native_audio_sink(
+             observer: Box<AudioSinkWrapper>,
+             sample_rate: i32,
+--- a/libwebrtc/src/audio_track.rs
++++ b/libwebrtc/src/audio_track.rs
+@@ -26,6 +26,12 @@
+ 
+ impl RtcAudioTrack {
+     media_stream_track!();
++
++    /// Call: ganho de uma faixa remota (0 a 10; 1 é o original), só para quem recebe.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub fn set_volume(&self, volume: f64) {
++        self.handle.set_volume(volume);
++    }
+ }
+ 
+ impl Debug for RtcAudioTrack {
+--- a/libwebrtc/src/native/audio_track.rs
++++ b/libwebrtc/src/native/audio_track.rs
+@@ -30,4 +30,8 @@
+     pub fn sys_handle(&self) -> SharedPtr<sys_at::ffi::MediaStreamTrack> {
+         audio_to_media(self.sys_handle.clone())
+     }
++
++    pub fn set_volume(&self, volume: f64) {
++        self.sys_handle.set_volume(volume);
++    }
+ }
