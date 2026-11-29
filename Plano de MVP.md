@@ -397,6 +397,7 @@ teste antigo é ajustado no mesmo commit, e não apagado.
 | Compartilhamento de tela | `.scratch/compartilhamento-de-tela/spec.md` | Captura de vídeo da chamada de vídeo |
 | Acesso à tela compartilhada (mouse e teclado do convidado, estilo AnyDesk) | `.scratch/acesso-a-tela-compartilhada/spec.md` | Compartilhamento de tela |
 | Jogo remoto com controle (estilo Parsec) | `.scratch/jogo-remoto/spec.md` | Acesso à tela compartilhada (permissão e envio de comandos) |
+| Seleção de idioma, com pacotes de idioma (pt-BR e inglês pré-instalados) | `.scratch/selecao-de-idioma/spec.md` | Configurações gerais (issue 05 de `desktop-ajustes`); melhor depois da Fase 6 |
 
 ## Decisões tomadas na implementação
 
