@@ -1,4 +1,4 @@
-﻿# Teste da issue 05 (desktop-ajustes): botão de Configurações, com as seções Áudio e Sobre.
+﻿# Teste da issue 05 (desktop-ajustes): engrenagem de Configurações, com as seções Áudio e Sobre.
 #
 # Uso (com a API rodando; por padrão a local):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-configuracoes.ps1
@@ -14,19 +14,19 @@ Write-Host "Compilando o app..."
 cargo build -q -p call-desktop
 Write-Host ""
 Write-Host "O app vai abrir. Faça os passos abaixo e feche a janela para responder." -ForegroundColor Cyan
-Write-Host "  1. Entre. Embaixo, ao lado do seu nome, clique em 'Configurações': abre na seção Áudio."
+Write-Host "  1. Entre. No fim da coluna dos servidores, à esquerda, clique na engrenagem: abre as Configurações na seção Áudio."
 Write-Host "  2. Troque o microfone e a saída, e escolha uma tecla de Push-to-Talk: funciona como antes."
 Write-Host "  3. Clique em 'Sobre': mostra 'Call' e 'Versão $versao'."
-Write-Host "  4. Clique em 'Fechar'. Depois clique no botão 'Áudio' (ao lado de Microfone e Som): abre as Configurações na seção Áudio."
+Write-Host "  4. Clique em 'Fechar'. Ao lado do seu nome só ficou 'Sair', e ao lado de Microfone e Som não há mais o botão 'Áudio'."
 Write-Host "  5. Feche e abra o app: o microfone, a saída e a tecla escolhidos continuam."
 $env:CALL_API_URL = $Api
 cargo run -q -p call-desktop
 
 $itens = @(
-    "o botão 'Configurações' abre o diálogo na seção Áudio",
+    "a engrenagem no fim da coluna dos servidores abre as Configurações na seção Áudio",
     "a seção Áudio troca microfone, saída e Push-to-Talk como antes",
     "a seção Sobre mostra a versão $versao",
-    "o botão 'Áudio' abre direto a seção Áudio",
+    "os botões 'Configurações' e 'Áudio' sumiram do painel de baixo",
     "as escolhas continuam depois de fechar e abrir o app"
 )
 foreach ($item in $itens) {

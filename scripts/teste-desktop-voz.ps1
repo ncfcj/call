@@ -36,7 +36,7 @@ $itens = @(
     "quem fala aparece em verde e negrito na lista do canal de voz, no app",
     "'Microfone' no app vira 'Mudo', a web para de ouvir você e mostra o microfone fechado",
     "'Som' no app vira 'Sem som' e você deixa de ouvir a web; clicando de novo, volta",
-    "em 'Áudio', trocar o microfone ou a saída vale na hora, durante a chamada",
+    "nas Configurações (engrenagem), trocar o microfone ou a saída vale na hora, durante a chamada",
     "'Sair da voz' tira você da chamada e a web deixa de mostrar você no canal"
 )
 foreach ($item in $itens) {

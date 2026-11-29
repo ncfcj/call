@@ -23,4 +23,7 @@ hoje, e a seção Sobre mostra a mesma versão do instalador (ex.: 0.1.0).
   Áudio e Sobre. A seção Áudio é o diálogo de antes, sem código duplicado; Sobre mostra o nome e
   `env!("CARGO_PKG_VERSION")`.
 - Decidido: o botão "Áudio" continua, como atalho para a seção Áudio (é o mesmo diálogo).
+- Revisto na validação: "Configurações" e "Áudio" faziam a mesma coisa. Os dois saíram do painel
+  de baixo; as Configurações abrem por uma engrenagem (`desktop/assets/gear.svg`, recurso `svg` do
+  iced) presa no fim da coluna dos servidores (`guild_bar`).
 - Feita no PR da issue 05 (v0.1.4). Falta o teste manual: `scripts\teste-desktop-configuracoes.ps1`.

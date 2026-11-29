@@ -18,7 +18,8 @@ use iced::{
     futures::channel::mpsc::UnboundedSender,
     widget::{
         Column, button, center, checkbox, column, container, mouse_area, opaque, pick_list, pin,
-        responsive, row, scrollable, slider, space, stack, text, text_editor, text_input, tooltip,
+        responsive, row, scrollable, slider, space, stack, svg, text, text_editor, text_input,
+        tooltip,
     },
 };
 use proto::{
@@ -976,7 +977,19 @@ impl Chat {
             .on_press(Msg::Dialog(true))
             .style(button::secondary);
         bar = bar.push(tooltip(add, "Criar ou entrar num servidor", tooltip::Position::Right));
-        container(scrollable(bar)).height(Length::Fill).style(|_| panel(theme::SURFACE_DARK)).into()
+        let gear = svg(svg::Handle::from_memory(include_bytes!("../assets/gear.svg")))
+            .width(24)
+            .height(24)
+            .style(|_, _| svg::Style { color: Some(theme::MUTED) });
+        let settings = button(center(gear))
+            .width(48)
+            .height(48)
+            .on_press(Msg::Settings(Some(Section::Audio)))
+            .style(button::secondary);
+        let settings = tooltip(settings, "Configurações", tooltip::Position::Right);
+        // A engrenagem fica presa embaixo, mesmo com muitos servidores rolando acima.
+        let body = column![scrollable(bar).height(Length::Fill), container(settings).padding(12)];
+        container(body).height(Length::Fill).style(|_| panel(theme::SURFACE_DARK)).into()
     }
 
     fn channel_sidebar(&self) -> Element<'_, Msg> {
@@ -1079,10 +1092,6 @@ impl Chat {
         let user = row![
             column![text(&self.me.display_name).font(bold()), text(status).size(12).color(color)]
                 .width(Length::Fill),
-            button(text("Configurações").size(12))
-                .padding([4, 6])
-                .on_press(Msg::Settings(Some(Section::Audio)))
-                .style(button::text),
             button(text("Sair").size(12)).padding([4, 6]).on_press(Msg::Logout).style(button::text),
         ]
         .align_y(iced::Alignment::Center);
@@ -1105,7 +1114,6 @@ impl Chat {
                 controls.deafened,
                 Msg::ToggleDeaf
             ),
-            toggle("Áudio", false, Msg::Settings(Some(Section::Audio))),
         ]
         .spacing(6);
         let mut bottom = Column::new().spacing(8);
