@@ -980,7 +980,7 @@ impl Chat {
         let gear = svg(svg::Handle::from_memory(include_bytes!("../assets/gear.svg")))
             .width(24)
             .height(24)
-            .style(|_, _| svg::Style { color: Some(theme::MUTED) });
+            .style(|_, _| svg::Style { color: Some(iced::Color::BLACK) });
         let settings = button(center(gear))
             .width(48)
             .height(48)
