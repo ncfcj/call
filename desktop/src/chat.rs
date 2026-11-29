@@ -88,7 +88,8 @@ pub enum Msg {
     LeaveVoice,
     ToggleMute,
     ToggleDeaf,
-    AudioSettings(bool),
+    /// Abre as Configurações numa seção, ou fecha (`None`).
+    Settings(Option<Section>),
     Input(Device),
     Output(Device),
     /// Esperando a próxima tecla para o Push-to-Talk.
@@ -110,6 +111,13 @@ pub enum Msg {
     Done,
     /// Tratado pelo `main`, que é quem guarda a sessão.
     Logout,
+}
+
+/// As seções das Configurações.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    Audio,
+    About,
 }
 
 /// O diálogo de criar ou entrar num servidor e o formulário de canal novo.
@@ -154,8 +162,9 @@ pub struct Chat {
     /// Mute e deaf. Valem entre chamadas.
     controls: VoiceControls,
     prefs: voice::Prefs,
-    /// Microfones e saídas, com o diálogo de áudio aberto.
+    /// Microfones e saídas, com as Configurações abertas.
     audio_dialog: Option<(Vec<Device>, Vec<Device>)>,
+    section: Section,
     /// Quem está na voz em cada servidor, segundo o servidor. É o que mostra quem está num
     /// canal para quem não está nele.
     voice_states: HashMap<GuildId, HashMap<UserId, VoiceState>>,
@@ -211,6 +220,7 @@ impl Chat {
             capturing_key: false,
             volumes: saved.volumes,
             volume_open: None,
+            section: Section::Audio,
             cursor: Point::ORIGIN,
         };
         let task = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
@@ -465,9 +475,10 @@ impl Chat {
                 self.controls.toggle_deaf();
                 self.apply_controls();
             }
-            Msg::AudioSettings(open) => {
+            Msg::Settings(section) => {
                 self.audio_dialog = None;
-                if open {
+                if let Some(section) = section {
+                    self.section = section;
                     // Fora da chamada, abre o áudio do sistema só para listar.
                     let temp;
                     let audio = match self.call.as_ref().and_then(Call::audio) {
@@ -878,7 +889,7 @@ impl Chat {
         let content: Element<'_, Msg> = if self.forms.adding {
             center(self.add_guild_dialog()).into()
         } else if let Some((inputs, outputs)) = &self.audio_dialog {
-            center(self.audio_settings(inputs, outputs)).into()
+            center(self.settings_dialog(inputs, outputs)).into()
         } else if self.selected_guild.is_some() {
             row![self.message_pane(), self.member_list()].into()
         } else {
@@ -1068,7 +1079,11 @@ impl Chat {
         let user = row![
             column![text(&self.me.display_name).font(bold()), text(status).size(12).color(color)]
                 .width(Length::Fill),
-            button("Sair").on_press(Msg::Logout).style(button::text),
+            button(text("Configurações").size(12))
+                .padding([4, 6])
+                .on_press(Msg::Settings(Some(Section::Audio)))
+                .style(button::text),
+            button(text("Sair").size(12)).padding([4, 6]).on_press(Msg::Logout).style(button::text),
         ]
         .align_y(iced::Alignment::Center);
         let controls = self.controls;
@@ -1090,7 +1105,7 @@ impl Chat {
                 controls.deafened,
                 Msg::ToggleDeaf
             ),
-            toggle("Áudio", false, Msg::AudioSettings(true)),
+            toggle("Áudio", false, Msg::Settings(Some(Section::Audio))),
         ]
         .spacing(6);
         let mut bottom = Column::new().spacing(8);
@@ -1181,6 +1196,45 @@ impl Chat {
         .into()
     }
 
+    /// As Configurações: as abas das seções, a seção aberta e o botão de fechar.
+    fn settings_dialog<'a>(
+        &'a self,
+        inputs: &'a [Device],
+        outputs: &'a [Device],
+    ) -> Element<'a, Msg> {
+        let tab = |label, section| {
+            button(text(label).size(12))
+                .padding([4, 10])
+                .on_press(Msg::Settings(Some(section)))
+                .style(if self.section == section { button::secondary } else { button::text })
+        };
+        let body = match self.section {
+            Section::Audio => self.audio_settings(inputs, outputs),
+            Section::About => column![
+                text("Call").size(18).font(bold()),
+                text!("Versão {}", env!("CARGO_PKG_VERSION")),
+                text("Chat de texto e voz. Atualiza sozinho quando sai uma versão nova.")
+                    .size(12)
+                    .color(theme::MUTED),
+            ]
+            .spacing(8)
+            .into(),
+        };
+        container(
+            column![
+                text("Configurações").size(20).font(bold()),
+                row![tab("Áudio", Section::Audio), tab("Sobre", Section::About)].spacing(4),
+                body,
+                button("Fechar").on_press(Msg::Settings(None)),
+            ]
+            .spacing(12),
+        )
+        .padding(20)
+        .width(420)
+        .style(|_| card_style())
+        .into()
+    }
+
     fn audio_settings<'a>(
         &'a self,
         inputs: &'a [Device],
@@ -1190,49 +1244,37 @@ impl Chat {
             let id = id.as_deref().unwrap_or("");
             list.iter().find(|d| d.id == id).or(list.first()).cloned()
         };
-        container(
-            column![
-                text("Áudio").size(20).font(bold()),
-                text("Microfone").color(theme::MUTED),
-                pick_list(inputs, chosen(inputs, &self.prefs.input), Msg::Input)
-                    .width(Length::Fill),
-                text("Saída").color(theme::MUTED),
-                pick_list(outputs, chosen(outputs, &self.prefs.output), Msg::Output)
-                    .width(Length::Fill),
-                text("Vale na hora, inclusive durante uma chamada, e fica guardado.")
-                    .size(12)
-                    .color(theme::MUTED),
-                text("Apertar para falar").color(theme::MUTED),
-                row![
-                    text(match &self.ptt {
-                        Some(ptt) => format!("Tecla: {}", ptt.label),
-                        None => "Desligado".to_owned(),
-                    })
-                    .width(Length::Fill),
-                    button(if self.capturing_key {
-                        "Aperte uma tecla..."
-                    } else {
-                        "Escolher tecla"
-                    })
-                    .on_press(Msg::PttCapture),
-                    button("Desligar").on_press_maybe(self.ptt.is_some().then_some(Msg::PttOff)),
-                ]
-                .spacing(8)
-                .align_y(iced::Alignment::Center),
-                text(
-                    "O microfone só abre enquanto a tecla está apertada, mesmo com o Call em \
-                     segundo plano. Enquanto isso, a tecla não chega aos outros programas. Esc \
-                     cancela a escolha."
-                )
+        column![
+            text("Microfone").color(theme::MUTED),
+            pick_list(inputs, chosen(inputs, &self.prefs.input), Msg::Input).width(Length::Fill),
+            text("Saída").color(theme::MUTED),
+            pick_list(outputs, chosen(outputs, &self.prefs.output), Msg::Output)
+                .width(Length::Fill),
+            text("Vale na hora, inclusive durante uma chamada, e fica guardado.")
                 .size(12)
                 .color(theme::MUTED),
-                button("Fechar").on_press(Msg::AudioSettings(false)),
+            text("Apertar para falar").color(theme::MUTED),
+            row![
+                text(match &self.ptt {
+                    Some(ptt) => format!("Tecla: {}", ptt.label),
+                    None => "Desligado".to_owned(),
+                })
+                .width(Length::Fill),
+                button(if self.capturing_key { "Aperte uma tecla..." } else { "Escolher tecla" })
+                    .on_press(Msg::PttCapture),
+                button("Desligar").on_press_maybe(self.ptt.is_some().then_some(Msg::PttOff)),
             ]
-            .spacing(8),
-        )
-        .padding(20)
-        .width(420)
-        .style(|_| card_style())
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+            text(
+                "O microfone só abre enquanto a tecla está apertada, mesmo com o Call em \
+                     segundo plano. Enquanto isso, a tecla não chega aos outros programas. Esc \
+                     cancela a escolha."
+            )
+            .size(12)
+            .color(theme::MUTED),
+        ]
+        .spacing(8)
         .into()
     }
 

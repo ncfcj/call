@@ -1,6 +1,6 @@
 # Botão de configurações gerais no app desktop
 
-Status: ready-for-agent
+Status: ready-for-human
 
 ## O que fazer
 
@@ -16,3 +16,11 @@ Status: ready-for-agent
 
 Abrir Configurações: a seção Áudio troca o microfone e a tecla do Push-to-Talk como o diálogo de
 hoje, e a seção Sobre mostra a mesma versão do instalador (ex.: 0.1.0).
+
+## Comments
+
+- "Configurações" fica na linha do seu nome, ao lado de "Sair", e abre um diálogo com as abas
+  Áudio e Sobre. A seção Áudio é o diálogo de antes, sem código duplicado; Sobre mostra o nome e
+  `env!("CARGO_PKG_VERSION")`.
+- Decidido: o botão "Áudio" continua, como atalho para a seção Áudio (é o mesmo diálogo).
+- Feita no PR da issue 05 (v0.1.4). Falta o teste manual: `scripts\teste-desktop-configuracoes.ps1`.
