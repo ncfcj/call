@@ -398,6 +398,7 @@ teste antigo é ajustado no mesmo commit, e não apagado.
 | Acesso à tela compartilhada (mouse e teclado do convidado, estilo AnyDesk) | `.scratch/acesso-a-tela-compartilhada/spec.md` | Compartilhamento de tela |
 | Jogo remoto com controle (estilo Parsec) | `.scratch/jogo-remoto/spec.md` | Acesso à tela compartilhada (permissão e envio de comandos) |
 | Seleção de idioma, com pacotes de idioma (pt-BR e inglês pré-instalados) | `.scratch/selecao-de-idioma/spec.md` | Configurações gerais (issue 05 de `desktop-ajustes`); melhor depois da Fase 6 |
+| Instalador assinado, sem o "Editor desconhecido" do SmartScreen | `.scratch/assinatura-do-instalador/spec.md` | Nada; pode vir antes da Fase 6 (ajuda o teste de aceite da 5c) |
 
 ## Decisões tomadas na implementação
 
