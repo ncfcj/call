@@ -16,7 +16,7 @@ cargo build -q -p call-desktop
 Write-Host ""
 Write-Host "O app vai abrir. Faça os passos abaixo e feche a janela para responder." -ForegroundColor Cyan
 Write-Host "  1. Entre no canal de voz com as outras duas pessoas (A e B) e peça para elas falarem."
-Write-Host "  2. Clique no nome de A na lista da chamada: abre o controle de volume."
+Write-Host "  2. Clique com o botão direito no nome de A na lista da chamada: abre um menu no cursor com o volume. Clique fora: fecha."
 Write-Host "  3. Ponha A em 0%: você para de ouvir A e continua ouvindo B."
 Write-Host "  4. Ponha A em 200%: A fica mais alta que B. Volte A para 100%: fica como B."
 Write-Host "  5. Deixe A em 50%. Ligue e desligue o 'Som' (deaf): A volta em 50%, não em 100%."
@@ -26,7 +26,7 @@ $env:CALL_API_URL = $Api
 cargo run -q -p call-desktop
 
 $itens = @(
-    "clicar no nome de outra pessoa abre o controle de volume",
+    "o botão direito no nome de outra pessoa abre o menu de volume, e clicar fora fecha",
     "em 0%, só aquela pessoa fica sem som",
     "em 200% ela fica mais alta, e em 100% volta ao normal",
     "depois do deaf, o volume escolhido continua",

@@ -13,12 +13,12 @@ use call_core::{
     ui::{initials, starts_group, typing_label},
 };
 use iced::{
-    Border, Element, Font, Length, Task,
+    Border, Element, Font, Length, Point, Task,
     font::Weight,
     futures::channel::mpsc::UnboundedSender,
     widget::{
-        Column, button, center, checkbox, column, container, pick_list, row, scrollable, slider,
-        text, text_editor, text_input, tooltip,
+        Column, button, center, checkbox, column, container, mouse_area, opaque, pick_list, pin,
+        responsive, row, scrollable, slider, space, stack, text, text_editor, text_input, tooltip,
     },
 };
 use proto::{
@@ -97,8 +97,12 @@ pub enum Msg {
     PttOff,
     /// A tecla do Push-to-Talk foi apertada (`true`) ou solta.
     PttHeld(bool),
-    /// Abre ou fecha o controle de volume de uma pessoa da chamada (pela identidade).
+    /// Onde está o mouse, durante uma chamada: é onde o menu de volume abre.
+    Cursor(Point),
+    /// Botão direito numa pessoa da chamada (pela identidade): abre o menu de volume dela.
     VolumeOpen(String),
+    /// Clique fora do menu de volume.
+    VolumeClose,
     Volume(String, u16),
     /// Soltou o controle de volume: só aí grava, e não a cada passo do arrasto.
     VolumeSaved,
@@ -160,8 +164,9 @@ pub struct Chat {
     capturing_key: bool,
     /// Volume de cada pessoa na chamada. Só vale para você e fica guardado.
     volumes: voice::Volumes,
-    /// De quem é o controle de volume aberto na lista da chamada.
-    volume_open: Option<String>,
+    /// De quem é o menu de volume aberto, e onde.
+    volume_open: Option<(String, Point)>,
+    cursor: Point,
 }
 
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
@@ -206,6 +211,7 @@ impl Chat {
             capturing_key: false,
             volumes: saved.volumes,
             volume_open: None,
+            cursor: Point::ORIGIN,
         };
         let task = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
         (chat, task)
@@ -514,13 +520,9 @@ impl Chat {
                     self.apply_mic();
                 }
             }
-            Msg::VolumeOpen(identity) => {
-                self.volume_open = if self.volume_open.as_ref() == Some(&identity) {
-                    None
-                } else {
-                    Some(identity)
-                };
-            }
+            Msg::Cursor(at) => self.cursor = at,
+            Msg::VolumeOpen(identity) => self.volume_open = Some((identity, self.cursor)),
+            Msg::VolumeClose => self.volume_open = None,
             Msg::Volume(identity, volume) => {
                 if volume == 100 {
                     self.volumes.remove(&identity);
@@ -561,6 +563,7 @@ impl Chat {
     /// Sai da chamada, se estiver numa. Também chamado pelo `main` no logout.
     pub fn leave_voice(&mut self) -> Task<Msg> {
         let Some(call) = self.call.take() else { return Task::none() };
+        self.volume_open = None;
         self.send_voice_state();
         Task::perform(call.close(), |()| Msg::Done)
     }
@@ -894,9 +897,55 @@ impl Chat {
             let bar = container(text(notice)).padding(8).width(Length::Fill);
             main = main.push(bar.style(|_| panel(theme::DANGER_BG)));
         }
-        row![self.guild_bar(), self.channel_sidebar(), main.push(content)]
-            .height(Length::Fill)
-            .into()
+        let base =
+            row![self.guild_bar(), self.channel_sidebar(), main.push(content)].height(Length::Fill);
+        let Some(call) = &self.call else { return base.into() };
+        // O mouse só é seguido na chamada, que é quando o menu de volume existe.
+        let base = mouse_area(base).on_move(Msg::Cursor);
+        let Some((identity, at)) = &self.volume_open else { return base.into() };
+        let Some(person) = call.participants.iter().find(|p| &p.identity == identity) else {
+            return base.into();
+        };
+        let close = mouse_area(space().width(Length::Fill).height(Length::Fill))
+            .on_press(Msg::VolumeClose)
+            .on_right_press(Msg::VolumeClose);
+        let menu = self.volume_menu(identity.clone(), person.name.clone(), *at);
+        stack![base, opaque(close), menu].into()
+    }
+
+    /// O menu do botão direito numa pessoa da chamada, como o do Discord: o volume dela, de 0% a
+    /// 200%, só para você.
+    fn volume_menu(&self, identity: String, name: String, at: Point) -> Element<'_, Msg> {
+        const SIZE: iced::Size = iced::Size::new(220.0, 96.0);
+        let volume = self.volumes.get(&identity).copied().unwrap_or(100);
+        responsive(move |area| {
+            let identity = identity.clone();
+            let card = container(
+                column![
+                    text(name.clone()).font(bold()),
+                    heading("VOLUME DO USUÁRIO"),
+                    row![
+                        slider(0..=voice::VOLUME_MAX, volume, move |v| {
+                            Msg::Volume(identity.clone(), v)
+                        })
+                        .step(5u16)
+                        .on_release(Msg::VolumeSaved),
+                        text!("{volume}%").size(12).width(40),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Alignment::Center),
+                ]
+                .spacing(4),
+            )
+            .padding(12)
+            .width(SIZE.width)
+            .style(|_| card_style());
+            // Abre no cursor, mas sem sair da janela.
+            let x = at.x.min(area.width - SIZE.width).max(0.0);
+            let y = at.y.min(area.height - SIZE.height).max(0.0);
+            pin(opaque(card)).x(x).y(y).into()
+        })
+        .into()
     }
 
     fn guild_bar(&self) -> Element<'_, Msg> {
@@ -984,29 +1033,11 @@ impl Chat {
                     let volume = self.volumes.get(&identity).copied().unwrap_or(100);
                     let level = if volume == 100 { String::new() } else { format!(" {volume}%") };
                     side = side.push(tooltip(
-                        button(row![line, text!("{flag}{level}").size(12).color(theme::MUTED)])
-                            .padding(0)
-                            .on_press(Msg::VolumeOpen(identity.clone()))
-                            .style(button::text),
-                        text("Volume desta pessoa (só para você)").size(12),
+                        mouse_area(row![line, text!("{flag}{level}").size(12).color(theme::MUTED)])
+                            .on_right_press(Msg::VolumeOpen(identity)),
+                        text("Botão direito: volume desta pessoa (só para você)").size(12),
                         tooltip::Position::Right,
                     ));
-                    if self.volume_open.as_ref() == Some(&identity) {
-                        side = side.push(
-                            row![
-                                slider(0..=voice::VOLUME_MAX, volume, move |v| Msg::Volume(
-                                    identity.clone(),
-                                    v
-                                ))
-                                .step(5u16)
-                                .on_release(Msg::VolumeSaved),
-                                text!("{volume}%").size(12).width(40),
-                            ]
-                            .spacing(8)
-                            .padding([0, 16])
-                            .align_y(iced::Alignment::Center),
-                        );
-                    }
                 }
             }
             if guild.owner_id == self.me.id {

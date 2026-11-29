@@ -29,7 +29,8 @@ as outras. Sair e entrar de novo: o volume continua.
   dele tem (`AudioSourceInterface::SetVolume`, de 0 a 10). Decidido com o usuário: patch local
   do `webrtc-sys` e do `libwebrtc` em `vendor/` (veja `vendor/README.md`), em vez de tocar o
   áudio por conta própria, que arriscava eco.
-- Clicar no nome de outra pessoa na lista da chamada abre um controle de 0% a 200%, de 5 em 5.
+- O botão direito no nome de outra pessoa na lista da chamada abre um menu no cursor, como o do
+  Discord, com o volume de 0% a 200%, de 5 em 5. Clicar fora fecha.
   O ganho é aplicado a cada releitura da sala, então vale também para quem entra depois, e o
   WebRTC o reaplica quando o deaf solta a faixa. Grava em `volume.<id>=<%>` no `config.txt` ao
   soltar o controle.
