@@ -969,14 +969,14 @@ impl Chat {
                 .height(48)
                 .on_press(Msg::SelectGuild(guild.id))
                 .style(if active { button::primary } else { button::secondary });
-            bar = bar.push(tooltip(icon, text(&guild.name), tooltip::Position::Right));
+            bar = bar.push(bar_tip(icon, &guild.name));
         }
         let add = button(text("+").center().width(Length::Fill))
             .width(48)
             .height(48)
             .on_press(Msg::Dialog(true))
             .style(button::secondary);
-        bar = bar.push(tooltip(add, "Criar ou entrar num servidor", tooltip::Position::Right));
+        bar = bar.push(bar_tip(add, "Criar ou entrar num servidor"));
         let gear = svg(svg::Handle::from_memory(include_bytes!("../assets/gear.svg")))
             .width(24)
             .height(24)
@@ -986,7 +986,7 @@ impl Chat {
             .height(48)
             .on_press(Msg::Settings(Some(Section::Audio)))
             .style(button::secondary);
-        let settings = tooltip(settings, "Configurações", tooltip::Position::Right);
+        let settings = bar_tip(settings, "Configurações");
         // A engrenagem fica presa embaixo, mesmo com muitos servidores rolando acima.
         let body = column![scrollable(bar).height(Length::Fill), container(settings).padding(12)];
         container(body).height(Length::Fill).style(|_| panel(theme::SURFACE_DARK)).into()
@@ -1432,6 +1432,17 @@ fn bold() -> Font {
 fn heading<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
     container(text(label).size(12).font(bold()).color(theme::MUTED))
         .padding(iced::Padding { top: 12.0, ..iced::Padding::ZERO })
+        .into()
+}
+
+/// O nome de um botão da barra de servidores: numa caixa da cor da barra, em branco e negrito.
+fn bar_tip<'a>(content: impl Into<Element<'a, Msg>>, label: &'a str) -> Element<'a, Msg> {
+    let label = text(label).font(bold()).color(iced::Color::WHITE);
+    tooltip(content, container(label).padding([6, 10]), tooltip::Position::Right)
+        .style(|_| container::Style {
+            border: Border::default().rounded(4),
+            ..panel(theme::SURFACE_DARK)
+        })
         .into()
 }
 
