@@ -1,6 +1,6 @@
 # Botão de configurações gerais no app desktop
 
-Status: ready-for-human
+Status: resolved
 
 ## O que fazer
 
@@ -26,4 +26,8 @@ hoje, e a seção Sobre mostra a mesma versão do instalador (ex.: 0.1.0).
 - Revisto na validação: "Configurações" e "Áudio" faziam a mesma coisa. Os dois saíram do painel
   de baixo; as Configurações abrem por uma engrenagem (`desktop/assets/gear.svg`, recurso `svg` do
   iced) presa no fim da coluna dos servidores (`guild_bar`).
-- Feita no PR da issue 05 (v0.1.4). Falta o teste manual: `scripts\teste-desktop-configuracoes.ps1`.
+- Também na validação: o diálogo tem altura fixa entre as abas (420×380), a seção Áudio perdeu
+  os textos de explicação, a engrenagem é preta e o nome dos botões da barra de servidores
+  aparece numa caixa escura, em branco e negrito (`bar_tip`).
+- Feita no PR #20 (v0.1.4). Testada e aprovada pelo usuário em 29/11/2026 com
+  `scripts\teste-desktop-configuracoes.ps1`. Fechada.
