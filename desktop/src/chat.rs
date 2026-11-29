@@ -1026,18 +1026,13 @@ impl Chat {
                     } else {
                         ""
                     };
-                    let Some(identity) = row.remote else {
-                        side = side.push(row![line, text(flag).size(12).color(theme::MUTED)]);
-                        continue;
-                    };
-                    let volume = self.volumes.get(&identity).copied().unwrap_or(100);
-                    let level = if volume == 100 { String::new() } else { format!(" {volume}%") };
-                    side = side.push(tooltip(
-                        mouse_area(row![line, text!("{flag}{level}").size(12).color(theme::MUTED)])
-                            .on_right_press(Msg::VolumeOpen(identity)),
-                        text("Botão direito: volume desta pessoa (só para você)").size(12),
-                        tooltip::Position::Right,
-                    ));
+                    let line = row![line, text(flag).size(12).color(theme::MUTED)];
+                    side = side.push(match row.remote {
+                        Some(identity) => Element::from(
+                            mouse_area(line).on_right_press(Msg::VolumeOpen(identity)),
+                        ),
+                        None => line.into(),
+                    });
                 }
             }
             if guild.owner_id == self.me.id {
