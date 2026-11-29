@@ -1232,13 +1232,15 @@ impl Chat {
             column![
                 text("Configurações").size(20).font(bold()),
                 row![tab("Áudio", Section::Audio), tab("Sobre", Section::About)].spacing(4),
-                body,
+                container(body).height(Length::Fill),
                 button("Fechar").on_press(Msg::Settings(None)),
             ]
             .spacing(12),
         )
         .padding(20)
         .width(420)
+        // Mesmo tamanho em todas as abas: cabe a seção Áudio, a maior, com o Fechar embaixo.
+        .height(480)
         .style(|_| card_style())
         .into()
     }
