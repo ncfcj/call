@@ -36,4 +36,6 @@ conectado", e não mostra o aviso.
   e o info do app. Acima de 1 MB, na abertura, vira `log.old.txt`.
 - Não testado: o caso da falha de verdade (não há como bloquear só o envio aqui). O caminho do
   aviso só roda quando o `get_stats` não acha o transporte conectado.
-- Feita no PR da issue 06 (v0.1.5). Falta o teste manual: `scripts\teste-desktop-log.ps1`.
+- Feita no PR #21 (v0.1.5). Testada e aprovada pelo usuário em 29/11/2026 com
+  `scripts\teste-desktop-log.ps1` (caminho normal). O aviso de falha espera um caso real, como o
+  do amigo, com a v0.1.5 instalada.
