@@ -1240,7 +1240,7 @@ impl Chat {
         .padding(20)
         .width(420)
         // Mesmo tamanho em todas as abas: cabe a seção Áudio, a maior, com o Fechar embaixo.
-        .height(480)
+        .height(380)
         .style(|_| card_style())
         .into()
     }
@@ -1260,9 +1260,6 @@ impl Chat {
             text("Saída").color(theme::MUTED),
             pick_list(outputs, chosen(outputs, &self.prefs.output), Msg::Output)
                 .width(Length::Fill),
-            text("Vale na hora, inclusive durante uma chamada, e fica guardado.")
-                .size(12)
-                .color(theme::MUTED),
             text("Apertar para falar").color(theme::MUTED),
             row![
                 text(match &self.ptt {
@@ -1276,13 +1273,6 @@ impl Chat {
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
-            text(
-                "O microfone só abre enquanto a tecla está apertada, mesmo com o Call em \
-                     segundo plano. Enquanto isso, a tecla não chega aos outros programas. Esc \
-                     cancela a escolha."
-            )
-            .size(12)
-            .color(theme::MUTED),
         ]
         .spacing(8)
         .into()
