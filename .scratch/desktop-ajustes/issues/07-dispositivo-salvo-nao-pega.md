@@ -40,3 +40,14 @@ do Windows: em todas, os outros ouvem você e você ouve os outros, sem mexer na
   resultado.
 - Com "Padrão do sistema" salvo o caminho é o mesmo, então a correção vale também ali.
 - Teste: `scripts\teste-desktop-dispositivo.ps1`.
+- Reteste de 30/11 com o patch do AEC: nenhum erro de dispositivo no log, mas uma entrada ainda
+  ficou sem áudio nos dois lados até trocar a saída e voltar. A falha vale para qualquer entrada,
+  não só a primeira. Então o caminho da entrada (escolher antes de o áudio rodar, quando o SDK só
+  anota o dispositivo) também é parte da causa, e o reinício que as Configurações fazem é o que
+  destrava.
+- Segunda parte da correção: a chamada reaplica cada dispositivo quando ele começa a rodar. O
+  microfone, quando o envio conecta (`Event::Uplink(true)`). A saída, quando chega o primeiro áudio
+  de alguém (`Call::playout_started`, marcado no `refresh`), porque o WebRTC só começa a tocar aí.
+  Sem o AEC do Windows, o reinício não falha mais (a primeira tentativa falhava por causa dele).
+- Custo: um corte curto no som quando a primeira pessoa com áudio entra, e no seu microfone logo
+  depois de entrar.

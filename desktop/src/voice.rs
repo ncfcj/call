@@ -132,6 +132,10 @@ pub struct Call {
     pub session: u64,
     handle: Option<Handle>,
     mic_open: bool,
+    /// Alguém com áudio na sala: o WebRTC só começa a tocar a saída quando chega o primeiro.
+    remote_audio: bool,
+    /// A saída acabou de começar a tocar e ainda não teve o dispositivo reaplicado.
+    pub playout_started: bool,
 }
 
 impl Call {
@@ -145,6 +149,8 @@ impl Call {
             session,
             handle: None,
             mic_open: false,
+            remote_audio: false,
+            playout_started: false,
         }
     }
 
@@ -191,6 +197,13 @@ impl Call {
             });
         }
         self.participants = list;
+        let remote_audio = handle.room.remote_participants().values().any(|p| {
+            p.track_publications()
+                .values()
+                .any(|t| matches!(t.track(), Some(RemoteTrack::Audio(_))))
+        });
+        self.playout_started |= remote_audio && !self.remote_audio;
+        self.remote_audio = remote_audio;
     }
 
     /// Abre ou fecha o microfone parando a captura, sem mutar a faixa: mutar e desmutar a faixa
@@ -333,23 +346,32 @@ async fn timeout<T>(fut: impl Future<Output = T>) -> Result<T, String> {
 
 /// Aplica a escolha. Um dispositivo que sumiu (fone desconectado) fica no padrão do sistema.
 pub fn select_devices(audio: &PlatformAudio, prefs: &Prefs) {
-    if let Some(id) = &prefs.input {
-        match audio.recording_devices().find(|d| d.id.as_str() == id) {
-            Some(device) => match audio.switch_recording_device(&device.id) {
-                Ok(()) => log::info!("voz: microfone {}", device.name),
-                Err(err) => log::error!("voz: o microfone {} não abriu ({err})", device.name),
-            },
-            None => log::warn!("voz: o microfone salvo sumiu; fica o padrão do sistema"),
-        }
+    select_input(audio, prefs);
+    select_output(audio, prefs);
+}
+
+/// O SDK só reinicia o dispositivo se ele já estiver rodando; antes disso, só anota a escolha, e
+/// às vezes ela não pegava (issue 07). Por isso a chamada reaplica cada um quando ele começa:
+/// o microfone quando o envio conecta, a saída quando chega o primeiro áudio de alguém.
+pub fn select_input(audio: &PlatformAudio, prefs: &Prefs) {
+    let Some(id) = &prefs.input else { return };
+    match audio.recording_devices().find(|d| d.id.as_str() == id) {
+        Some(device) => match audio.switch_recording_device(&device.id) {
+            Ok(()) => log::info!("voz: microfone {}", device.name),
+            Err(err) => log::error!("voz: o microfone {} não abriu ({err})", device.name),
+        },
+        None => log::warn!("voz: o microfone salvo sumiu; fica o padrão do sistema"),
     }
-    if let Some(id) = &prefs.output {
-        match audio.playout_devices().find(|d| d.id.as_str() == id) {
-            Some(device) => match audio.switch_playout_device(&device.id) {
-                Ok(()) => log::info!("voz: saída {}", device.name),
-                Err(err) => log::error!("voz: a saída {} não abriu ({err})", device.name),
-            },
-            None => log::warn!("voz: a saída salva sumiu; fica o padrão do sistema"),
-        }
+}
+
+pub fn select_output(audio: &PlatformAudio, prefs: &Prefs) {
+    let Some(id) = &prefs.output else { return };
+    match audio.playout_devices().find(|d| d.id.as_str() == id) {
+        Some(device) => match audio.switch_playout_device(&device.id) {
+            Ok(()) => log::info!("voz: saída {}", device.name),
+            Err(err) => log::error!("voz: a saída {} não abriu ({err})", device.name),
+        },
+        None => log::warn!("voz: a saída salva sumiu; fica o padrão do sistema"),
     }
 }
 

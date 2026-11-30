@@ -26,7 +26,8 @@ Write-Host "O app vai abrir. Faça os passos abaixo e feche a janela para respon
 Write-Host "  1. Na engrenagem (Configurações), escolha um microfone e uma saída que NÃO sejam o"
 Write-Host "     'Padrão do sistema' (o seu fone, por exemplo). Feche as Configurações."
 Write-Host "  2. Entre no canal de voz, confira que vocês se ouvem e saia. Repita umas cinco vezes"
-Write-Host "     (a primeira logo depois de abrir o app),"
+Write-Host "     (a primeira logo depois de abrir o app; numa delas, entre sozinho e peça para a"
+Write-Host "     outra pessoa entrar depois),"
 Write-Host "     sem mexer nas Configurações no meio."
 Write-Host "  3. Feche o app."
 $env:CALL_API_URL = $Api
