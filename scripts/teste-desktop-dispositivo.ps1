@@ -25,7 +25,8 @@ Write-Host ""
 Write-Host "O app vai abrir. Faça os passos abaixo e feche a janela para responder." -ForegroundColor Cyan
 Write-Host "  1. Na engrenagem (Configurações), escolha um microfone e uma saída que NÃO sejam o"
 Write-Host "     'Padrão do sistema' (o seu fone, por exemplo). Feche as Configurações."
-Write-Host "  2. Entre no canal de voz, confira que vocês se ouvem e saia. Repita umas cinco vezes,"
+Write-Host "  2. Entre no canal de voz, confira que vocês se ouvem e saia. Repita umas cinco vezes"
+Write-Host "     (a primeira logo depois de abrir o app),"
 Write-Host "     sem mexer nas Configurações no meio."
 Write-Host "  3. Feche o app."
 $env:CALL_API_URL = $Api
@@ -41,6 +42,7 @@ if (Test-Path $log) {
 Test-Step "o log registrou o microfone escolhido" ($novo -match "voz: microfone ")
 Test-Step "o log registrou a saída escolhida" ($novo -match "voz: saída ")
 Test-Step "nenhum dispositivo falhou ao abrir" (-not ($novo -match "não abriu \("))
+Test-Step "o AEC do Windows não ligou" (-not ($novo -match "Playout must be started before recording"))
 $resposta = Read-Host "Confere: em todas as entradas vocês se ouviram, sem trocar nada nas Configurações? (s/n)"
 Test-Step "o dispositivo salvo funciona em toda entrada" ($resposta -eq "s")
 
