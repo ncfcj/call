@@ -1457,7 +1457,7 @@ struct VoiceRow {
     remote: Option<String>,
 }
 
-fn bold() -> Font {
+pub fn bold() -> Font {
     Font { weight: Weight::Bold, ..Font::DEFAULT }
 }
 

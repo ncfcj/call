@@ -22,7 +22,7 @@ use api_client::{ApiClient, ApiError};
 use chat::Chat;
 use iced::{
     Element, Length, Size, Subscription, Task,
-    widget::{button, column, container, row, text, text_input},
+    widget::{button, center, column, container, mouse_area, opaque, row, stack, text, text_input},
 };
 use proto::{LoginRequest, RegisterRequest, User};
 
@@ -162,6 +162,10 @@ enum Message {
     Install,
     /// Só chega se a instalação falhar: dando certo, o app fecha para o instalador.
     Installed(Result<(), String>),
+    /// "Continuar sem atualizar" na tela de atualização: segue para o app, com a faixa no topo.
+    SkipUpdate,
+    /// Abre ou fecha a lista de novidades da versão nova ("Ver novidades" na faixa).
+    Notes(bool),
 }
 
 struct State {
@@ -174,6 +178,9 @@ struct State {
     /// Release nova, se houver, e o estado da instalação dela.
     update: Option<Box<cargo_packager_updater::Update>>,
     updating: Option<Result<(), String>>,
+    /// A tela de atualização da abertura cobre o app até instalar ou o usuário seguir sem.
+    update_screen: bool,
+    notes_open: bool,
 }
 
 fn boot() -> (State, Task<Message>) {
@@ -189,8 +196,16 @@ fn boot() -> (State, Task<Message>) {
     };
     let check =
         Task::perform(update::check(), |found| Message::UpdateFound(found.map(Box::new), true));
-    let state =
-        State { api, screen: Screen::Booting(None), epoch: 0, saved, update: None, updating: None };
+    let state = State {
+        api,
+        screen: Screen::Booting(None),
+        epoch: 0,
+        saved,
+        update: None,
+        updating: None,
+        update_screen: false,
+        notes_open: false,
+    };
     (state, Task::batch([task, check]))
 }
 
@@ -275,6 +290,7 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
             // não fechar o app no meio de uma conversa.
             let in_call = matches!(&state.screen, Screen::Home(chat) if chat.in_call());
             if at_open && !in_call && state.update.is_some() {
+                state.update_screen = true;
                 return Task::done(Message::Install);
             }
         }
@@ -288,6 +304,11 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
             }
         }
         Message::Installed(result) => state.updating = Some(result),
+        Message::SkipUpdate => {
+            state.update_screen = false;
+            state.updating = None;
+        }
+        Message::Notes(open) => state.notes_open = open,
         Message::Chat(epoch, msg) => {
             let Screen::Home(chat) = &mut state.screen else { return Task::none() };
             if epoch != state.epoch {
@@ -409,6 +430,11 @@ fn authed(result: Result<User, ApiError>) -> Message {
 }
 
 fn view(state: &State) -> Element<'_, Message> {
+    if state.update_screen
+        && let Some(found) = &state.update
+    {
+        return update_screen(found, state.updating.as_ref());
+    }
     let content = match &state.screen {
         Screen::Booting(error) => {
             let label = match error {
@@ -423,10 +449,67 @@ fn view(state: &State) -> Element<'_, Message> {
             chat.view().map(move |msg| Message::Chat(epoch, msg))
         }
     };
-    match &state.update {
-        Some(found) => column![update_bar(found, state.updating.as_ref()), content].into(),
-        None => content,
+    let Some(found) = &state.update else { return content };
+    let page = column![update_bar(found, state.updating.as_ref()), content];
+    if !state.notes_open {
+        return page.into();
     }
+    let card = container(
+        column![
+            text!("Novidades da versão {}", found.version).size(20).font(chat::bold()),
+            notes_list(found),
+            button("Fechar").on_press(Message::Notes(false)),
+        ]
+        .spacing(12),
+    )
+    .padding(20)
+    .width(420)
+    .style(|_| chat::card_style());
+    let backdrop = mouse_area(center(card).style(|_| container::Style {
+        background: Some(iced::Color { a: 0.6, ..iced::Color::BLACK }.into()),
+        ..container::Style::default()
+    }))
+    .on_press(Message::Notes(false));
+    stack![page, opaque(backdrop)].into()
+}
+
+/// A lista de novidades, um item por linha.
+fn notes_list(found: &cargo_packager_updater::Update) -> Element<'_, Message> {
+    column(update::notes(found).into_iter().map(|note| text!("• {note}").into())).spacing(6).into()
+}
+
+/// A tela da abertura com versão nova: cobre o app enquanto baixa e instala, com as novidades.
+fn update_screen<'a>(
+    found: &'a cargo_packager_updater::Update,
+    updating: Option<&'a Result<(), String>>,
+) -> Element<'a, Message> {
+    let status: Element<'a, Message> = match updating {
+        Some(Err(err)) => column![
+            text!("A atualização falhou: {err}").color(theme::DANGER),
+            row![
+                button("Tentar de novo").on_press(Message::Install),
+                button("Continuar sem atualizar")
+                    .on_press(Message::SkipUpdate)
+                    .style(button::secondary),
+            ]
+            .spacing(8),
+        ]
+        .spacing(8)
+        .into(),
+        _ => {
+            text("Baixando e instalando; o Call abre de novo sozinho...").color(theme::MUTED).into()
+        }
+    };
+    let mut body = column![
+        text("Atualizando o Call").size(22).font(chat::bold()),
+        text!("Versão {} → {}", found.current_version, found.version).color(theme::MUTED),
+    ]
+    .spacing(12);
+    if !update::notes(found).is_empty() {
+        body = body.push(text("Novidades").font(chat::bold())).push(notes_list(found));
+    }
+    let card = container(body.push(status)).padding(24).width(460).style(|_| chat::card_style());
+    center(card).into()
 }
 
 /// Faixa no topo quando há uma versão nova.
@@ -435,7 +518,12 @@ fn update_bar<'a>(
     updating: Option<&'a Result<(), String>>,
 ) -> Element<'a, Message> {
     let action: Element<'a, Message> = match updating {
-        None => button("Atualizar agora").on_press(Message::Install).into(),
+        None => row![
+            button("Ver novidades").on_press(Message::Notes(true)).style(button::secondary),
+            button("Atualizar agora").on_press(Message::Install),
+        ]
+        .spacing(8)
+        .into(),
         Some(Ok(())) => text("Baixando e instalando; o Call abre de novo sozinho...").into(),
         Some(Err(err)) => row![
             text!("A atualização falhou: {err}").color(theme::DANGER),

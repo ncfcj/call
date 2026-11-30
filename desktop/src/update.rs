@@ -17,13 +17,15 @@ const ENDPOINT: &str = "https://github.com/ncfcj/call/releases/latest/download/l
 
 /// A release nova, se houver. Sem rede ou sem release, `None` (só fica no log).
 pub async fn check() -> Option<Update> {
-    // O build de desenvolvimento (`cargo run`) não se atualiza.
-    if cfg!(debug_assertions) {
+    // `CALL_UPDATE_URL` troca o `latest.json` (o teste aponta para um local) e liga a procura
+    // também no build de desenvolvimento, que sem ela não se atualiza.
+    let endpoint = std::env::var("CALL_UPDATE_URL").ok();
+    if cfg!(debug_assertions) && endpoint.is_none() {
         return None;
     }
-    tokio::task::spawn_blocking(|| {
+    tokio::task::spawn_blocking(move || {
         let config = Config {
-            endpoints: vec![ENDPOINT.parse().ok()?],
+            endpoints: vec![endpoint.as_deref().unwrap_or(ENDPOINT).parse().ok()?],
             pubkey: PUBKEY.to_owned(),
             windows: Some(WindowsConfig {
                 installer_args: None,
@@ -48,4 +50,32 @@ pub async fn install(update: Update) -> Result<(), String> {
         .await
         .map_err(|err| err.to_string())?
         .map_err(|err| err.to_string())
+}
+
+/// As novidades da release, uma por item: o `notes` do `latest.json` é a lista "- item" do
+/// `CHANGELOG.md` (ver `scripts/notas-da-versao.ps1`). Release sem `notes`, lista vazia.
+pub fn notes(update: &Update) -> Vec<&str> {
+    parse_notes(update.body.as_deref().unwrap_or_default())
+}
+
+fn parse_notes(body: &str) -> Vec<&str> {
+    body.lines()
+        .map(|line| line.trim().trim_start_matches("- ").trim())
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_notes;
+
+    #[test]
+    fn notes_are_the_list_items() {
+        let body = "- O microfone abre de cara.\r\n\n- Aviso quando o áudio não sai.\n";
+        assert_eq!(
+            parse_notes(body),
+            ["O microfone abre de cara.", "Aviso quando o áudio não sai."]
+        );
+        assert!(parse_notes("").is_empty());
+    }
 }
