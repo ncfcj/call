@@ -53,8 +53,9 @@ campo no login e no cadastro, e Enter entra) , `scripts\teste-desktop-copiar.ps1
 copiar o texto das mensagens) , `scripts\teste-desktop-volume.ps1` (volume de cada pessoa na
 chamada, de 0% a 200%) , `scripts\teste-desktop-configuracoes.ps1` (engrenagem de Configurações,
 no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste-desktop-log.ps1`
-(log em `%APPDATA%\Call\log.txt` e aviso quando o áudio não sai) e
-`scripts\teste-desktop-dispositivo.ps1` (o microfone e a saída salvos funcionam ao entrar na voz).
+(log em `%APPDATA%\Call\log.txt` e aviso quando o áudio não sai),
+`scripts\teste-desktop-dispositivo.ps1` (o microfone e a saída salvos funcionam ao entrar na voz)
+e `scripts\teste-desktop-atualizacao.ps1` (a tela de atualização na abertura, com as novidades).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):
@@ -70,7 +71,8 @@ limpa e sem GPU (precisa do recurso `Containers-DisposableClientVM`). Uma releas
 no `CHANGELOG.md` (até 5 itens curtos): cada PR que sobe a versão acrescenta a sua linha, e o CI e
 a release falham sem ela (`scripts\notas-da-versao.ps1`; teste em
 `scripts\teste-notas-da-versao.ps1`). O app instalado confere a release mais nova ao
-abrir e a cada 6 h. Na abertura, fora de uma chamada, atualiza sozinho; depois, mostra um aviso
+abrir e a cada 6 h. Na abertura, fora de uma chamada, atualiza sozinho numa tela com as
+novidades; depois, mostra um aviso
 com o botão de atualizar. Atualizar baixa o instalador, confere a assinatura com a chave pública
 de `desktop/src/update.rs` e o roda.
 
@@ -141,7 +143,7 @@ docker compose exec postgres psql -U call -d call -c "INSERT INTO messages (id, 
 **Client no navegador.** Com o servidor e o `trunk serve` rodando:
 
 1. Crie uma conta, crie um servidor e copie o código de convite que aparece abaixo do nome dele.
-2. Rode `powershell -ExecutionPolicy Bypass -File scripts	este-client.ps1 -Convite <código>`.
+2. Rode `powershell -ExecutionPolicy Bypass -File scripts\teste-client.ps1 -Convite <código>`.
    O robô aparece online, digita e manda uma mensagem. Ele responde cada mensagem sua.
 3. Pare o servidor (Ctrl+C), espere alguns segundos e suba de novo. O rodapé mostra
    "Sem conexão. Tentando em N s" e volta para "Conectado" sozinho, e nenhuma mensagem some.
