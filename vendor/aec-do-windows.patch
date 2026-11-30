@@ -1,0 +1,27 @@
+diff --git a/webrtc-sys/src/adm_proxy.cpp b/webrtc-sys/src/adm_proxy.cpp
+index 98d8468..c021022 100644
+--- a/webrtc-sys/src/adm_proxy.cpp
++++ b/webrtc-sys/src/adm_proxy.cpp
+@@ -831,6 +831,12 @@ int32_t AdmProxy::PlayoutDelay(uint16_t* delayMS) const {
+ }
+ 
+ bool AdmProxy::BuiltInAECIsAvailable() const {
++#if defined(_WIN32)
++  // Patch do Call (issue 07): o AEC do Windows (DMO) exige ligar a saída antes do microfone, e
++  // o WebRTC o liga ou não conforme a ordem em que a chamada abre; quando liga e a ordem sai
++  // errada, o microfone não abre. Escondido, fica sempre o AEC do próprio WebRTC.
++  return false;
++#endif
+   return WithPlatformAdm<bool>(false, [](webrtc::AudioDeviceModule& adm) {
+     return adm.BuiltInAECIsAvailable();
+   });
+@@ -849,6 +855,9 @@ bool AdmProxy::BuiltInNSIsAvailable() const {
+ }
+ 
+ int32_t AdmProxy::EnableBuiltInAEC(bool enable) {
++#if defined(_WIN32)
++  if (enable) return -1;  // Patch do Call: veja BuiltInAECIsAvailable.
++#endif
+   return WithPlatformAdm<int32_t>(-1, [enable](webrtc::AudioDeviceModule& adm) {
+     return adm.EnableBuiltInAEC(enable);
+   });

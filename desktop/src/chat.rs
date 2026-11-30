@@ -460,12 +460,24 @@ impl Chat {
                     return Task::none();
                 };
                 match event {
-                    voice::Event::Changed => call.refresh(self.controls.deafened, &self.volumes),
+                    voice::Event::Changed => {
+                        call.refresh(self.controls.deafened, &self.volumes);
+                        if std::mem::take(&mut call.playout_started)
+                            && let Some(audio) = call.audio()
+                        {
+                            voice::select_output(audio, &self.prefs);
+                        }
+                    }
                     voice::Event::Speakers(ids) => call.speaking = ids.into_iter().collect(),
                     voice::Event::Reconnecting => call.status = voice::Status::Reconnecting,
                     // A reconexão do SDK só termina com o envio aberto (quando já publicou).
                     voice::Event::Reconnected => call.status = voice::Status::Connected,
-                    voice::Event::Uplink(true) => log::info!("voz: envio do áudio conectado"),
+                    voice::Event::Uplink(true) => {
+                        log::info!("voz: envio do áudio conectado");
+                        if let Some(audio) = call.audio() {
+                            voice::select_input(audio, &self.prefs);
+                        }
+                    }
                     // Reconectando, o estado e o aviso ficam com a reconexão.
                     voice::Event::Uplink(false) if call.status == voice::Status::Connected => {
                         log::error!(

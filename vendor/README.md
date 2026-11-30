@@ -8,6 +8,11 @@ com um patch, e entram no build pelo `[patch.crates-io]` do `Cargo.toml` da raiz
 | `webrtc-sys/` | `webrtc-sys` 0.3.55 | `AudioTrack::set_volume` em C++ (`include/livekit/audio_track.h`, `src/audio_track.cpp`) e na ponte cxx (`src/audio_track.rs`) |
 | `libwebrtc/` | `libwebrtc` 0.4.2 | `RtcAudioTrack::set_volume` (`src/audio_track.rs`, `src/native/audio_track.rs`) |
 
+Um segundo patch, `aec-do-windows.patch`, esconde o AEC do Windows no `AdmProxy`
+(`webrtc-sys/src/adm_proxy.cpp`, `BuiltInAECIsAvailable` e `EnableBuiltInAEC`). Motivo: o
+WebRTC o ligava ou não conforme a ordem em que a chamada abria, e com ele ligado o microfone
+falhava quando abria antes da saída (issue 07). Sem ele, fica sempre o AEC do próprio WebRTC.
+
 O resto é o conteúdo publicado no crates.io, sem mudança. A licença das duas é Apache-2.0
 (veja o `Cargo.toml` e o `NOTICE.md` de cada uma).
 
@@ -24,7 +29,9 @@ saindo pelo próprio WebRTC, e o cancelamento de eco segue funcionando.
    `[patch.crates-io]` e use a API dela.
 2. Se não, copie as versões novas das duas crates do registro do cargo
    (`~/.cargo/registry/src/index.crates.io-*/`) para cá, apague o `.cargo-ok` e reaplique o
-   patch na raiz desta pasta: `git apply --directory=vendor vendor/volume-remoto.patch`.
-3. Confira o volume com `scripts\teste-desktop-volume.ps1`.
+   patch na raiz desta pasta: `git apply --directory=vendor vendor/volume-remoto.patch` e
+   `git apply --directory=vendor vendor/aec-do-windows.patch`.
+3. Confira o volume com `scripts\teste-desktop-volume.ps1` e o microfone e a saída com
+   `scripts\teste-desktop-dispositivo.ps1`.
 
 O `exclude = ["vendor"]` do workspace deixa estas crates fora do clippy e dos testes do projeto.
