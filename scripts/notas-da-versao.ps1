@@ -37,3 +37,5 @@ if ($itens.Count -eq 0 -or $itens.Count -gt 5) {
     exit 1
 }
 $itens -join "`n"
+# Sem isto o $LASTEXITCODE de quem chama fica vazio, e o release.yml o trata como falha.
+exit 0
