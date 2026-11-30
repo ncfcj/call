@@ -333,15 +333,23 @@ async fn timeout<T>(fut: impl Future<Output = T>) -> Result<T, String> {
 
 /// Aplica a escolha. Um dispositivo que sumiu (fone desconectado) fica no padrão do sistema.
 pub fn select_devices(audio: &PlatformAudio, prefs: &Prefs) {
-    if let Some(id) = &prefs.input
-        && let Some(device) = audio.recording_devices().find(|d| d.id.as_str() == id)
-    {
-        let _ = audio.switch_recording_device(&device.id);
+    if let Some(id) = &prefs.input {
+        match audio.recording_devices().find(|d| d.id.as_str() == id) {
+            Some(device) => match audio.switch_recording_device(&device.id) {
+                Ok(()) => log::info!("voz: microfone {}", device.name),
+                Err(err) => log::error!("voz: o microfone {} não abriu ({err})", device.name),
+            },
+            None => log::warn!("voz: o microfone salvo sumiu; fica o padrão do sistema"),
+        }
     }
-    if let Some(id) = &prefs.output
-        && let Some(device) = audio.playout_devices().find(|d| d.id.as_str() == id)
-    {
-        let _ = audio.switch_playout_device(&device.id);
+    if let Some(id) = &prefs.output {
+        match audio.playout_devices().find(|d| d.id.as_str() == id) {
+            Some(device) => match audio.switch_playout_device(&device.id) {
+                Ok(()) => log::info!("voz: saída {}", device.name),
+                Err(err) => log::error!("voz: a saída {} não abriu ({err})", device.name),
+            },
+            None => log::warn!("voz: a saída salva sumiu; fica o padrão do sistema"),
+        }
     }
 }
 

@@ -465,7 +465,15 @@ impl Chat {
                     voice::Event::Reconnecting => call.status = voice::Status::Reconnecting,
                     // A reconexão do SDK só termina com o envio aberto (quando já publicou).
                     voice::Event::Reconnected => call.status = voice::Status::Connected,
-                    voice::Event::Uplink(true) => log::info!("voz: envio do áudio conectado"),
+                    voice::Event::Uplink(true) => {
+                        log::info!("voz: envio do áudio conectado");
+                        // Com o áudio já rodando, reaplica o microfone e a saída salvos, como
+                        // trocar e destrocar nas Configurações: escolhidos antes de entrar, às
+                        // vezes não pegavam (issue 07).
+                        if let Some(audio) = call.audio() {
+                            voice::select_devices(audio, &self.prefs);
+                        }
+                    }
                     // Reconectando, o estado e o aviso ficam com a reconexão.
                     voice::Event::Uplink(false) if call.status == voice::Status::Connected => {
                         log::error!(
