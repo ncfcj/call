@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -30,6 +31,58 @@
 #include "rtc_base/thread_annotations.h"
 
 namespace livekit_ffi {
+
+// Patch do Call (issue 04): com a porta fechada, o áudio do microfone é descartado antes do
+// WebRTC, e a captura continua ligada. Abrir e fechar o microfone assim não reinicia o
+// dispositivo nem o processamento de áudio (o que deixava um chiado curto ao desmutar).
+void set_capture_gated(bool gated);
+
+/// Repassa os callbacks de áudio ao transporte do WebRTC, menos a captura com a porta fechada.
+class GatedTransport : public webrtc::AudioTransport {
+ public:
+  void set_target(webrtc::AudioTransport* target) { target_.store(target); }
+
+  int32_t RecordedDataIsAvailable(const void* audioSamples,
+                                  size_t nSamples,
+                                  size_t nBytesPerSample,
+                                  size_t nChannels,
+                                  uint32_t samplesPerSec,
+                                  uint32_t totalDelayMS,
+                                  int32_t clockDrift,
+                                  uint32_t currentMicLevel,
+                                  bool keyPressed,
+                                  uint32_t& newMicLevel) override;
+  int32_t RecordedDataIsAvailable(
+      const void* audioSamples,
+      size_t nSamples,
+      size_t nBytesPerSample,
+      size_t nChannels,
+      uint32_t samplesPerSec,
+      uint32_t totalDelayMS,
+      int32_t clockDrift,
+      uint32_t currentMicLevel,
+      bool keyPressed,
+      uint32_t& newMicLevel,
+      std::optional<int64_t> estimatedCaptureTimeNS) override;
+  int32_t NeedMorePlayData(size_t nSamples,
+                           size_t nBytesPerSample,
+                           size_t nChannels,
+                           uint32_t samplesPerSec,
+                           void* audioSamples,
+                           size_t& nSamplesOut,
+                           int64_t* elapsed_time_ms,
+                           int64_t* ntp_time_ms) override;
+  void PullRenderData(int bits_per_sample,
+                      int sample_rate,
+                      size_t number_of_channels,
+                      size_t number_of_frames,
+                      void* audio_data,
+                      int64_t* elapsed_time_ms,
+                      int64_t* ntp_time_ms) override;
+
+ private:
+  std::atomic<webrtc::AudioTransport*> target_{nullptr};
+};
 
 /// ADM Proxy that manages synthetic and platform audio modes.
 ///
@@ -298,6 +351,9 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // Audio transport callback (registered by WebRTC)
   webrtc::AudioTransport* audio_transport_ RTC_GUARDED_BY(worker_thread_) =
       nullptr;
+
+  // O ADM da plataforma recebe esta porta no lugar do audio_transport_ (patch do Call).
+  GatedTransport platform_gate_;
 
   // State tracking
   bool playing_ RTC_GUARDED_BY(worker_thread_) = false;

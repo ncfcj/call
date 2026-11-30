@@ -54,7 +54,8 @@ copiar o texto das mensagens) , `scripts\teste-desktop-volume.ps1` (volume de ca
 chamada, de 0% a 200%) , `scripts\teste-desktop-configuracoes.ps1` (engrenagem de Configurações,
 no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste-desktop-log.ps1`
 (log em `%APPDATA%\Call\log.txt` e aviso quando o áudio não sai) e
-`scripts\teste-desktop-dispositivo.ps1` (o microfone e a saída salvos funcionam ao entrar na voz).
+`scripts\teste-desktop-dispositivo.ps1` (o microfone e a saída salvos funcionam ao entrar na voz) e
+`scripts\teste-desktop-chiado.ps1` (sem chiado ao desmutar ou apertar o Push-to-Talk).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):
@@ -138,7 +139,7 @@ docker compose exec postgres psql -U call -d call -c "INSERT INTO messages (id, 
 **Client no navegador.** Com o servidor e o `trunk serve` rodando:
 
 1. Crie uma conta, crie um servidor e copie o código de convite que aparece abaixo do nome dele.
-2. Rode `powershell -ExecutionPolicy Bypass -File scripts	este-client.ps1 -Convite <código>`.
+2. Rode `powershell -ExecutionPolicy Bypass -File scripts\teste-client.ps1 -Convite <código>`.
    O robô aparece online, digita e manda uma mensagem. Ele responde cada mensagem sua.
 3. Pare o servidor (Ctrl+C), espere alguns segundos e suba de novo. O rodapé mostra
    "Sem conexão. Tentando em N s" e volta para "Conectado" sozinho, e nenhuma mensagem some.

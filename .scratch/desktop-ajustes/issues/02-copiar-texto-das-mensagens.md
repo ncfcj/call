@@ -1,6 +1,6 @@
 # Não dá para selecionar nem copiar o texto das mensagens no app desktop
 
-Status: ready-for-human
+Status: resolved
 
 ## O problema
 
