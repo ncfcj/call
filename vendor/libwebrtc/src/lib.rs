@@ -69,6 +69,7 @@ pub mod video_track;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native {
+    pub use webrtc_sys::audio_device_controller::ffi::set_capture_gated;
     pub use webrtc_sys::webrtc::ffi::create_random_uuid;
 
     pub use crate::imp::{

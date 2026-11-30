@@ -1070,23 +1070,12 @@ impl Chat {
                     .style(container::rounded_box),
                 );
                 for row in self.voice_rows(guild.id, channel.id) {
-                    let mut line = text!("    {}", row.name);
-                    if row.speaking {
-                        line = line.color(theme::ONLINE).font(bold());
-                    }
-                    let flag = if row.deafened {
-                        " (sem som)"
-                    } else if row.muted {
-                        " (mudo)"
-                    } else {
-                        ""
-                    };
-                    let line = row![line, text(flag).size(12).color(theme::MUTED)];
+                    let line = voice_member(&row);
                     side = side.push(match row.remote {
                         Some(identity) => Element::from(
                             mouse_area(line).on_right_press(Msg::VolumeOpen(identity)),
                         ),
-                        None => line.into(),
+                        None => line,
                     });
                 }
             }
@@ -1457,7 +1446,7 @@ struct VoiceRow {
     remote: Option<String>,
 }
 
-fn bold() -> Font {
+pub fn bold() -> Font {
     Font { weight: Weight::Bold, ..Font::DEFAULT }
 }
 
@@ -1476,6 +1465,37 @@ fn bar_tip<'a>(content: impl Into<Element<'a, Msg>>, label: &'a str) -> Element<
             ..panel(theme::SURFACE_DARK)
         })
         .into()
+}
+
+/// Uma pessoa no canal de voz, como na web (`.voice-members`): a bolinha no lugar da foto, com o
+/// anel verde enquanto fala, e o nome, em cinza quando mudo ou sem som.
+fn voice_member<'a>(row: &VoiceRow) -> Element<'a, Msg> {
+    let speaking = row.speaking;
+    let dot = container(space()).width(18).height(18).style(move |_| container::Style {
+        background: Some(theme::SURFACE_HIGH.into()),
+        border: Border {
+            color: if speaking { theme::ONLINE } else { iced::Color::TRANSPARENT },
+            width: 2.0,
+            radius: 9.0.into(),
+        },
+        ..container::Style::default()
+    });
+    let quiet = row.muted || row.deafened;
+    let mut line =
+        row![dot, text(row.name.clone()).size(14).color_maybe(quiet.then_some(theme::MUTED))]
+            .spacing(7)
+            .align_y(iced::Alignment::Center);
+    let flag = if row.deafened {
+        Some("sem som")
+    } else if row.muted {
+        Some("mudo")
+    } else {
+        None
+    };
+    if let Some(flag) = flag {
+        line = line.push(text(flag).size(12).color(theme::MUTED));
+    }
+    container(line).padding(iced::Padding::ZERO.left(24).top(2).bottom(2)).into()
 }
 
 fn panel(color: iced::Color) -> container::Style {

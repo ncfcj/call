@@ -1,5 +1,7 @@
 # Release do app desktop: numa tag `vX.Y.Z`, gera o instalador do Windows, assina para o
 # atualizador e publica numa release do GitHub com o `latest.json` que o app consulta.
+# As novidades vêm da seção da versão no CHANGELOG.md: vão no `notes` do `latest.json` e no topo
+# do texto da release, acima das notas automáticas do GitHub.
 #
 # A versão da tag precisa ser a do `[workspace.package]` do Cargo.toml.
 # Segredos: UPDATER_PRIVATE_KEY e UPDATER_PRIVATE_KEY_PASSWORD (de `cargo packager signer generate`).
@@ -27,6 +29,12 @@ jobs:
           $versao = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).packages |
             Where-Object name -eq "call-desktop" | Select-Object -ExpandProperty version
           if ("v$versao" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }}, Cargo.toml v$versao" }
+      - name: Novidades da versão (seção do CHANGELOG.md)
+        shell: pwsh
+        run: |
+          ./scripts/notas-da-versao.ps1 -Versao "${{ github.ref_name }}" -Arquivo CHANGELOG.md |
+            Set-Content notas.md -Encoding utf8NoBOM
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - run: cargo install cargo-packager --locked --version 0.11.8
       - name: Instalador assinado
         env:
@@ -50,5 +58,7 @@ jobs:
             url      = "https://github.com/${{ github.repository }}/releases/download/$tag/$nome"
             signature = $sig.Trim()
             format   = "nsis"
+            # O app mostra estas novidades na tela de atualização.
+            notes    = (Get-Content notas.md -Raw).Trim()
           } | ConvertTo-Json | Set-Content dist/latest.json -Encoding utf8NoBOM
-          gh release create $tag "dist/$nome" dist/latest.json --title "Call $tag" --generate-notes
+          gh release create $tag "dist/$nome" dist/latest.json --title "Call $tag" --notes-file notas.md --generate-notes

@@ -1,0 +1,20 @@
+# Novidades do Call
+
+Uma seção por versão do app desktop, de até 5 itens de uma linha, escritos para quem usa: o que
+mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha na seção dela. A
+release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
+existir.
+
+## 0.1.6
+
+- Sem chiado ao desmutar ou apertar o Push-to-Talk.
+- Quando sai uma versão nova, o Call mostra o que mudou enquanto atualiza.
+- "Ver novidades" no aviso de versão nova, com o app aberto.
+- A janela tem um tamanho mínimo, para nada sumir quando ela encolhe.
+- Quem está na voz aparece com uma bolinha, que acende em quem fala.
+
+## 0.1.5
+
+- O microfone e o fone salvos funcionam de cara ao entrar na voz.
+- Aviso "Seu áudio não sai" quando os outros não te ouvem.
+- Log em %APPDATA%\Call\log.txt, para mandar quando algo der errado.

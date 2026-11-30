@@ -37,6 +37,11 @@ jobs:
       - name: Cabeçalhos do glib (o libwebrtc do app desktop compila contra eles)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev
       - run: cargo fmt --all --check
+      - name: Novidades da versão no CHANGELOG.md (a release precisa delas)
+        shell: pwsh
+        run: |
+          $versao = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          ./scripts/notas-da-versao.ps1 -Versao $versao -Arquivo CHANGELOG.md
       - name: Clippy (servidor e crates, alvo nativo)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy (client, alvo do navegador)
