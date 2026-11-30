@@ -1,6 +1,6 @@
 # Chiado no microfone do app desktop
 
-Status: ready-for-human
+Status: resolved
 
 ## O problema
 
@@ -79,5 +79,5 @@ expondo o sender, ou capturar o microfone por conta própria num `NativeAudioSou
   caminho do `set_enabled` (`set_output_will_be_muted` do processamento de áudio; não conferido).
 - Efeito colateral: o Windows mostra o microfone em uso durante toda a chamada, mesmo mudo (como
   no Discord).
-- Não testado aqui: o chiado só se ouve do outro lado. Feita no PR da v0.1.6; teste em
+- Feita no PR #22 (v0.1.6). Testada e aprovada pelo usuário em 30/11/2026 com
   `scripts\teste-desktop-chiado.ps1`.
