@@ -66,6 +66,10 @@ pub mod ffi {
         fn release_platform_adm(self: &AudioDeviceController);
         fn platform_adm_ref_count(self: &AudioDeviceController) -> i32;
         fn is_platform_adm_active(self: &AudioDeviceController) -> bool;
+
+        /// Patch do Call: com `true`, o áudio do microfone não chega ao WebRTC, mas a captura
+        /// continua ligada. Vale para o processo todo.
+        fn set_capture_gated(gated: bool);
     }
 }
 

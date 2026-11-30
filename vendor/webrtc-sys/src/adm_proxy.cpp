@@ -16,6 +16,8 @@
 
 #include "livekit/adm_proxy.h"
 
+#include <cstring>
+
 #include "api/audio/audio_device.h"
 #include "api/audio/create_audio_device_module.h"
 #include "api/make_ref_counted.h"
@@ -29,6 +31,96 @@
 #endif
 
 namespace livekit_ffi {
+
+// --- Patch do Call (issue 04): porta do microfone ---------------------------
+
+namespace {
+std::atomic<bool> g_capture_gated{false};
+}  // namespace
+
+void set_capture_gated(bool gated) {
+  g_capture_gated.store(gated);
+}
+
+int32_t GatedTransport::RecordedDataIsAvailable(const void* audioSamples,
+                                                size_t nSamples,
+                                                size_t nBytesPerSample,
+                                                size_t nChannels,
+                                                uint32_t samplesPerSec,
+                                                uint32_t totalDelayMS,
+                                                int32_t clockDrift,
+                                                uint32_t currentMicLevel,
+                                                bool keyPressed,
+                                                uint32_t& newMicLevel) {
+  return RecordedDataIsAvailable(audioSamples, nSamples, nBytesPerSample,
+                                 nChannels, samplesPerSec, totalDelayMS,
+                                 clockDrift, currentMicLevel, keyPressed,
+                                 newMicLevel, std::nullopt);
+}
+
+int32_t GatedTransport::RecordedDataIsAvailable(
+    const void* audioSamples,
+    size_t nSamples,
+    size_t nBytesPerSample,
+    size_t nChannels,
+    uint32_t samplesPerSec,
+    uint32_t totalDelayMS,
+    int32_t clockDrift,
+    uint32_t currentMicLevel,
+    bool keyPressed,
+    uint32_t& newMicLevel,
+    std::optional<int64_t> estimatedCaptureTimeNS) {
+  newMicLevel = 0;
+  auto* target = target_.load();
+  // Descarta o quadro inteiro (em vez de mandar zeros): o processamento de áudio guarda o estado
+  // de quando a porta fechou e não aprende um "ruído de fundo" de silêncio digital.
+  if (!target || g_capture_gated.load()) {
+    return 0;
+  }
+  return target->RecordedDataIsAvailable(
+      audioSamples, nSamples, nBytesPerSample, nChannels, samplesPerSec,
+      totalDelayMS, clockDrift, currentMicLevel, keyPressed, newMicLevel,
+      estimatedCaptureTimeNS);
+}
+
+int32_t GatedTransport::NeedMorePlayData(size_t nSamples,
+                                         size_t nBytesPerSample,
+                                         size_t nChannels,
+                                         uint32_t samplesPerSec,
+                                         void* audioSamples,
+                                         size_t& nSamplesOut,
+                                         int64_t* elapsed_time_ms,
+                                         int64_t* ntp_time_ms) {
+  if (auto* target = target_.load()) {
+    return target->NeedMorePlayData(nSamples, nBytesPerSample, nChannels,
+                                    samplesPerSec, audioSamples, nSamplesOut,
+                                    elapsed_time_ms, ntp_time_ms);
+  }
+  memset(audioSamples, 0, nSamples * nBytesPerSample);
+  nSamplesOut = nSamples;
+  *elapsed_time_ms = -1;
+  *ntp_time_ms = -1;
+  return 0;
+}
+
+void GatedTransport::PullRenderData(int bits_per_sample,
+                                    int sample_rate,
+                                    size_t number_of_channels,
+                                    size_t number_of_frames,
+                                    void* audio_data,
+                                    int64_t* elapsed_time_ms,
+                                    int64_t* ntp_time_ms) {
+  if (auto* target = target_.load()) {
+    target->PullRenderData(bits_per_sample, sample_rate, number_of_channels,
+                           number_of_frames, audio_data, elapsed_time_ms,
+                           ntp_time_ms);
+    return;
+  }
+  memset(audio_data, 0,
+         number_of_frames * number_of_channels * (bits_per_sample / 8));
+}
+
+// ----------------------------------------------------------------------------
 
 AdmProxy::AdmProxy(const webrtc::Environment& env, webrtc::Thread* worker_thread)
     : env_(env),
@@ -137,7 +229,8 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
   // WebRTC registered its audio transport before the ADM existed,
   // pass it along so recorded audio actually reaches the pipeline
   if (audio_transport_) {
-    platform_adm_->RegisterAudioCallback(audio_transport_);
+    platform_gate_.set_target(audio_transport_);
+    platform_adm_->RegisterAudioCallback(&platform_gate_);
   }
 
   // Re-apply any device selection made before the ADM existed
@@ -343,8 +436,9 @@ int32_t AdmProxy::RegisterAudioCallback(webrtc::AudioTransport* transport) {
     if (synthetic_adm_) {
       synthetic_adm_->RegisterAudioCallback(transport);
     }
+    platform_gate_.set_target(transport);
     if (platform_adm_) {
-      platform_adm_->RegisterAudioCallback(transport);
+      platform_adm_->RegisterAudioCallback(transport ? &platform_gate_ : nullptr);
     }
     return 0;
   });

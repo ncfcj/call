@@ -18,7 +18,10 @@ use livekit::{
         LocalAudioTrack, LocalTrack, RemoteTrack, Room, RoomEvent, RoomOptions,
         TrackPublishOptions, TrackSource,
     },
-    webrtc::stats::{DtlsTransportState, RtcStats},
+    webrtc::{
+        native::set_capture_gated,
+        stats::{DtlsTransportState, RtcStats},
+    },
 };
 use proto::{ChannelId, GuildId};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -193,18 +196,13 @@ impl Call {
         self.participants = list;
     }
 
-    /// Abre ou fecha o microfone parando a captura, sem mutar a faixa: mutar e desmutar a faixa
-    /// deixa o áudio chiando no libwebrtc 0.12 (issue 04). Os outros veem o mute pelo servidor.
+    /// Abre ou fecha o microfone pela porta do patch em `vendor/` (issue 04): a captura e a faixa
+    /// ficam sempre ligadas. Mutar a faixa deixava chiando, e parar a captura deixava um chiado
+    /// curto a cada volta. Os outros veem o mute pelo servidor.
     pub fn set_mic(&mut self, open: bool) {
-        let Some(handle) = &self.handle else { return };
-        if self.mic_open == open {
-            return;
-        }
-        let done =
-            if open { handle.audio.start_recording() } else { handle.audio.stop_recording() };
-        match done {
-            Ok(()) => self.mic_open = open,
-            Err(err) => log::warn!("voz: o microfone não mudou ({err})"),
+        if self.handle.is_some() {
+            set_capture_gated(!open);
+            self.mic_open = open;
         }
     }
 
@@ -292,11 +290,9 @@ pub async fn connect(
     let token = api.voice_token(channel).await.map_err(|err| err.to_string())?;
     let audio = PlatformAudio::new().map_err(|err| format!("sem áudio no sistema ({err})"))?;
     select_devices(&audio, &prefs);
+    // Fechada antes de publicar, a porta faz entrar mudo sem vazar nada.
+    set_capture_gated(!mic_open);
     let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
-    // Mutado antes de publicar já entra mudo, sem vazar nada.
-    if !mic_open {
-        mic.mute();
-    }
     log::info!("voz: entrando na sala em {}", token.url);
     let (room, events) =
         timeout(Box::pin(Room::connect(&token.url, &token.token, RoomOptions::default())))
@@ -311,14 +307,6 @@ pub async fn connect(
     if let Err(err) = published {
         let _ = room.close().await;
         return Err(format!("o microfone não abriu ({err})"));
-    }
-    // Entrou mudo: para a captura e só então solta a faixa, que daqui em diante fica sempre
-    // ligada (veja `Call::set_mic`).
-    if !mic_open {
-        if let Err(err) = audio.stop_recording() {
-            log::warn!("voz: a captura não parou ({err})");
-        }
-        mic.unmute();
     }
     log::info!("voz: conectado");
     Ok(Handle { room: Arc::new(room), audio, mic_open, events: Arc::new(Mutex::new(Some(events))) })

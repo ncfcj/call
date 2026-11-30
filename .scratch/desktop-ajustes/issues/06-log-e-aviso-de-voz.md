@@ -1,6 +1,6 @@
 # Log em arquivo e aviso quando o áudio não sai
 
-Status: ready-for-human
+Status: resolved
 
 ## O problema
 

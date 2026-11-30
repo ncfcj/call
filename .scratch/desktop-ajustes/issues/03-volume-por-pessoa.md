@@ -1,6 +1,6 @@
 # Volume de cada pessoa na chamada de voz, de 0% a 200%
 
-Status: ready-for-human
+Status: resolved
 
 ## O problema
 

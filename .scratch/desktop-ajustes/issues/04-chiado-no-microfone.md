@@ -64,3 +64,20 @@ captura volta e levam um instante para se ajustar. Para evitar, a captura teria 
 ligada e o silêncio ser feito no envio (`RtpSender::set_track`), mas o livekit 0.12.1 (a versão
 mais nova) deixa o transceiver da faixa `pub(crate)`. Caminhos: um `[patch]` local do SDK
 expondo o sender, ou capturar o microfone por conta própria num `NativeAudioSource`.
+
+## Comments
+
+- Caminho escolhido: uma porta no `AdmProxy` do `webrtc-sys` (patch em
+  `vendor/porta-do-microfone.patch`). O ADM do Windows entrega o áudio do microfone a um
+  `GatedTransport`, que o repassa ao WebRTC ou, com a porta fechada, descarta o quadro. A captura
+  e a faixa ficam sempre ligadas; abrir e fechar o microfone (botão ou PTT) só move a porta
+  (`set_capture_gated` em `Call::set_mic`, `desktop/src/voice.rs`).
+- Descartar em vez de mandar zeros: com zeros, a redução de ruído e o ganho automático
+  aprenderiam um silêncio digital e erravam na volta. Descartando, guardam o estado de quando a
+  porta fechou.
+- O `RtpSender::set_track` provavelmente não serviria: além de `pub(crate)` no SDK, ele deve mutar o envio pelo mesmo
+  caminho do `set_enabled` (`set_output_will_be_muted` do processamento de áudio; não conferido).
+- Efeito colateral: o Windows mostra o microfone em uso durante toda a chamada, mesmo mudo (como
+  no Discord).
+- Não testado aqui: o chiado só se ouve do outro lado. Feita no PR da v0.1.6; teste em
+  `scripts\teste-desktop-chiado.ps1`.
