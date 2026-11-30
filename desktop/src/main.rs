@@ -42,6 +42,9 @@ fn main() -> iced::Result {
         .subscription(subscription)
         .window(iced::window::Settings {
             size: Size::new(1100.0, 720.0),
+            // Abaixo disso as colunas fixas (72 + 240 + 240) espremem as mensagens e os diálogos
+            // (Configurações, 420×380) saem cortados (issue 08).
+            min_size: Some(Size::new(960.0, 600.0)),
             icon: iced::window::icon::from_rgba(
                 include_bytes!("../assets/icon-64.rgba").to_vec(),
                 64,

@@ -6,6 +6,8 @@ use iced::{Color, Theme, color, theme::Palette};
 pub const SURFACE_DARK: Color = color!(0x1e1f22);
 /// `--bg-1`: cartões e lista de membros.
 pub const SURFACE_CARD: Color = color!(0x2b2d31);
+/// `--bg-3`: a bolinha de quem está na voz.
+pub const SURFACE_HIGH: Color = color!(0x383a40);
 pub const MUTED: Color = color!(0x949ba4);
 pub const ONLINE: Color = color!(0x23a55a);
 pub const DANGER: Color = color!(0xf23f43);

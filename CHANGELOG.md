@@ -5,10 +5,13 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
-## 0.1.7
+## 0.1.6
 
+- Sem chiado ao desmutar ou apertar o Push-to-Talk.
 - Quando sai uma versão nova, o Call mostra o que mudou enquanto atualiza.
 - "Ver novidades" no aviso de versão nova, com o app aberto.
+- A janela tem um tamanho mínimo, para nada sumir quando ela encolhe.
+- Quem está na voz aparece com uma bolinha, que acende em quem fala.
 
 ## 0.1.5
 

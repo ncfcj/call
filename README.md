@@ -55,8 +55,10 @@ chamada, de 0% a 200%) , `scripts\teste-desktop-configuracoes.ps1` (engrenagem d
 no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste-desktop-log.ps1`
 (log em `%APPDATA%\Call\log.txt` e aviso quando o áudio não sai),
 `scripts\teste-desktop-dispositivo.ps1` (o microfone e a saída salvos funcionam ao entrar na voz),
-`scripts\teste-desktop-chiado.ps1` (sem chiado ao desmutar ou apertar o Push-to-Talk) e
-`scripts\teste-desktop-atualizacao.ps1` (a tela de atualização na abertura, com as novidades).
+`scripts\teste-desktop-chiado.ps1` (sem chiado ao desmutar ou apertar o Push-to-Talk),
+`scripts\teste-desktop-atualizacao.ps1` (a tela de atualização na abertura, com as novidades),
+`scripts\teste-desktop-janela.ps1` (tamanho mínimo da janela, com tudo visível) e
+`scripts\teste-desktop-bolinhas.ps1` (quem está na voz com a bolinha de foto, como na web).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):
