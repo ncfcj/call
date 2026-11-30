@@ -51,3 +51,8 @@ do Windows: em todas, os outros ouvem você e você ouve os outros, sem mexer na
   Sem o AEC do Windows, o reinício não falha mais (a primeira tentativa falhava por causa dele).
 - Custo: um corte curto no som quando a primeira pessoa com áudio entra, e no seu microfone logo
   depois de entrar.
+- Testada e aprovada pelo usuário em 30/11/2026 com `scripts\teste-desktop-dispositivo.ps1`,
+  terceira versão (AEC do Windows escondido e reaplicação de cada dispositivo quando começa a
+  rodar). No log: o microfone reaplicado quando o envio conectou e a saída 2 s depois, quando
+  chegou o áudio da outra pessoa; nenhum erro de dispositivo. O log dessa rodada mostra uma
+  entrada só na sala; como a falha era intermitente, vale ficar de olho nas próximas chamadas.
