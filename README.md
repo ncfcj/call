@@ -66,7 +66,10 @@ cargo packager --release -p call-desktop   # gera o ...-setup.exe no target, em 
 
 Teste: `scripts\teste-instalador.ps1`; com `-Sandbox`, instala num Windows Sandbox, uma máquina
 limpa e sem GPU (precisa do recurso `Containers-DisposableClientVM`). Uma release sai ao enviar uma tag `vX.Y.Z` igual à versão do
-`Cargo.toml` (`.github/workflows/release.yml`). O app instalado confere a release mais nova ao
+`Cargo.toml` (`.github/workflows/release.yml`). As novidades da release saem da seção da versão
+no `CHANGELOG.md` (até 5 itens curtos): cada PR que sobe a versão acrescenta a sua linha, e o CI e
+a release falham sem ela (`scripts\notas-da-versao.ps1`; teste em
+`scripts\teste-notas-da-versao.ps1`). O app instalado confere a release mais nova ao
 abrir e a cada 6 h. Na abertura, fora de uma chamada, atualiza sozinho; depois, mostra um aviso
 com o botão de atualizar. Atualizar baixa o instalador, confere a assinatura com a chave pública
 de `desktop/src/update.rs` e o roda.
