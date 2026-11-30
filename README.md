@@ -53,8 +53,9 @@ campo no login e no cadastro, e Enter entra) , `scripts\teste-desktop-copiar.ps1
 copiar o texto das mensagens) , `scripts\teste-desktop-volume.ps1` (volume de cada pessoa na
 chamada, de 0% a 200%) , `scripts\teste-desktop-configuracoes.ps1` (engrenagem de Configurações,
 no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste-desktop-log.ps1`
-(log em `%APPDATA%\Call\log.txt` e aviso quando o áudio não sai) e
-`scripts\teste-desktop-dispositivo.ps1` (o microfone e a saída salvos funcionam ao entrar na voz).
+(log em `%APPDATA%\Call\log.txt` e aviso quando o áudio não sai),
+`scripts\teste-desktop-dispositivo.ps1` (o microfone e a saída salvos funcionam ao entrar na voz)
+e `scripts\teste-desktop-janela.ps1` (tamanho mínimo da janela, com tudo visível).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):
