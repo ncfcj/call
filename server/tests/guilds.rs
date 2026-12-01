@@ -286,3 +286,124 @@ async fn messages_outlive_their_author(db: PgPool) {
     assert_eq!(r.body[0]["content"], "tchau");
     assert_eq!(r.body[0]["author"], Value::Null);
 }
+
+// --- Governança: cargos e interruptores (issue 01) -----------------------------------------
+
+/// Servidor da ana (dona) com a bia e o caio como membros. Devolve o servidor e o id de cada um.
+async fn guild_with_members(app: &Router) -> (Value, [String; 3], [String; 3]) {
+    let mut tokens = Vec::new();
+    let mut ids = Vec::new();
+    for name in ["ana", "bia", "caio"] {
+        let r = register(app, name).await;
+        assert_eq!(r.status, StatusCode::CREATED);
+        tokens.push(r.body["access_token"].as_str().unwrap().to_owned());
+        ids.push(r.body["user"]["id"].as_str().unwrap().to_owned());
+    }
+    let guild = create_guild(app, &tokens[0], "Amigos").await;
+    let invite = format!("/invites/{}", guild["invite_code"].as_str().unwrap());
+    for token in &tokens[1..] {
+        assert_eq!(send(app, token, "POST", &invite, None).await.status, StatusCode::OK);
+    }
+    (guild, tokens.try_into().unwrap(), ids.try_into().unwrap())
+}
+
+async fn role_of(app: &Router, token: &str, guild: &Value, user: &str) -> Value {
+    let members = get(app, token, &format!("/guilds/{}/members", id(guild))).await.body;
+    let member = members.as_array().unwrap().iter().find(|m| m["user"]["id"] == user).unwrap();
+    member["role"].clone()
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn new_members_are_plain_members_and_switches_start_off(db: PgPool) {
+    let app = app(db);
+    let (guild, [ana, ..], [ana_id, bia_id, _]) = guild_with_members(&app).await;
+    assert_eq!(
+        guild["moderation"],
+        json!({"kick": false, "timeout": false, "remove_from_voice": false, "restrict_channels": false})
+    );
+    assert_eq!(role_of(&app, &ana, &guild, &bia_id).await, "member");
+    assert_eq!(role_of(&app, &ana, &guild, &ana_id).await, "member", "o dono é o owner_id");
+    let members = get(&app, &ana, &format!("/guilds/{}/members", id(&guild))).await.body;
+    assert!(members.as_array().unwrap().iter().all(|m| m["timeout_until"].is_null()));
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn only_the_owner_appoints_and_removes_moderators(db: PgPool) {
+    let app = app(db.clone());
+    let (guild, [ana, bia, caio], [ana_id, bia_id, caio_id]) = guild_with_members(&app).await;
+    let role = |user: &str| format!("/guilds/{}/members/{user}/role", id(&guild));
+    let moderator = Some(json!({"role": "moderator"}));
+
+    let r = send(&app, &ana, "PUT", &role(&bia_id), moderator.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["role"], "moderator");
+    assert_eq!(r.body["user"]["id"], bia_id.as_str());
+    assert_eq!(role_of(&app, &caio, &guild, &bia_id).await, "moderator");
+
+    // Moderador não promove ninguém, nem a si mesmo; membro também não.
+    for (token, target) in [(&bia, &caio_id), (&bia, &bia_id), (&caio, &caio_id)] {
+        let r = send(&app, token, "PUT", &role(target), moderator.clone()).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    }
+    // O dono não tem cargo, nem pelas mãos dele.
+    let r = send(&app, &ana, "PUT", &role(&ana_id), moderator.clone()).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // Quem não é membro não existe para a rota.
+    let eve = user(&app, "eve").await;
+    let eve_id = get(&app, &eve, "/users/@me").await.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        send(&app, &ana, "PUT", &role(&eve_id), moderator.clone()).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(&app, &eve, "PUT", &role(&bia_id), moderator.clone()).await.status,
+        StatusCode::NOT_FOUND
+    );
+    // Cargo fora da lista.
+    let r = send(&app, &ana, "PUT", &role(&caio_id), Some(json!({"role": "owner"}))).await;
+    assert!(r.status.is_client_error(), "{}", r.status);
+
+    // Destituir volta a membro, e a troca fica no registro de moderação.
+    let r = send(&app, &ana, "PUT", &role(&bia_id), Some(json!({"role": "member"}))).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(role_of(&app, &ana, &guild, &bia_id).await, "member");
+    let log: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT action, detail FROM moderation_log WHERE guild_id = $1::uuid ORDER BY id",
+    )
+    .bind(id(&guild))
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        log,
+        [
+            ("role".to_owned(), Some("moderator".to_owned())),
+            ("role".to_owned(), Some("member".to_owned()))
+        ]
+    );
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn only_the_owner_changes_the_moderator_switches(db: PgPool) {
+    let app = app(db);
+    let (guild, [ana, bia, _], [_, bia_id, _]) = guild_with_members(&app).await;
+    let uri = format!("/guilds/{}/moderation", id(&guild));
+    let promote = format!("/guilds/{}/members/{bia_id}/role", id(&guild));
+    send(&app, &ana, "PUT", &promote, Some(json!({"role": "moderator"}))).await;
+
+    let r = send(&app, &bia, "PATCH", &uri, Some(json!({"kick": true}))).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "moderador não muda os interruptores");
+
+    let r = send(&app, &ana, "PATCH", &uri, Some(json!({"kick": true, "restrict_channels": true})))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let on = json!({"kick": true, "timeout": false, "remove_from_voice": false, "restrict_channels": true});
+    assert_eq!(r.body["moderation"], on);
+    // Só o que veio no corpo muda.
+    let r = send(&app, &ana, "PATCH", &uri, Some(json!({"timeout": true}))).await;
+    assert_eq!(r.body["moderation"]["kick"], true);
+    assert_eq!(r.body["moderation"]["timeout"], true);
+    // Todos os membros veem os interruptores no servidor.
+    let seen = get(&app, &bia, &format!("/guilds/{}", id(&guild))).await.body;
+    assert_eq!(seen["moderation"]["timeout"], true);
+}

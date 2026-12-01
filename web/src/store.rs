@@ -493,7 +493,8 @@ impl Store {
             ServerEvent::Hello { message_ttl_days, .. } => {
                 self.message_ttl_days.set(message_ttl_days);
             }
-            ServerEvent::HeartbeatAck => {}
+            // A web está congelada: não mostra cargos nem timeout.
+            ServerEvent::HeartbeatAck | ServerEvent::GuildMemberUpdate { .. } => {}
             ServerEvent::Subscribed { guild_id, online, voice } => {
                 self.online.update(|o| {
                     o.insert(guild_id, online.into_iter().collect());

@@ -15,8 +15,8 @@ pub mod ws;
 pub use auth::{AuthResponse, LoginRequest, RegisterRequest, User};
 pub use error::{ErrorCode, ErrorResponse};
 pub use guild::{
-    Channel, ChannelKind, CreateChannelRequest, CreateGuildRequest, Guild, Member,
-    UpdateChannelRequest, UpdateGuildRequest,
+    Channel, ChannelKind, CreateChannelRequest, CreateGuildRequest, Guild, Member, Moderation,
+    Role, SetRoleRequest, UpdateChannelRequest, UpdateGuildRequest, UpdateModerationRequest,
 };
 pub use health::{HealthResponse, HealthStatus};
 pub use ids::{ChannelId, GuildId, MessageId, UserId};
