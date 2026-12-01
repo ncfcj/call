@@ -1,6 +1,6 @@
 # Modal de novidades depois de atualizar
 
-Status: ready-for-human
+Status: resolved
 Depende de: 01
 
 ## O que fazer
@@ -37,3 +37,4 @@ confere o modal, o link e que ele não volta na abertura seguinte.
   (`news_pending`, ligado no `start_chat`) e abre por cima dele. O iced 0.14 não desfoca o que
   está por trás de um elemento: o "leve blur" é um véu preto de 35% e uma sombra difusa no
   cartão, com o app visível atrás.
+- **Testado e aprovado pelo usuário** (30/11), com o modal por cima do app principal.

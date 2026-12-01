@@ -1,6 +1,6 @@
 # Novidades da versão: tela de atualização e changelog depois de atualizar
 
-Status: ready-for-human
+Status: resolved
 Depende de: nada (usa o atualizador que já existe em `desktop/src/update.rs`)
 
 ## Objetivo
