@@ -403,6 +403,7 @@ teste antigo é ajustado no mesmo commit, e não apagado.
 | Clipes de áudio: salvar os últimos segundos da chamada (opção desligada por padrão) | `.scratch/clipes-de-audio/spec.md` | |
 | Atualização silenciosa, sem abrir a janela do instalador | `.scratch/atualizacao-silenciosa/spec.md` | |
 | Sons do servidor: mesa de sons tocada na chamada, com limite de quantidade, duração e tamanho | `.scratch/sons-do-servidor/spec.md` | Governança 01 (cargos) |
+| Sons de entrada e saída da sala de voz, escolhidos por cada pessoa | `.scratch/sons-de-entrada-e-saida/spec.md` | Sons do servidor (mixagem e validação do arquivo) |
 
 ## Decisões tomadas na implementação
 
