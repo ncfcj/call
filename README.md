@@ -58,8 +58,9 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-desktop-chiado.ps1` (sem chiado ao desmutar ou apertar o Push-to-Talk),
 `scripts\teste-desktop-atualizacao.ps1` (a tela de atualização na abertura, com as novidades),
 `scripts\teste-desktop-janela.ps1` (tamanho mínimo da janela, com tudo visível),
-`scripts\teste-desktop-bolinhas.ps1` (quem está na voz com a bolinha de foto, como na web) e
-`scripts\teste-desktop-novidades.ps1` (as novidades da versão na primeira abertura depois de atualizar).
+`scripts\teste-desktop-bolinhas.ps1` (quem está na voz com a bolinha de foto, como na web),
+`scripts\teste-desktop-novidades.ps1` (as novidades da versão na primeira abertura depois de atualizar) e
+`scripts\teste-cargos.ps1` (o dono nomeia e destitui moderadores e liga os interruptores de moderação).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):

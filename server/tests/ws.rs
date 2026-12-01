@@ -489,3 +489,27 @@ async fn leaving_the_guild_leaves_its_voice(db: PgPool) {
     let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
     assert_eq!(update["d"]["channel_id"], Value::Null);
 }
+
+#[sqlx::test(migrations = "../migrations")]
+async fn role_change_reaches_the_guild_members_only(db: PgPool) {
+    let server = serve(db).await;
+    let ana = user(&server, "ana").await;
+    let bia = user(&server, "bia").await;
+    let eve = user(&server, "eve").await;
+    let (g, _) = guild_with_two_members(&server, &ana, &bia).await;
+    rest(&server, &eve, "POST", "/guilds", Some(json!({"name": "Outro"}))).await;
+
+    let mut ws_bia = Client::connect(&server, &bia).await;
+    let mut ws_eve = Client::connect(&server, &eve).await;
+    assert_eq!(ws_bia.subscribe(&g).await["t"], "SUBSCRIBED");
+
+    let uri = format!("/guilds/{g}/members/{}/role", bia.id);
+    rest(&server, &ana, "PUT", &uri, Some(json!({"role": "moderator"}))).await;
+
+    let event = ws_bia.next_of("GUILD_MEMBER_UPDATE").await;
+    assert_eq!(
+        event["d"],
+        json!({"guild_id": g, "user_id": bia.id, "role": "moderator", "timeout_until": null})
+    );
+    ws_eve.assert_silent().await;
+}
