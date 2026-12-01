@@ -1,6 +1,6 @@
 # Cargos, interruptores e a checagem de permissão
 
-Status: ready-for-human
+Status: resolved
 Depende de: nada
 
 ## O que fazer
@@ -65,3 +65,5 @@ Depende de: nada
   precisa de um `GUILD_UPDATE` para a aba Moderação.
 - v0.1.8. Teste: `scripts\teste-cargos.ps1`, contra a API local (`cargo run -p call-server`),
   que aplica a migração ao subir.
+- **Teste do usuário (01/12):** `scripts\teste-cargos.ps1` passou inteiro (17 passos OK), contra a
+  API local com a migração aplicada.
