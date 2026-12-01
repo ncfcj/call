@@ -764,6 +764,16 @@ impl Chat {
             ServerEvent::TypingStart { channel_id, user_id, .. } => {
                 self.typing.start(channel_id, user_id, self.now_ms());
             }
+            ServerEvent::GuildMemberUpdate { guild_id, user_id, role, timeout_until } => {
+                let member = self
+                    .members
+                    .get_mut(&guild_id)
+                    .and_then(|list| list.iter_mut().find(|m| m.user.id == user_id));
+                if let Some(member) = member {
+                    member.role = role;
+                    member.timeout_until = timeout_until;
+                }
+            }
             // O servidor recusar um evento não muda a tela.
             ServerEvent::HeartbeatAck | ServerEvent::Error { .. } => {}
         }

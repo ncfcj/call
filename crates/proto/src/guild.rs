@@ -1,5 +1,6 @@
 //! Servidores (guilds), membros, canais e convites: corpos de REST e regras de validação.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{ChannelId, GuildId, User, UserId};
@@ -12,6 +13,65 @@ pub struct Guild {
     pub owner_id: UserId,
     /// Código para `POST /invites/{code}`. Qualquer membro pode compartilhar.
     pub invite_code: String,
+    /// O que os moderadores deste servidor podem fazer. Ausente num servidor antigo: nada.
+    #[serde(default)]
+    pub moderation: Moderation,
+}
+
+/// Os interruptores do dono: cada ação de moderação que os moderadores podem fazer. Todos
+/// começam desligados.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moderation {
+    pub kick: bool,
+    pub timeout: bool,
+    pub remove_from_voice: bool,
+    pub restrict_channels: bool,
+}
+
+/// `PATCH /guilds/{id}/moderation`: só os interruptores enviados mudam.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateModerationRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kick: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remove_from_voice: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restrict_channels: Option<bool>,
+}
+
+/// Cargo de um membro. O dono não é um cargo: é o `owner_id` do servidor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    #[default]
+    Member,
+    Moderator,
+}
+
+impl Role {
+    /// Valor da coluna `guild_members.role`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Member => "member",
+            Self::Moderator => "moderator",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "member" => Some(Self::Member),
+            "moderator" => Some(Self::Moderator),
+            _ => None,
+        }
+    }
+}
+
+/// `PUT /guilds/{id}/members/{user}/role`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetRoleRequest {
+    pub role: Role,
 }
 
 /// `POST /guilds`
@@ -31,6 +91,12 @@ pub struct UpdateGuildRequest {
 pub struct Member {
     pub user: User,
     pub is_owner: bool,
+    /// Ausente num servidor antigo: membro comum.
+    #[serde(default)]
+    pub role: Role,
+    /// Até quando a pessoa está de timeout; `None` sem timeout.
+    #[serde(default)]
+    pub timeout_until: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -112,6 +178,29 @@ mod tests {
             assert_eq!(ChannelKind::parse(kind.as_str()), Some(kind));
         }
         assert_eq!(ChannelKind::parse("video"), None);
+    }
+
+    #[test]
+    fn role_wire_format_matches_db_column() {
+        for role in [Role::Member, Role::Moderator] {
+            assert_eq!(serde_json::to_string(&role).unwrap(), format!("\"{}\"", role.as_str()));
+            assert_eq!(Role::parse(role.as_str()), Some(role));
+        }
+        assert_eq!(Role::parse("owner"), None);
+    }
+
+    #[test]
+    fn old_server_replies_still_parse() {
+        let member: Member = serde_json::from_str(
+            r#"{"user":{"id":"00000000-0000-0000-0000-000000000000","username":"ana","display_name":"Ana"},"is_owner":false}"#,
+        )
+        .unwrap();
+        assert_eq!((member.role, member.timeout_until), (Role::Member, None));
+        let guild: Guild = serde_json::from_str(
+            r#"{"id":"00000000-0000-0000-0000-000000000000","name":"A","owner_id":"00000000-0000-0000-0000-000000000000","invite_code":"x"}"#,
+        )
+        .unwrap();
+        assert_eq!(guild.moderation, Moderation::default());
     }
 
     #[test]

@@ -3,8 +3,10 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
+use chrono::{DateTime, Utc};
 use proto::{
-    ChannelKind, CreateGuildRequest, Guild, GuildId, Member, UpdateGuildRequest, User, UserId,
+    ChannelKind, CreateGuildRequest, Guild, GuildId, Member, Moderation, Role, ServerEvent,
+    SetRoleRequest, UpdateGuildRequest, UpdateModerationRequest, User, UserId,
     guild::validate_guild_name,
 };
 use rand::RngExt;
@@ -39,7 +41,15 @@ pub struct GuildRow {
     pub name: String,
     pub owner_id: Uuid,
     pub invite_code: String,
+    pub mods_can_kick: bool,
+    pub mods_can_timeout: bool,
+    pub mods_can_remove_from_voice: bool,
+    pub mods_can_restrict_channels: bool,
 }
+
+/// As colunas de [`GuildRow`], para os `SELECT` e `RETURNING`.
+const GUILD_COLUMNS: &str = "id, name, owner_id, invite_code, mods_can_kick, mods_can_timeout, \
+     mods_can_remove_from_voice, mods_can_restrict_channels";
 
 impl From<GuildRow> for Guild {
     fn from(row: GuildRow) -> Self {
@@ -48,13 +58,19 @@ impl From<GuildRow> for Guild {
             name: row.name,
             owner_id: UserId(row.owner_id),
             invite_code: row.invite_code,
+            moderation: Moderation {
+                kick: row.mods_can_kick,
+                timeout: row.mods_can_timeout,
+                remove_from_voice: row.mods_can_remove_from_voice,
+                restrict_channels: row.mods_can_restrict_channels,
+            },
         }
     }
 }
 
 async fn fetch_guild(db: &PgPool, id: GuildId) -> AppResult<Guild> {
     let row: Option<GuildRow> =
-        sqlx::query_as("SELECT id, name, owner_id, invite_code FROM guilds WHERE id = $1")
+        sqlx::query_as(&format!("SELECT {GUILD_COLUMNS} FROM guilds WHERE id = $1"))
             .bind(id.0)
             .fetch_optional(db)
             .await?;
@@ -115,7 +131,13 @@ pub async fn create(
         }
         tx.commit().await?;
 
-        let guild = Guild { id, name, owner_id: user, invite_code: code };
+        let guild = Guild {
+            id,
+            name,
+            owner_id: user,
+            invite_code: code,
+            moderation: Moderation::default(),
+        };
         return Ok((StatusCode::CREATED, Json(guild)));
     }
     Err(anyhow::anyhow!("não consegui gerar um código de convite único").into())
@@ -126,12 +148,12 @@ pub async fn list_mine(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
 ) -> AppResult<Json<Vec<Guild>>> {
-    let rows: Vec<GuildRow> = sqlx::query_as(
-        "SELECT g.id, g.name, g.owner_id, g.invite_code FROM guilds g
+    let rows: Vec<GuildRow> = sqlx::query_as(&format!(
+        "SELECT {GUILD_COLUMNS} FROM guilds g
          JOIN guild_members m ON m.guild_id = g.id
          WHERE m.user_id = $1
-         ORDER BY m.joined_at, g.id",
-    )
+         ORDER BY m.joined_at, g.id"
+    ))
     .bind(user.0)
     .fetch_all(&state.db)
     .await?;
@@ -157,10 +179,9 @@ pub async fn update(
 ) -> AppResult<Json<Guild>> {
     guild_member(&state.db, id, user).await?.require_owner()?;
     let name = clean_name(&req.name)?;
-    let row: GuildRow = sqlx::query_as(
-        "UPDATE guilds SET name = $2 WHERE id = $1
-         RETURNING id, name, owner_id, invite_code",
-    )
+    let row: GuildRow = sqlx::query_as(&format!(
+        "UPDATE guilds SET name = $2 WHERE id = $1 RETURNING {GUILD_COLUMNS}"
+    ))
     .bind(id.0)
     .bind(name)
     .fetch_one(&state.db)
@@ -187,7 +208,28 @@ struct MemberRow {
     username: String,
     display_name: String,
     is_owner: bool,
+    role: String,
+    timeout_until: Option<DateTime<Utc>>,
 }
+
+impl TryFrom<MemberRow> for Member {
+    type Error = AppError;
+
+    fn try_from(r: MemberRow) -> AppResult<Self> {
+        let role = Role::parse(&r.role)
+            .ok_or_else(|| anyhow::anyhow!("guild_members.role desconhecido: {}", r.role))?;
+        Ok(Self {
+            user: User { id: UserId(r.id), username: r.username, display_name: r.display_name },
+            is_owner: r.is_owner,
+            role,
+            timeout_until: r.timeout_until,
+        })
+    }
+}
+
+/// O `SELECT` de um [`MemberRow`] (`m` é `guild_members`, `u` é `users`, `g` é `guilds`).
+const MEMBER_COLUMNS: &str =
+    "u.id, u.username, u.display_name, (u.id = g.owner_id) AS is_owner, m.role, m.timeout_until";
 
 /// `GET /guilds/{id}/members`
 pub async fn members(
@@ -196,25 +238,108 @@ pub async fn members(
     Path(id): Path<GuildId>,
 ) -> AppResult<Json<Vec<Member>>> {
     guild_member(&state.db, id, user).await?;
-    let rows: Vec<MemberRow> = sqlx::query_as(
-        "SELECT u.id, u.username, u.display_name, (u.id = g.owner_id) AS is_owner
+    let rows: Vec<MemberRow> = sqlx::query_as(&format!(
+        "SELECT {MEMBER_COLUMNS}
          FROM guild_members m
          JOIN users u ON u.id = m.user_id
          JOIN guilds g ON g.id = m.guild_id
          WHERE m.guild_id = $1
-         ORDER BY m.joined_at, u.id",
-    )
+         ORDER BY m.joined_at, u.id"
+    ))
     .bind(id.0)
     .fetch_all(&state.db)
     .await?;
-    let members = rows
-        .into_iter()
-        .map(|r| Member {
-            user: User { id: UserId(r.id), username: r.username, display_name: r.display_name },
-            is_owner: r.is_owner,
-        })
-        .collect();
+    let members = rows.into_iter().map(Member::try_from).collect::<AppResult<_>>()?;
     Ok(Json(members))
+}
+
+/// `PUT /guilds/{id}/members/{user}/role`: nomeia ou destitui um moderador. Só o dono, e nunca
+/// sobre si mesmo. O cargo novo vale na próxima requisição da pessoa.
+pub async fn set_role(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path((id, target)): Path<(GuildId, UserId)>,
+    Json(req): Json<SetRoleRequest>,
+) -> AppResult<Json<Member>> {
+    let access = guild_member(&state.db, id, user).await?;
+    access.require_owner()?;
+    if target == access.owner_id {
+        return Err(AppError::Forbidden("o dono não tem cargo"));
+    }
+    let mut tx = state.db.begin().await?;
+    let row: Option<MemberRow> = sqlx::query_as(&format!(
+        "UPDATE guild_members m SET role = $3
+         FROM users u, guilds g
+         WHERE m.guild_id = $1 AND m.user_id = $2 AND u.id = m.user_id AND g.id = m.guild_id
+         RETURNING {MEMBER_COLUMNS}"
+    ))
+    .bind(id.0)
+    .bind(target.0)
+    .bind(req.role.as_str())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let member = Member::try_from(row.ok_or(AppError::NotFound)?)?;
+    log_action(&mut tx, id, user, Some(target), "role", Some(req.role.as_str())).await?;
+    tx.commit().await?;
+    let event = ServerEvent::GuildMemberUpdate {
+        guild_id: id,
+        user_id: target,
+        role: member.role,
+        timeout_until: member.timeout_until,
+    };
+    state.hub.publish(id, &event, None);
+    Ok(Json(member))
+}
+
+/// `PATCH /guilds/{id}/moderation`: liga e desliga o que os moderadores podem fazer. Só o dono.
+pub async fn update_moderation(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<GuildId>,
+    Json(req): Json<UpdateModerationRequest>,
+) -> AppResult<Json<Guild>> {
+    guild_member(&state.db, id, user).await?.require_owner()?;
+    let row: GuildRow = sqlx::query_as(&format!(
+        "UPDATE guilds SET
+           mods_can_kick = COALESCE($2, mods_can_kick),
+           mods_can_timeout = COALESCE($3, mods_can_timeout),
+           mods_can_remove_from_voice = COALESCE($4, mods_can_remove_from_voice),
+           mods_can_restrict_channels = COALESCE($5, mods_can_restrict_channels)
+         WHERE id = $1
+         RETURNING {GUILD_COLUMNS}"
+    ))
+    .bind(id.0)
+    .bind(req.kick)
+    .bind(req.timeout)
+    .bind(req.remove_from_voice)
+    .bind(req.restrict_channels)
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Json(row.into()))
+}
+
+/// Uma linha no registro de moderação, na mesma transação da ação.
+async fn log_action(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    guild: GuildId,
+    actor: UserId,
+    target: Option<UserId>,
+    action: &str,
+    detail: Option<&str>,
+) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO moderation_log (id, guild_id, actor_id, target_id, action, detail)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(guild.0)
+    .bind(actor.0)
+    .bind(target.map(|t| t.0))
+    .bind(action)
+    .bind(detail)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// `DELETE /guilds/{id}/members/@me`: sai do servidor. O dono não sai; ele apaga o servidor.
@@ -243,7 +368,7 @@ pub async fn join(
     Path(code): Path<String>,
 ) -> AppResult<Json<Guild>> {
     let row: Option<GuildRow> =
-        sqlx::query_as("SELECT id, name, owner_id, invite_code FROM guilds WHERE invite_code = $1")
+        sqlx::query_as(&format!("SELECT {GUILD_COLUMNS} FROM guilds WHERE invite_code = $1"))
             .bind(&code)
             .fetch_optional(&state.db)
             .await?;
@@ -284,11 +409,17 @@ mod tests {
             name: "Amigos".into(),
             owner_id: Uuid::from_u128(2),
             invite_code: "abcdEFGH".into(),
+            mods_can_kick: true,
+            mods_can_timeout: false,
+            mods_can_remove_from_voice: false,
+            mods_can_restrict_channels: true,
         };
         let guild = Guild::from(row);
         assert_eq!(guild.id, GuildId(Uuid::from_u128(1)));
         assert_eq!(guild.owner_id, UserId(Uuid::from_u128(2)));
         assert_eq!((guild.name.as_str(), guild.invite_code.as_str()), ("Amigos", "abcdEFGH"));
+        assert!(guild.moderation.kick && guild.moderation.restrict_channels);
+        assert!(!guild.moderation.timeout && !guild.moderation.remove_from_voice);
     }
 
     #[test]

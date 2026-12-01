@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.1.8
+
+- O dono de um servidor pode nomear moderadores (as ações de moderação chegam nas próximas versões).
+
 ## 0.1.7
 
 - Na primeira abertura depois de atualizar, o Call mostra as novidades da versão.

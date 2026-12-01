@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelId, ErrorCode, GuildId, Message, UserId, VoiceState};
+use chrono::{DateTime, Utc};
+
+use crate::{ChannelId, ErrorCode, GuildId, Message, Role, UserId, VoiceState};
 
 /// Resposta de `POST /ws/ticket`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +71,13 @@ pub enum ServerEvent {
         guild_id: GuildId,
         user_id: UserId,
         status: PresenceStatus,
+    },
+    /// O cargo ou o timeout de um membro mudou. Clients antigos ignoram.
+    GuildMemberUpdate {
+        guild_id: GuildId,
+        user_id: UserId,
+        role: Role,
+        timeout_until: Option<DateTime<Utc>>,
     },
     /// Um evento do client foi recusado. A conexão continua aberta.
     Error {
