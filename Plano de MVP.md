@@ -400,6 +400,14 @@ teste antigo é ajustado no mesmo commit, e não apagado.
 | Perfil: sobre, avatar, estilo do nome (visto por todos) e mini-perfil | `.scratch/perfil/spec.md` | |
 | Aparência: cores e fontes do app, só no computador de quem muda | `.scratch/aparencia/spec.md` | |
 | Governança: cargos de dono, moderador e membro; expulsar, timeout, remover da chamada e restringir quem escreve em canais | `.scratch/governanca/spec.md` | |
+| Clipes de áudio: salvar os últimos segundos da chamada (opção desligada por padrão) | `.scratch/clipes-de-audio/spec.md` | |
+| Atualização silenciosa, sem abrir a janela do instalador | `.scratch/atualizacao-silenciosa/spec.md` | |
+| Sons do servidor: mesa de sons tocada na chamada, com limite de quantidade, duração e tamanho | `.scratch/sons-do-servidor/spec.md` | Governança 01 (cargos) |
+| Sons de entrada e saída da sala de voz, escolhidos por cada pessoa | `.scratch/sons-de-entrada-e-saida/spec.md` | Sons do servidor (mixagem e validação do arquivo) |
+| Cancelamento de ruído no microfone, no estilo do Krisp (soluções em discussão na spec) | `.scratch/cancelamento-de-ruido/spec.md` | |
+| Limiar de acionamento do microfone (detecção de voz com sensibilidade manual ou automática) | `.scratch/limiar-do-microfone/spec.md` | |
+| Seleção de idioma, com pacotes de idioma (pt-BR e inglês pré-instalados) | `.scratch/selecao-de-idioma/spec.md` | Configurações gerais (issue 05 de `desktop-ajustes`); melhor depois da Fase 6 |
+| Instalador assinado, sem o "Editor desconhecido" do SmartScreen | `.scratch/assinatura-do-instalador/spec.md` | Nada; pode vir antes da Fase 6 (ajuda o teste de aceite da 5c) |
 
 ## Decisões tomadas na implementação
 
