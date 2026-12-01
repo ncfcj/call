@@ -406,6 +406,8 @@ teste antigo é ajustado no mesmo commit, e não apagado.
 | Sons de entrada e saída da sala de voz, escolhidos por cada pessoa | `.scratch/sons-de-entrada-e-saida/spec.md` | Sons do servidor (mixagem e validação do arquivo) |
 | Cancelamento de ruído no microfone, no estilo do Krisp (soluções em discussão na spec) | `.scratch/cancelamento-de-ruido/spec.md` | |
 | Limiar de acionamento do microfone (detecção de voz com sensibilidade manual ou automática) | `.scratch/limiar-do-microfone/spec.md` | |
+| Envio de imagens nos canais de texto (PNG, JPEG e WebP, até 4 por mensagem) | `.scratch/imagens-no-chat/spec.md` | ADR de armazenamento de arquivos |
+| Mensagens de voz nos canais de texto, gravadas no app, de até 1 minuto | `.scratch/mensagens-de-voz/spec.md` | ADR de armazenamento; anexos das imagens no chat |
 | Seleção de idioma, com pacotes de idioma (pt-BR e inglês pré-instalados) | `.scratch/selecao-de-idioma/spec.md` | Configurações gerais (issue 05 de `desktop-ajustes`); melhor depois da Fase 6 |
 | Instalador assinado, sem o "Editor desconhecido" do SmartScreen | `.scratch/assinatura-do-instalador/spec.md` | Nada; pode vir antes da Fase 6 (ajuda o teste de aceite da 5c) |
 
