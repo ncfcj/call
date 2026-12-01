@@ -1,6 +1,6 @@
 # Governança dos servidores: cargos e moderação
 
-Status: needs-triage
+Status: ready-for-agent
 Depende de: nada. Entra antes da `chamada-de-video` ou junto: remover da chamada vale para voz e
 vídeo, que usam a mesma sala do LiveKit.
 
@@ -183,7 +183,7 @@ Ações de moderação:
   - um script em `scripts/`, com três contas (dono, moderador, membro), passa pela matriz na mão:
     expulsar, timeout (no prazo curto), remover da chamada e ligar e desligar os interruptores.
 
-## Issues (a quebrar depois da triagem)
+## Issues (em `issues/`)
 
 1. Servidor: cargos, interruptores, `can` no `GuildAccess` e a rota de mudar cargo, com a matriz
    de permissões.
