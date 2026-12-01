@@ -14,7 +14,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
-    access::guild_member,
+    access::{Action, Target, guild_member},
     auth::AuthUser,
     error::{AppError, AppResult},
     state::AppState,
@@ -356,9 +356,47 @@ pub async fn leave(
         .bind(user.0)
         .execute(&state.db)
         .await?;
-    state.hub.remove_member(id, user);
-    super::voice::publish_voice(&state, state.voice_states.remove_member(id, user));
+    member_removed(&state, id, user, false);
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `DELETE /guilds/{id}/members/{user}`: expulsa. Passa por `can(Kick)`; um convite novo traz a
+/// pessoa de volta como membro comum.
+pub async fn kick(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path((id, target)): Path<(GuildId, UserId)>,
+) -> AppResult<StatusCode> {
+    let access = guild_member(&state.db, id, user).await?;
+    let target_role = guild_member(&state.db, id, target).await?.role;
+    access.require(Action::Kick, Target::User(target, target_role))?;
+    let mut tx = state.db.begin().await?;
+    let gone = sqlx::query("DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2")
+        .bind(id.0)
+        .bind(target.0)
+        .execute(&mut *tx)
+        .await?;
+    if gone.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    log_action(&mut tx, id, user, Some(target), "kick", None).await?;
+    tx.commit().await?;
+    member_removed(&state, id, target, true);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Tira a pessoa do hub e da voz e avisa o servidor. Quem foi expulso recebe o aviso antes de
+/// sair do hub, para o app dele tirar o servidor da lista; quem saiu pelo botão, não.
+fn member_removed(state: &AppState, guild: GuildId, user: UserId, kicked: bool) {
+    let event = ServerEvent::GuildMemberRemove { guild_id: guild, user_id: user };
+    if kicked {
+        state.hub.publish(guild, &event, None);
+        state.hub.remove_member(guild, user);
+    } else {
+        state.hub.remove_member(guild, user);
+        state.hub.publish(guild, &event, None);
+    }
+    super::voice::publish_voice(state, state.voice_states.remove_member(guild, user));
 }
 
 /// `POST /invites/{code}`: entra no servidor do convite. Quem já é membro recebe o mesmo 200.
