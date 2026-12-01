@@ -45,10 +45,10 @@ Write-Host "   $($guild.invite_code)" -ForegroundColor Yellow
 Write-Host "   Depois entre no canal de voz do servidor '$nome'."
 Read-Host "Enter quando estiver na chamada" | Out-Null
 
-$voce = @((Invoke-Api GET "/guilds/$g/members" $null $dono).Body | Where-Object { $_.id -ne $donoId -and $_.id -ne $rafaId })
+$voce = @(@((Invoke-Api GET "/guilds/$g/members" $null $dono).Body) | Where-Object { $_.user.id -ne $donoId -and $_.user.id -ne $rafaId })
 if ($voce.Count -ne 1) { throw "Esperava você entre os membros de '$nome'; achei $($voce.Count) pessoa(s) além dos robôs." }
-$voceId = $voce[0].id
-Write-Host "Você está no servidor como $($voce[0].username).`n"
+$voceId = $voce[0].user.id
+Write-Host "Você está no servidor como $($voce[0].user.username).`n"
 
 Write-Host "2. O dono expulsa o rafa$sufixo. Olhe a lista de membros." -ForegroundColor Cyan
 $r = Invoke-Api DELETE "/guilds/$g/members/$rafaId" $null $dono
@@ -67,14 +67,14 @@ Confirm-Step "você saiu da chamada de voz (os botões de voz sumiram)"
 Write-Host ""
 Write-Host "4. Entre de novo pelo mesmo convite: $($guild.invite_code)" -ForegroundColor Cyan
 Read-Host "Enter quando estiver de volta" | Out-Null
-$volta = @((Invoke-Api GET "/guilds/$g/members" $null $dono).Body | Where-Object { $_.id -eq $voceId })
+$volta = @(@((Invoke-Api GET "/guilds/$g/members" $null $dono).Body) | Where-Object { $_.user.id -eq $voceId })
 Test-Step "você volta como membro comum" ($volta.Count -eq 1 -and $volta[0].role -eq "member") "(cargo $($volta[0].role))"
 Confirm-Step "'$nome' voltou na barra, com os canais e o histórico"
 
 Write-Host ""
 Write-Host "5. Saia do servidor pelo botão de sair, no app." -ForegroundColor Cyan
 Read-Host "Enter depois de sair" | Out-Null
-$saiu = @((Invoke-Api GET "/guilds/$g/members" $null $dono).Body | Where-Object { $_.id -eq $voceId })
+$saiu = @(@((Invoke-Api GET "/guilds/$g/members" $null $dono).Body) | Where-Object { $_.user.id -eq $voceId })
 Test-Step "o servidor tirou você dos membros" ($saiu.Count -eq 0)
 Confirm-Step "'$nome' saiu da barra, sem o aviso de removido"
 
