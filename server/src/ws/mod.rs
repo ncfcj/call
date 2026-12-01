@@ -14,7 +14,6 @@ use axum::{
         Query, State, WebSocketUpgrade,
         ws::{Message as WsMessage, WebSocket},
     },
-    http::{HeaderMap, header},
     response::Response,
 };
 use proto::{ClientEvent, ErrorCode, ServerEvent, UserId, WsQuery, WsTicketResponse};
@@ -49,19 +48,13 @@ pub async fn ticket(
 
 /// `GET /ws?ticket=...`: faz o upgrade.
 ///
-/// CORS não protege WebSocket, então o `Origin` é conferido aqui. Um client fora do navegador
-/// não manda `Origin` e passa só pelo ticket.
+/// O `Origin` é conferido antes, para toda a API (`known_origin` em `routes`). Um client fora do
+/// navegador não manda `Origin` e passa só pelo ticket.
 pub async fn upgrade(
     State(state): State<AppState>,
-    headers: HeaderMap,
     Query(q): Query<WsQuery>,
     ws: WebSocketUpgrade,
 ) -> AppResult<Response> {
-    if let Some(origin) = headers.get(header::ORIGIN)
-        && !state.web_origins.contains(origin)
-    {
-        return Err(AppError::Forbidden("origem não permitida"));
-    }
     let user = state.tickets.redeem(&q.ticket).ok_or(AppError::Unauthorized)?;
     // O padrão do axum aceita mensagens de 64 MB.
     let ws = ws.max_message_size(MAX_BODY).max_frame_size(MAX_BODY);
