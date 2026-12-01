@@ -63,7 +63,7 @@ Depende de: nada
   mostrar nada. A web, congelada, ignora o evento.
 - **Fora daqui:** os interruptores não têm evento próprio quando mudam. A issue 05 decide se
   precisa de um `GUILD_UPDATE` para a aba Moderação.
-- v0.1.8. Teste: `scripts\teste-cargos.ps1`, contra a API local (`cargo run -p call-server`),
+- v0.2.0. Teste: `scripts\teste-cargos.ps1`, contra a API local (`cargo run -p call-server`),
   que aplica a migração ao subir.
 - **Teste do usuário (01/12):** `scripts\teste-cargos.ps1` passou inteiro (17 passos OK), contra a
   API local com a migração aplicada.
