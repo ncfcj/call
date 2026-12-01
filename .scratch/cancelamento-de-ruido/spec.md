@@ -143,6 +143,8 @@ age sobre o Call, para não somar dois filtros.
    - deve caber no orçamento de CPU.
    
    É o que vários apps de código aberto usam (o OBS, por exemplo, oferece o RNNoise).
+   O RNNoise também dá a probabilidade de voz de cada quadro. A spec do limiar do microfone
+   (`.scratch/limiar-do-microfone/spec.md`) pode usar isso para um modo "Automático (por voz)".
 2. **Medir a C (DeepFilterNet) na mesma issue.** Se a CPU e a latência couberem, ela entra como
    um quarto modo, "Máximo", ou substitui a B. A diferença de qualidade é audível.
 3. **D e E só se B e C não bastarem.** Têm custo recorrente, dependência de fornecedor e, no caso
@@ -154,7 +156,8 @@ age sobre o Call, para não somar dois filtros.
   faz todo mundo pagar a CPU, e o ganho é para quem ouve. A proposta é ligar por padrão se a
   medição der menos de 2% de CPU; senão, deixar o "Padrão".
 - **Krisp:** existe orçamento ou interesse em um contrato com a Krisp, ou fica só código aberto?
-- **LiveKit:** o servidor de voz é o LiveKit Cloud ou próprio? Isso decide se a opção E sequer
-  existe.
+- **LiveKit:** o servidor já conversa com o LiveKit Cloud (ver o teste
+  `livekit_cloud_may_redirect_to_a_regional_host`). A opção E existe em tese. Falta saber se o
+  plano contratado inclui o filtro e se ele chega ao SDK Rust.
 - **Vozes de fundo:** isolar só a voz de quem fala é obrigatório para considerar a feature "no
   estilo do Krisp"? Se for, só a D (ou a E) resolve hoje.

@@ -405,6 +405,7 @@ teste antigo é ajustado no mesmo commit, e não apagado.
 | Sons do servidor: mesa de sons tocada na chamada, com limite de quantidade, duração e tamanho | `.scratch/sons-do-servidor/spec.md` | Governança 01 (cargos) |
 | Sons de entrada e saída da sala de voz, escolhidos por cada pessoa | `.scratch/sons-de-entrada-e-saida/spec.md` | Sons do servidor (mixagem e validação do arquivo) |
 | Cancelamento de ruído no microfone, no estilo do Krisp (soluções em discussão na spec) | `.scratch/cancelamento-de-ruido/spec.md` | |
+| Limiar de acionamento do microfone (detecção de voz com sensibilidade manual ou automática) | `.scratch/limiar-do-microfone/spec.md` | |
 
 ## Decisões tomadas na implementação
 
