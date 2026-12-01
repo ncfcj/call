@@ -34,6 +34,7 @@ pub fn router(state: AppState) -> Router {
         .route("/guilds/{id}", get(guilds::get).patch(guilds::update).delete(guilds::delete))
         .route("/guilds/{id}/members", get(guilds::members))
         .route("/guilds/{id}/members/@me", delete(guilds::leave))
+        .route("/guilds/{id}/members/{user}", delete(guilds::kick))
         .route("/guilds/{id}/members/{user}/role", put(guilds::set_role))
         .route("/guilds/{id}/moderation", patch(guilds::update_moderation))
         .route("/guilds/{id}/channels", get(channels::list).post(channels::create))

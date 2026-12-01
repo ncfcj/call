@@ -343,17 +343,7 @@ impl Chat {
                     return self.select_channel(id);
                 }
             }
-            Msg::Left(guild, Ok(())) => {
-                self.guilds.retain(|g| g.id != guild);
-                self.online.remove(&guild);
-                if self.selected_guild == Some(guild) {
-                    self.selected_channel = None;
-                    self.selected_guild = None;
-                    if let Some(next) = self.guilds.first() {
-                        return self.select_guild(next.id);
-                    }
-                }
-            }
+            Msg::Left(guild, Ok(())) => return self.forget_guild(guild),
             Msg::Page(_, page, Err(err)) => {
                 if matches!(page, Page::Older) {
                     self.loading_older = false;
@@ -774,6 +764,20 @@ impl Chat {
                     member.timeout_until = timeout_until;
                 }
             }
+            ServerEvent::GuildMemberRemove { guild_id, user_id } => {
+                if user_id == self.me.id {
+                    // Quem sai pelo botão já tirou o servidor da lista; aqui só chega a expulsão.
+                    if let Some(name) =
+                        self.guilds.iter().find(|g| g.id == guild_id).map(|g| g.name.clone())
+                    {
+                        self.notify(format!("Você foi removido do servidor {name}."));
+                    }
+                    return self.forget_guild(guild_id);
+                }
+                if let Some(list) = self.members.get_mut(&guild_id) {
+                    list.retain(|m| m.user.id != user_id);
+                }
+            }
             // O servidor recusar um evento não muda a tela.
             ServerEvent::HeartbeatAck | ServerEvent::Error { .. } => {}
         }
@@ -781,6 +785,31 @@ impl Chat {
     }
 
     // --- Servidores e canais ----------------------------------------------------------------
+
+    /// Saiu ou foi expulso: o servidor some da lista, e a chamada nele acaba.
+    fn forget_guild(&mut self, guild: GuildId) -> Task<Msg> {
+        if !self.guilds.iter().any(|g| g.id == guild) {
+            return Task::none();
+        }
+        self.guilds.retain(|g| g.id != guild);
+        self.online.remove(&guild);
+        self.members.remove(&guild);
+        self.voice_states.remove(&guild);
+        let leave = if self.call.as_ref().is_some_and(|c| c.guild == guild) {
+            self.leave_voice()
+        } else {
+            Task::none()
+        };
+        let select = match (self.selected_guild == Some(guild), self.guilds.first().map(|g| g.id)) {
+            (false, _) => Task::none(),
+            (true, next) => {
+                self.selected_channel = None;
+                self.selected_guild = None;
+                next.map_or_else(Task::none, |g| self.select_guild(g))
+            }
+        };
+        Task::batch([leave, select])
+    }
 
     fn guild_of(&self, channel: ChannelId) -> Option<GuildId> {
         self.channels

@@ -79,6 +79,13 @@ pub enum ServerEvent {
         role: Role,
         timeout_until: Option<DateTime<Utc>>,
     },
+    /// Alguém saiu ou foi expulso do servidor. Chega também a quem saiu, antes de a conexão dele
+    /// parar de receber os eventos de lá: com `user_id` igual ao seu, tire o servidor da lista.
+    /// Clients antigos ignoram.
+    GuildMemberRemove {
+        guild_id: GuildId,
+        user_id: UserId,
+    },
     /// Um evento do client foi recusado. A conexão continua aberta.
     Error {
         code: ErrorCode,
