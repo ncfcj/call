@@ -167,8 +167,19 @@ enum Message {
     Installed(Result<(), String>),
     /// "Continuar sem atualizar" na tela de atualização: segue para o app, com a faixa no topo.
     SkipUpdate,
-    /// Abre ou fecha a lista de novidades da versão nova ("Ver novidades" na faixa).
-    Notes(bool),
+    /// Abre ou fecha (`None`) o modal de novidades.
+    Notes(Option<Notes>),
+    /// "Changelog completo": abre a página da release dessa versão no navegador.
+    Changelog(String),
+}
+
+/// De qual versão são as novidades do modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Notes {
+    /// A versão nova achada ("Ver novidades" na faixa).
+    Update,
+    /// Esta versão: na primeira abertura depois de atualizar, ou pela aba Sobre.
+    Current,
 }
 
 struct State {
@@ -183,7 +194,10 @@ struct State {
     updating: Option<Result<(), String>>,
     /// A tela de atualização da abertura cobre o app até instalar ou o usuário seguir sem.
     update_screen: bool,
-    notes_open: bool,
+    notes: Option<Notes>,
+    /// Novidades desta versão a mostrar quando o app principal abrir (não na tela de conexão
+    /// nem no login).
+    news_pending: bool,
 }
 
 fn boot() -> (State, Task<Message>) {
@@ -199,6 +213,7 @@ fn boot() -> (State, Task<Message>) {
     };
     let check =
         Task::perform(update::check(), |found| Message::UpdateFound(found.map(Box::new), true));
+    let news_pending = news_at_open(saved.is_some());
     let state = State {
         api,
         screen: Screen::Booting(None),
@@ -207,9 +222,22 @@ fn boot() -> (State, Task<Message>) {
         update: None,
         updating: None,
         update_screen: false,
-        notes_open: false,
+        notes: None,
+        news_pending,
     };
     (state, Task::batch([task, check]))
+}
+
+/// Primeira abertura desta versão? Grava a versão, para o modal aparecer uma vez só.
+fn news_at_open(used_before: bool) -> bool {
+    let mut saved = settings::load();
+    let current = env!("CARGO_PKG_VERSION");
+    let show = update::news_at_open(saved.seen.as_deref(), current, used_before);
+    if saved.seen.as_deref() != Some(current) {
+        saved.seen = Some(current.to_owned());
+        settings::save(&saved);
+    }
+    show && !update::current_notes().is_empty()
 }
 
 /// Troca o cookie salvo por uma sessão aberta.
@@ -311,7 +339,15 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
             state.update_screen = false;
             state.updating = None;
         }
-        Message::Notes(open) => state.notes_open = open,
+        Message::Notes(notes) => state.notes = notes,
+        Message::Changelog(version) => {
+            // O `explorer` abre a URL no navegador padrão, sem dependência nova.
+            let url = update::release_url(&version);
+            if let Err(err) = std::process::Command::new("explorer").arg(&url).spawn() {
+                log::warn!("não abri {url} ({err})");
+            }
+        }
+        Message::Chat(_, chat::Msg::News) => state.notes = Some(Notes::Current),
         Message::Chat(epoch, msg) => {
             let Screen::Home(chat) = &mut state.screen else { return Task::none() };
             if epoch != state.epoch {
@@ -341,6 +377,9 @@ fn start_chat(state: &mut State, user: User) -> Task<Message> {
     let epoch = state.epoch;
     let (chat, task) = Chat::new(state.api.clone(), user);
     state.screen = Screen::Home(Box::new(chat));
+    if std::mem::take(&mut state.news_pending) {
+        state.notes = Some(Notes::Current);
+    }
     task.map(move |msg| Message::Chat(epoch, msg))
 }
 
@@ -352,7 +391,10 @@ fn leave_voice(state: &mut State) -> Task<Message> {
 
 /// O WebSocket, a voz e o relógio do chat, só com a sessão aberta.
 fn subscription(state: &State) -> Subscription<Message> {
-    let check = iced::time::every(UPDATE_EVERY).map(|_| Message::CheckUpdate);
+    let mut check = iced::time::every(UPDATE_EVERY).map(|_| Message::CheckUpdate);
+    if state.notes.is_some() {
+        check = Subscription::batch([check, iced::keyboard::listen().filter_map(close_key)]);
+    }
     if let Screen::Auth(_) = &state.screen {
         return Subscription::batch([check, iced::keyboard::listen().filter_map(auth_key)]);
     }
@@ -379,6 +421,14 @@ fn auth_key(event: iced::keyboard::Event) -> Option<Message> {
         Event::KeyPressed { key: Key::Named(Named::Enter), .. } => Some(Message::Submit),
         _ => None,
     }
+}
+
+/// Esc fecha o modal de novidades.
+#[allow(clippy::needless_pass_by_value, reason = "o filter_map do iced entrega o evento por valor")]
+fn close_key(event: iced::keyboard::Event) -> Option<Message> {
+    use iced::keyboard::{Event, Key, key::Named};
+    matches!(event, Event::KeyPressed { key: Key::Named(Named::Escape), .. })
+        .then_some(Message::Notes(None))
 }
 
 /// De quanto em quanto tempo, com o app aberto, procura uma versão nova.
@@ -452,33 +502,59 @@ fn view(state: &State) -> Element<'_, Message> {
             chat.view().map(move |msg| Message::Chat(epoch, msg))
         }
     };
-    let Some(found) = &state.update else { return content };
-    let page = column![update_bar(found, state.updating.as_ref()), content];
-    if !state.notes_open {
-        return page.into();
-    }
+    let page = match &state.update {
+        Some(found) => column![update_bar(found, state.updating.as_ref()), content].into(),
+        None => content,
+    };
+    let (version, notes) = match (state.notes, &state.update) {
+        (Some(Notes::Update), Some(found)) => (found.version.clone(), update::notes(found)),
+        (Some(Notes::Current), _) => {
+            (env!("CARGO_PKG_VERSION").to_owned(), update::current_notes())
+        }
+        _ => return page,
+    };
+    let list: Element<'_, Message> = if notes.is_empty() {
+        text("Sem novidades registradas.").color(theme::MUTED).into()
+    } else {
+        notes_list(notes)
+    };
     let card = container(
         column![
-            text!("Novidades da versão {}", found.version).size(20).font(chat::bold()),
-            notes_list(found),
-            button("Fechar").on_press(Message::Notes(false)),
+            text!("Novidades da versão {version}").size(20).font(chat::bold()),
+            list,
+            row![
+                button("Ok").on_press(Message::Notes(None)),
+                button("Changelog completo")
+                    .on_press(Message::Changelog(version))
+                    .style(button::secondary),
+            ]
+            .spacing(8),
         ]
         .spacing(12),
     )
     .padding(20)
     .width(420)
-    .style(|_| chat::card_style());
+    // O iced não desfoca o que está por trás; um véu leve e a sombra difusa do cartão fazem o
+    // papel do blur, com o app ainda visível.
+    .style(|_| container::Style {
+        shadow: iced::Shadow {
+            color: iced::Color { a: 0.5, ..iced::Color::BLACK },
+            offset: iced::Vector::new(0.0, 8.0),
+            blur_radius: 32.0,
+        },
+        ..chat::card_style()
+    });
     let backdrop = mouse_area(center(card).style(|_| container::Style {
-        background: Some(iced::Color { a: 0.6, ..iced::Color::BLACK }.into()),
+        background: Some(iced::Color { a: 0.35, ..iced::Color::BLACK }.into()),
         ..container::Style::default()
     }))
-    .on_press(Message::Notes(false));
+    .on_press(Message::Notes(None));
     stack![page, opaque(backdrop)].into()
 }
 
 /// A lista de novidades, um item por linha.
-fn notes_list(found: &cargo_packager_updater::Update) -> Element<'_, Message> {
-    column(update::notes(found).into_iter().map(|note| text!("• {note}").into())).spacing(6).into()
+fn notes_list<'a>(notes: Vec<&str>) -> Element<'a, Message> {
+    column(notes.into_iter().map(|note| text!("• {note}").into())).spacing(6).into()
 }
 
 /// A tela da abertura com versão nova: cobre o app enquanto baixa e instala, com as novidades.
@@ -509,7 +585,8 @@ fn update_screen<'a>(
     ]
     .spacing(12);
     if !update::notes(found).is_empty() {
-        body = body.push(text("Novidades").font(chat::bold())).push(notes_list(found));
+        body =
+            body.push(text("Novidades").font(chat::bold())).push(notes_list(update::notes(found)));
     }
     let card = container(body.push(status)).padding(24).width(460).style(|_| chat::card_style());
     center(card).into()
@@ -522,7 +599,9 @@ fn update_bar<'a>(
 ) -> Element<'a, Message> {
     let action: Element<'a, Message> = match updating {
         None => row![
-            button("Ver novidades").on_press(Message::Notes(true)).style(button::secondary),
+            button("Ver novidades")
+                .on_press(Message::Notes(Some(Notes::Update)))
+                .style(button::secondary),
             button("Atualizar agora").on_press(Message::Install),
         ]
         .spacing(8)

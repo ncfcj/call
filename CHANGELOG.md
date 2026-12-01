@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.1.7
+
+- Na primeira abertura depois de atualizar, o Call mostra as novidades da versão.
+
 ## 0.1.6
 
 - Sem chiado ao desmutar ou apertar o Push-to-Talk.

@@ -112,6 +112,8 @@ pub enum Msg {
     Done,
     /// Tratado pelo `main`, que é quem guarda a sessão.
     Logout,
+    /// "Novidades desta versão" na aba Sobre; o modal é do `main`.
+    News,
 }
 
 /// As seções das Configurações.
@@ -577,7 +579,7 @@ impl Chat {
                 }
             }
             Msg::VolumeSaved => self.save_settings(),
-            Msg::Done | Msg::Logout => {}
+            Msg::Done | Msg::Logout | Msg::News => {}
         }
         Task::none()
     }
@@ -645,6 +647,8 @@ impl Chat {
             prefs: self.prefs.clone(),
             ptt: self.ptt.as_ref().map(|p| p.label.clone()),
             volumes: self.volumes.clone(),
+            // A versão vista é do `main`; aqui só não pode se perder.
+            ..settings::load()
         });
     }
 
@@ -1245,6 +1249,7 @@ impl Chat {
                 text("Chat de texto e voz. Atualiza sozinho quando sai uma versão nova.")
                     .size(12)
                     .color(theme::MUTED),
+                button("Novidades desta versão").on_press(Msg::News).style(button::secondary),
             ]
             .spacing(8)
             .into(),
