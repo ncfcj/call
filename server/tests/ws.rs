@@ -513,3 +513,50 @@ async fn role_change_reaches_the_guild_members_only(db: PgPool) {
     );
     ws_eve.assert_silent().await;
 }
+
+#[sqlx::test(migrations = "../migrations")]
+async fn kicked_member_is_told_and_stops_receiving(db: PgPool) {
+    let server = serve(db).await;
+    let ana = user(&server, "ana").await;
+    let bia = user(&server, "bia").await;
+    let (g, text) = guild_with_two_members(&server, &ana, &bia).await;
+    let voice = voice_channel(&server, &ana, &g).await;
+    let mut ws_ana = Client::connect(&server, &ana).await;
+    let mut ws_bia = Client::connect(&server, &bia).await;
+    ws_ana.subscribe(&g).await;
+    ws_bia.subscribe(&g).await;
+    webhook(&server, participant_event("participant_joined", &voice, &bia, "PA_1"), true).await;
+    ws_ana.next_of("VOICE_STATE_UPDATE").await;
+    ws_bia.next_of("VOICE_STATE_UPDATE").await;
+
+    rest(&server, &ana, "DELETE", &format!("/guilds/{g}/members/{}", bia.id), None).await;
+    let removed = json!({"guild_id": g, "user_id": bia.id});
+    assert_eq!(ws_bia.next_of("GUILD_MEMBER_REMOVE").await["d"], removed);
+    assert_eq!(ws_ana.next_of("GUILD_MEMBER_REMOVE").await["d"], removed);
+    // Estava na voz: sai dela.
+    let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
+    assert_eq!(update["d"]["channel_id"], Value::Null);
+
+    // Sem reconectar, a conexão da bia não recebe mais nada do servidor.
+    let msg = Some(json!({"content": "só para quem ficou"}));
+    rest(&server, &ana, "POST", &format!("/channels/{text}/messages"), msg).await;
+    ws_ana.next_of("MESSAGE_CREATE").await;
+    ws_bia.assert_silent().await;
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn leaving_tells_the_others_but_not_the_one_who_left(db: PgPool) {
+    let server = serve(db).await;
+    let ana = user(&server, "ana").await;
+    let bia = user(&server, "bia").await;
+    let (g, _) = guild_with_two_members(&server, &ana, &bia).await;
+    let mut ws_ana = Client::connect(&server, &ana).await;
+    let mut ws_bia = Client::connect(&server, &bia).await;
+    ws_ana.subscribe(&g).await;
+    ws_bia.subscribe(&g).await;
+
+    rest(&server, &bia, "DELETE", &format!("/guilds/{g}/members/@me"), None).await;
+    let event = ws_ana.next_of("GUILD_MEMBER_REMOVE").await;
+    assert_eq!(event["d"], json!({"guild_id": g, "user_id": bia.id}));
+    ws_bia.assert_silent().await;
+}

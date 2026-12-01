@@ -407,3 +407,93 @@ async fn only_the_owner_changes_the_moderator_switches(db: PgPool) {
     let seen = get(&app, &bia, &format!("/guilds/{}", id(&guild))).await.body;
     assert_eq!(seen["moderation"]["timeout"], true);
 }
+
+// --- Governança: expulsar (issue 02) ---------------------------------------------------------
+
+#[sqlx::test(migrations = "../migrations")]
+async fn kick_follows_the_permission_matrix(db: PgPool) {
+    let app = app(db.clone());
+    let (guild, [ana, bia, caio], [ana_id, bia_id, caio_id]) = guild_with_members(&app).await;
+    let g = id(&guild).to_owned();
+    let kick = |user: &str| format!("/guilds/{g}/members/{user}");
+    let role = |user: &str| format!("/guilds/{g}/members/{user}/role");
+    let moderator = Some(json!({"role": "moderator"}));
+
+    // Membro comum não expulsa; moderador sem o interruptor também não.
+    assert_eq!(
+        send(&app, &bia, "DELETE", &kick(&caio_id), None).await.status,
+        StatusCode::FORBIDDEN
+    );
+    send(&app, &ana, "PUT", &role(&bia_id), moderator.clone()).await;
+    assert_eq!(
+        send(&app, &bia, "DELETE", &kick(&caio_id), None).await.status,
+        StatusCode::FORBIDDEN
+    );
+
+    // Com o interruptor: nunca o dono, nem a si mesmo, nem outro moderador.
+    let uri = format!("/guilds/{g}/moderation");
+    send(&app, &ana, "PATCH", &uri, Some(json!({"kick": true}))).await;
+    for target in [&ana_id, &bia_id] {
+        assert_eq!(
+            send(&app, &bia, "DELETE", &kick(target), None).await.status,
+            StatusCode::FORBIDDEN
+        );
+    }
+    send(&app, &ana, "PUT", &role(&caio_id), moderator.clone()).await;
+    assert_eq!(
+        send(&app, &bia, "DELETE", &kick(&caio_id), None).await.status,
+        StatusCode::FORBIDDEN
+    );
+    send(&app, &ana, "PUT", &role(&caio_id), Some(json!({"role": "member"}))).await;
+
+    // Quem não é membro não existe para a rota.
+    let eve = user(&app, "eve").await;
+    let eve_id = get(&app, &eve, "/users/@me").await.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        send(&app, &ana, "DELETE", &kick(&eve_id), None).await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    // A moderadora expulsa o caio: ele some da lista e perde o acesso.
+    assert_eq!(
+        send(&app, &bia, "DELETE", &kick(&caio_id), None).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let members = get(&app, &ana, &format!("/guilds/{g}/members")).await.body;
+    assert!(members.as_array().unwrap().iter().all(|m| m["user"]["id"] != caio_id.as_str()));
+    let text = text_channel(&app, &ana, &guild).await;
+    for uri in [
+        format!("/guilds/{g}"),
+        format!("/guilds/{g}/channels"),
+        format!("/channels/{text}/messages"),
+    ] {
+        let status = get(&app, &caio, &uri).await.status;
+        assert!(matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND), "{uri}: {status}");
+    }
+
+    // O dono expulsa a moderadora; o convite traz os dois de volta como membros comuns.
+    assert_eq!(
+        send(&app, &ana, "DELETE", &kick(&bia_id), None).await.status,
+        StatusCode::NO_CONTENT
+    );
+    let invite = format!("/invites/{}", guild["invite_code"].as_str().unwrap());
+    for token in [&bia, &caio] {
+        assert_eq!(send(&app, token, "POST", &invite, None).await.status, StatusCode::OK);
+    }
+    assert_eq!(role_of(&app, &ana, &guild, &bia_id).await, "member");
+    assert_eq!(role_of(&app, &ana, &guild, &caio_id).await, "member");
+
+    let kicks: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT a.username, t.username FROM moderation_log l
+         JOIN users a ON a.id = l.actor_id LEFT JOIN users t ON t.id = l.target_id
+         WHERE l.guild_id = $1::uuid AND l.action = 'kick' ORDER BY l.id",
+    )
+    .bind(&g)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        kicks,
+        [("bia".to_owned(), Some("caio".to_owned())), ("ana".to_owned(), Some("bia".to_owned()))]
+    );
+}
