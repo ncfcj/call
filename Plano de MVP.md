@@ -402,6 +402,7 @@ teste antigo é ajustado no mesmo commit, e não apagado.
 | Governança: cargos de dono, moderador e membro; expulsar, timeout, remover da chamada e restringir quem escreve em canais | `.scratch/governanca/spec.md` | |
 | Clipes de áudio: salvar os últimos segundos da chamada (opção desligada por padrão) | `.scratch/clipes-de-audio/spec.md` | |
 | Atualização silenciosa, sem abrir a janela do instalador | `.scratch/atualizacao-silenciosa/spec.md` | |
+| Sons do servidor: mesa de sons tocada na chamada, com limite de quantidade, duração e tamanho | `.scratch/sons-do-servidor/spec.md` | Governança 01 (cargos) |
 
 ## Decisões tomadas na implementação
 
