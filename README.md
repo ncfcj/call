@@ -60,8 +60,9 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-desktop-janela.ps1` (tamanho mínimo da janela, com tudo visível),
 `scripts\teste-desktop-bolinhas.ps1` (quem está na voz com a bolinha de foto, como na web),
 `scripts\teste-desktop-novidades.ps1` (as novidades da versão na primeira abertura depois de atualizar),
-`scripts\teste-cargos.ps1` (o dono nomeia e destitui moderadores e liga os interruptores de moderação) e
-`scripts\teste-expulsar.ps1` (expulsar do servidor, pelo dono ou por um moderador liberado).
+`scripts\teste-cargos.ps1` (o dono nomeia e destitui moderadores e liga os interruptores de moderação),
+`scripts\teste-expulsar.ps1` (expulsar do servidor, pelo dono ou por um moderador liberado) e
+`scripts\teste-desktop-expulsar.ps1` (no app, quem é expulso vê o aviso e perde o servidor e a chamada).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):
