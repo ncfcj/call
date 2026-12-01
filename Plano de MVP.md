@@ -397,6 +397,9 @@ teste antigo é ajustado no mesmo commit, e não apagado.
 | Compartilhamento de tela | `.scratch/compartilhamento-de-tela/spec.md` | Captura de vídeo da chamada de vídeo |
 | Acesso à tela compartilhada (mouse e teclado do convidado, estilo AnyDesk) | `.scratch/acesso-a-tela-compartilhada/spec.md` | Compartilhamento de tela |
 | Jogo remoto com controle (estilo Parsec) | `.scratch/jogo-remoto/spec.md` | Acesso à tela compartilhada (permissão e envio de comandos) |
+| Perfil: sobre, avatar, estilo do nome (visto por todos) e mini-perfil | `.scratch/perfil/spec.md` | |
+| Aparência: cores e fontes do app, só no computador de quem muda | `.scratch/aparencia/spec.md` | |
+| Governança: cargos de dono, moderador e membro; expulsar, timeout, remover da chamada e restringir quem escreve em canais | `.scratch/governanca/spec.md` | |
 
 ## Decisões tomadas na implementação
 
