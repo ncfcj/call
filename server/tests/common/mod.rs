@@ -2,7 +2,12 @@
 
 #![allow(dead_code)] // cada arquivo de teste usa uma parte
 
-use std::net::SocketAddr;
+use std::{
+    future::Future,
+    net::SocketAddr,
+    pin::Pin,
+    sync::{Arc, Mutex},
+};
 
 use axum::{
     Router,
@@ -10,8 +15,13 @@ use axum::{
     extract::connect_info::MockConnectInfo,
     http::{HeaderValue, Request, StatusCode, header},
 };
-use call_server::{routes, state::AppState, voice::LiveKit};
+use call_server::{
+    routes,
+    state::AppState,
+    voice::{LiveKit, RoomAdmin},
+};
 use http_body_util::BodyExt;
+use proto::{ChannelId, UserId};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -34,15 +44,46 @@ pub fn router(state: AppState) -> Router {
     routes::router(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))))
 }
 
+/// LiveKit de mentira: guarda cada remoção (sala, identidade) em vez de chamar a API.
+#[derive(Default)]
+pub struct FakeRooms {
+    pub removed: Mutex<Vec<(String, String)>>,
+}
+
+impl FakeRooms {
+    pub fn removed(&self) -> Vec<(String, String)> {
+        self.removed.lock().unwrap().clone()
+    }
+}
+
+impl RoomAdmin for FakeRooms {
+    fn remove(
+        &self,
+        channel: ChannelId,
+        user: UserId,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> {
+        self.removed.lock().unwrap().push((channel.to_string(), user.to_string()));
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// O estado dos testes, sempre com o LiveKit de mentira (nenhum teste chama a rede).
 pub fn state(db: PgPool) -> AppState {
-    AppState::new(
+    state_with_rooms(db).0
+}
+
+pub fn state_with_rooms(db: PgPool) -> (AppState, Arc<FakeRooms>) {
+    let mut state = AppState::new(
         db,
         SECRET,
         true,
         vec![HeaderValue::from_static(WEB_ORIGIN)],
         LiveKit::new(LIVEKIT_URL, LIVEKIT_KEY, LIVEKIT_SECRET),
         30,
-    )
+    );
+    let rooms = Arc::new(FakeRooms::default());
+    state.rooms = rooms.clone();
+    (state, rooms)
 }
 
 pub struct Reply {

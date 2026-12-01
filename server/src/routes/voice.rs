@@ -6,9 +6,9 @@ use axum::{
 use proto::{ChannelId, ChannelKind, GuildId, ServerEvent, UserId, VoiceState, VoiceTokenResponse};
 use uuid::Uuid;
 
-use super::users::find_user;
+use super::{guilds::log_action, users::find_user};
 use crate::{
-    access::channel_member,
+    access::{Action, Target, channel_member, guild_member},
     auth::AuthUser,
     error::{AppError, AppResult},
     state::AppState,
@@ -27,6 +27,7 @@ pub async fn token(
     if access.channel.kind != ChannelKind::Voice {
         return Err(AppError::Validation("só canais de voz têm chamada"));
     }
+    access.guild.require_not_timed_out()?;
     let me = find_user(&state.db, user).await?.ok_or(AppError::Unauthorized)?;
     let token = state.livekit.join_token(&me, channel)?;
     Ok(Json(VoiceTokenResponse {
@@ -58,6 +59,11 @@ pub async fn webhook(
 
     let events = match (event.event.as_str(), user) {
         ("participant_joined", Some(user)) => match voice_channel_guild(&state, channel).await? {
+            // Um token emitido antes da expulsão ou do timeout ainda entra: sai de novo.
+            Some(guild) if !may_join(&state, guild, user).await? => {
+                remove_from_room(&state, channel, user);
+                Vec::new()
+            }
             Some(guild) => state.voice_states.join(guild, channel, user, Some(sid)),
             None => Vec::new(),
         },
@@ -70,6 +76,46 @@ pub async fn webhook(
     tracing::debug!(event = %event.event, %channel, "webhook do LiveKit");
     publish_voice(&state, events);
     Ok(StatusCode::OK)
+}
+
+/// `DELETE /channels/{id}/voice/participants/{user}`: tira alguém da chamada. A pessoa pode entrar
+/// de novo; o `VoiceStates` atualiza pelo webhook de saída.
+pub async fn remove_participant(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path((channel, target)): Path<(ChannelId, UserId)>,
+) -> AppResult<StatusCode> {
+    let access = channel_member(&state.db, channel, user).await?;
+    if access.channel.kind != ChannelKind::Voice {
+        return Err(AppError::Validation("só canais de voz têm chamada"));
+    }
+    let guild = access.guild.guild_id;
+    let target_role = guild_member(&state.db, guild, target).await?.role;
+    access.guild.require(Action::RemoveFromVoice, Target::User(target, target_role))?;
+    state.rooms.remove(channel, target).await?;
+    let mut tx = state.db.begin().await?;
+    log_action(&mut tx, guild, user, Some(target), "remove_from_voice", None).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Tira `user` da sala de `channel` no LiveKit sem esperar a resposta. Uma falha fica no log.
+pub fn remove_from_room(state: &AppState, channel: ChannelId, user: UserId) {
+    let removal = state.rooms.remove(channel, user);
+    tokio::spawn(async move {
+        if let Err(err) = removal.await {
+            tracing::warn!(error = %err, %channel, %user, "não tirou da sala do LiveKit");
+        }
+    });
+}
+
+/// Ainda é membro do servidor e não está de timeout.
+async fn may_join(state: &AppState, guild: GuildId, user: UserId) -> AppResult<bool> {
+    match guild_member(&state.db, guild, user).await {
+        Ok(access) => Ok(access.timeout_until.is_none()),
+        Err(AppError::NotFound) => Ok(false),
+        Err(err) => Err(err),
+    }
 }
 
 /// Servidor do canal, se ele existir e for de voz.

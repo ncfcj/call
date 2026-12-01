@@ -4,6 +4,7 @@
 //! de voz da Fase 2 também vão passar. Quem não é membro recebe `NotFound`, e não `Forbidden`,
 //! para não revelar que o servidor ou canal existe.
 
+use chrono::{DateTime, Utc};
 use proto::{Channel, ChannelId, ChannelKind, GuildId, Moderation, Role, UserId};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -18,6 +19,8 @@ pub struct GuildAccess {
     pub user_id: UserId,
     pub role: Role,
     pub moderation: Moderation,
+    /// Fim do timeout do usuário, só enquanto ele vale (conferido com o `now()` do Postgres).
+    pub timeout_until: Option<DateTime<Utc>>,
 }
 
 /// Ações de moderação, cada uma com o seu interruptor para os moderadores.
@@ -75,6 +78,14 @@ impl GuildAccess {
         self.role == Role::Moderator && target_role == Role::Member && allowed
     }
 
+    /// Recusa quem está de timeout: ele lê, mas não escreve nem entra na voz.
+    pub fn require_not_timed_out(&self) -> AppResult<()> {
+        match self.timeout_until {
+            Some(until) => Err(AppError::TimedOut(until)),
+            None => Ok(()),
+        }
+    }
+
     /// Como [`Self::can`], com o `Forbidden` para a rota devolver.
     pub fn require(&self, action: Action, target: Target) -> AppResult<()> {
         if self.can(action, target) {
@@ -94,11 +105,13 @@ struct AccessRow {
     mods_can_timeout: bool,
     mods_can_remove_from_voice: bool,
     mods_can_restrict_channels: bool,
+    timeout_until: Option<DateTime<Utc>>,
 }
 
 /// O `SELECT` dessas colunas nas consultas de acesso (`g` é `guilds`, `m` é `guild_members`).
 const ACCESS_COLUMNS: &str = "g.owner_id, m.role, g.mods_can_kick, g.mods_can_timeout, \
-     g.mods_can_remove_from_voice, g.mods_can_restrict_channels";
+     g.mods_can_remove_from_voice, g.mods_can_restrict_channels, \
+     CASE WHEN m.timeout_until > now() THEN m.timeout_until END AS timeout_until";
 
 impl AccessRow {
     fn into_access(self, guild: GuildId, user: UserId) -> AppResult<GuildAccess> {
@@ -115,6 +128,7 @@ impl AccessRow {
                 remove_from_voice: self.mods_can_remove_from_voice,
                 restrict_channels: self.mods_can_restrict_channels,
             },
+            timeout_until: self.timeout_until,
         })
     }
 }
@@ -211,6 +225,7 @@ mod tests {
             user_id: UserId(Uuid::from_u128(user)),
             role: Role::Member,
             moderation: Moderation::default(),
+            timeout_until: None,
         }
     }
 
@@ -298,6 +313,16 @@ mod tests {
         assert!(!access(7, 8).is_owner());
         let err = access(7, 8).require_owner().unwrap_err();
         assert!(matches!(err, AppError::Forbidden(_)));
+    }
+
+    #[test]
+    fn timeout_blocks_until_its_end() {
+        assert!(access(7, 8).require_not_timed_out().is_ok());
+        let until = DateTime::from_timestamp(1_780_000_000, 0).unwrap();
+        let err = GuildAccess { timeout_until: Some(until), ..access(7, 8) }
+            .require_not_timed_out()
+            .unwrap_err();
+        assert!(matches!(err, AppError::TimedOut(t) if t == until));
     }
 
     fn row(kind: &str) -> ChannelRow {

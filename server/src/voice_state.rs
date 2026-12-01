@@ -160,6 +160,12 @@ impl VoiceStates {
         self.inner.lock().unwrap().seats.retain(|_, s| s.guild != guild);
     }
 
+    /// Canal de voz de `guild` em que `user` está, se estiver.
+    pub fn channel_of(&self, guild: GuildId, user: UserId) -> Option<ChannelId> {
+        let inner = self.inner.lock().unwrap();
+        inner.seats.get(&user).filter(|seat| seat.guild == guild).map(|seat| seat.channel)
+    }
+
     /// `user` saiu do servidor (`guild`): se estava na voz dele, sai.
     pub fn remove_member(&self, guild: GuildId, user: UserId) -> Option<VoiceState> {
         let mut inner = self.inner.lock().unwrap();
@@ -261,6 +267,8 @@ mod tests {
         let v = VoiceStates::new();
         v.join(g, c, u, None);
         v.join(g, c, other, None);
+        assert_eq!(v.channel_of(g, u), Some(c));
+        assert_eq!(v.channel_of(GuildId(Uuid::from_u128(9)), u), None, "outro servidor");
         assert!(v.remove_member(GuildId(Uuid::from_u128(9)), u).is_none());
         assert!(v.remove_member(g, u).is_some());
         assert_eq!(v.clear_channel(c).len(), 1);

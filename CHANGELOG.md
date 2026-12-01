@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.4.0
+
+- O dono, e os moderadores que ele liberar, podem dar timeout de 5 min, 1 h, 1 dia ou 1 semana: a pessoa continua lendo, mas não escreve nem entra na voz.
+- O dono, e os moderadores que ele liberar, podem tirar alguém da chamada de voz.
+
 ## 0.3.1
 
 - O servidor só atende o app desktop e o app web, e recusa pedidos vindos de outros sites.

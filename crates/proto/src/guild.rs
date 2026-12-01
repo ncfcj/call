@@ -74,6 +74,46 @@ pub struct SetRoleRequest {
     pub role: Role,
 }
 
+/// Prazos de timeout que o app oferece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimeoutDuration {
+    #[serde(rename = "5m")]
+    FiveMinutes,
+    #[serde(rename = "1h")]
+    OneHour,
+    #[serde(rename = "1d")]
+    OneDay,
+    #[serde(rename = "1w")]
+    OneWeek,
+}
+
+impl TimeoutDuration {
+    pub fn seconds(self) -> u32 {
+        match self {
+            Self::FiveMinutes => 5 * 60,
+            Self::OneHour => 60 * 60,
+            Self::OneDay => 24 * 60 * 60,
+            Self::OneWeek => 7 * 24 * 60 * 60,
+        }
+    }
+
+    /// Valor no JSON e no registro de moderação.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::FiveMinutes => "5m",
+            Self::OneHour => "1h",
+            Self::OneDay => "1d",
+            Self::OneWeek => "1w",
+        }
+    }
+}
+
+/// `PUT /guilds/{id}/members/{user}/timeout`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TimeoutRequest {
+    pub duration: TimeoutDuration,
+}
+
 /// `POST /guilds`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateGuildRequest {
@@ -187,6 +227,20 @@ mod tests {
             assert_eq!(Role::parse(role.as_str()), Some(role));
         }
         assert_eq!(Role::parse("owner"), None);
+    }
+
+    #[test]
+    fn timeout_duration_wire_format() {
+        for d in [
+            TimeoutDuration::FiveMinutes,
+            TimeoutDuration::OneHour,
+            TimeoutDuration::OneDay,
+            TimeoutDuration::OneWeek,
+        ] {
+            assert_eq!(serde_json::to_string(&d).unwrap(), format!("\"{}\"", d.as_str()));
+        }
+        assert_eq!(TimeoutDuration::OneWeek.seconds(), 604_800);
+        assert!(serde_json::from_str::<TimeoutDuration>("\"2h\"").is_err());
     }
 
     #[test]

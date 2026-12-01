@@ -18,6 +18,9 @@ pub enum AppError {
     Unauthorized,
     #[error("{0}")]
     Forbidden(&'static str),
+    /// De timeout neste servidor: não manda mensagens nem entra na voz até o prazo.
+    #[error("você está de timeout até {} (UTC)", .0.format("%d/%m/%Y %H:%M"))]
+    TimedOut(chrono::DateTime<chrono::Utc>),
     #[error("não encontrado")]
     NotFound,
     #[error("muitas tentativas; espere {retry_after} s e tente de novo")]
@@ -44,7 +47,7 @@ impl AppError {
             Self::UsernameTaken => (StatusCode::CONFLICT, ErrorCode::UsernameTaken),
             Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, ErrorCode::InvalidCredentials),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
-            Self::Forbidden(_) => (StatusCode::FORBIDDEN, ErrorCode::Forbidden),
+            Self::Forbidden(_) | Self::TimedOut(_) => (StatusCode::FORBIDDEN, ErrorCode::Forbidden),
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
             Self::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, ErrorCode::RateLimited),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal),
@@ -164,5 +167,10 @@ mod tests {
     fn validation_message_is_shown_as_is() {
         assert_eq!(AppError::Validation("nome curto").to_string(), "nome curto");
         assert_eq!(AppError::Forbidden("só o dono").to_string(), "só o dono");
+        let until = chrono::DateTime::from_timestamp(1_780_000_000, 0).unwrap();
+        assert_eq!(
+            AppError::TimedOut(until).to_string(),
+            "você está de timeout até 28/05/2026 20:26 (UTC)"
+        );
     }
 }

@@ -1,13 +1,15 @@
-//! Tokens do LiveKit, assinados aqui com a chave da API, sem chamar o LiveKit.
+//! LiveKit: tokens e webhooks, assinados e conferidos aqui com a chave da API, e a remoção de
+//! alguém de uma sala, a única chamada à API do LiveKit.
 
-use std::time::Duration;
+use std::{future::Future, pin::Pin, time::Duration};
 
 use livekit_api::{
     access_token::{AccessToken, TokenVerifier, VideoGrants},
+    services::{ServiceError, room::RoomClient},
     webhooks::WebhookReceiver,
 };
 use livekit_protocol::WebhookEvent;
-use proto::{ChannelId, User};
+use proto::{ChannelId, User, UserId};
 
 /// Validade do token para entrar na sala. Curta: só precisa durar até o client conectar.
 pub const VOICE_TOKEN_TTL: Duration = Duration::from_secs(5 * 60);
@@ -79,6 +81,35 @@ impl LiveKit {
                 None
             }
         }
+    }
+}
+
+/// Tira pessoas das salas do LiveKit. Os testes trocam o LiveKit por um de mentira.
+pub trait RoomAdmin: Send + Sync {
+    /// Tira `user` da sala de `channel`. Quem já não estava lá conta como removido.
+    fn remove(
+        &self,
+        channel: ChannelId,
+        user: UserId,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
+}
+
+impl RoomAdmin for LiveKit {
+    fn remove(
+        &self,
+        channel: ChannelId,
+        user: UserId,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> {
+        // shortcut: um cliente HTTP por remoção, que é rara; guardar um se ficar frequente.
+        let rooms = RoomClient::with_api_key(&self.url, &self.api_key, &self.api_secret);
+        Box::pin(async move {
+            match rooms.remove_participant(&channel.to_string(), &user.to_string()).await {
+                Ok(()) => Ok(()),
+                // O `livekit-api` não exporta o tipo com o código; o texto traz `not_found`.
+                Err(ServiceError::Twirp(e)) if e.to_string().contains("not_found") => Ok(()),
+                Err(err) => Err(anyhow::anyhow!("o LiveKit não removeu da sala: {err}")),
+            }
+        })
     }
 }
 
