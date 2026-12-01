@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.2.1
+
+- O servidor só atende o app desktop e o app web, e recusa pedidos vindos de outros sites.
+
 ## 0.2.0
 
 - O dono de um servidor pode nomear moderadores (as ações de moderação chegam nas próximas versões).

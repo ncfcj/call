@@ -7,21 +7,30 @@ mod users;
 pub(crate) mod voice;
 mod web;
 
+use std::sync::Arc;
+
 use axum::{
     Router,
-    extract::DefaultBodyLimit,
-    middleware::map_response,
+    extract::{DefaultBodyLimit, Request, State},
+    http::{HeaderValue, header},
+    middleware::{Next, from_fn_with_state, map_response},
+    response::{IntoResponse, Response},
     routing::{delete, get, patch, post, put},
 };
 
 pub use web::serve_web;
 
-use crate::{error::json_errors, state::AppState, ws};
+use crate::{
+    error::{AppError, json_errors},
+    state::AppState,
+    ws,
+};
 
 /// Folgado para uma mensagem de 4000 caracteres, mesmo toda escapada no JSON (48 KB).
 pub(crate) const MAX_BODY: usize = 64 * 1024;
 
 pub fn router(state: AppState) -> Router {
+    let origins = state.web_origins.clone();
     Router::new()
         .route("/health", get(health::health))
         .route("/auth/register", post(auth::register))
@@ -45,6 +54,53 @@ pub fn router(state: AppState) -> Router {
         .route("/ws/ticket", post(ws::ticket))
         .route("/ws", get(ws::upgrade))
         .layer(DefaultBodyLimit::max(MAX_BODY))
+        .layer(from_fn_with_state(origins, known_origin))
         .layer(map_response(json_errors))
         .with_state(state)
+}
+
+/// Só o app web (as origens do `WEB_ORIGIN`) e clients fora do navegador, como o app desktop,
+/// que não mandam `Origin`, chegam às rotas. O CORS só impede o navegador de **ler** a resposta:
+/// sem esta checagem, um site qualquer ainda dispararia um `POST` simples com o cookie (o logout,
+/// por exemplo). Vale também para o WebSocket, que o CORS não cobre.
+async fn known_origin(
+    State(origins): State<Arc<Vec<HeaderValue>>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    match req.headers().get(header::ORIGIN) {
+        Some(origin) if !origins.contains(origin) => {
+            AppError::Forbidden("origem não permitida").into_response()
+        }
+        _ => next.run(req).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{body::Body, http::StatusCode, routing::post};
+    use tower::ServiceExt;
+
+    use super::*;
+
+    async fn status(origin: Option<&str>) -> StatusCode {
+        let origins = Arc::new(vec![HeaderValue::from_static("http://localhost:8080")]);
+        let app = Router::new()
+            .route("/auth/logout", post(|| async {}))
+            .layer(from_fn_with_state(origins, known_origin));
+        let mut req = Request::builder().method("POST").uri("/auth/logout");
+        if let Some(origin) = origin {
+            req = req.header(header::ORIGIN, origin);
+        }
+        app.oneshot(req.body(Body::empty()).unwrap()).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn only_the_web_app_and_clients_without_origin_reach_the_routes() {
+        assert_eq!(status(None).await, StatusCode::OK, "app desktop, sem Origin");
+        assert_eq!(status(Some("http://localhost:8080")).await, StatusCode::OK, "app web");
+        for origin in ["https://site-malicioso.example", "null", "http://localhost:8081"] {
+            assert_eq!(status(Some(origin)).await, StatusCode::FORBIDDEN, "{origin}");
+        }
+    }
 }

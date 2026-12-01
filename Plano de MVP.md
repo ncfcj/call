@@ -422,6 +422,7 @@ O que mudou em relação ao plano acima, e por quê. Os detalhes estão em `docs
 | Conexão lenta | Não definido | Fila de 256 eventos; cheia, a conexão é desligada e o client reconecta | Um client travado não segura a memória do servidor |
 | Servidor novo | Não definido | Já nasce com os canais `geral` (texto) e `Geral` (voz) | Dá para conversar logo depois de criar |
 | Dono do servidor | Não definido | Não pode sair; para isso, apaga o servidor. Sem transferência de dono | Mantém o MVP simples |
+| Origem das chamadas | CORS restrito ao `WEB_ORIGIN` | CORS restrito ao `WEB_ORIGIN` e, antes de qualquer rota (inclusive o WebSocket), 403 para um `Origin` fora da lista. Sem `Origin`, como no app desktop, passa | O CORS só impede o navegador de ler a resposta: o pedido ainda rodava no servidor (um `POST` simples, como o logout com o cookie). Clients fora do navegador não têm como ser barrados por origem; quem os limita é a autenticação |
 | Rust mínimo | 1.85 | 1.88 | O Leptos 0.8.23 exige 1.88. Com 1.85, ele ficava preso na 0.8.3, que avisava de código a ser recusado pelo Rust |
 | Endereço local | `127.0.0.1` | `BIND_ADDR` aceita vários endereços; o padrão escuta em `127.0.0.1` e `[::1]`, e `WEB_ORIGIN` inclui `http://[::1]:8080` | O `localhost` resolve primeiro para `::1`, e o Firefox não tenta o IPv4 depois |
 | IP da mídia do LiveKit em dev | `--node-ip 127.0.0.1` | `LIVEKIT_NODE_IP` no `.env`, com o IP da máquina na rede local | O Firefox não aceita candidatos ICE de loopback e a chamada nunca conectava |
