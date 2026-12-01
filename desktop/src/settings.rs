@@ -1,5 +1,5 @@
 //! As escolhas do usuário que valem entre aberturas do app: microfone, saída, a tecla do
-//! Push-to-Talk e o volume de cada pessoa. Ficam num arquivo de texto em `%APPDATA%\Call\config.txt`, uma `chave=valor`
+//! Push-to-Talk, o volume de cada pessoa e a última versão aberta. Ficam num arquivo de texto em `%APPDATA%\Call\config.txt`, uma `chave=valor`
 //! por linha.
 
 use std::path::PathBuf;
@@ -13,6 +13,8 @@ pub struct Settings {
     pub ptt: Option<String>,
     /// `volume.<id do usuário>=<%>`; só os diferentes de 100%.
     pub volumes: Volumes,
+    /// A versão do app na última abertura: as novidades aparecem uma vez quando ela muda.
+    pub seen: Option<String>,
 }
 
 /// `%APPDATA%\Call`: as configurações e o log.
@@ -58,6 +60,7 @@ fn parse(text: &str) -> Settings {
             "input" => settings.prefs.input = value,
             "output" => settings.prefs.output = value,
             "ptt" => settings.ptt = value,
+            "seen" => settings.seen = value,
             _ => {}
         }
     }
@@ -71,6 +74,7 @@ fn format(settings: &Settings) -> String {
         line("input", &settings.prefs.input),
         line("output", &settings.prefs.output),
         line("ptt", &settings.ptt),
+        line("seen", &settings.seen),
     ]
     .concat();
     for (user, volume) in &settings.volumes {
@@ -89,6 +93,7 @@ mod tests {
             prefs: Prefs { input: Some("{0.0.1.00000000}.{6a1b-77}".into()), output: None },
             ptt: Some("F8".into()),
             volumes: [("u1".to_owned(), 0), ("u2".to_owned(), 150)].into(),
+            seen: Some("0.1.6".into()),
         };
         assert_eq!(parse(&format(&settings)), settings);
     }
