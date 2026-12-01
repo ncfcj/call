@@ -1,6 +1,6 @@
 # CHANGELOG.md e a release usando a seção da versão
 
-Status: ready-for-human
+Status: resolved
 
 ## O que fazer
 
@@ -34,3 +34,5 @@ a tag `v9.9.9` falha.
 - Sem subir a versão: este PR não muda o app.
 - Teste: `scripts\teste-notas-da-versao.ps1` (passa 7 de 7 aqui). O `release.yml` só roda de
   verdade na próxima tag.
+- Comprovada na release da v0.1.6 (30/11): as novidades saíram no texto da release e no
+  `notes` do `latest.json`, depois da correção do código de saída do script (#28).
