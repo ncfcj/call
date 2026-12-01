@@ -400,6 +400,8 @@ teste antigo é ajustado no mesmo commit, e não apagado.
 | Perfil: sobre, avatar, estilo do nome (visto por todos) e mini-perfil | `.scratch/perfil/spec.md` | |
 | Aparência: cores e fontes do app, só no computador de quem muda | `.scratch/aparencia/spec.md` | |
 | Governança: cargos de dono, moderador e membro; expulsar, timeout, remover da chamada e restringir quem escreve em canais | `.scratch/governanca/spec.md` | |
+| Clipes de áudio: salvar os últimos segundos da chamada (opção desligada por padrão) | `.scratch/clipes-de-audio/spec.md` | |
+| Atualização silenciosa, sem abrir a janela do instalador | `.scratch/atualizacao-silenciosa/spec.md` | |
 
 ## Decisões tomadas na implementação
 
