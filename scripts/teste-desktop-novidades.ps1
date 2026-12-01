@@ -33,13 +33,13 @@ try {
     Set-Vista "0.0.1"
     Write-Host ""
     Write-Host "1ª abertura: o app vai abrir. Confira e feche a janela." -ForegroundColor Cyan
-    Write-Host "  1. Abre o modal 'Novidades da versão <a atual>', com os itens da seção dela no CHANGELOG.md."
+    Write-Host "  1. Quando o app principal abre (não na tela de conexão nem no login), o modal 'Novidades da versão <a atual>' aparece por cima, com o app escurecido de leve atrás e os itens da seção dela no CHANGELOG.md."
     Write-Host "  2. 'Changelog completo' abre no navegador a página da release (github.com/ncfcj/call/releases/tag/v<versão>)."
     Write-Host "  3. 'Ok', Esc ou um clique fora fecha o modal."
     Write-Host "  4. Na engrenagem, aba Sobre, 'Novidades desta versão' abre o mesmo modal."
     cargo run -q -p call-desktop
     $itens = @(
-        "o modal abriu sozinho com as novidades desta versão",
+        "o modal abriu sozinho por cima do app principal, com as novidades desta versão",
         "'Changelog completo' abriu a página da release no navegador",
         "'Ok', Esc e o clique fora fecharam o modal",
         "'Novidades desta versão', na aba Sobre, abriu o mesmo modal"

@@ -195,6 +195,9 @@ struct State {
     /// A tela de atualização da abertura cobre o app até instalar ou o usuário seguir sem.
     update_screen: bool,
     notes: Option<Notes>,
+    /// Novidades desta versão a mostrar quando o app principal abrir (não na tela de conexão
+    /// nem no login).
+    news_pending: bool,
 }
 
 fn boot() -> (State, Task<Message>) {
@@ -210,7 +213,7 @@ fn boot() -> (State, Task<Message>) {
     };
     let check =
         Task::perform(update::check(), |found| Message::UpdateFound(found.map(Box::new), true));
-    let news = news_at_open(saved.is_some()).then_some(Notes::Current);
+    let news_pending = news_at_open(saved.is_some());
     let state = State {
         api,
         screen: Screen::Booting(None),
@@ -219,7 +222,8 @@ fn boot() -> (State, Task<Message>) {
         update: None,
         updating: None,
         update_screen: false,
-        notes: news,
+        notes: None,
+        news_pending,
     };
     (state, Task::batch([task, check]))
 }
@@ -373,6 +377,9 @@ fn start_chat(state: &mut State, user: User) -> Task<Message> {
     let epoch = state.epoch;
     let (chat, task) = Chat::new(state.api.clone(), user);
     state.screen = Screen::Home(Box::new(chat));
+    if std::mem::take(&mut state.news_pending) {
+        state.notes = Some(Notes::Current);
+    }
     task.map(move |msg| Message::Chat(epoch, msg))
 }
 
@@ -527,9 +534,18 @@ fn view(state: &State) -> Element<'_, Message> {
     )
     .padding(20)
     .width(420)
-    .style(|_| chat::card_style());
+    // O iced não desfoca o que está por trás; um véu leve e a sombra difusa do cartão fazem o
+    // papel do blur, com o app ainda visível.
+    .style(|_| container::Style {
+        shadow: iced::Shadow {
+            color: iced::Color { a: 0.5, ..iced::Color::BLACK },
+            offset: iced::Vector::new(0.0, 8.0),
+            blur_radius: 32.0,
+        },
+        ..chat::card_style()
+    });
     let backdrop = mouse_area(center(card).style(|_| container::Style {
-        background: Some(iced::Color { a: 0.6, ..iced::Color::BLACK }.into()),
+        background: Some(iced::Color { a: 0.35, ..iced::Color::BLACK }.into()),
         ..container::Style::default()
     }))
     .on_press(Message::Notes(None));

@@ -33,3 +33,7 @@ confere o modal, o link e que ele não volta na abertura seguinte.
   página da release pelo `explorer`, sem dependência nova.
 - A aba Sobre ganhou "Novidades desta versão".
 - v0.1.7. Teste: `scripts	este-desktop-novidades.ps1`.
+- A pedido: o modal não aparece na tela de conexão nem no login. Ele espera o app principal
+  (`news_pending`, ligado no `start_chat`) e abre por cima dele. O iced 0.14 não desfoca o que
+  está por trás de um elemento: o "leve blur" é um véu preto de 35% e uma sombra difusa no
+  cartão, com o app visível atrás.
