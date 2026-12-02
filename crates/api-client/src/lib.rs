@@ -14,7 +14,7 @@ pub mod ws;
 use std::sync::{Arc, Mutex};
 
 use proto::{
-    AuthResponse, Channel, ChannelId, CreateChannelRequest, CreateGuildRequest,
+    AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
     CreateMessageRequest, ErrorResponse, Guild, GuildId, HealthResponse, LoginRequest, Member,
     Message, MessagesQuery, RegisterRequest, Role, SetRoleRequest, TimeoutDuration, TimeoutRequest,
     UpdateModerationRequest, User, UserId, VoiceTokenResponse, WsTicketResponse,
@@ -293,6 +293,20 @@ impl ApiClient {
     pub async fn remove_from_voice(&self, channel: ChannelId, user: UserId) -> ApiResult<()> {
         let path = format!("/channels/{channel}/voice/participants/{user}");
         self.send(Method::DELETE, &path, None::<&()>).await.map(drop)
+    }
+
+    /// `GET /channels/{id}/restrictions`
+    pub async fn restrictions(&self, channel: ChannelId) -> ApiResult<Vec<ChannelRestriction>> {
+        self.get(&format!("/channels/{channel}/restrictions")).await
+    }
+
+    /// `PUT /channels/{id}/restrictions`: troca a lista inteira e devolve a que ficou guardada.
+    pub async fn set_restrictions(
+        &self,
+        channel: ChannelId,
+        list: &[ChannelRestriction],
+    ) -> ApiResult<Vec<ChannelRestriction>> {
+        self.json(Method::PUT, &format!("/channels/{channel}/restrictions"), Some(list)).await
     }
 
     pub async fn channels(&self, guild: GuildId) -> ApiResult<Vec<Channel>> {

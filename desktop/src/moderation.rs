@@ -3,7 +3,7 @@
 //! 403.
 
 use chrono::{DateTime, Utc};
-use proto::{Guild, Member, Role, UserId};
+use proto::{ChannelRestriction, Guild, Member, RestrictionTarget, Role, UserId};
 
 /// Ações de moderação, cada uma com o seu interruptor para os moderadores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,6 +11,7 @@ pub enum Action {
     Kick,
     Timeout,
     RemoveFromVoice,
+    RestrictChannels,
 }
 
 /// Um item do menu do botão direito num membro.
@@ -38,8 +39,54 @@ pub fn can(guild: &Guild, me: UserId, my_role: Role, action: Action, target: &Me
         Action::Kick => guild.moderation.kick,
         Action::Timeout => guild.moderation.timeout,
         Action::RemoveFromVoice => guild.moderation.remove_from_voice,
+        Action::RestrictChannels => guild.moderation.restrict_channels,
     };
     my_role == Role::Moderator && target.role == Role::Member && allowed
+}
+
+/// Quem vê pode mudar a linha de `target` nas restrições de um canal? O cargo de moderador é só
+/// do dono; o de membro, também do moderador com o interruptor; uma pessoa segue o [`can`].
+/// `members` acha o cargo de uma pessoa; quem não está nela (já saiu) não se muda.
+pub fn can_restrict(
+    guild: &Guild,
+    me: UserId,
+    my_role: Role,
+    target: RestrictionTarget,
+    members: &[Member],
+) -> bool {
+    let owner = me == guild.owner_id;
+    match target {
+        RestrictionTarget::Role(Role::Moderator) => owner,
+        RestrictionTarget::Role(Role::Member) => {
+            owner || (my_role == Role::Moderator && guild.moderation.restrict_channels)
+        }
+        RestrictionTarget::User(user) => members
+            .iter()
+            .find(|m| m.user.id == user)
+            .is_some_and(|m| can(guild, me, my_role, Action::RestrictChannels, m)),
+    }
+}
+
+/// Marca ou desmarca o que `target` não pode fazer no canal (`send`: escrever; senão,
+/// modificar), criando a linha dele se faltar.
+pub fn set_deny(
+    list: &mut Vec<ChannelRestriction>,
+    target: RestrictionTarget,
+    send: bool,
+    value: bool,
+) {
+    let row = match list.iter().position(|r| r.target == target) {
+        Some(i) => &mut list[i],
+        None => {
+            list.push(ChannelRestriction { target, deny_send: false, deny_modify: false });
+            list.last_mut().expect("acabou de entrar")
+        }
+    };
+    if send {
+        row.deny_send = value;
+    } else {
+        row.deny_modify = value;
+    }
 }
 
 /// O timeout de `member` ainda vale em `now`.
@@ -155,6 +202,40 @@ mod tests {
             assert!(menu(&all, id(MOD), Role::Moderator, &other, now()).is_empty(), "{other:?}");
             assert!(!can(&all, id(MOD), Role::Moderator, Action::RemoveFromVoice, &other));
         }
+    }
+
+    #[test]
+    fn who_restricts_what() {
+        let members = [member(MOD, Role::Moderator), member(MEMBER, Role::Member)];
+        let role = RestrictionTarget::Role;
+        let person = |n| RestrictionTarget::User(id(n));
+        let off = guild(Moderation::default());
+        for target in [role(Role::Member), role(Role::Moderator), person(MOD), person(MEMBER)] {
+            assert!(can_restrict(&off, id(OWNER), Role::Member, target, &members), "{target:?}");
+            assert!(!can_restrict(&off, id(MOD), Role::Moderator, target, &members), "{target:?}");
+        }
+        let on = guild(Moderation { restrict_channels: true, ..Moderation::default() });
+        assert!(can_restrict(&on, id(MOD), Role::Moderator, role(Role::Member), &members));
+        assert!(can_restrict(&on, id(MOD), Role::Moderator, person(MEMBER), &members));
+        assert!(!can_restrict(&on, id(MOD), Role::Moderator, role(Role::Moderator), &members));
+        assert!(!can_restrict(&on, id(MOD), Role::Moderator, person(MOD), &members));
+        assert!(!can_restrict(&on, id(MEMBER), Role::Member, role(Role::Member), &members));
+        // Quem já saiu do servidor não aparece para mudar.
+        assert!(!can_restrict(&on, id(OWNER), Role::Member, person(OTHER_MEMBER), &members));
+    }
+
+    #[test]
+    fn set_deny_creates_and_updates_the_row() {
+        let mut list = Vec::new();
+        let target = RestrictionTarget::User(id(MEMBER));
+        set_deny(&mut list, target, true, true);
+        set_deny(&mut list, target, false, true);
+        set_deny(&mut list, RestrictionTarget::Role(Role::Member), false, true);
+        set_deny(&mut list, target, true, false);
+        let row = |deny_send, deny_modify| ChannelRestriction { target, deny_send, deny_modify };
+        assert_eq!(list[0], row(false, true));
+        assert_eq!(list.len(), 2);
+        assert!(!list[1].deny_send && list[1].deny_modify);
     }
 
     #[test]

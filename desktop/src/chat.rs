@@ -23,9 +23,10 @@ use iced::{
     },
 };
 use proto::{
-    Channel, ChannelId, ChannelKind, ClientEvent, CreateChannelRequest, ErrorCode, Guild, GuildId,
-    Member, Message, MessageId, MessagesQuery, PresenceStatus, Role, ServerEvent, TimeoutDuration,
-    UpdateModerationRequest, User, UserId, VoiceState,
+    Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
+    ErrorCode, Guild, GuildId, Member, Message, MessageId, MessagesQuery, PresenceStatus,
+    RestrictionTarget, Role, ServerEvent, TimeoutDuration, UpdateModerationRequest, User, UserId,
+    VoiceState,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 
@@ -107,6 +108,16 @@ pub enum Msg {
     /// Botão direito num membro da lista: abre o menu de moderação dele.
     MemberMenu(UserId),
     MenuStep(MenuStep),
+    /// Botão direito num canal de texto: abre o menu dele (só para quem restringe).
+    ChannelMenu(ChannelId),
+    /// "Restrições" no menu do canal: busca a lista e abre o diálogo.
+    OpenRestrictions(ChannelId),
+    Restrictions(ChannelId, Res<Vec<ChannelRestriction>>),
+    /// Marca ou desmarca, no diálogo, o que alguém não pode fazer (`true`: escrever).
+    Deny(RestrictionTarget, bool, bool),
+    SaveRestrictions,
+    RestrictionsSaved(Res<Vec<ChannelRestriction>>),
+    CloseRestrictions,
     /// Clique fora de um menu do botão direito.
     CloseMenu,
     Moderate(GuildId, UserId, Mod),
@@ -150,6 +161,13 @@ pub enum MenuStep {
     Actions,
     Timeout,
     ConfirmKick,
+}
+
+/// O diálogo de restrições de um canal: a lista que vai no `PUT`, inteira.
+struct RestrictionsDialog {
+    channel: ChannelId,
+    list: Vec<ChannelRestriction>,
+    busy: bool,
 }
 
 /// O menu do botão direito aberto num membro.
@@ -215,6 +233,8 @@ pub struct Chat {
     /// De quem é o menu de volume aberto, e onde.
     volume_open: Option<(String, Point)>,
     member_menu: Option<MemberMenu>,
+    channel_menu: Option<(ChannelId, Point)>,
+    restrictions: Option<RestrictionsDialog>,
     cursor: Point,
 }
 
@@ -261,6 +281,8 @@ impl Chat {
             volumes: saved.volumes,
             volume_open: None,
             member_menu: None,
+            channel_menu: None,
+            restrictions: None,
             section: Section::Audio,
             cursor: Point::ORIGIN,
         };
@@ -393,6 +415,7 @@ impl Chat {
             | Msg::Members(_, Err(err))
             | Msg::ChannelCreated(_, _, Err(err))
             | Msg::Moderated(Err(err))
+            | Msg::Restrictions(_, Err(err))
             | Msg::ModerationSaved(Err(err))
             | Msg::Left(_, Err(err)) => self.report(&err),
             Msg::SelectGuild(guild) => return self.select_guild(guild),
@@ -600,8 +623,47 @@ impl Chat {
                 self.member_menu = None;
                 self.volume_open = Some((identity, self.cursor));
             }
+            Msg::ChannelMenu(channel) => {
+                self.volume_open = None;
+                self.member_menu = None;
+                self.channel_menu = Some((channel, self.cursor));
+            }
+            Msg::OpenRestrictions(channel) => {
+                self.channel_menu = None;
+                return self.call(
+                    move |api| async move { api.restrictions(channel).await },
+                    move |res| Msg::Restrictions(channel, res),
+                );
+            }
+            Msg::Restrictions(channel, Ok(list)) => {
+                self.restrictions = Some(RestrictionsDialog { channel, list, busy: false });
+            }
+            Msg::Deny(target, send, value) => {
+                if let Some(dialog) = &mut self.restrictions {
+                    moderation::set_deny(&mut dialog.list, target, send, value);
+                }
+            }
+            Msg::SaveRestrictions => {
+                if let Some(dialog) = self.restrictions.as_mut().filter(|d| !d.busy) {
+                    dialog.busy = true;
+                    let (channel, list) = (dialog.channel, dialog.list.clone());
+                    return self.call(
+                        move |api| async move { api.set_restrictions(channel, &list).await },
+                        Msg::RestrictionsSaved,
+                    );
+                }
+            }
+            // Os canais voltam pelo CHANNEL_PERMISSIONS_UPDATE, que chega a todos.
+            Msg::RestrictionsSaved(Ok(_)) | Msg::CloseRestrictions => self.restrictions = None,
+            Msg::RestrictionsSaved(Err(err)) => {
+                if let Some(dialog) = &mut self.restrictions {
+                    dialog.busy = false;
+                }
+                self.report(&err);
+            }
             Msg::MemberMenu(user) => {
                 self.volume_open = None;
+                self.channel_menu = None;
                 self.member_menu =
                     Some(MemberMenu { user, at: self.cursor, step: MenuStep::Actions });
             }
@@ -613,6 +675,7 @@ impl Chat {
             Msg::CloseMenu => {
                 self.volume_open = None;
                 self.member_menu = None;
+                self.channel_menu = None;
             }
             Msg::Moderate(guild, user, action) => {
                 self.volume_open = None;
@@ -850,6 +913,13 @@ impl Chat {
                     member.role = role;
                     member.timeout_until = timeout_until;
                 }
+                // O cargo muda o que você pode em cada canal.
+                if user_id == self.me.id {
+                    return self.load_channels(guild_id);
+                }
+            }
+            ServerEvent::ChannelPermissionsUpdate { guild_id, .. } => {
+                return self.load_channels(guild_id);
             }
             ServerEvent::GuildMemberRemove { guild_id, user_id } => {
                 if user_id == self.me.id {
@@ -865,11 +935,8 @@ impl Chat {
                     list.retain(|m| m.user.id != user_id);
                 }
             }
-            // O servidor recusar um evento não muda a tela. As restrições de canal ainda não
-            // aparecem no app (issue 06 de governança); o envio recusado mostra o erro.
-            ServerEvent::HeartbeatAck
-            | ServerEvent::Error { .. }
-            | ServerEvent::ChannelPermissionsUpdate { .. } => {}
+            // O servidor recusar um evento não muda a tela.
+            ServerEvent::HeartbeatAck | ServerEvent::Error { .. } => {}
         }
         Task::none()
     }
@@ -914,12 +981,16 @@ impl Chat {
         let channels = if self.channels.contains_key(&guild) {
             self.select_first_text(guild)
         } else {
-            self.call(
-                move |api| async move { api.channels(guild).await },
-                move |res| Msg::Channels(guild, res),
-            )
+            self.load_channels(guild)
         };
         Task::batch([channels, self.load_members(guild)])
+    }
+
+    fn load_channels(&self, guild: GuildId) -> Task<Msg> {
+        self.call(
+            move |api| async move { api.channels(guild).await },
+            move |res| Msg::Channels(guild, res),
+        )
     }
 
     fn select_first_text(&mut self, guild: GuildId) -> Task<Msg> {
@@ -971,6 +1042,13 @@ impl Chat {
             return Vec::new();
         };
         moderation::menu(g, self.me.id, self.my_role(guild), target, chrono::Utc::now())
+    }
+
+    /// Você pode mudar a linha de `target` nas restrições dos canais do servidor?
+    fn restrict_allowed(&self, guild: GuildId, target: RestrictionTarget) -> bool {
+        let Some(g) = self.guilds.iter().find(|g| g.id == guild) else { return false };
+        let members = self.members.get(&guild).map(Vec::as_slice).unwrap_or_default();
+        moderation::can_restrict(g, self.me.id, self.my_role(guild), target, members)
     }
 
     fn display_name(&self, guild: GuildId, user: UserId) -> String {
@@ -1079,6 +1157,8 @@ impl Chat {
             center(self.add_guild_dialog()).into()
         } else if let Some((inputs, outputs)) = &self.audio_dialog {
             center(self.settings_dialog(inputs, outputs)).into()
+        } else if let Some(dialog) = &self.restrictions {
+            center(self.restrictions_dialog(dialog)).into()
         } else if self.selected_guild.is_some() {
             row![self.message_pane(), self.member_list()].into()
         } else {
@@ -1101,7 +1181,11 @@ impl Chat {
             row![self.guild_bar(), self.channel_sidebar(), main.push(content)].height(Length::Fill);
         // O mouse é seguido para os menus do botão direito abrirem no cursor.
         let base = mouse_area(base).on_move(Msg::Cursor);
-        let Some(menu) = self.member_menu_view().or_else(|| self.volume_menu()) else {
+        let Some(menu) = self
+            .member_menu_view()
+            .or_else(|| self.channel_menu_view())
+            .or_else(|| self.volume_menu())
+        else {
             return base.into();
         };
         let close = mouse_area(space().width(Length::Fill).height(Length::Fill))
@@ -1221,6 +1305,85 @@ impl Chat {
         }))
     }
 
+    /// O menu do botão direito num canal de texto.
+    fn channel_menu_view(&self) -> Option<Element<'_, Msg>> {
+        let (channel, at) = self.channel_menu?;
+        Some(menu_at(at, 44.0, move || {
+            menu_item("Restrições", Msg::OpenRestrictions(channel), false)
+        }))
+    }
+
+    /// O diálogo de restrições de um canal: uma tabela para os cargos e outra para as pessoas,
+    /// com o que não podem fazer ali. Quem você não pode mudar aparece com as caixas desligadas.
+    fn restrictions_dialog<'a>(&'a self, dialog: &'a RestrictionsDialog) -> Element<'a, Msg> {
+        let guild = self.guild_of(dialog.channel);
+        let name = guild
+            .and_then(|g| self.channels.get(&g))
+            .and_then(|list| list.iter().find(|c| c.id == dialog.channel))
+            .map_or("", |c| c.name.as_str());
+        let row_of = |label: String, target: RestrictionTarget| {
+            let row = dialog.list.iter().find(|r| r.target == target);
+            let (send, modify) = row.map_or((false, false), |r| (r.deny_send, r.deny_modify));
+            let editable = guild.is_some_and(|g| self.restrict_allowed(g, target));
+            let check = |on: bool, is_send: bool| {
+                let check = checkbox(on);
+                let check = if editable {
+                    check.on_toggle(move |value| Msg::Deny(target, is_send, value))
+                } else {
+                    check
+                };
+                container(check).width(90)
+            };
+            let label = text(label).color_maybe((!editable).then_some(theme::MUTED));
+            Element::from(
+                row![label.width(Length::Fill), check(send, true), check(modify, false)]
+                    .padding([6, 12])
+                    .align_y(iced::Alignment::Center),
+            )
+        };
+        let roles = restriction_table(
+            "CARGO",
+            vec![
+                row_of("Membros".into(), RestrictionTarget::Role(Role::Member)),
+                row_of("Moderadores".into(), RestrictionTarget::Role(Role::Moderator)),
+            ],
+        );
+        let members =
+            guild.and_then(|g| self.members.get(&g)).map(Vec::as_slice).unwrap_or_default();
+        let mut people: Vec<_> = members
+            .iter()
+            .filter(|m| !m.is_owner)
+            .map(|m| row_of(m.user.display_name.clone(), RestrictionTarget::User(m.user.id)))
+            .collect();
+        if people.is_empty() {
+            let empty = text("Ninguém além do dono.").size(12).color(theme::MUTED);
+            people.push(container(empty).padding([6, 12]).into());
+        }
+        let people = restriction_table("PESSOA", people);
+        container(
+            column![
+                text!("Restrições de # {name}").size(20).font(bold()),
+                text("Ler continua liberado. O dono nunca é restringido.")
+                    .size(12)
+                    .color(theme::MUTED),
+                roles,
+                scrollable(people).height(Length::Fill),
+                row![
+                    button("Salvar")
+                        .on_press_maybe((!dialog.busy).then_some(Msg::SaveRestrictions)),
+                    button("Cancelar").on_press(Msg::CloseRestrictions).style(button::text),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12),
+        )
+        .padding(20)
+        .width(480)
+        .height(480)
+        .style(|_| card_style())
+        .into()
+    }
+
     fn guild_bar(&self) -> Element<'_, Msg> {
         let mut bar = Column::new().spacing(8).padding(12).width(72);
         for guild in &self.guilds {
@@ -1270,6 +1433,7 @@ impl Chat {
             );
             let channels = self.channels.get(&guild.id).map(Vec::as_slice).unwrap_or_default();
             side = side.push(heading("CANAIS DE TEXTO"));
+            let restricts = self.restrict_allowed(guild.id, RestrictionTarget::Role(Role::Member));
             for channel in channels.iter().filter(|c| c.kind == ChannelKind::Text) {
                 let active = self.selected_channel == Some(channel.id);
                 let label = if self.unread.contains(&channel.id) {
@@ -1277,12 +1441,16 @@ impl Chat {
                 } else {
                     text!("# {}", channel.name)
                 };
-                side = side.push(
-                    button(label)
-                        .width(Length::Fill)
-                        .on_press(Msg::SelectChannel(channel.id))
-                        .style(if active { button::secondary } else { button::text }),
-                );
+                let line = button(label)
+                    .width(Length::Fill)
+                    .on_press(Msg::SelectChannel(channel.id))
+                    .style(if active { button::secondary } else { button::text });
+                // O menu do canal só tem "Restrições": abre para quem restringe membros.
+                side = side.push(if restricts {
+                    Element::from(mouse_area(line).on_right_press(Msg::ChannelMenu(channel.id)))
+                } else {
+                    line.into()
+                });
             }
             side = side.push(heading("CANAIS DE VOZ"));
             let timeout = self.my_timeout(guild.id);
@@ -1623,12 +1791,9 @@ impl Chat {
             return center(text("Este servidor não tem canal de texto.").color(theme::MUTED))
                 .into();
         };
-        let name = self
-            .channels
-            .get(&guild)
-            .and_then(|list| list.iter().find(|c| c.id == channel_id))
-            .map(|c| c.name.as_str())
-            .unwrap_or_default();
+        let channel = self.channels.get(&guild).and_then(|l| l.iter().find(|c| c.id == channel_id));
+        let name = channel.map(|c| c.name.as_str()).unwrap_or_default();
+        let can_send = channel.is_none_or(|c| c.can_send);
         let log = self.logs.get(&channel_id);
 
         let mut list = Column::new().spacing(2).padding([8, 16]);
@@ -1696,6 +1861,9 @@ impl Chat {
                     &self.draft,
                 )
                 .padding(12),
+                None if !can_send => {
+                    text_input("Você não pode escrever neste canal", &self.draft).padding(12)
+                }
                 None => text_input("Mensagem (Enter envia)", &self.draft)
                     .on_input(Msg::Draft)
                     .on_submit(Msg::Send)
@@ -1828,6 +1996,32 @@ fn until_label(until: chrono::DateTime<chrono::Utc>) -> String {
         "%d/%m %H:%M"
     };
     local.format(format).to_string()
+}
+
+/// Uma tabela do diálogo de restrições: o cabeçalho (`title` e as duas colunas) numa faixa e as
+/// linhas embaixo, numa moldura.
+fn restriction_table<'a>(title: &'a str, rows: Vec<Element<'a, Msg>>) -> Element<'a, Msg> {
+    let column = |label| text(label).size(12).font(bold()).color(theme::MUTED).width(90);
+    let header = container(
+        row![
+            text(title).size(12).font(bold()).color(theme::MUTED).width(Length::Fill),
+            column("NÃO ESCREVE"),
+            column("NÃO MODIFICA"),
+        ]
+        .padding([6, 12]),
+    )
+    .width(Length::Fill)
+    .style(|_| container::Style {
+        border: Border::default().rounded(iced::border::top(8)),
+        ..panel(theme::SURFACE_HIGH)
+    });
+    container(column![header, Column::with_children(rows).spacing(2).padding([4, 0])])
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            border: Border { color: theme::SURFACE_HIGH, width: 1.0, radius: 8.0.into() },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// O nome de um botão da barra de servidores: numa caixa da cor da barra, em branco e negrito.

@@ -19,7 +19,7 @@ $ErrorActionPreference = "Stop"
 
 function Confirm-Step([string]$Pergunta) {
     $resposta = Read-Host "Confere: $($Pergunta)? (s/n)"
-    Test-Step $Pergunta ($resposta -eq "s")
+    Test-Step $Pergunta ($resposta.Trim() -eq "s")
 }
 
 # O membro `$Id` como `$Token` o vê em GET /guilds/{id}/members. Chame com @(Get-Membro ...):
