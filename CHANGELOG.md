@@ -8,9 +8,10 @@ existir.
 ## 0.8.0
 
 - No app desktop, o botão direito no ícone de um servidor abre as opções dele: configurações, sair ou, para o dono, excluir.
-- As Configurações abrem por cima do app, e a aba Moderação virou a aba Servidor; a moderação só aparece para o dono e os moderadores.
-- O dono pode passar o servidor para outro membro: na aba Servidor, "Transferir titularidade" abre a lista de membros. Ele vira membro comum.
-- Sair e excluir pedem confirmação, e quem está num servidor excluído recebe um aviso.
+- As Configurações abrem maiores, por cima do app; na aba Servidor, a transferência e a moderação abrem em diálogos com busca por nome.
+- O dono pode passar o servidor para outro membro, que vira o dono; quem era dono vira membro comum.
+- A lista de membros se atualiza sozinha quando alguém entra ou sai, e copiar o convite mostra um aviso verde rápido no canto.
+- Sair e excluir pedem confirmação, e quem está num servidor excluído recebe um aviso. A barra de canais e os menus ganharam tons próprios.
 
 ## 0.7.0
 

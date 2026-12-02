@@ -68,7 +68,7 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-restricoes.ps1` (restringir quem escreve num canal, por cargo ou por pessoa),
 `scripts\teste-desktop-moderacao.ps1` (no app, o menu do botão direito, o selo de cargo, a aba Moderação e o próprio timeout),
 `scripts\teste-desktop-restricoes.ps1` (no app, o diálogo de restrições do canal e a caixa desligada para quem não pode escrever) e
-`scripts\teste-desktop-servidor.ps1` (no app, o menu do ícone do servidor, a aba Servidor, sair, excluir e passar a titularidade).
+`scripts\teste-desktop-servidor.ps1` (no app, o menu do ícone do servidor, a aba Servidor, os diálogos de transferência e de moderação, sair, excluir e a lista de membros ao vivo).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):

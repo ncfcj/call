@@ -41,4 +41,18 @@ Script `scripts/teste-desktop-servidor.ps1` com o app e dois robôs:
   desligados.
 - O `GUILD_UPDATE` sai também ao renomear e ao mudar os interruptores, então um moderador vê a
   mudança na hora. Clients antigos ignoram os dois eventos novos.
+- Segunda rodada, a pedido:
+  - na aba Servidor, "Excluir servidor" (ou "Sair") fica colado à direita do nome, e
+    "Transferir titularidade" e "Moderação" ficam lado a lado;
+  - a moderação virou um diálogo próprio, com os interruptores e a lista de membros para nomear
+    ou destituir moderadores; a lista dele e a da transferência têm busca por nome;
+  - as Configurações ficaram maiores (620x580);
+  - o servidor manda `GUILD_MEMBER_ADD` quando alguém entra por convite (só na primeira vez), e
+    a lista de membros de todos se atualiza sozinha; a saída já vinha no `GUILD_MEMBER_REMOVE`;
+  - "Convite copiado" virou um aviso verde claro no canto de cima à direita, que some em uns
+    2 segundos;
+  - a barra de canais ganhou um tom abaixo do chat, os menus do botão direito e as listas dos
+    dropdowns um tom mais escuro, e os diálogos borda e sombra.
+- A skill frontend-design não carregou nesta sessão (o plugin foi ativado depois de ela
+  começar); o visual seguiu as cores que o app já usa.
 - Script: `scripts/teste-desktop-servidor.ps1`.

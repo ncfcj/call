@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use chrono::{DateTime, Utc};
 
-use crate::{ChannelId, ErrorCode, Guild, GuildId, Message, Role, UserId, VoiceState};
+use crate::{ChannelId, ErrorCode, Guild, GuildId, Member, Message, Role, UserId, VoiceState};
 
 /// Resposta de `POST /ws/ticket`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +78,12 @@ pub enum ServerEvent {
         user_id: UserId,
         role: Role,
         timeout_until: Option<DateTime<Utc>>,
+    },
+    /// Alguém entrou no servidor por um convite: ponha na lista de membros. Clients antigos
+    /// ignoram.
+    GuildMemberAdd {
+        guild_id: GuildId,
+        member: Member,
     },
     /// Alguém saiu ou foi expulso do servidor. Chega também a quem saiu, antes de a conexão dele
     /// parar de receber os eventos de lá: com `user_id` igual ao seu, tire o servidor da lista.

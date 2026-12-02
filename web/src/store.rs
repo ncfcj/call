@@ -496,6 +496,7 @@ impl Store {
             // A web está congelada: não mostra cargos nem timeout.
             ServerEvent::HeartbeatAck
             | ServerEvent::GuildMemberUpdate { .. }
+            | ServerEvent::GuildMemberAdd { .. }
             | ServerEvent::GuildMemberRemove { .. }
             | ServerEvent::ChannelPermissionsUpdate { .. }
             | ServerEvent::GuildUpdate(_)

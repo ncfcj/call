@@ -1,15 +1,16 @@
 ﻿# Teste da issue 07 de governanca no app desktop: o menu do botão direito no ícone do servidor,
-# a aba Servidor das Configurações, sair, excluir e passar a titularidade.
+# a aba Servidor das Configurações, os diálogos de transferência e de moderação (com busca),
+# sair, excluir e a lista de membros ao vivo.
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-servidor.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-servidor.ps1 -Api http://127.0.0.1:3001
 #
 # Você (no app) e dois robôs, o rui e a dona.
-# Parte 1: você cria um servidor, liga um interruptor e passa o servidor para o rui pela lista
-# de transferência das Configurações; ele te
-# nomeia moderador, e você sai pelo menu do ícone.
-# Parte 2: você exclui um servidor seu pelo menu, e a dona exclui o dela com você dentro.
+# Parte 1: você cria um servidor, o rui entra, você liga um interruptor e passa o servidor para
+# ele pelo diálogo de transferência; ele te nomeia moderador, e você sai pelo menu do ícone.
+# Parte 2: o rui entra e sai de um servidor seu, você o exclui, e a dona exclui o dela com você
+# dentro.
 # Em cada passo, o script confere a API e pergunta o que você viu.
 
 param([string]$Api = "http://127.0.0.1:3000")
@@ -53,32 +54,39 @@ $rui = Get-Token "rui$sufixo"
 $ruiId = (Invoke-Api GET "/users/@me" $null $rui).Body.id
 
 Write-Host "Parte 1: você é o dono" -ForegroundColor Cyan
-Write-Host "1. No app, entre com a sua conta e crie um servidor (o + na barra). Copie o convite dele."
+Write-Host "1. No app, entre com a sua conta e crie um servidor (o + na barra)."
+Write-Host "   Clique em 'copiar', ao lado do convite."
+Confirm-Step "apareceu 'Convite copiado' em verde claro no canto de cima à direita, e sumiu em uns 2 segundos"
+Confirm-Step "a barra de canais tem um tom diferente do chat"
 $codigo = Read-Host "Cole o código do convite"
 $guild = (Invoke-Api POST "/invites/$($codigo.Trim())" $null $rui).Body
 $g = $guild.id
 Test-Step "o rui entrou em '$($guild.name)'" ((Get-Servidores $rui) -contains $g)
-Write-Host "   Clique no ícone do servidor para recarregar a lista de membros."
-Write-Host "   Depois, botão direito no ícone do servidor."
-Confirm-Step "o menu mostra só 'Configurações do servidor' e 'Excluir servidor'"
+Confirm-Step "o rui$sufixo apareceu na lista de membros sem você clicar em nada"
+Write-Host "   Botão direito no ícone do servidor."
+Confirm-Step "o menu tem um tom diferente do fundo e mostra só 'Configurações do servidor' e 'Excluir servidor'"
 
 Write-Host ""
-Write-Host "2. No menu, 'Configurações do servidor'. Na aba Servidor, em MODERAÇÃO, ligue 'Expulsar membros'." -ForegroundColor Cyan
+Write-Host "2. No menu, 'Configurações do servidor' (abre na aba Servidor)." -ForegroundColor Cyan
+Confirm-Step "as Configurações estão maiores, por cima do app, com a lista de membros visível atrás"
+Confirm-Step "'Excluir servidor' fica colado à direita do nome, e 'Transferir titularidade' e 'Moderação' estão lado a lado"
+Write-Host "   Clique em 'Moderação' e ligue 'Expulsar membros'."
 Read-Host "Enter depois de ligar" | Out-Null
 $rui = Get-Token "rui$sufixo"
 Test-Step "o interruptor ligou na API" ((Invoke-Api GET "/guilds/$g" $null $rui).Body.moderation.kick -eq $true)
-Confirm-Step "as Configurações abrem por cima do app, com a lista de membros visível atrás"
-Confirm-Step "a aba mostra 'Transferir titularidade', 'Excluir servidor' e MODERAÇÃO"
+Write-Host "   Na busca do diálogo, digite parte do nome do rui; depois, 'zzz'."
+Confirm-Step "a busca achou o rui, e com 'zzz' apareceu 'Ninguém com esse nome.'"
+Write-Host "   Feche o diálogo de Moderação."
 
 Write-Host ""
-Write-Host "3. Clique em 'Transferir titularidade'. Na lista, escolha o rui$sufixo e clique em 'Transferir'." -ForegroundColor Cyan
+Write-Host "3. Clique em 'Transferir titularidade'. Busque o rui$sufixo, escolha e clique em 'Transferir'." -ForegroundColor Cyan
 Write-Host "   No 'tem certeza?', primeiro 'Cancelar'; depois clique em 'Transferir' de novo e confirme."
-Confirm-Step "o 'Transferir' da lista só ligou depois de escolher alguém"
+Confirm-Step "o 'Transferir' só ligou depois de escolher alguém, e a linha escolhida ficou marcada"
 Read-Host "Enter depois de transferir" | Out-Null
 $rui = Get-Token "rui$sufixo"
 Test-Step "o rui é o dono na API" ((Invoke-Api GET "/guilds/$g" $null $rui).Body.owner_id -eq $ruiId)
 Confirm-Step "apareceu o aviso de que o rui$sufixo agora é o dono, e a lista mostra o selo 'dono' nele"
-Confirm-Step "a aba agora mostra 'Sair do servidor', sem TRANSFERIR nem MODERAÇÃO"
+Confirm-Step "a aba agora mostra 'Sair do servidor' à direita do nome, sem 'Transferir' nem 'Moderação'"
 
 Write-Host ""
 Write-Host "4. O rui te nomeia moderador. Deixe a aba Servidor aberta e olhe." -ForegroundColor Cyan
@@ -88,8 +96,9 @@ $voce = @(@((Invoke-Api GET "/guilds/$g/members" $null $rui).Body) | Where-Objec
 $voceId = $voce[0].user.id
 $r = Invoke-Api PUT "/guilds/$g/members/$voceId/role" @{ role = "moderator" } $rui
 Test-Step "o rui te nomeia moderador (200)" ($r.Status -eq 200) "(status $($r.Status))"
-Confirm-Step "a MODERAÇÃO aparece, com 'Expulsar membros' marcado e as caixas desligadas"
-Write-Host "   Feche as Configurações."
+Write-Host "   Clique em 'Moderação', que apareceu."
+Confirm-Step "o diálogo mostra 'Expulsar membros' marcado, as caixas desligadas e nenhum botão nos membros"
+Write-Host "   Feche o diálogo e as Configurações."
 
 Write-Host ""
 Write-Host "5. Botão direito no ícone do servidor > 'Sair do servidor'. Primeiro 'Cancelar'; depois repita e confirme." -ForegroundColor Cyan
@@ -100,15 +109,20 @@ Test-Step "você saiu do servidor na API" ($membros.Count -eq 0)
 Confirm-Step "o 'Cancelar' não saiu, e o 'Sair' tirou o servidor da barra"
 
 Write-Host ""
-Write-Host "Parte 2: excluir" -ForegroundColor Cyan
-Write-Host "6. Crie outro servidor no app e copie o convite dele."
+Write-Host "Parte 2: entrar, sair e excluir" -ForegroundColor Cyan
+Write-Host "6. Crie outro servidor no app e copie o convite dele. Deixe-o aberto."
 $codigo = Read-Host "Cole o código do convite"
 $rui = Get-Token "rui$sufixo"
 $seu = (Invoke-Api POST "/invites/$($codigo.Trim())" $null $rui).Body.id
+Confirm-Step "o rui$sufixo apareceu na lista de membros sozinho"
+Read-Host "Enter para o rui sair" | Out-Null
+$r = Invoke-Api DELETE "/guilds/$seu/members/@me" $null (Get-Token "rui$sufixo")
+Test-Step "o rui sai (204)" ($r.Status -eq 204) "(status $($r.Status))"
+Confirm-Step "o rui$sufixo sumiu da lista de membros sozinho"
 Write-Host "   Botão direito no ícone dele > 'Excluir servidor'. Primeiro 'Cancelar'; depois repita e confirme."
 Read-Host "Enter depois de excluir" | Out-Null
-$rui = Get-Token "rui$sufixo"
-Test-Step "o servidor sumiu para o rui" (-not ((Get-Servidores $rui) -contains $seu))
+$r = Invoke-Api POST "/invites/$($codigo.Trim())" $null (Get-Token "rui$sufixo")
+Test-Step "o convite do servidor excluído não vale mais (404)" ($r.Status -eq 404) "(status $($r.Status))"
 Confirm-Step "o 'Cancelar' não excluiu, e o 'Excluir' tirou o servidor da barra"
 
 New-User "dona$sufixo" | Out-Null
@@ -118,11 +132,10 @@ Write-Host ""
 Write-Host "7. Entre no servidor da dona pelo convite:" -ForegroundColor Cyan
 Write-Host "   $($outro.invite_code)" -ForegroundColor Yellow
 Read-Host "Enter quando estiver nele" | Out-Null
-Confirm-Step "botão direito no ícone dele mostra 'Sair do servidor', sem 'Excluir' nem 'Transferir'"
+Confirm-Step "botão direito no ícone dele mostra 'Sair do servidor', sem 'Excluir'"
 Write-Host "   Agora a dona exclui o servidor. Olhe o app."
 Read-Host "Enter para excluir" | Out-Null
-$dona = Get-Token "dona$sufixo"
-$r = Invoke-Api DELETE "/guilds/$($outro.id)" $null $dona
+$r = Invoke-Api DELETE "/guilds/$($outro.id)" $null (Get-Token "dona$sufixo")
 Test-Step "a dona exclui o servidor (204)" ($r.Status -eq 204) "(status $($r.Status))"
 Confirm-Step "apareceu o aviso 'O servidor Da dona $sufixo foi excluído pelo dono.' e ele saiu da barra"
 

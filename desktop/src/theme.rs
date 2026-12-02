@@ -6,6 +6,11 @@ use iced::{Color, Theme, color, theme::Palette};
 pub const SURFACE_DARK: Color = color!(0x1e1f22);
 /// `--bg-1`: cartões e lista de membros.
 pub const SURFACE_CARD: Color = color!(0x2b2d31);
+/// Menus e listas que abrem por cima: mais escuros que tudo atrás deles.
+pub const SURFACE_FLOAT: Color = color!(0x111214);
+/// O aviso curto (ex.: convite copiado): verde claro com o texto verde escuro.
+pub const TOAST_BG: Color = color!(0xc6f0d4);
+pub const TOAST_TEXT: Color = color!(0x0d3b20);
 /// `--bg-3`: a bolinha de quem está na voz.
 pub const SURFACE_HIGH: Color = color!(0x383a40);
 pub const MUTED: Color = color!(0x949ba4);

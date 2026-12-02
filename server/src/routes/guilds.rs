@@ -525,7 +525,7 @@ pub async fn join(
             .fetch_optional(&state.db)
             .await?;
     let guild = Guild::from(row.ok_or(AppError::NotFound)?);
-    sqlx::query(
+    let added = sqlx::query(
         "INSERT INTO guild_members (guild_id, user_id) VALUES ($1, $2)
          ON CONFLICT DO NOTHING",
     )
@@ -533,6 +533,17 @@ pub async fn join(
     .bind(user.0)
     .execute(&state.db)
     .await?;
+    // Quem já era membro não aparece de novo na lista dos outros.
+    if added.rows_affected() == 1
+        && let Some(me) = super::users::find_user(&state.db, user).await?
+    {
+        let member = Member { user: me, is_owner: false, role: Role::Member, timeout_until: None };
+        state.hub.publish(
+            guild.id,
+            &ServerEvent::GuildMemberAdd { guild_id: guild.id, member },
+            None,
+        );
+    }
     Ok(Json(guild))
 }
 

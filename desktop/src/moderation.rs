@@ -94,6 +94,12 @@ pub fn timed_out(member: &Member, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     member.timeout_until.filter(|until| *until > now)
 }
 
+/// O nome bate com a busca: sem diferença de maiúsculas, em qualquer parte; busca vazia mostra
+/// todos.
+pub fn name_matches(name: &str, query: &str) -> bool {
+    name.to_lowercase().contains(&query.trim().to_lowercase())
+}
+
 /// Os itens do menu de `target`, na ordem em que aparecem.
 pub fn menu(
     guild: &Guild,
@@ -152,6 +158,14 @@ mod tests {
     fn member(n: u128, role: Role) -> Member {
         let user = User { id: id(n), username: format!("u{n}"), display_name: format!("U{n}") };
         Member { user, is_owner: n == OWNER, role, timeout_until: None }
+    }
+
+    #[test]
+    fn search_ignores_case_and_spaces_and_matches_any_part() {
+        assert!(name_matches("Ana Clara", ""));
+        assert!(name_matches("Ana Clara", "  clara "));
+        assert!(name_matches("Ana Clara", "NA C"));
+        assert!(!name_matches("Ana Clara", "bia"));
     }
 
     const ALL: Moderation =
