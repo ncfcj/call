@@ -6,7 +6,7 @@ use std::{net::SocketAddr, time::Duration};
 
 use axum::{Router, http::StatusCode};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use common::{LIVEKIT_KEY, LIVEKIT_SECRET, WEB_ORIGIN, app, call, register};
+use common::{LIVEKIT_KEY, LIVEKIT_SECRET, WEB_ORIGIN, app, call, invite_path, register};
 use futures_util::{SinkExt, StreamExt};
 use livekit_api::access_token::AccessToken;
 use serde_json::{Value, json};
@@ -151,7 +151,7 @@ impl Client {
 /// Servidor com a ana (dona) e a bia (membro). Devolve o id do servidor e do canal de texto.
 async fn guild_with_two_members(server: &Server, ana: &User, bia: &User) -> (String, String) {
     let guild = rest(server, ana, "POST", "/guilds", Some(json!({"name": "Amigos"}))).await;
-    let invite = format!("/invites/{}", guild["invite_code"].as_str().unwrap());
+    let invite = invite_path(&server.app, &ana.token, &guild).await;
     rest(server, bia, "POST", &invite, None).await;
     let g = guild["id"].as_str().unwrap().to_owned();
     let channels = rest(server, ana, "GET", &format!("/guilds/{g}/channels"), None).await;
@@ -594,7 +594,7 @@ async fn a_new_member_reaches_the_list_once(db: PgPool) {
     let mut ws_ana = Client::connect(&server, &ana).await;
     ws_ana.subscribe(g).await;
 
-    let invite = format!("/invites/{}", guild["invite_code"].as_str().unwrap());
+    let invite = invite_path(&server.app, &ana.token, &guild).await;
     rest(&server, &bia, "POST", &invite, None).await;
     let added = ws_ana.next_of("GUILD_MEMBER_ADD").await;
     assert_eq!(added["d"]["guild_id"], g);

@@ -37,11 +37,12 @@ $rafaId = (Invoke-Api GET "/users/@me" $null $rafa).Body.id
 $nome = "Expulsar $sufixo"
 $guild = (Invoke-Api POST "/guilds" @{ name = $nome } $dono).Body
 $g = $guild.id
-Invoke-Api POST "/invites/$($guild.invite_code)" $null $rafa | Out-Null
+$convite = New-Invite $g $dono
+Invoke-Api POST "/invites/$convite" $null $rafa | Out-Null
 
 Write-Host ""
 Write-Host "1. No app, entre com a sua conta (ou cadastre uma) e entre no servidor pelo convite:" -ForegroundColor Cyan
-Write-Host "   $($guild.invite_code)" -ForegroundColor Yellow
+Write-Host "   $convite" -ForegroundColor Yellow
 Write-Host "   Depois entre no canal de voz do servidor '$nome'."
 Read-Host "Enter quando estiver na chamada" | Out-Null
 
@@ -65,7 +66,7 @@ Confirm-Step "'$nome' saiu da barra de servidores e o app abriu outro servidor (
 Confirm-Step "você saiu da chamada de voz (os botões de voz sumiram)"
 
 Write-Host ""
-Write-Host "4. Entre de novo pelo mesmo convite: $($guild.invite_code)" -ForegroundColor Cyan
+Write-Host "4. Entre de novo pelo mesmo convite: $convite" -ForegroundColor Cyan
 Read-Host "Enter quando estiver de volta" | Out-Null
 $volta = @(@((Invoke-Api GET "/guilds/$g/members" $null $dono).Body) | Where-Object { $_.user.id -eq $voceId })
 Test-Step "você volta como membro comum" ($volta.Count -eq 1 -and $volta[0].role -eq "member") "(cargo $($volta[0].role))"

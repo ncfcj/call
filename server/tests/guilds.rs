@@ -3,7 +3,7 @@
 mod common;
 
 use axum::{Router, http::StatusCode};
-use common::{Reply, app, call, register};
+use common::{Reply, app, call, invite_path, register};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -47,7 +47,7 @@ async fn new_guild_has_owner_and_default_channels(db: PgPool) {
     let ana = user(&app, "ana").await;
     let guild = create_guild(&app, &ana, "  Amigos ").await;
     assert_eq!(guild["name"], "Amigos");
-    assert_eq!(guild["invite_code"].as_str().unwrap().len(), 8);
+    assert_eq!(guild["invite_code"], "", "o código fixo foi aposentado; o campo fica vazio");
 
     let mine = get(&app, &ana, "/users/@me/guilds").await;
     assert_eq!(mine.status, StatusCode::OK);
@@ -80,12 +80,12 @@ async fn invalid_guild_name_is_rejected(db: PgPool) {
 }
 
 #[sqlx::test(migrations = "../migrations")]
-async fn invite_code_joins_the_guild(db: PgPool) {
+async fn generated_invite_joins_the_guild(db: PgPool) {
     let app = app(db);
     let ana = user(&app, "ana").await;
     let bia = user(&app, "bia").await;
     let guild = create_guild(&app, &ana, "Amigos").await;
-    let invite = format!("/invites/{}", guild["invite_code"].as_str().unwrap());
+    let invite = invite_path(&app, &ana, &guild).await;
 
     let r = send(&app, &bia, "POST", &invite, None).await;
     assert_eq!(r.status, StatusCode::OK);
@@ -143,8 +143,7 @@ async fn only_the_owner_manages_guild_and_channels(db: PgPool) {
     let bia = user(&app, "bia").await;
     let guild = create_guild(&app, &ana, "Amigos").await;
     let g = id(&guild).to_owned();
-    send(&app, &bia, "POST", &format!("/invites/{}", guild["invite_code"].as_str().unwrap()), None)
-        .await;
+    send(&app, &bia, "POST", &invite_path(&app, &ana, &guild).await, None).await;
     let channel = text_channel(&app, &ana, &guild).await;
 
     let rename = Some(json!({"name": "Novo nome"}));
@@ -193,8 +192,7 @@ async fn members_leave_but_the_owner_does_not(db: PgPool) {
     let bia = user(&app, "bia").await;
     let guild = create_guild(&app, &ana, "Amigos").await;
     let g = id(&guild);
-    send(&app, &bia, "POST", &format!("/invites/{}", guild["invite_code"].as_str().unwrap()), None)
-        .await;
+    send(&app, &bia, "POST", &invite_path(&app, &ana, &guild).await, None).await;
     let leave = format!("/guilds/{g}/members/@me");
 
     let r = send(&app, &ana, "DELETE", &leave, None).await;
@@ -275,8 +273,7 @@ async fn messages_outlive_their_author(db: PgPool) {
     let ana = user(&app, "ana").await;
     let bia = user(&app, "bia").await;
     let guild = create_guild(&app, &ana, "Amigos").await;
-    send(&app, &bia, "POST", &format!("/invites/{}", guild["invite_code"].as_str().unwrap()), None)
-        .await;
+    send(&app, &bia, "POST", &invite_path(&app, &ana, &guild).await, None).await;
     let channel = text_channel(&app, &ana, &guild).await;
     let uri = format!("/channels/{channel}/messages");
     send(&app, &bia, "POST", &uri, Some(json!({"content": "tchau"}))).await;
@@ -300,7 +297,7 @@ async fn guild_with_members(app: &Router) -> (Value, [String; 3], [String; 3]) {
         ids.push(r.body["user"]["id"].as_str().unwrap().to_owned());
     }
     let guild = create_guild(app, &tokens[0], "Amigos").await;
-    let invite = format!("/invites/{}", guild["invite_code"].as_str().unwrap());
+    let invite = invite_path(app, &tokens[0], &guild).await;
     for token in &tokens[1..] {
         assert_eq!(send(app, token, "POST", &invite, None).await.status, StatusCode::OK);
     }
@@ -476,7 +473,7 @@ async fn kick_follows_the_permission_matrix(db: PgPool) {
         send(&app, &ana, "DELETE", &kick(&bia_id), None).await.status,
         StatusCode::NO_CONTENT
     );
-    let invite = format!("/invites/{}", guild["invite_code"].as_str().unwrap());
+    let invite = invite_path(&app, &ana, &guild).await;
     for token in [&bia, &caio] {
         assert_eq!(send(&app, token, "POST", &invite, None).await.status, StatusCode::OK);
     }

@@ -25,7 +25,8 @@ $caioId = (Invoke-Api GET "/users/@me" $null $caio).Body.id
 $anaId = (Invoke-Api GET "/users/@me" $null $ana).Body.id
 $guild = (Invoke-Api POST "/guilds" @{ name = "Cargos" } $ana).Body
 $g = $guild.id
-foreach ($t in @($bia, $caio)) { Invoke-Api POST "/invites/$($guild.invite_code)" $null $t | Out-Null }
+$convite = New-Invite $g $ana
+foreach ($t in @($bia, $caio)) { Invoke-Api POST "/invites/$convite" $null $t | Out-Null }
 $m = $guild.moderation
 Test-Step "os interruptores nascem desligados" (
     -not $m.kick -and -not $m.timeout -and -not $m.remove_from_voice -and -not $m.restrict_channels)

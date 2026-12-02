@@ -154,9 +154,6 @@ fn ChannelSidebar() -> impl IntoView {
             <Show when=move || guild.get().is_some()>
                 <header>
                     <h2>{move || guild.get().map(|g| g.name)}</h2>
-                    <p class="invite" title="Mande este código para quem quiser entrar">
-                        "Convite: " <code>{move || guild.get().map(|g| g.invite_code)}</code>
-                    </p>
                 </header>
                 <h3>"Canais de texto"</h3>
                 <For
