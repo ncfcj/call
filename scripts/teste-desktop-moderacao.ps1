@@ -22,7 +22,8 @@ function Confirm-Step([string]$Pergunta) {
     Test-Step $Pergunta ($resposta -eq "s")
 }
 
-# O membro `$Id` como `$Token` o vê em GET /guilds/{id}/members.
+# O membro `$Id` como `$Token` o vê em GET /guilds/{id}/members. Chame com @(Get-Membro ...):
+# o return desmonta a lista de um item só, e o .Count de um objeto solto é vazio no PS 5.1.
 function Get-Membro($Token, $Guild, $Id) {
     return @(@((Invoke-Api GET "/guilds/$Guild/members" $null $Token).Body) | Where-Object { $_.user.id -eq $Id })
 }
@@ -49,13 +50,13 @@ $codigo = Read-Host "Cole o código do convite"
 $guild = (Invoke-Api POST "/invites/$($codigo.Trim())" $null $bia).Body
 $g = $guild.id
 Invoke-Api POST "/invites/$($codigo.Trim())" $null $caio | Out-Null
-Test-Step "a bia e o caio entraram em '$($guild.name)'" ((Get-Membro $bia $g $caioId).Count -eq 1)
+Test-Step "a bia e o caio entraram em '$($guild.name)'" (@(Get-Membro $bia $g $caioId).Count -eq 1)
 Confirm-Step "bia$sufixo e caio$sufixo aparecem na lista de membros, e você com o selo 'dono'"
 
 Write-Host ""
 Write-Host "2. Botão direito na bia$sufixo > 'Nomear moderador'." -ForegroundColor Cyan
 Read-Host "Enter depois de nomear" | Out-Null
-Test-Step "a bia é moderadora na API" ((Get-Membro $bia $g $biaId)[0].role -eq "moderator")
+Test-Step "a bia é moderadora na API" (@(Get-Membro $bia $g $biaId)[0].role -eq "moderator")
 Confirm-Step "a bia$sufixo ganhou o selo 'moderador' na lista"
 
 Write-Host ""
@@ -73,18 +74,18 @@ Confirm-Step "o caio$sufixo voltou ao normal (a bia tirou)"
 Write-Host ""
 Write-Host "4. Botão direito no caio$sufixo > 'Dar timeout' > '5 minutos'." -ForegroundColor Cyan
 Read-Host "Enter depois de dar o timeout" | Out-Null
-$ate = (Get-Membro $bia $g $caioId)[0].timeout_until
+$ate = @(Get-Membro $bia $g $caioId)[0].timeout_until
 Test-Step "o caio está de timeout na API" ($null -ne $ate) "(até $ate)"
 Confirm-Step "o caio$sufixo está cinza, com 'timeout até HH:MM' daqui a 5 minutos"
 Write-Host "   Botão direito no caio$sufixo de novo > 'Tirar timeout'."
 Read-Host "Enter depois de tirar" | Out-Null
-Test-Step "o timeout do caio saiu na API" ($null -eq (Get-Membro $bia $g $caioId)[0].timeout_until)
+Test-Step "o timeout do caio saiu na API" ($null -eq @(Get-Membro $bia $g $caioId)[0].timeout_until)
 Confirm-Step "o caio$sufixo voltou ao normal na lista"
 
 Write-Host ""
 Write-Host "5. Botão direito no caio$sufixo > 'Expulsar'. Primeiro clique em 'Cancelar'; depois repita e confirme." -ForegroundColor Cyan
 Read-Host "Enter depois de expulsar" | Out-Null
-Test-Step "o caio saiu do servidor na API" ((Get-Membro $bia $g $caioId).Count -eq 0)
+Test-Step "o caio saiu do servidor na API" (@(Get-Membro $bia $g $caioId).Count -eq 0)
 Confirm-Step "o 'Cancelar' não expulsou, e o 'Expulsar' tirou o caio$sufixo da lista"
 Confirm-Step "botão direito em você mesmo não abre menu"
 
