@@ -119,6 +119,10 @@ async fn handle(state: &AppState, conn: ConnId, user: UserId, text: &str) -> Opt
         return Some(error_event(ErrorCode::Validation, "evento desconhecido ou malformado"));
     };
     let result: AppResult<Option<ServerEvent>> = async {
+        // O heartbeat não consulta o banco; os outros eventos, sim.
+        if event != ClientEvent::Heartbeat {
+            state.limits.ws_event.check(user)?;
+        }
         match event {
             ClientEvent::Heartbeat => Ok(Some(ServerEvent::HeartbeatAck)),
             ClientEvent::Subscribe { guild_id } => {
