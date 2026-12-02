@@ -60,6 +60,8 @@ Script `scripts/teste-desktop-servidor.ps1` com o app e dois robôs:
 - Quinta rodada, a pedido: o diálogo de adicionar servidor foi refeito no estilo dos outros
   (duas seções com dica, um "ou" no meio, Criar e Entrar só ligam com algo escrito, e um botão
   Cancelar). Ele continua no lugar do chat, não por cima, para o clique noutro servidor fechá-lo.
+- Sexta rodada, a pedido: "Excluir servidor" (ou "Sair") fica logo abaixo de "Transferir
+  titularidade" e "Moderação", não mais no fim da aba.
 - A skill frontend-design não carregou nesta sessão (o plugin foi ativado depois de ela
   começar); o visual seguiu as cores que o app já usa.
 - Script: `scripts/teste-desktop-servidor.ps1`.

@@ -76,7 +76,7 @@ Write-Host "2. No menu, 'Configurações do servidor' (abre na aba Servidor)." -
 Confirm-Step "as Configurações estão maiores, por cima do app, com a lista de membros visível atrás"
 Write-Host "   Olhe as abas Áudio e Sobre, e volte para a aba Servidor."
 Confirm-Step "no Áudio, Microfone, Saída e Apertar para falar estão bem separados, e o Sobre não tem mais o texto 'Chat de texto e voz...'"
-Confirm-Step "'Transferir titularidade' e 'Moderação' estão lado a lado, e 'Excluir servidor' fica no fim da aba, logo acima do 'Fechar'"
+Confirm-Step "'Transferir titularidade' e 'Moderação' estão lado a lado, e 'Excluir servidor' fica logo abaixo deles"
 Write-Host "   Clique em 'Moderação' e ligue 'Expulsar membros'."
 Read-Host "Enter depois de ligar" | Out-Null
 $rui = Get-Token "rui$sufixo"
@@ -93,7 +93,7 @@ Read-Host "Enter depois de transferir" | Out-Null
 $rui = Get-Token "rui$sufixo"
 Test-Step "o rui é o dono na API" ((Invoke-Api GET "/guilds/$g" $null $rui).Body.owner_id -eq $ruiId)
 Confirm-Step "apareceu o aviso de que o rui$sufixo agora é o dono, e a lista mostra o selo 'dono' nele"
-Confirm-Step "a aba agora mostra 'Sair do servidor' no fim, sem 'Transferir' nem 'Moderação'"
+Confirm-Step "a aba agora mostra 'Sair do servidor', sem 'Transferir' nem 'Moderação'"
 
 Write-Host ""
 Write-Host "4. O rui te nomeia moderador. Deixe a aba Servidor aberta e olhe." -ForegroundColor Cyan

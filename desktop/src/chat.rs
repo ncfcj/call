@@ -1846,7 +1846,7 @@ impl Chat {
     }
 
     /// A aba Servidor: o nome, os botões que abrem a transferência (o dono) e a moderação (o
-    /// dono e os moderadores) e, no fim, sair ou excluir.
+    /// dono e os moderadores) e, embaixo deles, sair ou excluir.
     fn server_settings<'a>(&'a self, guild: &'a Guild) -> Element<'a, Msg> {
         let id = guild.id;
         let owner = guild.owner_id == self.me.id;
@@ -1881,8 +1881,8 @@ impl Chat {
         if owner || self.my_role(id) == Role::Moderator {
             col = col.push(heading("OPÇÕES")).push(options);
         }
-        // Excluir (ou sair) fica no fim da aba, logo acima do Fechar, longe das outras opções.
-        col.push(space().height(Length::Fill))
+        // Excluir (ou sair) fica logo abaixo das outras opções, com um respiro antes.
+        col.push(space().height(8))
             .push(
                 button(text(label).size(13))
                     .padding([6, 12])
