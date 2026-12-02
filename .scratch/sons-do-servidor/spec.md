@@ -1,6 +1,7 @@
 # Sons do servidor: uma mesa de sons tocada na chamada
 
 Status: needs-triage
+Prioridade: baixa (20) — diversão; mexe na mixagem local e no pipeline de arquivo
 Depende de: governança 01 (cargos), para decidir quem gerencia os sons. Reaproveita o pipeline
 seguro do avatar (spec de perfil) como modelo. A mixagem local usa o mesmo ponto do `AdmProxy` da
 spec de clipes de áudio.

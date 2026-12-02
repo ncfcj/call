@@ -1,6 +1,7 @@
 # Acesso à tela compartilhada (estilo AnyDesk e TeamViewer)
 
 Status: needs-triage
+Prioridade: baixa (25) — depende do compartilhamento de tela; risco de segurança alto
 Depende de: `compartilhamento-de-tela`
 Bloqueia: `jogo-remoto` (reaproveita a permissão e o envio de comandos)
 

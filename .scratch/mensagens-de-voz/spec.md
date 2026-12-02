@@ -1,6 +1,7 @@
 # Mensagens de voz nos canais de texto
 
 Status: needs-triage
+Prioridade: baixa (19) — depende do armazenamento e dos anexos das imagens
 Depende de:
 
 - o ADR de armazenamento de arquivos;

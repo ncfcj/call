@@ -1,6 +1,6 @@
 # Timeout com prazo e remover da chamada
 
-Status: ready-for-human
+Status: resolved
 Depende de: 01
 
 ## O que fazer

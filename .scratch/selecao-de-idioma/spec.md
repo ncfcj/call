@@ -1,6 +1,7 @@
 # Seleção de idioma com pacotes de idioma
 
 Status: needs-triage
+Prioridade: baixa (24) — o plano pede depois da Fase 6, para não traduzir texto que vai mudar
 Depende de: issue 05 de `desktop-ajustes` (a tela de Configurações, onde fica a escolha); melhor
 depois da Fase 6 (revisão da UI), para não traduzir textos que ainda vão mudar
 Bloqueia: nada

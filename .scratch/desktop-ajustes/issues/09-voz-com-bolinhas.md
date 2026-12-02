@@ -1,6 +1,6 @@
 # Quem está na voz com a bolinha de foto, como na web
 
-Status: ready-for-human
+Status: resolved
 
 ## O problema
 

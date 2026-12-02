@@ -1,6 +1,6 @@
 # Microfone e fone salvos não funcionam ao entrar na chamada
 
-Status: ready-for-agent
+Status: resolved
 
 ## O problema
 

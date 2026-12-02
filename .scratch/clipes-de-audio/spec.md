@@ -1,6 +1,7 @@
 # Clipes de áudio: salvar os últimos segundos da chamada
 
 Status: needs-triage
+Prioridade: baixa (22) — opcional e desligado por padrão
 Depende de: nada. Mexe no patch do `AdmProxy` em `vendor/`, o mesmo da porta do microfone.
 
 ## Objetivo

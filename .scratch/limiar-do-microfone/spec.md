@@ -1,6 +1,7 @@
 # Limiar de acionamento do microfone (sensibilidade de entrada)
 
 Status: needs-triage
+Prioridade: alta (3) — com o microfone aberto, respiração e teclado vão para a chamada; mexe pouco no código
 Depende de: nada. Mexe na porta do microfone do patch em `vendor/webrtc-sys` (issue 04 dos ajustes
 do desktop).
 
