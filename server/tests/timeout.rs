@@ -243,7 +243,10 @@ async fn remove_from_call_calls_livekit_with_room_and_identity(db: PgPool) {
 
     assert_eq!(s.remove_from_call(&s.caio, &s.bia, &s.voice).await, StatusCode::NO_CONTENT);
     assert_eq!(s.rooms.removed(), [s.removed(&s.bia)]);
-    assert_eq!(s.log().await, [("remove_from_voice".to_owned(), None)]);
+    assert_eq!(
+        s.log().await,
+        [("role".to_owned(), Some("moderator".to_owned())), ("remove_from_voice".to_owned(), None)]
+    );
     // Remover da chamada não impede de voltar.
     assert_eq!(s.voice_token(&s.bia).await.status, StatusCode::OK);
 }
