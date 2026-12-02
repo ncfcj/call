@@ -2143,25 +2143,78 @@ impl Chat {
         .into()
     }
 
-    fn add_guild_dialog(&self) -> Element<'_, Msg> {
+    /// Criar um servidor ou entrar num por convite: duas seções, separadas por um "ou".
+    fn add_guild_dialog<'a>(&'a self) -> Element<'a, Msg> {
         let busy = self.forms.busy;
-        let body = column![
-            text("Criar um servidor").size(20),
+        let section = |title, hint, field: Element<'a, Msg>, action: Element<'a, Msg>| {
+            container(
+                column![
+                    text(title).size(12).font(bold()).color(theme::MUTED),
+                    text(hint).size(13).color(theme::MUTED),
+                    row![field, action].spacing(8).align_y(iced::Alignment::Center),
+                ]
+                .spacing(8),
+            )
+            .padding(16)
+            .width(Length::Fill)
+            .style(|_| section_style())
+        };
+        let ready = |value: &str| (!busy && !value.trim().is_empty()).then_some(());
+        let create = section(
+            "CRIAR UM SERVIDOR",
+            "Você vira o dono e pode chamar quem quiser.",
             text_input("Nome do servidor", &self.forms.guild_name)
                 .on_input(Msg::GuildName)
                 .on_submit(Msg::CreateGuild)
-                .padding(10),
-            button("Criar").on_press_maybe((!busy).then_some(Msg::CreateGuild)),
-            text("Entrar com um convite").size(20),
-            text_input("Código, ex.: hCXDYXjN", &self.forms.invite)
+                .padding([8, 12])
+                .style(field_style)
+                .into(),
+            button(text("Criar").size(14))
+                .padding([8, 18])
+                .on_press_maybe(ready(&self.forms.guild_name).map(|()| Msg::CreateGuild))
+                .into(),
+        );
+        let join = section(
+            "ENTRAR COM UM CONVITE",
+            "Cole o código que recebeu, ex.: hCXDYXjN.",
+            text_input("Código do convite", &self.forms.invite)
                 .on_input(Msg::InviteCode)
                 .on_submit(Msg::JoinGuild)
-                .padding(10),
-            button("Entrar").on_press_maybe((!busy).then_some(Msg::JoinGuild)),
-            button("Cancelar").on_press(Msg::Dialog(false)).style(button::text),
-        ]
-        .spacing(12);
-        container(body).padding(32).max_width(380).style(|_| card_style()).into()
+                .padding([8, 12])
+                .style(field_style)
+                .into(),
+            button(text("Entrar").size(14))
+                .padding([8, 18])
+                .on_press_maybe(ready(&self.forms.invite).map(|()| Msg::JoinGuild))
+                .into(),
+        );
+        let line = || {
+            container(space()).height(1).width(Length::Fill).style(|_| panel(theme::SURFACE_HIGH))
+        };
+        let or = row![line(), text("ou").size(12).color(theme::MUTED), line()]
+            .spacing(10)
+            .align_y(iced::Alignment::Center);
+        container(
+            column![
+                text("Adicionar um servidor").size(20).font(bold()),
+                text("Crie o seu ou entre num que já existe.").size(13).color(theme::MUTED),
+                create,
+                or,
+                join,
+                row![
+                    space().width(Length::Fill),
+                    button("Cancelar")
+                        .padding([6, 14])
+                        .on_press(Msg::Dialog(false))
+                        .style(button::secondary),
+                ],
+            ]
+            .spacing(14),
+        )
+        .padding(24)
+        .width(480)
+        .style(|_| card_style())
+        .into()
     }
 
     fn message_pane(&self) -> Element<'_, Msg> {
@@ -2579,19 +2632,24 @@ fn search_box(value: &str) -> Element<'_, Msg> {
     text_input("Buscar pelo nome", value)
         .on_input(Msg::MemberFilter)
         .padding([8, 12])
-        .style(|theme: &iced::Theme, status| text_input::Style {
-            background: theme::SURFACE_DARK.into(),
-            border: Border {
-                color: match status {
-                    text_input::Status::Focused { .. } => theme.palette().primary,
-                    _ => theme::SURFACE_HIGH,
-                },
-                width: 1.0,
-                radius: 6.0.into(),
-            },
-            ..text_input::default(theme, status)
-        })
+        .style(field_style)
         .into()
+}
+
+/// As caixas de texto dos diálogos: escuras, com a borda da cor principal quando em foco.
+fn field_style(theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
+    text_input::Style {
+        background: theme::SURFACE_DARK.into(),
+        border: Border {
+            color: match status {
+                text_input::Status::Focused { .. } => theme.palette().primary,
+                _ => theme::SURFACE_HIGH,
+            },
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..text_input::default(theme, status)
+    }
 }
 
 /// As linhas de uma lista de membros, rolando, num bloco; sem ninguém, o porquê.

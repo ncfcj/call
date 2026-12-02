@@ -56,6 +56,7 @@ $ruiId = (Invoke-Api GET "/users/@me" $null $rui).Body.id
 Write-Host "Parte 1: você é o dono" -ForegroundColor Cyan
 Write-Host "1. No app, entre com a sua conta e crie um servidor (o + na barra)."
 Write-Host "   (Se já tiver outro servidor: abra o +, clique no ícone de outro servidor e veja o diálogo fechar.)"
+Confirm-Step "o diálogo do + tem as seções 'Criar um servidor' e 'Entrar com um convite', um 'ou' entre elas e o botão 'Cancelar'"
 Write-Host "   Clique em 'copiar', ao lado do convite."
 Confirm-Step "apareceu 'Convite copiado' em verde claro no canto de cima à direita, e sumiu em uns 2 segundos"
 Confirm-Step "a barra de canais tem um tom diferente do chat"

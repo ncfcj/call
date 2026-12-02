@@ -57,6 +57,9 @@ Script `scripts/teste-desktop-servidor.ps1` com o app e dois robôs:
   a aba Áudio tem mais espaço entre as opções, e o Sobre perdeu o texto de descrição.
 - Quarta rodada, a pedido: "Excluir servidor" (ou "Sair") voltou para o fim da aba Servidor,
   logo acima do Fechar; e trocar de servidor fecha o diálogo de criar ou entrar num servidor.
+- Quinta rodada, a pedido: o diálogo de adicionar servidor foi refeito no estilo dos outros
+  (duas seções com dica, um "ou" no meio, Criar e Entrar só ligam com algo escrito, e um botão
+  Cancelar). Ele continua no lugar do chat, não por cima, para o clique noutro servidor fechá-lo.
 - A skill frontend-design não carregou nesta sessão (o plugin foi ativado depois de ela
   começar); o visual seguiu as cores que o app já usa.
 - Script: `scripts/teste-desktop-servidor.ps1`.
