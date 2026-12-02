@@ -1,6 +1,7 @@
 # Mensagens privadas entre usuários
 
 Status: needs-triage
+Prioridade: alta (4) — funcionalidade básica de um chat; destrava a chamada privada e o vídeo privado
 Depende de: nada (é a base da chamada privada)
 Bloqueia: `chamada-privada`
 

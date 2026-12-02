@@ -1,6 +1,6 @@
 # Governança dos servidores: cargos e moderação
 
-Status: ready-for-agent
+Status: resolved
 Depende de: nada. Entra antes da `chamada-de-video` ou junto: remover da chamada vale para voz e
 vídeo, que usam a mesma sala do LiveKit.
 

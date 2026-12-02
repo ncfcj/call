@@ -1,6 +1,7 @@
 # Aparência: cores e fontes do app, só para você
 
 Status: needs-triage
+Prioridade: baixa (23) — só cosmético; melhor depois do tema da Fase 6
 Depende de: nada (o estilo do nome, que os outros veem, está em `.scratch/perfil/`)
 
 ## Objetivo

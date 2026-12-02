@@ -1,6 +1,7 @@
 # Convites com uso e prazo limitados
 
 Status: ready-for-agent
+Prioridade: média (13) — falta listar e revogar convites e limpar os vencidos (a issue 02 tem prioridade própria)
 Depende de: governança (cargos de dono e moderador).
 
 ## Objetivo

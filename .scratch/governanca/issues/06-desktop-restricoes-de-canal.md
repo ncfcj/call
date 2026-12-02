@@ -1,6 +1,6 @@
 # Desktop: restrições do canal e caixa de mensagem desligada
 
-Status: ready-for-human
+Status: resolved
 Depende de: 04
 
 ## O que fazer

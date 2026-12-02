@@ -1,6 +1,6 @@
 # Desktop: menus de moderação, selo de cargo e aba Moderação
 
-Status: ready-for-human
+Status: resolved
 Depende de: 01, 02 e 03
 
 ## O que fazer

@@ -1,6 +1,6 @@
 # Tela de atualização na abertura, com as novidades
 
-Status: ready-for-human
+Status: resolved
 Depende de: 01
 
 ## O que fazer

@@ -1,6 +1,7 @@
 # Atualização silenciosa: o Call se atualiza sem abrir o instalador
 
 Status: needs-triage
+Prioridade: média (8) — a janela do instalador assusta quem atualiza
 Depende de: nada. Mexe em `desktop/src/update.rs` e nas telas de atualização em `desktop/src/main.rs`.
 
 ## Objetivo

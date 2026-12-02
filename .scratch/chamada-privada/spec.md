@@ -1,6 +1,7 @@
 # Chamadas de áudio privadas, fora de servidores
 
 Status: needs-triage
+Prioridade: média (11) — depende das mensagens privadas
 Depende de: `mensagens-privadas` (a chamada nasce de uma conversa privada)
 Bloqueia: a parte privada de `chamada-de-video`
 

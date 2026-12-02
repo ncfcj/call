@@ -1,6 +1,7 @@
 # Envio de imagens nos canais de texto
 
 Status: needs-triage
+Prioridade: média (10) — muito pedida num chat, mas precisa antes do ADR de armazenamento
 Depende de: um ADR de armazenamento de arquivos, sobre object storage (ver "Pontos de atenção"). O
 pipeline de imagem segue a regra do avatar da spec de perfil: se o perfil vier antes, o módulo de
 validação é reaproveitado; se não, nasce aqui e o perfil o reaproveita.

@@ -1,6 +1,6 @@
 # Tab não passa do usuário para a senha, e Enter não entra, no login do app desktop
 
-Status: ready-for-agent
+Status: resolved
 
 ## O problema
 

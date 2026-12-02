@@ -1,6 +1,7 @@
 # Chamadas de vídeo, privadas e em servidores
 
 Status: needs-triage
+Prioridade: baixa (17) — trabalho grande; destrava o compartilhamento de tela
 Depende de: nada para o vídeo nos canais de voz de servidor; `chamada-privada` para o vídeo na
 chamada privada
 Bloqueia: `compartilhamento-de-tela` (reaproveita a publicação e a exibição de vídeo)

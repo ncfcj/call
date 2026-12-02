@@ -1,6 +1,6 @@
 # Convites gerados pelo dono e pelos moderadores, de uso único ou com prazo
 
-Status: ready-for-human
+Status: resolved
 Depende de: governança 07 (aba e diálogos do servidor)
 
 ## O que fazer

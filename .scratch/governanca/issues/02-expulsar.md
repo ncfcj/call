@@ -1,6 +1,6 @@
 # Expulsar do servidor
 
-Status: ready-for-human
+Status: resolved
 Depende de: 01
 
 ## O que fazer

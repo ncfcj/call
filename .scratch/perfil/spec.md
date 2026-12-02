@@ -1,6 +1,7 @@
 # Perfil do usuário: sobre, avatar, estilo do nome e mini-perfil
 
 Status: needs-triage
+Prioridade: média (9) — avatar e sobre; o pipeline seguro de imagem é reaproveitado depois
 Depende de: nada
 Bloqueia: nada. A `aparencia` (customização local) é independente; só a aba das Configurações é
 compartilhada.

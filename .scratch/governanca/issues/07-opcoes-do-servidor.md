@@ -1,6 +1,6 @@
 # Desktop: opções do servidor e transferência de titularidade
 
-Status: ready-for-human
+Status: resolved
 Depende de: 05
 
 ## O que fazer

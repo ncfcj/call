@@ -1,6 +1,6 @@
 # Restringir quem escreve ou modifica num canal de texto
 
-Status: ready-for-human
+Status: resolved
 Depende de: 01
 
 ## O que fazer

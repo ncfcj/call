@@ -1,6 +1,7 @@
 # Compartilhamento de tela
 
 Status: needs-triage
+Prioridade: baixa (18) — depende da chamada de vídeo
 Depende de: `chamada-de-video` (publicação e exibição de vídeo no app)
 Bloqueia: `acesso-a-tela-compartilhada`, `jogo-remoto`
 

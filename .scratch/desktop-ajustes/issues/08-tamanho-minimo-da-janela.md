@@ -1,6 +1,6 @@
 # Tamanho mínimo da janela do app desktop
 
-Status: ready-for-human
+Status: resolved
 
 ## O problema
 
