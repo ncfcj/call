@@ -45,7 +45,8 @@ $biaId = (Invoke-Api GET "/users/@me" $null $bia).Body.id
 $caioId = (Invoke-Api GET "/users/@me" $null $caio).Body.id
 
 Write-Host "Parte 1: você é o dono" -ForegroundColor Cyan
-Write-Host "1. No app, entre com a sua conta e crie um servidor (o + na barra). Copie o convite dele."
+Write-Host "1. No app, entre com a sua conta e crie um servidor (o + na barra)."
+Write-Host "   Depois, clique em 'Convite', escolha 'Com prazo' e 'Sem limite', gere e copie o código."
 $codigo = Read-Host "Cole o código do convite"
 $guild = (Invoke-Api POST "/invites/$($codigo.Trim())" $null $bia).Body
 $g = $guild.id

@@ -7,11 +7,11 @@ existir.
 
 ## 0.8.0
 
-- No app desktop, o botão direito no ícone de um servidor abre as opções dele: configurações, sair ou, para o dono, excluir.
+- No app desktop, o botão direito no ícone de um servidor abre as opções dele: configurações, sair ou, para o dono, excluir, sempre com confirmação.
 - As Configurações abrem maiores, por cima do app; na aba Servidor, a transferência e a moderação abrem em diálogos com busca por nome.
-- O dono pode passar o servidor para outro membro, que vira o dono; quem era dono vira membro comum.
-- A lista de membros se atualiza sozinha quando alguém entra ou sai, e copiar o convite mostra um aviso verde rápido no canto.
-- Sair e excluir pedem confirmação, e quem está num servidor excluído recebe um aviso. A barra de canais e os menus ganharam tons próprios.
+- O dono pode passar o servidor para outro membro; quem era dono vira membro comum.
+- Convites novos: o dono e os moderadores geram, no botão Convite, um convite de uso único ou com prazo e número de entradas.
+- A lista de membros se atualiza sozinha quando alguém entra ou sai, e a barra de canais, os menus e os avisos ganharam visual novo.
 
 ## 0.7.0
 

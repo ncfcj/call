@@ -57,7 +57,7 @@ Write-Host "Parte 1: você é o dono" -ForegroundColor Cyan
 Write-Host "1. No app, entre com a sua conta e crie um servidor (o + na barra)."
 Write-Host "   (Se já tiver outro servidor: abra o +, clique no ícone de outro servidor e veja o diálogo fechar.)"
 Confirm-Step "o diálogo do + tem as seções 'Criar um servidor' e 'Entrar com um convite', um 'ou' entre elas e o botão 'Cancelar'"
-Write-Host "   Clique em 'copiar', ao lado do convite."
+Write-Host "   Depois, clique em 'Convite', escolha 'Com prazo' e 'Sem limite', gere e copie o código (o 'Copiar' do diálogo)."
 Confirm-Step "apareceu 'Convite copiado' em verde claro no canto de cima à direita, e sumiu em uns 2 segundos"
 Confirm-Step "a barra de canais tem um tom diferente do chat"
 $codigo = Read-Host "Cole o código do convite"
@@ -117,7 +117,7 @@ Confirm-Step "o 'Cancelar' não saiu, e o 'Sair' tirou o servidor da barra"
 
 Write-Host ""
 Write-Host "Parte 2: entrar, sair e excluir" -ForegroundColor Cyan
-Write-Host "6. Crie outro servidor no app e copie o convite dele. Deixe-o aberto."
+Write-Host "6. Crie outro servidor no app; nele, clique em 'Convite', escolha 'Com prazo' e 'Sem limite', gere e copie o código. Deixe-o aberto."
 $codigo = Read-Host "Cole o código do convite"
 $rui = Get-Token "rui$sufixo"
 $seu = (Invoke-Api POST "/invites/$($codigo.Trim())" $null $rui).Body.id

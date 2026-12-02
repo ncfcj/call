@@ -51,6 +51,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/guilds/{id}/moderation", patch(guilds::update_moderation))
         .route("/guilds/{id}/owner", put(guilds::transfer))
+        .route("/guilds/{id}/invites", post(guilds::create_invite))
         .route("/guilds/{id}/channels", get(channels::list).post(channels::create))
         .route("/invites/{code}", post(guilds::join))
         .route("/channels/{id}", patch(channels::update).delete(channels::delete))

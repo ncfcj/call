@@ -24,9 +24,9 @@ use iced::{
 };
 use proto::{
     Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
-    ErrorCode, Guild, GuildId, Member, Message, MessageId, MessagesQuery, PresenceStatus,
-    RestrictionTarget, Role, ServerEvent, TimeoutDuration, UpdateModerationRequest, User, UserId,
-    VoiceState,
+    CreateInviteRequest, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
+    MessageId, MessagesQuery, PresenceStatus, RestrictionTarget, Role, ServerEvent,
+    TimeoutDuration, UpdateModerationRequest, User, UserId, VoiceState,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 
@@ -99,6 +99,15 @@ pub enum Msg {
     /// Abre a moderação do servidor: os interruptores e quem é moderador.
     OpenModeration(GuildId),
     CloseModeration,
+    /// Abre o diálogo de gerar convite deste servidor.
+    OpenInvite(GuildId),
+    CloseInvite,
+    /// Uso único (`true`) ou com prazo.
+    InviteMode(bool),
+    InviteLasts(Lasts),
+    InviteUses(Uses),
+    CreateInvite,
+    InviteCreated(Res<Invite>),
     /// O texto da busca por nome nas listas de membros dos diálogos.
     MemberFilter(String),
     Deleted(GuildId, Res<()>),
@@ -190,6 +199,55 @@ pub enum MenuStep {
     ConfirmKick,
 }
 
+/// O diálogo de gerar convite: as escolhas e o último convite gerado.
+struct InviteDialog {
+    guild: GuildId,
+    single: bool,
+    lasts: InviteDuration,
+    uses: Option<u32>,
+    busy: bool,
+    made: Option<Invite>,
+}
+
+/// Um prazo de convite, como aparece na lista.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lasts(InviteDuration);
+
+impl std::fmt::Display for Lasts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            InviteDuration::ThirtyMinutes => "30 minutos",
+            InviteDuration::OneHour => "1 hora",
+            InviteDuration::OneDay => "1 dia",
+            InviteDuration::SevenDays => "7 dias",
+        })
+    }
+}
+
+/// Quantas entradas um convite com prazo aceita; `None` é sem limite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Uses(Option<u32>);
+
+impl std::fmt::Display for Uses {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(1) => f.write_str("1 entrada"),
+            Some(n) => write!(f, "{n} entradas"),
+            None => f.write_str("Sem limite"),
+        }
+    }
+}
+
+const USES: [Uses; 7] = [
+    Uses(Some(1)),
+    Uses(Some(5)),
+    Uses(Some(10)),
+    Uses(Some(25)),
+    Uses(Some(50)),
+    Uses(Some(100)),
+    Uses(None),
+];
+
 /// O diálogo de restrições de um canal: a lista que vai no `PUT`, inteira.
 struct RestrictionsDialog {
     channel: ChannelId,
@@ -270,6 +328,7 @@ pub struct Chat {
     transfer: Option<(GuildId, Option<UserId>)>,
     /// O diálogo de moderação aberto, deste servidor.
     moderation_open: Option<GuildId>,
+    invite: Option<InviteDialog>,
     member_filter: String,
     cursor: Point,
 }
@@ -325,6 +384,7 @@ impl Chat {
             confirm: None,
             transfer: None,
             moderation_open: None,
+            invite: None,
             member_filter: String::new(),
             section: Section::Audio,
             cursor: Point::ORIGIN,
@@ -436,7 +496,7 @@ impl Chat {
                 self.forms.busy = false;
                 match &*err {
                     ApiError::Api { body, .. } if body.code == ErrorCode::NotFound => {
-                        self.notify("Convite não encontrado.");
+                        self.notify("Convite não encontrado, vencido ou esgotado.");
                     }
                     other => self.report(other),
                 }
@@ -562,6 +622,62 @@ impl Chat {
                 self.moderation_open = Some(guild);
             }
             Msg::CloseModeration => self.moderation_open = None,
+            Msg::OpenInvite(guild) => {
+                self.invite = Some(InviteDialog {
+                    guild,
+                    single: true,
+                    lasts: InviteDuration::OneDay,
+                    uses: Some(10),
+                    busy: false,
+                    made: None,
+                });
+            }
+            Msg::CloseInvite => self.invite = None,
+            Msg::InviteMode(single) => {
+                if let Some(d) = &mut self.invite {
+                    d.single = single;
+                    d.made = None;
+                }
+            }
+            Msg::InviteLasts(Lasts(lasts)) => {
+                if let Some(d) = &mut self.invite {
+                    d.lasts = lasts;
+                    d.made = None;
+                }
+            }
+            Msg::InviteUses(Uses(uses)) => {
+                if let Some(d) = &mut self.invite {
+                    d.uses = uses;
+                    d.made = None;
+                }
+            }
+            Msg::CreateInvite => {
+                let Some(d) = &mut self.invite else { return Task::none() };
+                d.busy = true;
+                let guild = d.guild;
+                let req = if d.single {
+                    CreateInviteRequest::single_use()
+                } else {
+                    CreateInviteRequest { expires_in: d.lasts, max_uses: d.uses }
+                };
+                return self.call(
+                    move |api| async move { api.create_invite(guild, &req).await },
+                    Msg::InviteCreated,
+                );
+            }
+            Msg::InviteCreated(res) => {
+                if let Some(d) = &mut self.invite {
+                    d.busy = false;
+                }
+                match res {
+                    Ok(invite) => {
+                        if let Some(d) = &mut self.invite {
+                            d.made = Some(invite);
+                        }
+                    }
+                    Err(err) => self.report(&err),
+                }
+            }
             Msg::MemberFilter(value) => self.member_filter = value,
             Msg::TransferTo(user) => {
                 if let Some((_, chosen)) = &mut self.transfer {
@@ -1336,6 +1452,9 @@ impl Chat {
         if let Some(guild) = self.moderation_open {
             layers.push(modal(self.moderation_dialog(guild)));
         }
+        if let Some(dialog) = &self.invite {
+            layers.push(modal(self.invite_dialog(dialog)));
+        }
         if let Some(confirm) = self.confirm {
             layers.push(modal(self.confirm_dialog(confirm)));
         }
@@ -1586,17 +1705,19 @@ impl Chat {
         let mut side = Column::new().spacing(6).padding(12);
         let guild = self.selected_guild.and_then(|id| self.guilds.iter().find(|g| g.id == id));
         if let Some(guild) = guild {
-            side = side.push(text(&guild.name).size(18).font(bold())).push(
-                row![
-                    text!("Convite: {}", guild.invite_code).color(theme::MUTED),
-                    button(text("copiar").size(12))
-                        .padding([2, 6])
-                        .on_press(Msg::CopyInvite(guild.invite_code.clone()))
-                        .style(button::text),
-                ]
-                .spacing(4)
-                .align_y(iced::Alignment::Center),
-            );
+            let mut title = row![text(&guild.name).size(18).font(bold()).width(Length::Fill)]
+                .spacing(8)
+                .align_y(iced::Alignment::Center);
+            // Só o dono e os moderadores geram convites; o código fixo não aparece mais.
+            if guild.owner_id == self.me.id || self.my_role(guild.id) == Role::Moderator {
+                title = title.push(
+                    button(text("Convite").size(12))
+                        .padding([4, 10])
+                        .on_press(Msg::OpenInvite(guild.id))
+                        .style(button::secondary),
+                );
+            }
+            side = side.push(title);
             let channels = self.channels.get(&guild.id).map(Vec::as_slice).unwrap_or_default();
             side = side.push(heading("CANAIS DE TEXTO"));
             let restricts = self.restrict_allowed(guild.id, RestrictionTarget::Role(Role::Member));
@@ -2002,6 +2123,99 @@ impl Chat {
             }
             col.into()
         }))
+    }
+
+    /// Gerar convite: uso único ou com prazo (quanto tempo e quantas entradas), e o código gerado
+    /// para copiar.
+    fn invite_dialog<'a>(&'a self, d: &'a InviteDialog) -> Element<'a, Msg> {
+        let name = self.guilds.iter().find(|g| g.id == d.guild).map_or("", |g| g.name.as_str());
+        let mode = |label, hint, single: bool| {
+            let selected = d.single == single;
+            button(
+                column![
+                    text(label).size(14).font(bold()),
+                    text(hint).size(12).color(theme::MUTED),
+                ]
+                .spacing(2),
+            )
+            .width(Length::Fill)
+            .padding([10, 12])
+            .on_press(Msg::InviteMode(single))
+            .style(move |theme, status| row_button(theme, status, selected))
+        };
+        let mut col = column![
+            text!("Convidar para {name}").size(20).font(bold()),
+            text("Gere um convite e mande o código para quem você quer chamar.")
+                .size(13)
+                .color(theme::MUTED),
+            row![
+                mode("Uso único", "Uma pessoa entra. Vence em 7 dias.", true),
+                mode("Com prazo", "Vale por um tempo, para várias entradas.", false),
+            ]
+            .spacing(8),
+        ]
+        .spacing(14);
+        if !d.single {
+            let lasts =
+                pick_list(InviteDuration::ALL.map(Lasts), Some(Lasts(d.lasts)), Msg::InviteLasts)
+                    .width(Length::Fill)
+                    .padding([8, 10])
+                    .style(dropdown)
+                    .menu_style(dropdown_menu);
+            let uses = pick_list(USES, Some(Uses(d.uses)), Msg::InviteUses)
+                .width(Length::Fill)
+                .padding([8, 10])
+                .style(dropdown)
+                .menu_style(dropdown_menu);
+            let field = |label, control: Element<'a, Msg>| {
+                column![text(label).size(12).color(theme::MUTED), control]
+                    .spacing(6)
+                    .width(Length::Fill)
+            };
+            col = col.push(
+                container(
+                    row![field("Vale por", lasts.into()), field("Entradas", uses.into())]
+                        .spacing(12),
+                )
+                .padding(14)
+                .width(Length::Fill)
+                .style(|_| section_style()),
+            );
+        }
+        col = col.push(
+            button(text(if d.busy { "Gerando..." } else { "Gerar convite" }).size(14))
+                .padding([8, 18])
+                .on_press_maybe((!d.busy).then_some(Msg::CreateInvite)),
+        );
+        if let Some(invite) = &d.made {
+            col = col.push(
+                container(
+                    column![
+                        row![
+                            text(invite.code.clone()).size(22).font(bold()).width(Length::Fill),
+                            button(text("Copiar").size(13))
+                                .padding([6, 14])
+                                .on_press(Msg::CopyInvite(invite.code.clone()))
+                                .style(button::secondary),
+                        ]
+                        .align_y(iced::Alignment::Center),
+                        text(invite_summary(invite)).size(12).color(theme::MUTED),
+                    ]
+                    .spacing(6),
+                )
+                .padding(14)
+                .width(Length::Fill)
+                .style(|_| section_style()),
+            );
+        }
+        container(col.push(row![
+            space().width(Length::Fill),
+            button("Fechar").padding([6, 14]).on_press(Msg::CloseInvite),
+        ]))
+        .padding(24)
+        .width(500)
+        .style(|_| card_style())
+        .into()
     }
 
     /// A lista de quem pode receber o servidor, com busca: escolhe um e clica em Transferir.
@@ -2417,6 +2631,16 @@ fn menu_item(label: &str, msg: Msg, danger: bool) -> Element<'_, Msg> {
     let label = text(label).size(13);
     let label = if danger { label.style(text::danger) } else { label };
     button(label).width(Length::Fill).padding([4, 8]).on_press(msg).style(button::text).into()
+}
+
+/// O que um convite gerado aceita e até quando, numa linha.
+fn invite_summary(invite: &Invite) -> String {
+    let until = until_label(invite.expires_at);
+    match invite.max_uses {
+        Some(1) => format!("Uso único · vale até {until}"),
+        Some(n) => format!("{n} entradas · vale até {until}"),
+        None => format!("Sem limite de entradas · vale até {until}"),
+    }
 }
 
 /// O fim de um timeout, na hora local: só a hora se for hoje, com o dia se não.

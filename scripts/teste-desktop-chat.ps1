@@ -24,7 +24,7 @@ Write-Host "O app abriu na janela 'Call' (veja na barra de tarefas se ficou atr�
 Write-Host ""
 Write-Host "1. No app, entre e crie um servidor pelo '+' da barra da esquerda." -ForegroundColor Cyan
 Write-Host "   O canal # geral abre sozinho e o rodapé mostra 'Conectado'."
-Write-Host "2. Clique em 'copiar', ao lado do convite, e cole o código aqui."
+Write-Host "2. No servidor, clique em 'Convite', escolha 'Com prazo' e 'Sem limite', gere e copie o código. Cole aqui."
 $convite = Read-Host "Código de convite"
 
 Write-Host ""

@@ -5,9 +5,10 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use proto::{
-    ChannelKind, CreateGuildRequest, Guild, GuildId, Member, Moderation, Role, ServerEvent,
-    SetRoleRequest, TimeoutDuration, TimeoutRequest, TransferOwnershipRequest, UpdateGuildRequest,
-    UpdateModerationRequest, User, UserId, guild::validate_guild_name,
+    ChannelKind, CreateGuildRequest, CreateInviteRequest, Guild, GuildId, Invite, Member,
+    Moderation, Role, ServerEvent, SetRoleRequest, TimeoutDuration, TimeoutRequest,
+    TransferOwnershipRequest, UpdateGuildRequest, UpdateModerationRequest, User, UserId,
+    guild::{validate_guild_name, validate_max_uses},
 };
 use rand::RngExt;
 use sqlx::PgPool;
@@ -513,30 +514,118 @@ fn member_removed(state: &AppState, guild: GuildId, user: UserId, kicked: bool) 
     super::voice::publish_voice(state, state.voice_states.remove_member(guild, user));
 }
 
-/// `POST /invites/{code}`: entra no servidor do convite. Quem já é membro recebe o mesmo 200.
+#[derive(sqlx::FromRow)]
+struct InviteRow {
+    code: String,
+    guild_id: Uuid,
+    expires_at: DateTime<Utc>,
+    max_uses: Option<i32>,
+    uses: i32,
+}
+
+impl From<InviteRow> for Invite {
+    fn from(row: InviteRow) -> Self {
+        Self {
+            code: row.code,
+            guild_id: GuildId(row.guild_id),
+            expires_at: row.expires_at,
+            max_uses: row.max_uses.and_then(|n| u32::try_from(n).ok()),
+            uses: u32::try_from(row.uses).unwrap_or(0),
+        }
+    }
+}
+
+/// `POST /guilds/{id}/invites`: gera um convite com prazo e, se pedir, limite de entradas. Só o
+/// dono e os moderadores.
+pub async fn create_invite(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<GuildId>,
+    Json(req): Json<CreateInviteRequest>,
+) -> AppResult<(StatusCode, Json<Invite>)> {
+    guild_member(&state.db, id, user).await?.require_inviter()?;
+    validate_max_uses(req.max_uses).map_err(AppError::Validation)?;
+    // Já validado: no máximo 100.
+    let max_uses = req.max_uses.map(|n| i32::try_from(n).unwrap_or(i32::MAX));
+    // shortcut: um código gerado igual a um código fixo fica escondido por ele (chance ínfima);
+    // conferir as duas tabelas se os códigos ficarem curtos.
+    for _ in 0..3 {
+        let inserted: Result<InviteRow, sqlx::Error> = sqlx::query_as(
+            "INSERT INTO guild_invites (code, guild_id, created_by, expires_at, max_uses)
+             VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5)
+             RETURNING code, guild_id, expires_at, max_uses, uses",
+        )
+        .bind(invite_code())
+        .bind(id.0)
+        .bind(user.0)
+        .bind(f64::from(req.expires_in.seconds()))
+        .bind(max_uses)
+        .fetch_one(&state.db)
+        .await;
+        match inserted {
+            Ok(row) => return Ok((StatusCode::CREATED, Json(row.into()))),
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(anyhow::anyhow!("não consegui gerar um código de convite único").into())
+}
+
+/// `POST /invites/{code}`: entra no servidor do convite, o código fixo ou um gerado. Quem já é
+/// membro recebe o mesmo 200 e não gasta entrada. Convite gerado vencido, esgotado ou inexistente:
+/// 404.
 pub async fn join(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(code): Path<String>,
 ) -> AppResult<Json<Guild>> {
-    let row: Option<GuildRow> =
+    let mut tx = state.db.begin().await?;
+    let fixed: Option<GuildRow> =
         sqlx::query_as(&format!("SELECT {GUILD_COLUMNS} FROM guilds WHERE invite_code = $1"))
             .bind(&code)
-            .fetch_optional(&state.db)
+            .fetch_optional(&mut *tx)
             .await?;
-    let guild = Guild::from(row.ok_or(AppError::NotFound)?);
+    let (row, generated) = if let Some(row) = fixed {
+        (row, false)
+    } else {
+        // Trava o convite até o fim da transação: duas entradas ao mesmo tempo num convite de uso
+        // único não passam as duas (a segunda relê a linha e já não acha entrada sobrando).
+        let guild_id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT guild_id FROM guild_invites
+             WHERE code = $1 AND expires_at > now() AND (max_uses IS NULL OR uses < max_uses)
+             FOR UPDATE",
+        )
+        .bind(&code)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let guild_id = guild_id.ok_or(AppError::NotFound)?;
+        let row: GuildRow =
+            sqlx::query_as(&format!("SELECT {GUILD_COLUMNS} FROM guilds WHERE id = $1"))
+                .bind(guild_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        (row, true)
+    };
+    let guild = Guild::from(row);
     let added = sqlx::query(
         "INSERT INTO guild_members (guild_id, user_id) VALUES ($1, $2)
          ON CONFLICT DO NOTHING",
     )
     .bind(guild.id.0)
     .bind(user.0)
-    .execute(&state.db)
-    .await?;
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    if added && generated {
+        sqlx::query("UPDATE guild_invites SET uses = uses + 1 WHERE code = $1")
+            .bind(&code)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     // Quem já era membro não aparece de novo na lista dos outros.
-    if added.rows_affected() == 1
-        && let Some(me) = super::users::find_user(&state.db, user).await?
-    {
+    if added && let Some(me) = super::users::find_user(&state.db, user).await? {
         let member = Member { user: me, is_owner: false, role: Role::Member, timeout_until: None };
         state.hub.publish(
             guild.id,

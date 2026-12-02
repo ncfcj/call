@@ -120,6 +120,70 @@ pub struct TimeoutRequest {
     pub duration: TimeoutDuration,
 }
 
+/// Por quanto tempo vale um convite gerado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InviteDuration {
+    #[serde(rename = "30m")]
+    ThirtyMinutes,
+    #[serde(rename = "1h")]
+    OneHour,
+    #[serde(rename = "1d")]
+    OneDay,
+    #[serde(rename = "7d")]
+    SevenDays,
+}
+
+impl InviteDuration {
+    pub const ALL: [Self; 4] = [Self::ThirtyMinutes, Self::OneHour, Self::OneDay, Self::SevenDays];
+
+    pub fn seconds(self) -> u32 {
+        match self {
+            Self::ThirtyMinutes => 30 * 60,
+            Self::OneHour => 60 * 60,
+            Self::OneDay => 24 * 60 * 60,
+            Self::SevenDays => 7 * 24 * 60 * 60,
+        }
+    }
+}
+
+/// O máximo de entradas de um convite gerado.
+pub const INVITE_MAX_USES: u32 = 100;
+
+/// `POST /guilds/{id}/invites`. `max_uses` nulo é sem limite de entradas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateInviteRequest {
+    pub expires_in: InviteDuration,
+    #[serde(default)]
+    pub max_uses: Option<u32>,
+}
+
+impl CreateInviteRequest {
+    /// Uso único: uma entrada, e vence em 7 dias se ninguém usar.
+    pub fn single_use() -> Self {
+        Self { expires_in: InviteDuration::SevenDays, max_uses: Some(1) }
+    }
+}
+
+pub fn validate_max_uses(max_uses: Option<u32>) -> Result<(), &'static str> {
+    match max_uses {
+        Some(n) if !(1..=INVITE_MAX_USES).contains(&n) => {
+            Err("um convite vale de 1 a 100 entradas, ou sem limite")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Um convite gerado pelo dono ou por um moderador.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Invite {
+    pub code: String,
+    pub guild_id: GuildId,
+    pub expires_at: DateTime<Utc>,
+    /// Nulo: sem limite de entradas até vencer.
+    pub max_uses: Option<u32>,
+    pub uses: u32,
+}
+
 /// `POST /guilds`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateGuildRequest {
@@ -290,6 +354,23 @@ mod tests {
         )
         .unwrap();
         assert!(channel.can_send && channel.can_modify);
+    }
+
+    #[test]
+    fn invite_request_wire_format_and_limits() {
+        let single = serde_json::to_value(CreateInviteRequest::single_use()).unwrap();
+        assert_eq!(single, serde_json::json!({"expires_in": "7d", "max_uses": 1}));
+        let open: CreateInviteRequest = serde_json::from_str(r#"{"expires_in": "30m"}"#).unwrap();
+        assert_eq!(open.max_uses, None);
+        let seconds = InviteDuration::ALL.map(InviteDuration::seconds);
+        assert_eq!(seconds, [1_800, 3_600, 86_400, 604_800]);
+        assert!(serde_json::from_str::<InviteDuration>("\"1w\"").is_err());
+        for ok in [None, Some(1), Some(100)] {
+            assert!(validate_max_uses(ok).is_ok(), "{ok:?}");
+        }
+        for bad in [Some(0), Some(101)] {
+            assert!(validate_max_uses(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
