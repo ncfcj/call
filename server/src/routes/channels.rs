@@ -3,14 +3,21 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
+use std::collections::HashSet;
+
 use proto::{
-    Channel, ChannelId, CreateChannelRequest, GuildId, UpdateChannelRequest,
+    Channel, ChannelId, ChannelKind, ChannelRestriction, CreateChannelRequest, GuildId,
+    RestrictionTarget, Role, ServerEvent, UpdateChannelRequest, UserId,
     guild::validate_channel_name,
 };
+use sqlx::PgPool;
 use uuid::Uuid;
 
+use super::guilds::log_action;
 use crate::{
-    access::{ChannelRow, channel_member, guild_member},
+    access::{
+        Action, ChannelAccess, ChannelRow, Target, channel_member, guild_member, restrictions,
+    },
     auth::AuthUser,
     error::{AppError, AppResult},
     state::AppState,
@@ -22,13 +29,15 @@ fn clean_name(raw: &str) -> AppResult<String> {
     Ok(name)
 }
 
-/// `GET /guilds/{id}/channels`: canais na ordem da barra lateral.
+/// `GET /guilds/{id}/channels`: canais na ordem da barra lateral, com o que quem pede pode fazer
+/// em cada um (`can_send` e `can_modify`).
 pub async fn list(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(guild): Path<GuildId>,
 ) -> AppResult<Json<Vec<Channel>>> {
-    guild_member(&state.db, guild, user).await?;
+    let access = guild_member(&state.db, guild, user).await?;
+    let all = restrictions(&state.db, guild, None).await?;
     let rows: Vec<ChannelRow> = sqlx::query_as(
         "SELECT id, guild_id, name, kind, position FROM channels
          WHERE guild_id = $1 ORDER BY position, id",
@@ -36,8 +45,114 @@ pub async fn list(
     .bind(guild.0)
     .fetch_all(&state.db)
     .await?;
-    let channels = rows.into_iter().map(Channel::try_from).collect::<AppResult<_>>()?;
+    let mut channels = rows.into_iter().map(Channel::try_from).collect::<AppResult<Vec<_>>>()?;
+    for channel in &mut channels {
+        let here: Vec<ChannelRestriction> =
+            all.iter().filter(|(c, _)| *c == channel.id).map(|(_, r)| *r).collect();
+        let rights = access.rights(&here);
+        (channel.can_send, channel.can_modify) = (rights.can_send, rights.can_modify);
+    }
     Ok(Json(channels))
+}
+
+/// Canal de texto cujas restrições `user` pode ver e mudar: o dono, ou um moderador com o
+/// interruptor de restringir canais.
+async fn restrictable(
+    state: &AppState,
+    channel: ChannelId,
+    user: UserId,
+) -> AppResult<ChannelAccess> {
+    let access = channel_member(&state.db, channel, user).await?;
+    if access.channel.kind != ChannelKind::Text {
+        return Err(AppError::Validation("só canais de texto têm restrições"));
+    }
+    access.guild.require(Action::RestrictChannels, Target::Role(Role::Member))?;
+    Ok(access)
+}
+
+/// `GET /channels/{id}/restrictions`
+pub async fn get_restrictions(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(channel): Path<ChannelId>,
+) -> AppResult<Json<Vec<ChannelRestriction>>> {
+    let access = restrictable(&state, channel, user).await?;
+    let list = restrictions(&state.db, access.guild.guild_id, Some(channel)).await?;
+    Ok(Json(list.into_iter().map(|(_, r)| r).collect()))
+}
+
+/// `PUT /channels/{id}/restrictions`: troca a lista inteira. Linhas sem nenhuma restrição saem.
+/// Cada linha que muda (entra, sai ou troca) precisa de poder sobre o alvo: assim um moderador
+/// não desfaz o que o dono restringiu para os moderadores.
+pub async fn put_restrictions(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(channel): Path<ChannelId>,
+    Json(list): Json<Vec<ChannelRestriction>>,
+) -> AppResult<Json<Vec<ChannelRestriction>>> {
+    let access = restrictable(&state, channel, user).await?;
+    let guild = access.guild.guild_id;
+    let new: Vec<ChannelRestriction> =
+        list.into_iter().filter(|r| r.deny_send || r.deny_modify).collect();
+    let mut targets = HashSet::new();
+    if !new.iter().all(|r| targets.insert(r.target)) {
+        return Err(AppError::Validation("cada cargo ou pessoa aparece uma vez só"));
+    }
+    let old: Vec<ChannelRestriction> =
+        restrictions(&state.db, guild, Some(channel)).await?.into_iter().map(|(_, r)| r).collect();
+    let removed = old.iter().filter(|r| !new.contains(r)).map(|r| (r, false));
+    let added = new.iter().filter(|r| !old.contains(r)).map(|r| (r, true));
+    for (r, is_new) in removed.chain(added) {
+        let target = match r.target {
+            RestrictionTarget::Role(role) => Target::Role(role),
+            RestrictionTarget::User(target) => {
+                Target::User(target, role_of(&state.db, guild, target, is_new).await?)
+            }
+        };
+        access.guild.require(Action::RestrictChannels, target)?;
+    }
+
+    let mut tx = state.db.begin().await?;
+    sqlx::query("DELETE FROM channel_restrictions WHERE channel_id = $1")
+        .bind(channel.0)
+        .execute(&mut *tx)
+        .await?;
+    for r in &new {
+        let (role, target) = match r.target {
+            RestrictionTarget::Role(role) => (Some(role.as_str()), None),
+            RestrictionTarget::User(user) => (None, Some(user.0)),
+        };
+        sqlx::query(
+            "INSERT INTO channel_restrictions
+               (channel_id, target_role, target_user, deny_send, deny_modify)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(channel.0)
+        .bind(role)
+        .bind(target)
+        .bind(r.deny_send)
+        .bind(r.deny_modify)
+        .execute(&mut *tx)
+        .await?;
+    }
+    log_action(&mut tx, guild, user, None, "restrictions", Some(&channel.to_string())).await?;
+    tx.commit().await?;
+    let event = ServerEvent::ChannelPermissionsUpdate { guild_id: guild, channel_id: channel };
+    state.hub.publish(guild, &event, None);
+    Ok(Json(new))
+}
+
+/// Cargo de quem é alvo de uma restrição. Só membros entram na lista; uma linha antiga de quem
+/// já saiu do servidor pode sair, valendo como membro comum.
+async fn role_of(db: &PgPool, guild: GuildId, user: UserId, is_new: bool) -> AppResult<Role> {
+    match guild_member(db, guild, user).await {
+        Ok(access) => Ok(access.role),
+        Err(AppError::NotFound) if is_new => {
+            Err(AppError::Validation("só membros do servidor podem ser restringidos"))
+        }
+        Err(AppError::NotFound) => Ok(Role::Member),
+        Err(err) => Err(err),
+    }
 }
 
 /// `POST /guilds/{id}/channels`: cria o canal no fim da lista. Só o dono.

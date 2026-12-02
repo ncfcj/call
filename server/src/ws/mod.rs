@@ -21,7 +21,7 @@ use tokio::time::Instant;
 
 use crate::voice_state::VoiceFlags;
 use crate::{
-    access::{channel_member, guild_member},
+    access::{channel_member, channel_rights, guild_member},
     auth::AuthUser,
     error::{AppError, AppResult},
     routes::MAX_BODY,
@@ -131,6 +131,10 @@ async fn handle(state: &AppState, conn: ConnId, user: UserId, text: &str) -> Opt
                 let access = channel_member(&state.db, channel_id, user).await?;
                 if access.channel.kind != proto::ChannelKind::Text {
                     return Err(AppError::Validation("só se digita em canais de texto"));
+                }
+                // Quem não pode escrever no canal também não aparece digitando.
+                if !channel_rights(&state.db, &access).await?.can_send {
+                    return Ok(None);
                 }
                 let guild_id = access.guild.guild_id;
                 let typing = ServerEvent::TypingStart { guild_id, channel_id, user_id: user };

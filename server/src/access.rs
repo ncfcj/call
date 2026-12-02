@@ -5,7 +5,10 @@
 //! para não revelar que o servidor ou canal existe.
 
 use chrono::{DateTime, Utc};
-use proto::{Channel, ChannelId, ChannelKind, GuildId, Moderation, Role, UserId};
+use proto::{
+    Channel, ChannelId, ChannelKind, ChannelRestriction, GuildId, Moderation, RestrictionTarget,
+    Role, UserId,
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -86,6 +89,24 @@ impl GuildAccess {
         }
     }
 
+    /// O que o usuário pode num canal com estas restrições. Vale a soma: basta o cargo ou a
+    /// própria pessoa estar restrita. O dono nunca é restringido.
+    pub fn rights(&self, restrictions: &[ChannelRestriction]) -> ChannelRights {
+        let mine = || {
+            restrictions.iter().filter(|r| {
+                !self.is_owner()
+                    && match r.target {
+                        RestrictionTarget::Role(role) => role == self.role,
+                        RestrictionTarget::User(user) => user == self.user_id,
+                    }
+            })
+        };
+        ChannelRights {
+            can_send: !mine().any(|r| r.deny_send),
+            can_modify: !mine().any(|r| r.deny_modify),
+        }
+    }
+
     /// Como [`Self::can`], com o `Forbidden` para a rota devolver.
     pub fn require(&self, action: Action, target: Target) -> AppResult<()> {
         if self.can(action, target) {
@@ -94,6 +115,14 @@ impl GuildAccess {
             Err(AppError::Forbidden("você não tem permissão para isso"))
         }
     }
+}
+
+/// O que alguém pode fazer num canal de texto.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelRights {
+    pub can_send: bool,
+    /// Editar e apagar as próprias mensagens. Nenhuma rota usa ainda: a edição é spec própria.
+    pub can_modify: bool,
 }
 
 /// As colunas de `guilds` e `guild_members` que viram um [`GuildAccess`].
@@ -177,6 +206,8 @@ impl TryFrom<ChannelRow> for Channel {
             name: row.name,
             kind,
             position: row.position,
+            can_send: true,
+            can_modify: true,
         })
     }
 }
@@ -212,6 +243,59 @@ pub async fn channel_member(
         .record("channel", tracing::field::display(channel));
     let guild = row.access.into_access(GuildId(row.channel.guild_id), user)?;
     Ok(ChannelAccess { channel: row.channel.try_into()?, guild })
+}
+
+#[derive(sqlx::FromRow)]
+struct RestrictionRow {
+    channel_id: Uuid,
+    target_role: Option<String>,
+    target_user: Option<Uuid>,
+    deny_send: bool,
+    deny_modify: bool,
+}
+
+impl TryFrom<RestrictionRow> for (ChannelId, ChannelRestriction) {
+    type Error = AppError;
+
+    fn try_from(row: RestrictionRow) -> AppResult<Self> {
+        let target = match (row.target_role, row.target_user) {
+            (Some(role), None) => RestrictionTarget::Role(
+                Role::parse(&role)
+                    .ok_or_else(|| anyhow::anyhow!("target_role desconhecido: {role}"))?,
+            ),
+            (None, Some(user)) => RestrictionTarget::User(UserId(user)),
+            _ => return Err(anyhow::anyhow!("restrição sem alvo ou com dois").into()),
+        };
+        let restriction =
+            ChannelRestriction { target, deny_send: row.deny_send, deny_modify: row.deny_modify };
+        Ok((ChannelId(row.channel_id), restriction))
+    }
+}
+
+/// As restrições dos canais de `guild`, ou só as de `channel`.
+pub async fn restrictions(
+    db: &PgPool,
+    guild: GuildId,
+    channel: Option<ChannelId>,
+) -> AppResult<Vec<(ChannelId, ChannelRestriction)>> {
+    let rows: Vec<RestrictionRow> = sqlx::query_as(
+        "SELECT r.channel_id, r.target_role, r.target_user, r.deny_send, r.deny_modify
+         FROM channel_restrictions r JOIN channels c ON c.id = r.channel_id
+         WHERE c.guild_id = $1 AND ($2::uuid IS NULL OR r.channel_id = $2)
+         ORDER BY r.target_role NULLS LAST, r.target_user",
+    )
+    .bind(guild.0)
+    .bind(channel.map(|c| c.0))
+    .fetch_all(db)
+    .await?;
+    rows.into_iter().map(TryInto::try_into).collect()
+}
+
+/// O que o usuário pode no canal, conferido agora no banco.
+pub async fn channel_rights(db: &PgPool, access: &ChannelAccess) -> AppResult<ChannelRights> {
+    let list = restrictions(db, access.guild.guild_id, Some(access.channel.id)).await?;
+    let list: Vec<ChannelRestriction> = list.into_iter().map(|(_, r)| r).collect();
+    Ok(access.guild.rights(&list))
 }
 
 #[cfg(test)]
@@ -323,6 +407,68 @@ mod tests {
             .require_not_timed_out()
             .unwrap_err();
         assert!(matches!(err, AppError::TimedOut(t) if t == until));
+    }
+
+    fn deny(target: RestrictionTarget, send: bool, modify: bool) -> ChannelRestriction {
+        ChannelRestriction { target, deny_send: send, deny_modify: modify }
+    }
+
+    fn uid(id: u128) -> RestrictionTarget {
+        RestrictionTarget::User(UserId(Uuid::from_u128(id)))
+    }
+
+    const FREE: ChannelRights = ChannelRights { can_send: true, can_modify: true };
+
+    #[test]
+    fn restriction_of_the_role_or_of_the_person_counts() {
+        let member = who(MEMBER, Role::Member, Moderation::default());
+        let moderator = who(MOD, Role::Moderator, Moderation::default());
+        let role = [deny(RestrictionTarget::Role(Role::Member), true, false)];
+        assert_eq!(member.rights(&role), ChannelRights { can_send: false, can_modify: true });
+        assert_eq!(moderator.rights(&role), FREE, "o cargo de membro não pega o moderador");
+
+        let person = [deny(uid(MEMBER), false, true)];
+        assert_eq!(member.rights(&person), ChannelRights { can_send: true, can_modify: false });
+        assert_eq!(who(OTHER_MEMBER, Role::Member, ALL).rights(&person), FREE, "outra pessoa");
+
+        // A soma: o cargo tira escrever, a pessoa tira modificar.
+        let both = [role[0], person[0]];
+        let none = ChannelRights { can_send: false, can_modify: false };
+        assert_eq!(member.rights(&both), none);
+        let mods = [deny(RestrictionTarget::Role(Role::Moderator), true, true)];
+        assert_eq!(moderator.rights(&mods), none);
+        assert_eq!(member.rights(&[]), FREE);
+    }
+
+    #[test]
+    fn the_owner_is_never_restricted() {
+        let owner = who(OWNER, Role::Member, Moderation::default());
+        let all = [
+            deny(RestrictionTarget::Role(Role::Member), true, true),
+            deny(RestrictionTarget::Role(Role::Moderator), true, true),
+            deny(uid(OWNER), true, true),
+        ];
+        assert_eq!(owner.rights(&all), FREE);
+    }
+
+    #[test]
+    fn restriction_rows_need_exactly_one_target() {
+        let row = |role: Option<&str>, user: Option<u128>| RestrictionRow {
+            channel_id: Uuid::from_u128(10),
+            target_role: role.map(Into::into),
+            target_user: user.map(Uuid::from_u128),
+            deny_send: true,
+            deny_modify: false,
+        };
+        let (channel, r) =
+            <(ChannelId, ChannelRestriction)>::try_from(row(Some("moderator"), None)).unwrap();
+        assert_eq!(channel, ChannelId(Uuid::from_u128(10)));
+        assert_eq!(r, deny(RestrictionTarget::Role(Role::Moderator), true, false));
+        let (_, r) = <(ChannelId, ChannelRestriction)>::try_from(row(None, Some(4))).unwrap();
+        assert_eq!(r.target, uid(4));
+        for bad in [row(None, None), row(Some("member"), Some(4)), row(Some("dono"), None)] {
+            assert!(<(ChannelId, ChannelRestriction)>::try_from(bad).is_err());
+        }
     }
 
     fn row(kind: &str) -> ChannelRow {

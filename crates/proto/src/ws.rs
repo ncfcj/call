@@ -86,6 +86,12 @@ pub enum ServerEvent {
         guild_id: GuildId,
         user_id: UserId,
     },
+    /// As restrições de um canal mudaram: peça os canais do servidor de novo para saber o que
+    /// você pode fazer nele. Clients antigos ignoram.
+    ChannelPermissionsUpdate {
+        guild_id: GuildId,
+        channel_id: ChannelId,
+    },
     /// Um evento do client foi recusado. A conexão continua aberta.
     Error {
         code: ErrorCode,

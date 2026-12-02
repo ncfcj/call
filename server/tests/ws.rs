@@ -560,3 +560,35 @@ async fn leaving_tells_the_others_but_not_the_one_who_left(db: PgPool) {
     assert_eq!(event["d"], json!({"guild_id": g, "user_id": bia.id}));
     ws_bia.assert_silent().await;
 }
+
+// --- Governança: restrições de canal (issue 04) ----------------------------------------------
+
+#[sqlx::test(migrations = "../migrations")]
+async fn restricted_typing_is_not_broadcast_and_members_learn_of_new_restrictions(db: PgPool) {
+    let server = serve(db).await;
+    let ana = user(&server, "ana").await;
+    let bia = user(&server, "bia").await;
+    let eve = user(&server, "eve").await;
+    let (g, channel) = guild_with_two_members(&server, &ana, &bia).await;
+    let other = rest(&server, &eve, "POST", "/guilds", Some(json!({"name": "Outro"}))).await;
+
+    let mut ws_ana = Client::connect(&server, &ana).await;
+    let mut ws_bia = Client::connect(&server, &bia).await;
+    let mut ws_eve = Client::connect(&server, &eve).await;
+    ws_ana.subscribe(&g).await;
+    ws_bia.subscribe(&g).await;
+    ws_eve.subscribe(other["id"].as_str().unwrap()).await;
+
+    let body = json!([{"target": {"user": bia.id}, "deny_send": true}]);
+    rest(&server, &ana, "PUT", &format!("/channels/{channel}/restrictions"), Some(body)).await;
+    for ws in [&mut ws_ana, &mut ws_bia] {
+        let event = ws.next_of("CHANNEL_PERMISSIONS_UPDATE").await;
+        assert_eq!(event["d"], json!({"guild_id": g, "channel_id": channel}));
+    }
+    ws_eve.assert_silent().await;
+
+    // A bia não pode escrever ali: o "digitando" dela não chega a ninguém.
+    ws_bia.send(json!({"t": "TYPING_START", "d": {"channel_id": channel}})).await;
+    ws_ana.assert_silent().await;
+    ws_bia.assert_silent().await;
+}

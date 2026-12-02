@@ -172,6 +172,37 @@ pub struct Channel {
     pub kind: ChannelKind,
     /// Ordem na barra lateral, crescente.
     pub position: i32,
+    /// Se quem pediu pode escrever neste canal. Ausente num servidor antigo: pode.
+    #[serde(default = "yes")]
+    pub can_send: bool,
+    /// Se quem pediu pode editar e apagar as próprias mensagens aqui (quando isso existir).
+    #[serde(default = "yes")]
+    pub can_modify: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Sobre quem vale uma restrição de canal: um cargo inteiro ou uma pessoa.
+/// No JSON: `{"role": "member"}` ou `{"user": "<id>"}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RestrictionTarget {
+    Role(Role),
+    User(UserId),
+}
+
+/// Uma linha de `GET` e `PUT /channels/{id}/restrictions`. O `PUT` troca a lista inteira.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelRestriction {
+    pub target: RestrictionTarget,
+    /// Não envia mensagens no canal.
+    #[serde(default)]
+    pub deny_send: bool,
+    /// Não edita nem apaga as próprias mensagens no canal.
+    #[serde(default)]
+    pub deny_modify: bool,
 }
 
 /// `POST /guilds/{id}/channels`
@@ -227,6 +258,32 @@ mod tests {
             assert_eq!(Role::parse(role.as_str()), Some(role));
         }
         assert_eq!(Role::parse("owner"), None);
+    }
+
+    #[test]
+    fn restriction_wire_format() {
+        let r = ChannelRestriction {
+            target: RestrictionTarget::Role(Role::Member),
+            deny_send: true,
+            deny_modify: false,
+        };
+        let json = serde_json::to_value(r).unwrap();
+        assert_eq!(json["target"], serde_json::json!({"role": "member"}));
+        let user: ChannelRestriction = serde_json::from_str(
+            r#"{"target":{"user":"00000000-0000-0000-0000-000000000007"},"deny_modify":true}"#,
+        )
+        .unwrap();
+        assert_eq!(user.target, RestrictionTarget::User(UserId(uuid::Uuid::from_u128(7))));
+        assert!(!user.deny_send && user.deny_modify);
+    }
+
+    #[test]
+    fn channel_from_an_old_server_can_send_and_modify() {
+        let channel: Channel = serde_json::from_str(
+            r#"{"id":"00000000-0000-0000-0000-000000000000","guild_id":"00000000-0000-0000-0000-000000000000","name":"geral","kind":"text","position":0}"#,
+        )
+        .unwrap();
+        assert!(channel.can_send && channel.can_modify);
     }
 
     #[test]
