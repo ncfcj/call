@@ -24,13 +24,14 @@ use iced::{
 };
 use proto::{
     Channel, ChannelId, ChannelKind, ClientEvent, CreateChannelRequest, ErrorCode, Guild, GuildId,
-    Member, Message, MessageId, MessagesQuery, PresenceStatus, ServerEvent, User, UserId,
-    VoiceState,
+    Member, Message, MessageId, MessagesQuery, PresenceStatus, Role, ServerEvent, TimeoutDuration,
+    UpdateModerationRequest, User, UserId, VoiceState,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 
 use crate::{
     gateway,
+    moderation::{self, Item},
     ptt::{self, Ptt},
     settings::{self, Settings},
     theme,
@@ -99,12 +100,20 @@ pub enum Msg {
     PttOff,
     /// A tecla do Push-to-Talk foi apertada (`true`) ou solta.
     PttHeld(bool),
-    /// Onde está o mouse, durante uma chamada: é onde o menu de volume abre.
+    /// Onde está o mouse: é onde os menus do botão direito abrem.
     Cursor(Point),
     /// Botão direito numa pessoa da chamada (pela identidade): abre o menu de volume dela.
     VolumeOpen(String),
-    /// Clique fora do menu de volume.
-    VolumeClose,
+    /// Botão direito num membro da lista: abre o menu de moderação dele.
+    MemberMenu(UserId),
+    MenuStep(MenuStep),
+    /// Clique fora de um menu do botão direito.
+    CloseMenu,
+    Moderate(GuildId, UserId, Mod),
+    Moderated(Res<()>),
+    /// Um interruptor da aba Moderação (só o dono).
+    ModerationSwitch(GuildId, UpdateModerationRequest),
+    ModerationSaved(Res<Guild>),
     Volume(String, u16),
     /// Soltou o controle de volume: só aí grava, e não a cada passo do arrasto.
     VolumeSaved,
@@ -120,7 +129,34 @@ pub enum Msg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Audio,
+    /// Só para o dono do servidor aberto.
+    Moderation,
     About,
+}
+
+/// Uma ação de moderação sobre alguém, já escolhida no menu.
+#[derive(Debug, Clone, Copy)]
+pub enum Mod {
+    Kick,
+    Timeout(TimeoutDuration),
+    ClearTimeout,
+    SetRole(Role),
+    RemoveFromVoice(ChannelId),
+}
+
+/// O passo do menu de um membro: as ações, a escolha do prazo ou a confirmação da expulsão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuStep {
+    Actions,
+    Timeout,
+    ConfirmKick,
+}
+
+/// O menu do botão direito aberto num membro.
+struct MemberMenu {
+    user: UserId,
+    at: Point,
+    step: MenuStep,
 }
 
 /// O diálogo de criar ou entrar num servidor e o formulário de canal novo.
@@ -178,6 +214,7 @@ pub struct Chat {
     volumes: voice::Volumes,
     /// De quem é o menu de volume aberto, e onde.
     volume_open: Option<(String, Point)>,
+    member_menu: Option<MemberMenu>,
     cursor: Point,
 }
 
@@ -223,6 +260,7 @@ impl Chat {
             capturing_key: false,
             volumes: saved.volumes,
             volume_open: None,
+            member_menu: None,
             section: Section::Audio,
             cursor: Point::ORIGIN,
         };
@@ -354,6 +392,8 @@ impl Chat {
             | Msg::Channels(_, Err(err))
             | Msg::Members(_, Err(err))
             | Msg::ChannelCreated(_, _, Err(err))
+            | Msg::Moderated(Err(err))
+            | Msg::ModerationSaved(Err(err))
             | Msg::Left(_, Err(err)) => self.report(&err),
             Msg::SelectGuild(guild) => return self.select_guild(guild),
             Msg::SelectChannel(channel) => return self.select_channel(channel),
@@ -556,8 +596,55 @@ impl Chat {
                 }
             }
             Msg::Cursor(at) => self.cursor = at,
-            Msg::VolumeOpen(identity) => self.volume_open = Some((identity, self.cursor)),
-            Msg::VolumeClose => self.volume_open = None,
+            Msg::VolumeOpen(identity) => {
+                self.member_menu = None;
+                self.volume_open = Some((identity, self.cursor));
+            }
+            Msg::MemberMenu(user) => {
+                self.volume_open = None;
+                self.member_menu =
+                    Some(MemberMenu { user, at: self.cursor, step: MenuStep::Actions });
+            }
+            Msg::MenuStep(step) => {
+                if let Some(menu) = &mut self.member_menu {
+                    menu.step = step;
+                }
+            }
+            Msg::CloseMenu => {
+                self.volume_open = None;
+                self.member_menu = None;
+            }
+            Msg::Moderate(guild, user, action) => {
+                self.volume_open = None;
+                self.member_menu = None;
+                // A lista muda pelos eventos do servidor (GUILD_MEMBER_UPDATE e _REMOVE).
+                return self.call(
+                    move |api| async move {
+                        match action {
+                            Mod::Kick => api.kick(guild, user).await,
+                            Mod::Timeout(d) => api.set_timeout(guild, user, d).await.map(drop),
+                            Mod::ClearTimeout => api.clear_timeout(guild, user).await.map(drop),
+                            Mod::SetRole(role) => api.set_role(guild, user, role).await.map(drop),
+                            Mod::RemoveFromVoice(channel) => {
+                                api.remove_from_voice(channel, user).await
+                            }
+                        }
+                    },
+                    Msg::Moderated,
+                );
+            }
+            Msg::Moderated(Ok(())) => {}
+            Msg::ModerationSwitch(guild, req) => {
+                return self.call(
+                    move |api| async move { api.update_moderation(guild, &req).await },
+                    Msg::ModerationSaved,
+                );
+            }
+            Msg::ModerationSaved(Ok(guild)) => {
+                if let Some(old) = self.guilds.iter_mut().find(|g| g.id == guild.id) {
+                    *old = guild;
+                }
+            }
             Msg::Volume(identity, volume) => {
                 if volume == 100 {
                     self.volumes.remove(&identity);
@@ -823,6 +910,7 @@ impl Chat {
 
     fn select_guild(&mut self, guild: GuildId) -> Task<Msg> {
         self.selected_guild = Some(guild);
+        self.member_menu = None;
         let channels = if self.channels.contains_key(&guild) {
             self.select_first_text(guild)
         } else {
@@ -860,6 +948,29 @@ impl Chat {
         let known =
             self.members.get(&guild).is_none_or(|list| list.iter().any(|m| m.user.id == user));
         if known { Task::none() } else { self.load_members(guild) }
+    }
+
+    fn member(&self, guild: GuildId, user: UserId) -> Option<&Member> {
+        self.members.get(&guild)?.iter().find(|m| m.user.id == user)
+    }
+
+    fn my_role(&self, guild: GuildId) -> Role {
+        self.member(guild, self.me.id).map_or(Role::Member, |m| m.role)
+    }
+
+    /// Até quando você está de timeout no servidor, enquanto ele vale.
+    fn my_timeout(&self, guild: GuildId) -> Option<chrono::DateTime<chrono::Utc>> {
+        moderation::timed_out(self.member(guild, self.me.id)?, chrono::Utc::now())
+    }
+
+    /// Os itens do menu de moderação de `user` no servidor, para quem vê.
+    fn menu_items(&self, guild: GuildId, user: UserId) -> Vec<Item> {
+        let (Some(g), Some(target)) =
+            (self.guilds.iter().find(|g| g.id == guild), self.member(guild, user))
+        else {
+            return Vec::new();
+        };
+        moderation::menu(g, self.me.id, self.my_role(guild), target, chrono::Utc::now())
     }
 
     fn display_name(&self, guild: GuildId, user: UserId) -> String {
@@ -988,53 +1099,126 @@ impl Chat {
         }
         let base =
             row![self.guild_bar(), self.channel_sidebar(), main.push(content)].height(Length::Fill);
-        let Some(call) = &self.call else { return base.into() };
-        // O mouse só é seguido na chamada, que é quando o menu de volume existe.
+        // O mouse é seguido para os menus do botão direito abrirem no cursor.
         let base = mouse_area(base).on_move(Msg::Cursor);
-        let Some((identity, at)) = &self.volume_open else { return base.into() };
-        let Some(person) = call.participants.iter().find(|p| &p.identity == identity) else {
+        let Some(menu) = self.member_menu_view().or_else(|| self.volume_menu()) else {
             return base.into();
         };
         let close = mouse_area(space().width(Length::Fill).height(Length::Fill))
-            .on_press(Msg::VolumeClose)
-            .on_right_press(Msg::VolumeClose);
-        let menu = self.volume_menu(identity.clone(), person.name.clone(), *at);
+            .on_press(Msg::CloseMenu)
+            .on_right_press(Msg::CloseMenu);
         stack![base, opaque(close), menu].into()
     }
 
     /// O menu do botão direito numa pessoa da chamada, como o do Discord: o volume dela, de 0% a
-    /// 200%, só para você.
-    fn volume_menu(&self, identity: String, name: String, at: Point) -> Element<'_, Msg> {
-        const SIZE: iced::Size = iced::Size::new(220.0, 96.0);
+    /// 200%, só para você, e "Remover da chamada" para quem pode.
+    fn volume_menu(&self) -> Option<Element<'_, Msg>> {
+        let call = self.call.as_ref()?;
+        let (identity, at) = self.volume_open.clone()?;
+        let name = call.participants.iter().find(|p| p.identity == identity)?.name.clone();
+        let remove = identity.parse().ok().map(UserId).and_then(|user| {
+            let guild = self.guilds.iter().find(|g| g.id == call.guild)?;
+            let target = self.member(call.guild, user)?;
+            let action = moderation::Action::RemoveFromVoice;
+            moderation::can(guild, self.me.id, self.my_role(call.guild), action, target)
+                .then_some(Msg::Moderate(call.guild, user, Mod::RemoveFromVoice(call.channel)))
+        });
+        let height = if remove.is_some() { 130.0 } else { 96.0 };
         let volume = self.volumes.get(&identity).copied().unwrap_or(100);
-        responsive(move |area| {
+        Some(menu_at(at, height, move || {
             let identity = identity.clone();
-            let card = container(
-                column![
-                    text(name.clone()).font(bold()),
-                    heading("VOLUME DO USUÁRIO"),
-                    row![
-                        slider(0..=voice::VOLUME_MAX, volume, move |v| {
-                            Msg::Volume(identity.clone(), v)
-                        })
-                        .step(5u16)
-                        .on_release(Msg::VolumeSaved),
-                        text!("{volume}%").size(12).width(40),
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Alignment::Center),
+            let mut col = column![
+                text(name.clone()).font(bold()),
+                heading("VOLUME DO USUÁRIO"),
+                row![
+                    slider(0..=voice::VOLUME_MAX, volume, move |v| {
+                        Msg::Volume(identity.clone(), v)
+                    })
+                    .step(5u16)
+                    .on_release(Msg::VolumeSaved),
+                    text!("{volume}%").size(12).width(40),
                 ]
-                .spacing(4),
-            )
-            .padding(12)
-            .width(SIZE.width)
-            .style(|_| card_style());
-            // Abre no cursor, mas sem sair da janela.
-            let x = at.x.min(area.width - SIZE.width).max(0.0);
-            let y = at.y.min(area.height - SIZE.height).max(0.0);
-            pin(opaque(card)).x(x).y(y).into()
-        })
-        .into()
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
+            ]
+            .spacing(4);
+            if let Some(msg) = remove.clone() {
+                col = col.push(menu_item("Remover da chamada", msg, true));
+            }
+            col.into()
+        }))
+    }
+
+    /// O menu do botão direito num membro da lista: as ações de moderação que você pode fazer,
+    /// a escolha do prazo do timeout ou a confirmação da expulsão.
+    fn member_menu_view(&self) -> Option<Element<'_, Msg>> {
+        let menu = self.member_menu.as_ref()?;
+        let guild = self.selected_guild?;
+        let name = self.member(guild, menu.user)?.user.display_name.clone();
+        let (user, step) = (menu.user, menu.step);
+        let items = self.menu_items(guild, user);
+        let moderate = move |action| Msg::Moderate(guild, user, action);
+        let rows = match step {
+            MenuStep::Actions => items.len(),
+            MenuStep::Timeout => TIMEOUTS.len() + 1,
+            MenuStep::ConfirmKick => 3,
+        };
+        Some(menu_at(menu.at, 44.0 + 30.0 * rows as f32, move || {
+            let mut col = column![text(name.clone()).font(bold())].spacing(2);
+            match step {
+                MenuStep::Actions => {
+                    for item in &items {
+                        col = col.push(match item {
+                            Item::Kick => {
+                                menu_item("Expulsar", Msg::MenuStep(MenuStep::ConfirmKick), true)
+                            }
+                            Item::Timeout => {
+                                menu_item("Dar timeout", Msg::MenuStep(MenuStep::Timeout), false)
+                            }
+                            Item::ClearTimeout => {
+                                menu_item("Tirar timeout", moderate(Mod::ClearTimeout), false)
+                            }
+                            Item::Promote => menu_item(
+                                "Nomear moderador",
+                                moderate(Mod::SetRole(Role::Moderator)),
+                                false,
+                            ),
+                            Item::Demote => menu_item(
+                                "Destituir moderador",
+                                moderate(Mod::SetRole(Role::Member)),
+                                false,
+                            ),
+                        });
+                    }
+                }
+                MenuStep::Timeout => {
+                    col = col.push(heading("TIMEOUT POR"));
+                    for (label, duration) in TIMEOUTS {
+                        col = col.push(menu_item(label, moderate(Mod::Timeout(duration)), false));
+                    }
+                }
+                MenuStep::ConfirmKick => {
+                    col = col
+                        .push(
+                            text("Expulsar do servidor? Um convite novo traz de volta.")
+                                .size(12)
+                                .color(theme::MUTED),
+                        )
+                        .push(
+                            row![
+                                button(text("Expulsar").size(13))
+                                    .on_press(moderate(Mod::Kick))
+                                    .style(button::danger),
+                                button(text("Cancelar").size(13))
+                                    .on_press(Msg::CloseMenu)
+                                    .style(button::text),
+                            ]
+                            .spacing(8),
+                        );
+                }
+            }
+            col.into()
+        }))
     }
 
     fn guild_bar(&self) -> Element<'_, Msg> {
@@ -1101,16 +1285,25 @@ impl Chat {
                 );
             }
             side = side.push(heading("CANAIS DE VOZ"));
+            let timeout = self.my_timeout(guild.id);
             for channel in channels.iter().filter(|c| c.kind == ChannelKind::Voice) {
                 let here = self.call.as_ref().is_some_and(|c| c.channel == channel.id);
+                let tip = match (here, timeout) {
+                    (true, _) => "Você está nesta chamada".to_owned(),
+                    (false, Some(until)) => {
+                        format!("Você está de timeout até {}", until_label(until))
+                    }
+                    (false, None) => "Entrar na chamada".to_owned(),
+                };
                 side = side.push(
                     tooltip(
                         button(text!("> {}", channel.name))
                             .width(Length::Fill)
-                            .on_press(Msg::JoinVoice(guild.id, channel.id))
+                            .on_press_maybe(
+                                timeout.is_none().then_some(Msg::JoinVoice(guild.id, channel.id)),
+                            )
                             .style(if here { button::secondary } else { button::text }),
-                        text(if here { "Você está nesta chamada" } else { "Entrar na chamada" })
-                            .size(12),
+                        text(tip).size(12),
                         tooltip::Position::Right,
                     )
                     .style(container::rounded_box),
@@ -1283,9 +1476,19 @@ impl Chat {
                 .on_press(Msg::Settings(Some(section)))
                 .style(if self.section == section { button::secondary } else { button::text })
         };
-        let body = match self.section {
-            Section::Audio => self.audio_settings(inputs, outputs),
-            Section::About => column![
+        let owned = self
+            .selected_guild
+            .and_then(|id| self.guilds.iter().find(|g| g.id == id))
+            .filter(|g| g.owner_id == self.me.id);
+        let mut tabs = row![tab("Áudio", Section::Audio)].spacing(4);
+        if owned.is_some() {
+            tabs = tabs.push(tab("Moderação", Section::Moderation));
+        }
+        tabs = tabs.push(tab("Sobre", Section::About));
+        let body = match (self.section, owned) {
+            (Section::Moderation, Some(guild)) => self.moderation_settings(guild),
+            (Section::Audio | Section::Moderation, _) => self.audio_settings(inputs, outputs),
+            (Section::About, _) => column![
                 text("Call").size(18).font(bold()),
                 text!("Versão {}", env!("CARGO_PKG_VERSION")),
                 text("Chat de texto e voz. Atualiza sozinho quando sai uma versão nova.")
@@ -1299,7 +1502,7 @@ impl Chat {
         container(
             column![
                 text("Configurações").size(20).font(bold()),
-                row![tab("Áudio", Section::Audio), tab("Sobre", Section::About)].spacing(4),
+                tabs,
                 container(body).height(Length::Fill),
                 button("Fechar").on_press(Msg::Settings(None)),
             ]
@@ -1311,6 +1514,54 @@ impl Chat {
         .height(380)
         .style(|_| card_style())
         .into()
+    }
+
+    /// A aba Moderação, só do dono: o que os moderadores do servidor aberto podem fazer, e quem
+    /// eles são.
+    fn moderation_settings<'a>(&'a self, guild: &'a Guild) -> Element<'a, Msg> {
+        let (id, m) = (guild.id, guild.moderation);
+        let switch = |label, on: bool, set: fn(&mut UpdateModerationRequest, bool)| {
+            checkbox(on).label(label).on_toggle(move |value| {
+                let mut req = UpdateModerationRequest::default();
+                set(&mut req, value);
+                Msg::ModerationSwitch(id, req)
+            })
+        };
+        let mut col = column![
+            text!("Os moderadores de {} podem:", guild.name).color(theme::MUTED),
+            switch("Expulsar membros", m.kick, |r, v| r.kick = Some(v)),
+            switch("Dar timeout", m.timeout, |r, v| r.timeout = Some(v)),
+            switch("Remover da chamada", m.remove_from_voice, |r, v| r.remove_from_voice = Some(v)),
+            switch("Restringir canais", m.restrict_channels, |r, v| r.restrict_channels = Some(v)),
+            heading("MODERADORES"),
+        ]
+        .spacing(8);
+        let mods: Vec<&Member> = self
+            .members
+            .get(&id)
+            .map(|list| list.iter().filter(|m| m.role == Role::Moderator).collect())
+            .unwrap_or_default();
+        if mods.is_empty() {
+            col = col.push(
+                text("Ninguém ainda. Nomeie com o botão direito na lista de membros.")
+                    .size(12)
+                    .color(theme::MUTED),
+            );
+        }
+        for member in mods {
+            let user = member.user.id;
+            col = col.push(
+                row![
+                    text(member.user.display_name.clone()).width(Length::Fill),
+                    button(text("Destituir").size(12))
+                        .padding([2, 8])
+                        .on_press(Msg::Moderate(id, user, Mod::SetRole(Role::Member)))
+                        .style(button::text),
+                ]
+                .align_y(iced::Alignment::Center),
+            );
+        }
+        scrollable(col).into()
     }
 
     fn audio_settings<'a>(
@@ -1438,13 +1689,24 @@ impl Chat {
             container(text(typing_label(&typing).unwrap_or_default()).size(12).color(theme::MUTED))
                 .padding([0, 16])
                 .height(18),
-            container(
-                text_input("Mensagem (Enter envia)", &self.draft)
+            container(match self.my_timeout(guild) {
+                // Sem `on_input`, a caixa fica desligada.
+                Some(until) => text_input(
+                    &format!("Você está de timeout até {}", until_label(until)),
+                    &self.draft,
+                )
+                .padding(12),
+                None => text_input("Mensagem (Enter envia)", &self.draft)
                     .on_input(Msg::Draft)
                     .on_submit(Msg::Send)
                     .padding(12),
-            )
-            .padding(iced::Padding { top: 0.0, right: 16.0, bottom: 16.0, left: 16.0 }),
+            })
+            .padding(iced::Padding {
+                top: 0.0,
+                right: 16.0,
+                bottom: 16.0,
+                left: 16.0
+            }),
         ]
         .width(Length::Fill)
         .into()
@@ -1458,13 +1720,35 @@ impl Chat {
             .get(&guild)
             .map(|list| list.iter().partition(|m| online.is_some_and(|o| o.contains(&m.user.id))))
             .unwrap_or_default();
-        let row_of = |member: &Member, is_online: bool| {
+        let now = chrono::Utc::now();
+        let row_of = |member: &Member, is_online: bool| -> Element<'_, Msg> {
             let dot = text("●").color(if is_online { theme::ONLINE } else { theme::MUTED });
-            let mut line = row![dot, text(member.user.display_name.clone())].spacing(8);
-            if member.is_owner {
-                line = line.push(text("dono").size(11).color(theme::MUTED));
+            let timeout = moderation::timed_out(member, now);
+            let name = text(member.user.display_name.clone())
+                .color_maybe(timeout.is_some().then_some(theme::MUTED));
+            let mut line = row![dot, name].spacing(8);
+            let badge = match (member.is_owner, member.role) {
+                (true, _) => Some("dono"),
+                (false, Role::Moderator) => Some("moderador"),
+                (false, Role::Member) => None,
+            };
+            if let Some(badge) = badge {
+                line = line.push(text(badge).size(11).color(theme::MUTED));
             }
-            line.align_y(iced::Alignment::Center)
+            let line: Element<'_, Msg> = match timeout {
+                Some(until) => column![
+                    line.align_y(iced::Alignment::Center),
+                    text!("timeout até {}", until_label(until)).size(11).color(theme::MUTED),
+                ]
+                .into(),
+                None => line.align_y(iced::Alignment::Center).into(),
+            };
+            // Só abre menu quem tem o que fazer com essa pessoa.
+            if self.menu_items(guild, member.user.id).is_empty() {
+                line
+            } else {
+                mouse_area(line).on_right_press(Msg::MemberMenu(member.user.id)).into()
+            }
         };
         let mut col = Column::new().spacing(6).padding(12);
         col = col.push(heading(format!("ONLINE — {}", on.len())));
@@ -1501,6 +1785,49 @@ fn heading<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
     container(text(label).size(12).font(bold()).color(theme::MUTED))
         .padding(iced::Padding { top: 12.0, ..iced::Padding::ZERO })
         .into()
+}
+
+/// Os prazos de timeout do menu de um membro.
+const TIMEOUTS: [(&str, TimeoutDuration); 4] = [
+    ("5 minutos", TimeoutDuration::FiveMinutes),
+    ("1 hora", TimeoutDuration::OneHour),
+    ("1 dia", TimeoutDuration::OneDay),
+    ("1 semana", TimeoutDuration::OneWeek),
+];
+
+const MENU_WIDTH: f32 = 220.0;
+
+/// Um menu do botão direito: abre no cursor, mas sem sair da janela (`height` é a altura
+/// estimada do conteúdo).
+fn menu_at<'a>(
+    at: Point,
+    height: f32,
+    content: impl Fn() -> Element<'a, Msg> + 'a,
+) -> Element<'a, Msg> {
+    responsive(move |area| {
+        let card = container(content()).padding(12).width(MENU_WIDTH).style(|_| card_style());
+        let x = at.x.min(area.width - MENU_WIDTH).max(0.0);
+        let y = at.y.min(area.height - height).max(0.0);
+        pin(opaque(card)).x(x).y(y).into()
+    })
+    .into()
+}
+
+fn menu_item(label: &str, msg: Msg, danger: bool) -> Element<'_, Msg> {
+    let label = text(label).size(13);
+    let label = if danger { label.style(text::danger) } else { label };
+    button(label).width(Length::Fill).padding([4, 8]).on_press(msg).style(button::text).into()
+}
+
+/// O fim de um timeout, na hora local: só a hora se for hoje, com o dia se não.
+fn until_label(until: chrono::DateTime<chrono::Utc>) -> String {
+    let local = until.with_timezone(&chrono::Local);
+    let format = if local.date_naive() == chrono::Local::now().date_naive() {
+        "%H:%M"
+    } else {
+        "%d/%m %H:%M"
+    };
+    local.format(format).to_string()
 }
 
 /// O nome de um botão da barra de servidores: numa caixa da cor da barra, em branco e negrito.

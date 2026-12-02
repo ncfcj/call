@@ -5,6 +5,7 @@
 
 mod chat;
 mod gateway;
+mod moderation;
 mod ptt;
 mod session;
 mod settings;
