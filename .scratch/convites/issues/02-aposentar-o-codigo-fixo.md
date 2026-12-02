@@ -1,7 +1,6 @@
 # Aposentar o código de convite fixo
 
 Status: needs-triage
-Prioridade: alta (1) — o código fixo deixa qualquer membro convidar sem prazo e contorna os convites gerados
 Depende de: 01
 
 ## O que fazer
