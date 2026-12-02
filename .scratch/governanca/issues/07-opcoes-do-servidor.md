@@ -53,6 +53,8 @@ Script `scripts/teste-desktop-servidor.ps1` com o app e dois robôs:
     2 segundos;
   - a barra de canais ganhou um tom abaixo do chat, os menus do botão direito e as listas dos
     dropdowns um tom mais escuro, e os diálogos borda e sombra.
+- Terceira rodada, a pedido: "Expulsar" é o último item do menu do botão direito num membro,
+  a aba Áudio tem mais espaço entre as opções, e o Sobre perdeu o texto de descrição.
 - A skill frontend-design não carregou nesta sessão (o plugin foi ativado depois de ela
   começar); o visual seguiu as cores que o app já usa.
 - Script: `scripts/teste-desktop-servidor.ps1`.

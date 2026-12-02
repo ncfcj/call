@@ -1819,9 +1819,6 @@ impl Chat {
             (Section::About, _) => column![
                 text("Call").size(18).font(bold()),
                 text!("Versão {}", env!("CARGO_PKG_VERSION")),
-                text("Chat de texto e voz. Atualiza sozinho quando sai uma versão nova.")
-                    .size(12)
-                    .color(theme::MUTED),
                 button("Novidades desta versão").on_press(Msg::News).style(button::secondary),
             ]
             .spacing(8)
@@ -2104,34 +2101,44 @@ impl Chat {
             let id = id.as_deref().unwrap_or("");
             list.iter().find(|d| d.id == id).or(list.first()).cloned()
         };
-        column![
-            text("Microfone").color(theme::MUTED),
-            pick_list(inputs, chosen(inputs, &self.prefs.input), Msg::Input)
-                .width(Length::Fill)
-                .padding([8, 10])
-                .style(dropdown)
-                .menu_style(dropdown_menu),
-            text("Saída").color(theme::MUTED),
-            pick_list(outputs, chosen(outputs, &self.prefs.output), Msg::Output)
-                .width(Length::Fill)
-                .padding([8, 10])
-                .style(dropdown)
-                .menu_style(dropdown_menu),
-            text("Apertar para falar").color(theme::MUTED),
-            row![
-                text(match &self.ptt {
-                    Some(ptt) => format!("Tecla: {}", ptt.label),
-                    None => "Desligado".to_owned(),
-                })
-                .width(Length::Fill),
-                button(if self.capturing_key { "Aperte uma tecla..." } else { "Escolher tecla" })
-                    .on_press(Msg::PttCapture),
-                button("Desligar").on_press_maybe(self.ptt.is_some().then_some(Msg::PttOff)),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
+        // Cada opção é o rótulo junto do controle; entre uma opção e outra, mais espaço.
+        let option = |label, control: Element<'a, Msg>| {
+            column![text(label).color(theme::MUTED), control].spacing(6)
+        };
+        let ptt = row![
+            text(match &self.ptt {
+                Some(ptt) => format!("Tecla: {}", ptt.label),
+                None => "Desligado".to_owned(),
+            })
+            .width(Length::Fill),
+            button(if self.capturing_key { "Aperte uma tecla..." } else { "Escolher tecla" })
+                .on_press(Msg::PttCapture),
+            button("Desligar").on_press_maybe(self.ptt.is_some().then_some(Msg::PttOff)),
         ]
         .spacing(8)
+        .align_y(iced::Alignment::Center);
+        column![
+            option(
+                "Microfone",
+                pick_list(inputs, chosen(inputs, &self.prefs.input), Msg::Input)
+                    .width(Length::Fill)
+                    .padding([8, 10])
+                    .style(dropdown)
+                    .menu_style(dropdown_menu)
+                    .into(),
+            ),
+            option(
+                "Saída",
+                pick_list(outputs, chosen(outputs, &self.prefs.output), Msg::Output)
+                    .width(Length::Fill)
+                    .padding([8, 10])
+                    .style(dropdown)
+                    .menu_style(dropdown_menu)
+                    .into(),
+            ),
+            option("Apertar para falar", ptt.into()),
+        ]
+        .spacing(24)
         .into()
     }
 

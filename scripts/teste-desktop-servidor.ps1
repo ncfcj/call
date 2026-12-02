@@ -63,12 +63,17 @@ $guild = (Invoke-Api POST "/invites/$($codigo.Trim())" $null $rui).Body
 $g = $guild.id
 Test-Step "o rui entrou em '$($guild.name)'" ((Get-Servidores $rui) -contains $g)
 Confirm-Step "o rui$sufixo apareceu na lista de membros sem você clicar em nada"
+Write-Host "   Botão direito no rui$sufixo, na lista de membros."
+Confirm-Step "o menu mostra 'Dar timeout', 'Nomear moderador' e, por último, 'Expulsar'"
+Write-Host "   Feche o menu clicando fora dele."
 Write-Host "   Botão direito no ícone do servidor."
 Confirm-Step "o menu tem um tom diferente do fundo e mostra só 'Configurações do servidor' e 'Excluir servidor'"
 
 Write-Host ""
 Write-Host "2. No menu, 'Configurações do servidor' (abre na aba Servidor)." -ForegroundColor Cyan
 Confirm-Step "as Configurações estão maiores, por cima do app, com a lista de membros visível atrás"
+Write-Host "   Olhe as abas Áudio e Sobre, e volte para a aba Servidor."
+Confirm-Step "no Áudio, Microfone, Saída e Apertar para falar estão bem separados, e o Sobre não tem mais o texto 'Chat de texto e voz...'"
 Confirm-Step "'Excluir servidor' fica colado à direita do nome, e 'Transferir titularidade' e 'Moderação' estão lado a lado"
 Write-Host "   Clique em 'Moderação' e ligue 'Expulsar membros'."
 Read-Host "Enter depois de ligar" | Out-Null
