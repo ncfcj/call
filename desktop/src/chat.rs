@@ -778,8 +778,11 @@ impl Chat {
                     list.retain(|m| m.user.id != user_id);
                 }
             }
-            // O servidor recusar um evento não muda a tela.
-            ServerEvent::HeartbeatAck | ServerEvent::Error { .. } => {}
+            // O servidor recusar um evento não muda a tela. As restrições de canal ainda não
+            // aparecem no app (issue 06 de governança); o envio recusado mostra o erro.
+            ServerEvent::HeartbeatAck
+            | ServerEvent::Error { .. }
+            | ServerEvent::ChannelPermissionsUpdate { .. } => {}
         }
         Task::none()
     }

@@ -54,6 +54,10 @@ pub fn router(state: AppState) -> Router {
         .route("/invites/{code}", post(guilds::join))
         .route("/channels/{id}", patch(channels::update).delete(channels::delete))
         .route("/channels/{id}/messages", get(messages::list).post(messages::create))
+        .route(
+            "/channels/{id}/restrictions",
+            get(channels::get_restrictions).put(channels::put_restrictions),
+        )
         .route("/channels/{id}/voice/token", post(voice::token))
         .route("/channels/{id}/voice/participants/{user}", delete(voice::remove_participant))
         .route("/livekit/webhook", post(voice::webhook))

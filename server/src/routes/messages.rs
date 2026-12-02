@@ -12,7 +12,7 @@ use proto::{
 use uuid::Uuid;
 
 use crate::{
-    access::{ChannelAccess, channel_member},
+    access::{ChannelAccess, channel_member, channel_rights},
     auth::AuthUser,
     error::{AppError, AppResult},
     state::AppState,
@@ -149,6 +149,9 @@ pub async fn create(
     state.limits.message.check(user)?;
     let access = text_channel(&state, channel, user).await?;
     access.guild.require_not_timed_out()?;
+    if !channel_rights(&state.db, &access).await?.can_send {
+        return Err(AppError::Forbidden("Você não pode escrever neste canal"));
+    }
     validate_message_content(&req.content).map_err(AppError::Validation)?;
 
     let row: MessageRow = sqlx::query_as(
