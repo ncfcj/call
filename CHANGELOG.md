@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.9.0
+
+- O código de convite fixo de cada servidor deixou de valer: para entrar, só um convite gerado pelo dono ou por um moderador, no botão Convite.
+
 ## 0.8.0
 
 - No app desktop, o botão direito no ícone de um servidor abre as opções dele: configurações, sair ou, para o dono, excluir, sempre com confirmação.

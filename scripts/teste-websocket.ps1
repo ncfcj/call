@@ -21,7 +21,8 @@ $bia = New-User "bia$sufixo"
 $eve = New-User "eve$sufixo"
 $guild = (Invoke-Api POST "/guilds" @{ name = "Sala da Ana" } $ana).Body
 $g = $guild.id
-$r = Invoke-Api POST "/invites/$($guild.invite_code)" $null $bia
+$convite = New-Invite $g $ana
+$r = Invoke-Api POST "/invites/$convite" $null $bia
 Test-Step "ana cria o servidor e bia entra pelo convite" ($r.Status -eq 200)
 $canal = @((Invoke-Api GET "/guilds/$g/channels" $null $ana).Body)[0].id
 

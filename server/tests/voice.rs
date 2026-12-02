@@ -3,7 +3,7 @@
 mod common;
 
 use axum::{Router, http::StatusCode};
-use common::{LIVEKIT_KEY, LIVEKIT_SECRET, LIVEKIT_URL, app, call, register};
+use common::{LIVEKIT_KEY, LIVEKIT_SECRET, LIVEKIT_URL, app, call, invite_path, register};
 use livekit_api::access_token::TokenVerifier;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -74,7 +74,7 @@ async fn invite_member_also_gets_a_token(db: PgPool) {
     let ana = user(&app, "ana").await;
     let bia = user(&app, "bia").await;
     let (guild, _, voice) = guild(&app, &ana).await;
-    let invite = format!("/invites/{}", guild["invite_code"].as_str().unwrap());
+    let invite = invite_path(&app, &ana.token, &guild).await;
     call(&app, "POST", &invite, None, Some(&bia.token), None).await;
 
     let r = call(&app, "POST", &token_uri(&voice), None, Some(&bia.token), None).await;

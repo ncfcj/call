@@ -128,6 +128,15 @@ pub async fn call(
     Reply { status, refresh_cookie, set_cookie, body }
 }
 
+/// Um convite de 7 dias e sem limite de entradas, gerado por `token` (o dono ou um moderador).
+/// Devolve o caminho `/invites/{code}` para entrar no servidor.
+pub async fn invite_path(app: &Router, token: &str, guild: &Value) -> String {
+    let uri = format!("/guilds/{}/invites", guild["id"].as_str().unwrap());
+    let r = call(app, "POST", &uri, Some(json!({"expires_in": "7d"})), Some(token), None).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+    format!("/invites/{}", r.body["code"].as_str().unwrap())
+}
+
 pub async fn register(app: &Router, username: &str) -> Reply {
     let body = json!({"username": username, "display_name": "Fulano", "password": "senha-forte-1"});
     call(app, "POST", "/auth/register", Some(body), None, None).await

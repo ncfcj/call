@@ -135,9 +135,10 @@ Confirm-Step "o 'Cancelar' não excluiu, e o 'Excluir' tirou o servidor da barra
 New-User "dona$sufixo" | Out-Null
 $dona = Get-Token "dona$sufixo"
 $outro = (Invoke-Api POST "/guilds" @{ name = "Da dona $sufixo" } $dona).Body
+$convite = New-Invite $outro.id $dona
 Write-Host ""
 Write-Host "7. Entre no servidor da dona pelo convite:" -ForegroundColor Cyan
-Write-Host "   $($outro.invite_code)" -ForegroundColor Yellow
+Write-Host "   $convite" -ForegroundColor Yellow
 Read-Host "Enter quando estiver nele" | Out-Null
 Confirm-Step "botão direito no ícone dele mostra 'Sair do servidor', sem 'Excluir'"
 Write-Host "   Agora a dona exclui o servidor. Olhe o app."

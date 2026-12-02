@@ -45,6 +45,13 @@ function New-User([string]$Name) {
     return $r.Body.access_token
 }
 
+# Gera um convite de 7 dias e sem limite de entradas (o dono ou um moderador) e devolve o código.
+function New-Invite([string]$GuildId, [string]$Token) {
+    $r = Invoke-Api POST "/guilds/$GuildId/invites" @{ expires_in = "7d" } $Token
+    if ($r.Status -ne 201) { throw "não consegui gerar o convite (status $($r.Status))" }
+    return $r.Body.code
+}
+
 # --- WebSocket -------------------------------------------------------------------------------
 # ClientWebSocket do .NET. Um ReceiveAsync cancelado derruba o socket no .NET Framework, então
 # a leitura com prazo espera a tarefa pendente sem cancelá-la e a guarda para a próxima leitura.

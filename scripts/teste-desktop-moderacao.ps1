@@ -99,8 +99,9 @@ $donoId = (Invoke-Api GET "/users/@me" $null $dono).Body.id
 $nome = "Moderação $sufixo"
 $outro = (Invoke-Api POST "/guilds" @{ name = $nome } $dono).Body
 $o = $outro.id
+$convite = New-Invite $o $dono
 Write-Host "6. No app, entre no servidor pelo convite e depois no canal de voz dele:"
-Write-Host "   $($outro.invite_code)" -ForegroundColor Yellow
+Write-Host "   $convite" -ForegroundColor Yellow
 Read-Host "Enter quando estiver na chamada" | Out-Null
 $voce = @(@((Invoke-Api GET "/guilds/$o/members" $null $dono).Body) | Where-Object { $_.user.id -ne $donoId })
 if ($voce.Count -ne 1) { throw "Esperava você entre os membros de '$nome'; achei $($voce.Count) pessoa(s) além do dono." }

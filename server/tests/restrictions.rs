@@ -3,7 +3,7 @@
 mod common;
 
 use axum::{Router, http::StatusCode};
-use common::{Reply, app, call, register};
+use common::{Reply, app, call, invite_path, register};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -46,7 +46,7 @@ async fn setup(db: PgPool) -> Setup {
     let (caio, duda) = (user(&app, "caio").await, user(&app, "duda").await);
     let guild = send(&app, &ana, "POST", "/guilds", Some(json!({"name": "Amigos"}))).await.body;
     let g = guild["id"].as_str().unwrap().to_owned();
-    let invite = format!("/invites/{}", guild["invite_code"].as_str().unwrap());
+    let invite = invite_path(&app, &ana.token, &guild).await;
     for u in [&bia, &caio, &duda] {
         assert_eq!(send(&app, u, "POST", &invite, None).await.status, StatusCode::OK);
     }

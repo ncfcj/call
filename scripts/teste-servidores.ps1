@@ -31,7 +31,9 @@ $r = Invoke-Api POST "/guilds" @{ name = "Amigos da Ana" } $ana
 Test-Step "ana cria o servidor" ($r.Status -eq 201)
 $guild = $r.Body
 $g = $guild.id
-Write-Host "          id $g, convite $($guild.invite_code)"
+$convite = New-Invite $g $ana
+Write-Host "          id $g, convite $convite"
+Test-Step "o código fixo foi aposentado: invite_code vem vazio" ($guild.invite_code -eq "")
 
 $r = Invoke-Api GET "/guilds/$g/channels" $null $ana
 $canais = @($r.Body)
@@ -43,9 +45,9 @@ $voz = $canais[1].id
 Write-Host "`nConvite"
 $r = Invoke-Api GET "/guilds/$g" $null $bia
 Test-Step "bia ainda não vê o servidor (404)" ($r.Status -eq 404)
-$r = Invoke-Api POST "/invites/$($guild.invite_code)" $null $bia
+$r = Invoke-Api POST "/invites/$convite" $null $bia
 Test-Step "bia entra pelo convite" ($r.Status -eq 200 -and $r.Body.id -eq $g)
-$r = Invoke-Api POST "/invites/$($guild.invite_code)" $null $bia
+$r = Invoke-Api POST "/invites/$convite" $null $bia
 Test-Step "entrar de novo não dá erro" ($r.Status -eq 200)
 $r = Invoke-Api GET "/guilds/$g/members" $null $bia
 Test-Step "o servidor tem 2 membros" (@($r.Body).Count -eq 2)

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::{Router, http::StatusCode};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use common::{FakeRooms, LIVEKIT_KEY, LIVEKIT_SECRET, Reply, call, register, router};
+use common::{FakeRooms, LIVEKIT_KEY, LIVEKIT_SECRET, Reply, call, invite_path, register, router};
 use livekit_api::access_token::AccessToken;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -50,7 +50,7 @@ async fn setup(db: PgPool) -> Setup {
     let (ana, bia, caio) =
         (user(&app, "ana").await, user(&app, "bia").await, user(&app, "caio").await);
     let guild = send(&app, &ana, "POST", "/guilds", Some(json!({"name": "Amigos"}))).await.body;
-    let invite = format!("/invites/{}", guild["invite_code"].as_str().unwrap());
+    let invite = invite_path(&app, &ana.token, &guild).await;
     for u in [&bia, &caio] {
         assert_eq!(send(&app, u, "POST", &invite, None).await.status, StatusCode::OK);
     }

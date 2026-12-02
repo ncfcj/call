@@ -68,8 +68,9 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-restricoes.ps1` (restringir quem escreve num canal, por cargo ou por pessoa),
 `scripts\teste-desktop-moderacao.ps1` (no app, o menu do botão direito, o selo de cargo, a aba Moderação e o próprio timeout),
 `scripts\teste-desktop-restricoes.ps1` (no app, o diálogo de restrições do canal e a caixa desligada para quem não pode escrever),
-`scripts\teste-desktop-servidor.ps1` (no app, o menu do ícone do servidor, a aba Servidor, os diálogos de transferência e de moderação, sair, excluir e a lista de membros ao vivo) e
-`scripts\teste-desktop-convites.ps1` (no app, o botão Convite e os convites de uso único ou com prazo, gerados só pelo dono e pelos moderadores).
+`scripts\teste-desktop-servidor.ps1` (no app, o menu do ícone do servidor, a aba Servidor, os diálogos de transferência e de moderação, sair, excluir e a lista de membros ao vivo),
+`scripts\teste-desktop-convites.ps1` (no app, o botão Convite e os convites de uso único ou com prazo, gerados só pelo dono e pelos moderadores) e
+`scripts\teste-codigo-fixo.ps1` (o código fixo foi aposentado: só um convite gerado dá entrada).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):

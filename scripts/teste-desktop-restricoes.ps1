@@ -95,10 +95,11 @@ $dona = New-User "dona$sufixo"
 $nome = "Restrições $sufixo"
 $outro = (Invoke-Api POST "/guilds" @{ name = $nome } $dona).Body
 $o = $outro.id
+$convite = New-Invite $o $dona
 $avisos = (Invoke-Api POST "/guilds/$o/channels" @{ name = "avisos"; kind = "text" } $dona).Body.id
 $geral2 = Get-Geral $dona $o
 Write-Host "5. No app, entre no servidor pelo convite e abra o # geral:"
-Write-Host "   $($outro.invite_code)" -ForegroundColor Yellow
+Write-Host "   $convite" -ForegroundColor Yellow
 Read-Host "Enter quando estiver no # geral" | Out-Null
 $voce = @(@((Invoke-Api GET "/guilds/$o/members" $null $dona).Body) | Where-Object { -not $_.is_owner })
 if ($voce.Count -ne 1) { throw "Esperava você entre os membros de '$nome'; achei $($voce.Count) pessoa(s) além da dona." }

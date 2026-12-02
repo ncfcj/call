@@ -27,7 +27,8 @@ $biaId = (Invoke-Api GET "/users/@me" $null $bia).Body.id
 $caioId = (Invoke-Api GET "/users/@me" $null $caio).Body.id
 $guild = (Invoke-Api POST "/guilds" @{ name = "Timeout" } $ana).Body
 $g = $guild.id
-foreach ($t in @($bia, $caio)) { Invoke-Api POST "/invites/$($guild.invite_code)" $null $t | Out-Null }
+$convite = New-Invite $g $ana
+foreach ($t in @($bia, $caio)) { Invoke-Api POST "/invites/$convite" $null $t | Out-Null }
 $canais = @((Invoke-Api GET "/guilds/$g/channels" $null $ana).Body)
 $texto = ($canais | Where-Object { $_.kind -eq "text" })[0].id
 $voz = ($canais | Where-Object { $_.kind -eq "voice" })[0].id

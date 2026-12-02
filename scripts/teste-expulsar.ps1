@@ -26,7 +26,8 @@ $biaId = (Invoke-Api GET "/users/@me" $null $bia).Body.id
 $caioId = (Invoke-Api GET "/users/@me" $null $caio).Body.id
 $guild = (Invoke-Api POST "/guilds" @{ name = "Expulsar" } $ana).Body
 $g = $guild.id
-foreach ($t in @($bia, $caio)) { Invoke-Api POST "/invites/$($guild.invite_code)" $null $t | Out-Null }
+$convite = New-Invite $g $ana
+foreach ($t in @($bia, $caio)) { Invoke-Api POST "/invites/$convite" $null $t | Out-Null }
 $texto = (@((Invoke-Api GET "/guilds/$g/channels" $null $ana).Body) | Where-Object { $_.kind -eq "text" })[0].id
 Invoke-Api PUT "/guilds/$g/members/$biaId/role" @{ role = "moderator" } $ana | Out-Null
 
@@ -69,7 +70,7 @@ $ev = Receive-WsOf $wsCaio "MESSAGE_CREATE" 1500
 Test-Step "o WebSocket do caio não recebe mais mensagens do servidor" ($null -eq $ev)
 
 Write-Host "`nVolta"
-$r = Invoke-Api POST "/invites/$($guild.invite_code)" $null $caio
+$r = Invoke-Api POST "/invites/$convite" $null $caio
 Test-Step "o convite traz o caio de volta" ($r.Status -eq 200 -and (Test-Member $caioId))
 $membros = @((Invoke-Api GET "/guilds/$g/members" $null $ana).Body)
 Test-Step "caio volta como membro comum" (($membros | Where-Object { $_.user.id -eq $caioId }).role -eq "member")

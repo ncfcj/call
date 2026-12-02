@@ -11,7 +11,9 @@ pub struct Guild {
     pub id: GuildId,
     pub name: String,
     pub owner_id: UserId,
-    /// Código para `POST /invites/{code}`. Qualquer membro pode compartilhar.
+    /// Aposentado na 0.9.0 e sempre vazio: para entrar, só um convite gerado
+    /// (`POST /guilds/{id}/invites`). Fica no JSON porque os apps antigos exigem o campo.
+    #[serde(default)]
     pub invite_code: String,
     /// O que os moderadores deste servidor podem fazer. Ausente num servidor antigo: nada.
     #[serde(default)]

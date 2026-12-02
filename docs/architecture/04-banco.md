@@ -27,7 +27,6 @@ erDiagram
         UUID id PK
         TEXT name "1 a 100 caracteres"
         UUID owner_id FK
-        TEXT invite_code UK
         TIMESTAMPTZ created_at
     }
     guild_members {

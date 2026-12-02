@@ -41,7 +41,6 @@ pub struct GuildRow {
     pub id: Uuid,
     pub name: String,
     pub owner_id: Uuid,
-    pub invite_code: String,
     pub mods_can_kick: bool,
     pub mods_can_timeout: bool,
     pub mods_can_remove_from_voice: bool,
@@ -49,7 +48,7 @@ pub struct GuildRow {
 }
 
 /// As colunas de [`GuildRow`], para os `SELECT` e `RETURNING`.
-const GUILD_COLUMNS: &str = "id, name, owner_id, invite_code, mods_can_kick, mods_can_timeout, \
+const GUILD_COLUMNS: &str = "id, name, owner_id, mods_can_kick, mods_can_timeout, \
      mods_can_remove_from_voice, mods_can_restrict_channels";
 
 impl From<GuildRow> for Guild {
@@ -58,7 +57,7 @@ impl From<GuildRow> for Guild {
             id: GuildId(row.id),
             name: row.name,
             owner_id: UserId(row.owner_id),
-            invite_code: row.invite_code,
+            invite_code: String::new(),
             moderation: Moderation {
                 kick: row.mods_can_kick,
                 timeout: row.mods_can_timeout,
@@ -93,54 +92,41 @@ pub async fn create(
     let name = clean_name(&req.name)?;
     let id = GuildId(Uuid::now_v7());
 
-    // O id é novo, então o único conflito possível é o do código de convite: tenta com outro.
-    for _ in 0..3 {
-        let code = invite_code();
-        let mut tx = state.db.begin().await?;
-        let inserted = sqlx::query(
-            "INSERT INTO guilds (id, name, owner_id, invite_code) VALUES ($1, $2, $3, $4)
-             ON CONFLICT DO NOTHING",
-        )
+    let mut tx = state.db.begin().await?;
+    sqlx::query("INSERT INTO guilds (id, name, owner_id) VALUES ($1, $2, $3)")
         .bind(id.0)
         .bind(&name)
         .bind(user.0)
-        .bind(&code)
         .execute(&mut *tx)
         .await?;
-        if inserted.rows_affected() == 0 {
-            continue;
-        }
-
-        sqlx::query("INSERT INTO guild_members (guild_id, user_id) VALUES ($1, $2)")
-            .bind(id.0)
-            .bind(user.0)
-            .execute(&mut *tx)
-            .await?;
-        for (position, (channel, kind)) in (0_i32..).zip(DEFAULT_CHANNELS.iter()) {
-            sqlx::query(
-                "INSERT INTO channels (id, guild_id, name, kind, position)
-                 VALUES ($1, $2, $3, $4, $5)",
-            )
-            .bind(Uuid::now_v7())
-            .bind(id.0)
-            .bind(channel)
-            .bind(kind.as_str())
-            .bind(position)
-            .execute(&mut *tx)
-            .await?;
-        }
-        tx.commit().await?;
-
-        let guild = Guild {
-            id,
-            name,
-            owner_id: user,
-            invite_code: code,
-            moderation: Moderation::default(),
-        };
-        return Ok((StatusCode::CREATED, Json(guild)));
+    sqlx::query("INSERT INTO guild_members (guild_id, user_id) VALUES ($1, $2)")
+        .bind(id.0)
+        .bind(user.0)
+        .execute(&mut *tx)
+        .await?;
+    for (position, (channel, kind)) in (0_i32..).zip(DEFAULT_CHANNELS.iter()) {
+        sqlx::query(
+            "INSERT INTO channels (id, guild_id, name, kind, position)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(id.0)
+        .bind(channel)
+        .bind(kind.as_str())
+        .bind(position)
+        .execute(&mut *tx)
+        .await?;
     }
-    Err(anyhow::anyhow!("não consegui gerar um código de convite único").into())
+    tx.commit().await?;
+
+    let guild = Guild {
+        id,
+        name,
+        owner_id: user,
+        invite_code: String::new(),
+        moderation: Moderation::default(),
+    };
+    Ok((StatusCode::CREATED, Json(guild)))
 }
 
 /// `GET /users/@me/guilds`: servidores do usuário, na ordem em que entrou.
@@ -546,8 +532,6 @@ pub async fn create_invite(
     validate_max_uses(req.max_uses).map_err(AppError::Validation)?;
     // Já validado: no máximo 100.
     let max_uses = req.max_uses.map(|n| i32::try_from(n).unwrap_or(i32::MAX));
-    // shortcut: um código gerado igual a um código fixo fica escondido por ele (chance ínfima);
-    // conferir as duas tabelas se os códigos ficarem curtos.
     for _ in 0..3 {
         // Sem linha de volta: o código colidiu com outro convite; tenta de novo.
         let inserted: Option<InviteRow> = sqlx::query_as(
@@ -570,7 +554,7 @@ pub async fn create_invite(
     Err(anyhow::anyhow!("não consegui gerar um código de convite único").into())
 }
 
-/// `POST /invites/{code}`: entra no servidor do convite, o código fixo ou um gerado. Quem já é
+/// `POST /invites/{code}`: entra no servidor de um convite gerado. Quem já é
 /// membro recebe o mesmo 200 e não gasta entrada. Convite gerado vencido, esgotado ou inexistente:
 /// 404.
 pub async fn join(
@@ -579,32 +563,22 @@ pub async fn join(
     Path(code): Path<String>,
 ) -> AppResult<Json<Guild>> {
     let mut tx = state.db.begin().await?;
-    let fixed: Option<GuildRow> =
-        sqlx::query_as(&format!("SELECT {GUILD_COLUMNS} FROM guilds WHERE invite_code = $1"))
-            .bind(&code)
-            .fetch_optional(&mut *tx)
+    // Trava o convite até o fim da transação: duas entradas ao mesmo tempo num convite de uso
+    // único não passam as duas (a segunda relê a linha e já não acha entrada sobrando).
+    let guild_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT guild_id FROM guild_invites
+         WHERE code = $1 AND expires_at > now() AND (max_uses IS NULL OR uses < max_uses)
+         FOR UPDATE",
+    )
+    .bind(&code)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let guild_id = guild_id.ok_or(AppError::NotFound)?;
+    let row: GuildRow =
+        sqlx::query_as(&format!("SELECT {GUILD_COLUMNS} FROM guilds WHERE id = $1"))
+            .bind(guild_id)
+            .fetch_one(&mut *tx)
             .await?;
-    let (row, generated) = if let Some(row) = fixed {
-        (row, false)
-    } else {
-        // Trava o convite até o fim da transação: duas entradas ao mesmo tempo num convite de uso
-        // único não passam as duas (a segunda relê a linha e já não acha entrada sobrando).
-        let guild_id: Option<Uuid> = sqlx::query_scalar(
-            "SELECT guild_id FROM guild_invites
-             WHERE code = $1 AND expires_at > now() AND (max_uses IS NULL OR uses < max_uses)
-             FOR UPDATE",
-        )
-        .bind(&code)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let guild_id = guild_id.ok_or(AppError::NotFound)?;
-        let row: GuildRow =
-            sqlx::query_as(&format!("SELECT {GUILD_COLUMNS} FROM guilds WHERE id = $1"))
-                .bind(guild_id)
-                .fetch_one(&mut *tx)
-                .await?;
-        (row, true)
-    };
     let guild = Guild::from(row);
     let added = sqlx::query(
         "INSERT INTO guild_members (guild_id, user_id) VALUES ($1, $2)
@@ -616,7 +590,7 @@ pub async fn join(
     .await?
     .rows_affected()
         == 1;
-    if added && generated {
+    if added {
         sqlx::query("UPDATE guild_invites SET uses = uses + 1 WHERE code = $1")
             .bind(&code)
             .execute(&mut *tx)
@@ -659,7 +633,6 @@ mod tests {
             id: Uuid::from_u128(1),
             name: "Amigos".into(),
             owner_id: Uuid::from_u128(2),
-            invite_code: "abcdEFGH".into(),
             mods_can_kick: true,
             mods_can_timeout: false,
             mods_can_remove_from_voice: false,
@@ -668,7 +641,7 @@ mod tests {
         let guild = Guild::from(row);
         assert_eq!(guild.id, GuildId(Uuid::from_u128(1)));
         assert_eq!(guild.owner_id, UserId(Uuid::from_u128(2)));
-        assert_eq!((guild.name.as_str(), guild.invite_code.as_str()), ("Amigos", "abcdEFGH"));
+        assert_eq!((guild.name.as_str(), guild.invite_code.as_str()), ("Amigos", ""));
         assert!(guild.moderation.kick && guild.moderation.restrict_channels);
         assert!(!guild.moderation.timeout && !guild.moderation.remove_from_voice);
     }
