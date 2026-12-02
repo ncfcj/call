@@ -437,7 +437,6 @@ Como cada etapa é entregue: um PR por fase da branch `fase-N` para a `main`, co
 ### Pendências conhecidas
 
 - **Cookie no deploy (Fase 3):** o refresh usa `SameSite=Lax` e funciona com o client e a API no mesmo site. Com o Cloudflare Pages e a VM em domínios diferentes, vai precisar de `SameSite=None` ou de um subdomínio em comum.
-- **Eventos do WebSocket sem limite de frequência:** `SUBSCRIBE`, `TYPING_START` e `VOICE_STATE_UPDATE` consultam o banco a cada evento, e uma conexão pode mandá-los sem parar.
 - **Limite do login só por IP:** um ataque a uma mesma conta, vindo de muitos IPs, não é barrado. Travar por conta deixaria qualquer um bloquear o login de outra pessoa.
 - **Uma sessão por navegador:** o cookie de refresh é um só. Para testar com dois usuários, use dois navegadores ou uma janela anônima.
 - **Transferência de dono** e **edição ou exclusão de mensagens** ainda não existem.

@@ -642,3 +642,22 @@ async fn restricted_typing_is_not_broadcast_and_members_learn_of_new_restriction
     ws_ana.assert_silent().await;
     ws_bia.assert_silent().await;
 }
+
+#[sqlx::test(migrations = "../migrations")]
+async fn burst_of_events_is_rate_limited_but_heartbeat_is_not(db: PgPool) {
+    let server = serve(db).await;
+    let ana = user(&server, "ana").await;
+    let guild = rest(&server, &ana, "POST", "/guilds", Some(json!({"name": "Amigos"}))).await;
+    let g = guild["id"].as_str().unwrap();
+    let mut ws = Client::connect(&server, &ana).await;
+
+    // Bem acima da folga (60): mesmo com o saldo enchendo durante a rajada, alguns são recusados.
+    for _ in 0..90 {
+        ws.send(json!({"t": "SUBSCRIBE", "d": {"guild_id": g}})).await;
+    }
+    let err = ws.next_of("ERROR").await;
+    assert_eq!(err["d"]["code"], "rate_limited");
+
+    ws.send(json!({"t": "HEARTBEAT"})).await;
+    ws.next_of("HEARTBEAT_ACK").await;
+}

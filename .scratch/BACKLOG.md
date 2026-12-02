@@ -12,7 +12,7 @@ prioridade também está na linha `Prioridade:` de cada spec ou issue.
 | # | Prioridade | O quê | Onde | Observação |
 | --- | --- | --- | --- | --- |
 | 1 | Alta | Aposentar o código de convite fixo | `convites/issues/02` | Precisa da sua decisão; pode ser MAJOR (quebra o web congelado e apps antigos) |
-| 2 | Alta | Limite de frequência nos eventos do WebSocket | Plano de MVP, "Pendências conhecidas" | `SUBSCRIBE`, `TYPING_START` e `VOICE_STATE_UPDATE` consultam o banco sem limite. Sem issue ainda |
+| 2 | Alta | Limite de frequência nos eventos do WebSocket | `limites/issues/01` | `SUBSCRIBE`, `TYPING_START` e `VOICE_STATE_UPDATE` consultam o banco sem limite |
 | 3 | Alta | Limiar do microfone | `limiar-do-microfone/spec.md` | Precisa de triagem |
 | 4 | Alta | Mensagens privadas | `mensagens-privadas/spec.md` | Destrava a chamada privada |
 | 5 | Alta | Teste de aceite com cinco pessoas por 30 min (5c) | Plano de MVP, Fase 5 | Fora do código; com você |
