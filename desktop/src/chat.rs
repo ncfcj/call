@@ -17,8 +17,8 @@ use iced::{
     font::Weight,
     futures::channel::mpsc::UnboundedSender,
     widget::{
-        Column, button, center, checkbox, column, container, mouse_area, opaque, pick_list, pin,
-        responsive, row, scrollable, slider, space, stack, svg, text, text_editor, text_input,
+        Column, Stack, button, center, checkbox, column, container, mouse_area, opaque, pick_list,
+        pin, responsive, row, scrollable, slider, space, stack, svg, text, text_editor, text_input,
         tooltip,
     },
 };
@@ -91,8 +91,11 @@ pub enum Msg {
     Ask(Confirm),
     Confirmed,
     CancelConfirm,
-    /// O membro escolhido para receber a titularidade, na aba Servidor.
-    TransferTo(Choice),
+    /// Abre a lista de quem pode receber a titularidade do servidor.
+    OpenTransfer(GuildId),
+    /// O membro escolhido nessa lista.
+    TransferTo(UserId),
+    CloseTransfer,
     Deleted(GuildId, Res<()>),
     Transferred(Res<Guild>),
     JoinVoice(GuildId, ChannelId),
@@ -162,19 +165,6 @@ pub enum Confirm {
     Leave(GuildId),
     Delete(GuildId),
     Transfer(GuildId, UserId),
-}
-
-/// Um membro na lista de quem pode receber o servidor.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Choice {
-    id: UserId,
-    name: String,
-}
-
-impl std::fmt::Display for Choice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.name)
-    }
 }
 
 /// Uma ação de moderação sobre alguém, já escolhida no menu.
@@ -269,7 +259,8 @@ pub struct Chat {
     restrictions: Option<RestrictionsDialog>,
     guild_menu: Option<(GuildId, Point)>,
     confirm: Option<Confirm>,
-    transfer_to: Option<UserId>,
+    /// A lista de transferência aberta: o servidor e o membro escolhido.
+    transfer: Option<(GuildId, Option<UserId>)>,
     cursor: Point,
 }
 
@@ -320,7 +311,7 @@ impl Chat {
             restrictions: None,
             guild_menu: None,
             confirm: None,
-            transfer_to: None,
+            transfer: None,
             section: Section::Audio,
             cursor: Point::ORIGIN,
         };
@@ -541,13 +532,20 @@ impl Chat {
             }
             Msg::CancelConfirm => self.confirm = None,
             Msg::Confirmed => return self.confirmed(),
-            Msg::TransferTo(choice) => self.transfer_to = Some(choice.id),
+            Msg::OpenTransfer(guild) => self.transfer = Some((guild, None)),
+            Msg::TransferTo(user) => {
+                if let Some((_, chosen)) = &mut self.transfer {
+                    *chosen = Some(user);
+                }
+            }
+            Msg::CloseTransfer => self.transfer = None,
             Msg::Deleted(guild, Ok(())) => {
                 self.audio_dialog = None;
+                self.transfer = None;
                 return self.forget_guild(guild);
             }
             Msg::Transferred(Ok(guild)) => {
-                self.transfer_to = None;
+                self.transfer = None;
                 let owner = self.display_name(guild.id, guild.owner_id);
                 self.notify(format!("{owner} agora é o dono de {}.", guild.name));
                 return self.guild_updated(guild);
@@ -1263,8 +1261,6 @@ impl Chat {
     pub fn view(&self) -> Element<'_, Msg> {
         let content: Element<'_, Msg> = if self.forms.adding {
             center(self.add_guild_dialog()).into()
-        } else if let Some((inputs, outputs)) = &self.audio_dialog {
-            center(self.settings_dialog(inputs, outputs)).into()
         } else if let Some(dialog) = &self.restrictions {
             center(self.restrictions_dialog(dialog)).into()
         } else if self.selected_guild.is_some() {
@@ -1289,20 +1285,29 @@ impl Chat {
             row![self.guild_bar(), self.channel_sidebar(), main.push(content)].height(Length::Fill);
         // O mouse é seguido para os menus do botão direito abrirem no cursor.
         let base = mouse_area(base).on_move(Msg::Cursor);
-        if let Some(confirm) = self.confirm {
-            let shade = container(center(opaque(self.confirm_dialog(confirm))))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK }));
-            return stack![base, opaque(shade)].into();
+        // Os diálogos ficam por cima do app, um sobre o outro: Configurações, a lista de
+        // transferência e o "tem certeza?".
+        let mut layers: Vec<Element<'_, Msg>> = vec![base.into()];
+        if let Some((inputs, outputs)) = &self.audio_dialog {
+            layers.push(modal(self.settings_dialog(inputs, outputs)));
         }
+        if let Some((guild, chosen)) = self.transfer {
+            layers.push(modal(self.transfer_dialog(guild, chosen)));
+        }
+        if let Some(confirm) = self.confirm {
+            layers.push(modal(self.confirm_dialog(confirm)));
+        }
+        if layers.len() > 1 {
+            return Stack::with_children(layers).into();
+        }
+        let base = layers.pop().expect("a base");
         let Some(menu) = self
             .guild_menu_view()
             .or_else(|| self.member_menu_view())
             .or_else(|| self.channel_menu_view())
             .or_else(|| self.volume_menu())
         else {
-            return base.into();
+            return base;
         };
         let close = mouse_area(space().width(Length::Fill).height(Length::Fill))
             .on_press(Msg::CloseMenu)
@@ -1804,37 +1809,25 @@ impl Chat {
         let id = guild.id;
         let owner = guild.owner_id == self.me.id;
         let danger = |label, msg| button(text(label).size(13)).on_press(msg).style(button::danger);
+        let options: Element<'_, Msg> = if owner {
+            row![
+                button(text("Transferir titularidade").size(13))
+                    .on_press(Msg::OpenTransfer(id))
+                    .style(button::secondary),
+                danger("Excluir servidor", Msg::Ask(Confirm::Delete(id))),
+            ]
+            .spacing(8)
+            .into()
+        } else {
+            danger("Sair do servidor", Msg::Ask(Confirm::Leave(id))).into()
+        };
         let mut col = column![
             text(&guild.name).size(18).font(bold()),
             text!("Dono: {}", self.display_name(id, guild.owner_id)).size(12).color(theme::MUTED),
             heading("OPÇÕES"),
-            if owner {
-                danger("Excluir servidor", Msg::Ask(Confirm::Delete(id)))
-            } else {
-                danger("Sair do servidor", Msg::Ask(Confirm::Leave(id)))
-            },
+            options,
         ]
         .spacing(8);
-        if owner {
-            let members = self.members.get(&id).map(Vec::as_slice).unwrap_or_default();
-            let choices: Vec<Choice> = members
-                .iter()
-                .filter(|m| !m.is_owner)
-                .map(|m| Choice { id: m.user.id, name: m.user.display_name.clone() })
-                .collect();
-            let chosen = choices.iter().find(|c| Some(c.id) == self.transfer_to).cloned();
-            let ask = chosen.as_ref().map(|c| Msg::Ask(Confirm::Transfer(id, c.id)));
-            col = col.push(heading("TRANSFERIR TITULARIDADE")).push(
-                row![
-                    pick_list(choices, chosen, Msg::TransferTo)
-                        .placeholder("Escolha um membro")
-                        .width(Length::Fill),
-                    button(text("Transferir").size(13)).on_press_maybe(ask),
-                ]
-                .spacing(8)
-                .align_y(iced::Alignment::Center),
-            );
-        }
         if owner || self.my_role(id) == Role::Moderator {
             col = col.push(heading("MODERAÇÃO")).push(self.moderation_settings(guild, owner));
         }
@@ -1900,19 +1893,64 @@ impl Chat {
         let guild = self.guilds.iter().find(|g| g.id == id)?;
         let owner = guild.owner_id == self.me.id;
         let name = guild.name.clone();
-        let rows = if owner { 3 } else { 2 };
+        let rows = 2;
         Some(menu_at(at, 44.0 + 30.0 * rows as f32, move || {
             let mut col = column![text(name.clone()).font(bold())].spacing(2);
             col = col.push(menu_item("Configurações do servidor", Msg::ServerSettings(id), false));
             if owner {
-                col = col
-                    .push(menu_item("Transferir titularidade", Msg::ServerSettings(id), false))
-                    .push(menu_item("Excluir servidor", Msg::Ask(Confirm::Delete(id)), true));
+                col = col.push(menu_item("Excluir servidor", Msg::Ask(Confirm::Delete(id)), true));
             } else {
                 col = col.push(menu_item("Sair do servidor", Msg::Ask(Confirm::Leave(id)), true));
             }
             col.into()
         }))
+    }
+
+    /// A lista de quem pode receber o servidor: escolhe um e clica em Transferir.
+    fn transfer_dialog(&self, guild: GuildId, chosen: Option<UserId>) -> Element<'_, Msg> {
+        let name = self.guilds.iter().find(|g| g.id == guild).map_or("", |g| g.name.as_str());
+        let members = self.members.get(&guild).map(Vec::as_slice).unwrap_or_default();
+        let mut list = column![].spacing(2);
+        for m in members.iter().filter(|m| !m.is_owner) {
+            let id = m.user.id;
+            list = list.push(
+                button(text(&m.user.display_name).size(14))
+                    .width(Length::Fill)
+                    .padding([6, 10])
+                    .on_press(Msg::TransferTo(id))
+                    .style(if chosen == Some(id) { button::primary } else { button::text }),
+            );
+        }
+        let list: Element<'_, Msg> = if members.iter().any(|m| !m.is_owner) {
+            scrollable(list).height(Length::Fill).into()
+        } else {
+            container(text("Ninguém além de você no servidor.").size(13).color(theme::MUTED))
+                .height(Length::Fill)
+                .into()
+        };
+        container(
+            column![
+                text("Transferir titularidade").size(18).font(bold()),
+                text!("Escolha o novo dono de {name}. Você vira membro comum.")
+                    .size(12)
+                    .color(theme::MUTED),
+                list,
+                row![
+                    space().width(Length::Fill),
+                    button("Cancelar").on_press(Msg::CloseTransfer).style(button::secondary),
+                    button("Transferir")
+                        .on_press_maybe(chosen.map(|u| Msg::Ask(Confirm::Transfer(guild, u))))
+                        .style(button::danger),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12),
+        )
+        .padding(20)
+        .width(380)
+        .height(420)
+        .style(|_| card_style())
+        .into()
     }
 
     /// O "tem certeza?" de sair, excluir ou transferir, no meio da tela.
@@ -2335,6 +2373,16 @@ fn message_text_style(theme: &iced::Theme, status: text_editor::Status) -> text_
         border: Border::default(),
         ..text_editor::default(theme, status)
     }
+}
+
+/// Um diálogo no meio da tela, sobre uma sombra que deixa ver o app e bloqueia os cliques nele.
+fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
+    opaque(
+        container(center(opaque(card)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK })),
+    )
 }
 
 #[cfg(test)]

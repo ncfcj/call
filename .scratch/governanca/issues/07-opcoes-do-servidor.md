@@ -7,10 +7,11 @@ Depende de: 05
 
 - **Menu do ícone do servidor:** o botão direito no ícone abre as opções.
   - "Configurações do servidor" abre a aba Servidor.
-  - O dono vê "Transferir titularidade" e "Excluir servidor"; os outros, "Sair do servidor".
+  - O dono vê "Excluir servidor"; os outros, "Sair do servidor".
 - **Aba Servidor** nas Configurações (no lugar da aba Moderação):
   - sair do servidor, ou excluir, só para o dono;
-  - transferir a titularidade para outro membro, só para o dono;
+  - transferir a titularidade, só para o dono: um botão abre a lista de membros, você escolhe
+    um e clica em Transferir;
   - a seção de moderação, só para o dono e os moderadores.
 - **Servidor:** `PUT /guilds/{id}/owner` passa o servidor para um membro (só o dono).
 - **Eventos:** `GUILD_UPDATE` quando o servidor muda e `GUILD_DELETE` quando é excluído.
@@ -29,7 +30,12 @@ Script `scripts/teste-desktop-servidor.ps1` com o app e dois robôs:
 - O dono antigo vira membro comum. Se quiser, o novo dono o nomeia moderador.
 - Transferir para quem não é membro, ou para si mesmo, dá 422. Só o dono transfere (403 para os
   outros). A transferência fica no log de moderação como `transfer`.
-- "Transferir titularidade" no menu abre a aba Servidor, onde se escolhe o membro.
+- Depois do primeiro teste, a pedido: a transferência ficou só nas Configurações, num diálogo
+  com a lista de membros, e as Configurações viraram um diálogo por cima do app (a lista de
+  membros continua à vista atrás).
+- O primeiro teste falhou porque o servidor rodando era a v0.5.0, sem a rota de transferência.
+  O script agora para no início se a versão do servidor não for a do `Cargo.toml`, e os robôs
+  fazem login de novo antes de cada passo (o access token dura 15 minutos).
 - Sair agora pede confirmação, como excluir.
 - O moderador vê a seção de moderação só para ler: os interruptores e o "Destituir" ficam
   desligados.
