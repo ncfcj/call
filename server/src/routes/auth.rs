@@ -50,21 +50,19 @@ pub async fn register(
 
     let password_hash = password::hash(req.password).await?;
     let id = UserId(Uuid::now_v7());
+    // O id é novo, então o único conflito possível é o do nome de usuário.
     let inserted = sqlx::query(
-        "INSERT INTO users (id, username, display_name, password_hash) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO users (id, username, display_name, password_hash) VALUES ($1, $2, $3, $4)
+         ON CONFLICT DO NOTHING",
     )
     .bind(id.0)
     .bind(&username)
     .bind(&display_name)
     .bind(password_hash)
     .execute(&state.db)
-    .await;
-    match inserted {
-        Ok(_) => {}
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
-            return Err(AppError::UsernameTaken);
-        }
-        Err(e) => return Err(e.into()),
+    .await?;
+    if inserted.rows_affected() == 0 {
+        return Err(AppError::UsernameTaken);
     }
 
     let (jar, body) = open_session(&state, jar, User { id, username, display_name }).await?;

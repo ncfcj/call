@@ -93,23 +93,22 @@ pub async fn create(
     let name = clean_name(&req.name)?;
     let id = GuildId(Uuid::now_v7());
 
-    // Uma colisão de código de convite desfaz a transação inteira; tenta de novo com outro.
+    // O id é novo, então o único conflito possível é o do código de convite: tenta com outro.
     for _ in 0..3 {
         let code = invite_code();
         let mut tx = state.db.begin().await?;
         let inserted = sqlx::query(
-            "INSERT INTO guilds (id, name, owner_id, invite_code) VALUES ($1, $2, $3, $4)",
+            "INSERT INTO guilds (id, name, owner_id, invite_code) VALUES ($1, $2, $3, $4)
+             ON CONFLICT DO NOTHING",
         )
         .bind(id.0)
         .bind(&name)
         .bind(user.0)
         .bind(&code)
         .execute(&mut *tx)
-        .await;
-        match inserted {
-            Ok(_) => {}
-            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => continue,
-            Err(e) => return Err(e.into()),
+        .await?;
+        if inserted.rows_affected() == 0 {
+            continue;
         }
 
         sqlx::query("INSERT INTO guild_members (guild_id, user_id) VALUES ($1, $2)")
@@ -550,9 +549,11 @@ pub async fn create_invite(
     // shortcut: um código gerado igual a um código fixo fica escondido por ele (chance ínfima);
     // conferir as duas tabelas se os códigos ficarem curtos.
     for _ in 0..3 {
-        let inserted: Result<InviteRow, sqlx::Error> = sqlx::query_as(
+        // Sem linha de volta: o código colidiu com outro convite; tenta de novo.
+        let inserted: Option<InviteRow> = sqlx::query_as(
             "INSERT INTO guild_invites (code, guild_id, created_by, expires_at, max_uses)
              VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5)
+             ON CONFLICT DO NOTHING
              RETURNING code, guild_id, expires_at, max_uses, uses",
         )
         .bind(invite_code())
@@ -560,12 +561,10 @@ pub async fn create_invite(
         .bind(user.0)
         .bind(f64::from(req.expires_in.seconds()))
         .bind(max_uses)
-        .fetch_one(&state.db)
-        .await;
-        match inserted {
-            Ok(row) => return Ok((StatusCode::CREATED, Json(row.into()))),
-            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {}
-            Err(e) => return Err(e.into()),
+        .fetch_optional(&state.db)
+        .await?;
+        if let Some(row) = inserted {
+            return Ok((StatusCode::CREATED, Json(row.into())));
         }
     }
     Err(anyhow::anyhow!("não consegui gerar um código de convite único").into())
