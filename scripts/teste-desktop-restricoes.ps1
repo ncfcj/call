@@ -70,14 +70,14 @@ Test-Step "o rui e a lia entraram em '$($guild.name)'" ((Write-Msg $lia $geral) 
 Write-Host "   Clique no ícone do servidor na barra da esquerda para recarregar a lista de membros."
 
 Write-Host ""
-Write-Host "2. Botão direito no # geral > 'Restrições'. Marque 'Não escreve' no 'Cargo: membros' e salve." -ForegroundColor Cyan
+Write-Host "2. Botão direito no # geral > 'Restrições'. Na tabela CARGO, marque 'Não escreve' em 'Membros' e salve." -ForegroundColor Cyan
 Read-Host "Enter depois de salvar" | Out-Null
 Test-Step "o rui não escreve no # geral (403)" ((Write-Msg $rui $geral) -eq 403)
 Test-Step "a lia também não (403)" ((Write-Msg $lia $geral) -eq 403)
-Confirm-Step "o diálogo mostrou os dois cargos, o rui$sufixo e a lia$sufixo, sem você (o dono)"
+Confirm-Step "o diálogo mostrou duas tabelas: CARGO (membros e moderadores) e PESSOA (rui$sufixo e lia$sufixo, sem você)"
 
 Write-Host ""
-Write-Host "3. Abra as Restrições de novo: desmarque o cargo de membro, marque 'Não escreve' no rui$sufixo e salve." -ForegroundColor Cyan
+Write-Host "3. Abra as Restrições de novo: desmarque 'Membros' na tabela CARGO, marque 'Não escreve' no rui$sufixo na tabela PESSOA e salve." -ForegroundColor Cyan
 Read-Host "Enter depois de salvar" | Out-Null
 Test-Step "o rui continua sem escrever (403)" ((Write-Msg $rui $geral) -eq 403)
 Test-Step "a lia volta a escrever (201)" ((Write-Msg $lia $geral) -eq 201)

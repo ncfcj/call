@@ -1313,8 +1313,8 @@ impl Chat {
         }))
     }
 
-    /// O diálogo de restrições de um canal: os dois cargos e cada membro, com o que não podem
-    /// fazer ali. Quem você não pode mudar aparece com as caixas desligadas.
+    /// O diálogo de restrições de um canal: uma tabela para os cargos e outra para as pessoas,
+    /// com o que não podem fazer ali. Quem você não pode mudar aparece com as caixas desligadas.
     fn restrictions_dialog<'a>(&'a self, dialog: &'a RestrictionsDialog) -> Element<'a, Msg> {
         let guild = self.guild_of(dialog.channel);
         let name = guild
@@ -1334,32 +1334,40 @@ impl Chat {
                 };
                 container(check).width(90)
             };
-            row![text(label).width(Length::Fill), check(send, true), check(modify, false)]
-                .align_y(iced::Alignment::Center)
+            let label = text(label).color_maybe((!editable).then_some(theme::MUTED));
+            Element::from(
+                row![label.width(Length::Fill), check(send, true), check(modify, false)]
+                    .padding([6, 12])
+                    .align_y(iced::Alignment::Center),
+            )
         };
-        let mut list = Column::new().spacing(6);
-        list = list
-            .push(row_of("Cargo: membros".into(), RestrictionTarget::Role(Role::Member)))
-            .push(row_of("Cargo: moderadores".into(), RestrictionTarget::Role(Role::Moderator)));
+        let roles = restriction_table(
+            "CARGO",
+            vec![
+                row_of("Membros".into(), RestrictionTarget::Role(Role::Member)),
+                row_of("Moderadores".into(), RestrictionTarget::Role(Role::Moderator)),
+            ],
+        );
         let members =
             guild.and_then(|g| self.members.get(&g)).map(Vec::as_slice).unwrap_or_default();
-        for member in members.iter().filter(|m| !m.is_owner) {
-            let target = RestrictionTarget::User(member.user.id);
-            list = list.push(row_of(member.user.display_name.clone(), target));
+        let mut people: Vec<_> = members
+            .iter()
+            .filter(|m| !m.is_owner)
+            .map(|m| row_of(m.user.display_name.clone(), RestrictionTarget::User(m.user.id)))
+            .collect();
+        if people.is_empty() {
+            let empty = text("Ninguém além do dono.").size(12).color(theme::MUTED);
+            people.push(container(empty).padding([6, 12]).into());
         }
-        let header = row![
-            space().width(Length::Fill),
-            text("Não escreve").size(12).color(theme::MUTED).width(90),
-            text("Não modifica").size(12).color(theme::MUTED).width(90),
-        ];
+        let people = restriction_table("PESSOA", people);
         container(
             column![
                 text!("Restrições de # {name}").size(20).font(bold()),
                 text("Ler continua liberado. O dono nunca é restringido.")
                     .size(12)
                     .color(theme::MUTED),
-                header,
-                scrollable(list).height(Length::Fill),
+                roles,
+                scrollable(people).height(Length::Fill),
                 row![
                     button("Salvar")
                         .on_press_maybe((!dialog.busy).then_some(Msg::SaveRestrictions)),
@@ -1370,8 +1378,8 @@ impl Chat {
             .spacing(12),
         )
         .padding(20)
-        .width(460)
-        .height(420)
+        .width(480)
+        .height(480)
         .style(|_| card_style())
         .into()
     }
@@ -1988,6 +1996,32 @@ fn until_label(until: chrono::DateTime<chrono::Utc>) -> String {
         "%d/%m %H:%M"
     };
     local.format(format).to_string()
+}
+
+/// Uma tabela do diálogo de restrições: o cabeçalho (`title` e as duas colunas) numa faixa e as
+/// linhas embaixo, numa moldura.
+fn restriction_table<'a>(title: &'a str, rows: Vec<Element<'a, Msg>>) -> Element<'a, Msg> {
+    let column = |label| text(label).size(12).font(bold()).color(theme::MUTED).width(90);
+    let header = container(
+        row![
+            text(title).size(12).font(bold()).color(theme::MUTED).width(Length::Fill),
+            column("NÃO ESCREVE"),
+            column("NÃO MODIFICA"),
+        ]
+        .padding([6, 12]),
+    )
+    .width(Length::Fill)
+    .style(|_| container::Style {
+        border: Border::default().rounded(iced::border::top(8)),
+        ..panel(theme::SURFACE_HIGH)
+    });
+    container(column![header, Column::with_children(rows).spacing(2).padding([4, 0])])
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            border: Border { color: theme::SURFACE_HIGH, width: 1.0, radius: 8.0.into() },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// O nome de um botão da barra de servidores: numa caixa da cor da barra, em branco e negrito.

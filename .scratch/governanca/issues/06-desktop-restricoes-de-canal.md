@@ -33,4 +33,6 @@ Script `scripts/teste-desktop-restricoes.ps1` com duas contas:
 - `can_modify` ainda não aparece: editar e apagar mensagens não existe no app.
 - O script usa três contas na parte 1 (você, o rui e a lia), para mostrar que restringir uma
   pessoa não pega nos outros membros.
+- O diálogo tem duas tabelas: CARGO (membros e moderadores) e PESSOA (cada membro, menos o
+  dono), cada uma com as colunas "não escreve" e "não modifica".
 - Script: `scripts/teste-desktop-restricoes.ps1`.
