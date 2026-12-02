@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.7.0
+
+- No app desktop, o botão direito num canal de texto abre as Restrições: marque quem não escreve ou não modifica ali, por cargo ou por pessoa.
+- Num canal onde você não pode escrever, a caixa de mensagem fica desligada e avisa, e muda na hora quando a restrição muda.
+
 ## 0.6.0
 
 - No app desktop, o botão direito num membro mostra o que você pode fazer com ele: expulsar, dar ou tirar timeout e, para o dono, nomear ou destituir moderador.

@@ -1,6 +1,6 @@
 # Desktop: restrições do canal e caixa de mensagem desligada
 
-Status: ready-for-agent
+Status: ready-for-human
 Depende de: 04
 
 ## O que fazer
@@ -20,3 +20,17 @@ Script `scripts/teste-desktop-restricoes.ps1` com duas contas:
   canal;
 - tirar a restrição religa a caixa;
 - restringir só a pessoa funciona igual.
+
+## Comments
+
+- O menu do canal (botão direito num canal de texto) só abre para quem pode restringir o cargo
+  de membro: o dono, ou um moderador com o interruptor. No diálogo, as linhas que você não pode
+  mudar ficam com as caixas desligadas; elas vão no `PUT` como estavam.
+- A regra de quem muda cada linha e a edição da lista ficam em `desktop/src/moderation.rs`
+  (`can_restrict` e `set_deny`), com testes de unidade.
+- O app pede os canais de novo no `CHANNEL_PERMISSIONS_UPDATE` e também quando o seu cargo muda
+  (`GUILD_MEMBER_UPDATE` seu), porque o cargo muda o `can_send`.
+- `can_modify` ainda não aparece: editar e apagar mensagens não existe no app.
+- O script usa três contas na parte 1 (você, o rui e a lia), para mostrar que restringir uma
+  pessoa não pega nos outros membros.
+- Script: `scripts/teste-desktop-restricoes.ps1`.

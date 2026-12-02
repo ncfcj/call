@@ -12,8 +12,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use proto::{
-    ChannelId, Guild, GuildId, Member, Moderation, Role, TimeoutDuration, UpdateModerationRequest,
-    User, UserId,
+    ChannelId, ChannelRestriction, Guild, GuildId, Member, Moderation, RestrictionTarget, Role,
+    TimeoutDuration, UpdateModerationRequest, User, UserId,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -34,7 +34,16 @@ async fn any(State(seen): State<Seen>, req: Request) -> Response {
     let (method, path) = (req.method().to_string(), req.uri().path().to_owned());
     let bytes = axum::body::to_bytes(req.into_body(), 1 << 16).await.unwrap();
     let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-    seen.lock().unwrap().push((method.clone(), path.clone(), body));
+    seen.lock().unwrap().push((method.clone(), path.clone(), body.clone()));
+    if path.ends_with("/restrictions") {
+        // O PUT devolve a lista que recebeu; o GET, uma lista com o cargo de membro.
+        let list = if method == "PUT" {
+            body
+        } else {
+            json!([{"target": {"role": "member"}, "deny_send": true, "deny_modify": false}])
+        };
+        return Json(list).into_response();
+    }
     if path.ends_with("/moderation") {
         let guild = Guild {
             id: GUILD,
@@ -70,6 +79,15 @@ async fn moderation_routes_send_the_right_requests() {
     let req = UpdateModerationRequest { kick: Some(true), ..Default::default() };
     assert!(api.update_moderation(GUILD, &req).await.unwrap().moderation.kick);
     api.remove_from_voice(CHANNEL, USER).await.unwrap();
+    let got = api.restrictions(CHANNEL).await.unwrap();
+    assert_eq!(got[0].target, RestrictionTarget::Role(Role::Member));
+    assert!(got[0].deny_send && !got[0].deny_modify);
+    let person = ChannelRestriction {
+        target: RestrictionTarget::User(USER),
+        deny_send: false,
+        deny_modify: true,
+    };
+    assert_eq!(api.set_restrictions(CHANNEL, &[person]).await.unwrap(), [person]);
 
     let (g, u, c) = (GUILD, USER, CHANNEL);
     let expected = [
@@ -79,6 +97,12 @@ async fn moderation_routes_send_the_right_requests() {
         ("DELETE", format!("/guilds/{g}/members/{u}/timeout"), Value::Null),
         ("PATCH", format!("/guilds/{g}/moderation"), json!({"kick": true})),
         ("DELETE", format!("/channels/{c}/voice/participants/{u}"), Value::Null),
+        ("GET", format!("/channels/{c}/restrictions"), Value::Null),
+        (
+            "PUT",
+            format!("/channels/{c}/restrictions"),
+            json!([{"target": {"user": u}, "deny_send": false, "deny_modify": true}]),
+        ),
     ];
     let seen = seen.lock().unwrap().clone();
     assert_eq!(seen.len(), expected.len());
