@@ -18,7 +18,7 @@ $ErrorActionPreference = "Stop"
 
 function Confirm-Step([string]$Pergunta) {
     $resposta = Read-Host "Confere: $($Pergunta)? (s/n)"
-    Test-Step $Pergunta ($resposta -eq "s")
+    Test-Step $Pergunta ($resposta.Trim() -eq "s")
 }
 
 function Write-Msg($Token, $Canal) {
