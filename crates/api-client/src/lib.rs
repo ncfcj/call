@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex};
 use proto::{
     AuthResponse, Channel, ChannelId, CreateChannelRequest, CreateGuildRequest,
     CreateMessageRequest, ErrorResponse, Guild, GuildId, HealthResponse, LoginRequest, Member,
-    Message, MessagesQuery, RegisterRequest, User, VoiceTokenResponse, WsTicketResponse,
+    Message, MessagesQuery, RegisterRequest, Role, SetRoleRequest, TimeoutDuration, TimeoutRequest,
+    UpdateModerationRequest, User, UserId, VoiceTokenResponse, WsTicketResponse,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
@@ -245,6 +246,53 @@ impl ApiClient {
 
     pub async fn members(&self, guild: GuildId) -> ApiResult<Vec<Member>> {
         self.get(&format!("/guilds/{guild}/members")).await
+    }
+
+    // --- Moderação ---------------------------------------------------------------------------
+
+    /// `DELETE /guilds/{id}/members/{user}`: expulsa.
+    pub async fn kick(&self, guild: GuildId, user: UserId) -> ApiResult<()> {
+        self.send(Method::DELETE, &format!("/guilds/{guild}/members/{user}"), None::<&()>)
+            .await
+            .map(drop)
+    }
+
+    /// `PUT /guilds/{id}/members/{user}/role`: nomeia ou destitui um moderador (só o dono).
+    pub async fn set_role(&self, guild: GuildId, user: UserId, role: Role) -> ApiResult<Member> {
+        let path = format!("/guilds/{guild}/members/{user}/role");
+        self.json(Method::PUT, &path, Some(&SetRoleRequest { role })).await
+    }
+
+    /// `PUT /guilds/{id}/members/{user}/timeout`
+    pub async fn set_timeout(
+        &self,
+        guild: GuildId,
+        user: UserId,
+        duration: TimeoutDuration,
+    ) -> ApiResult<Member> {
+        let path = format!("/guilds/{guild}/members/{user}/timeout");
+        self.json(Method::PUT, &path, Some(&TimeoutRequest { duration })).await
+    }
+
+    /// `DELETE /guilds/{id}/members/{user}/timeout`
+    pub async fn clear_timeout(&self, guild: GuildId, user: UserId) -> ApiResult<Member> {
+        let path = format!("/guilds/{guild}/members/{user}/timeout");
+        self.json(Method::DELETE, &path, None::<&()>).await
+    }
+
+    /// `PATCH /guilds/{id}/moderation`: os interruptores do dono.
+    pub async fn update_moderation(
+        &self,
+        guild: GuildId,
+        req: &UpdateModerationRequest,
+    ) -> ApiResult<Guild> {
+        self.json(Method::PATCH, &format!("/guilds/{guild}/moderation"), Some(req)).await
+    }
+
+    /// `DELETE /channels/{id}/voice/participants/{user}`: tira alguém da chamada.
+    pub async fn remove_from_voice(&self, channel: ChannelId, user: UserId) -> ApiResult<()> {
+        let path = format!("/channels/{channel}/voice/participants/{user}");
+        self.send(Method::DELETE, &path, None::<&()>).await.map(drop)
     }
 
     pub async fn channels(&self, guild: GuildId) -> ApiResult<Vec<Channel>> {

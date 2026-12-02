@@ -64,8 +64,9 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-expulsar.ps1` (expulsar do servidor, pelo dono ou por um moderador liberado),
 `scripts\teste-desktop-expulsar.ps1` (no app, quem é expulso vê o aviso e perde o servidor e a chamada),
 `scripts\teste-origem.ps1` (a API só atende o app web e clients sem `Origin`, como o desktop),
-`scripts\teste-timeout.ps1` (timeout com prazo e remover da chamada, pelo dono ou por um moderador liberado) e
-`scripts\teste-restricoes.ps1` (restringir quem escreve num canal, por cargo ou por pessoa).
+`scripts\teste-timeout.ps1` (timeout com prazo e remover da chamada, pelo dono ou por um moderador liberado),
+`scripts\teste-restricoes.ps1` (restringir quem escreve num canal, por cargo ou por pessoa) e
+`scripts\teste-desktop-moderacao.ps1` (no app, o menu do botão direito, o selo de cargo, a aba Moderação e o próprio timeout).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):

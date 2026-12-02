@@ -5,6 +5,14 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.6.0
+
+- No app desktop, o botão direito num membro mostra o que você pode fazer com ele: expulsar, dar ou tirar timeout e, para o dono, nomear ou destituir moderador.
+- A lista de membros mostra quem é dono e moderador, e quem está de timeout, com o prazo.
+- Na chamada, quem pode vê "Remover da chamada" no menu do botão direito de uma pessoa.
+- O dono liga e desliga o que os moderadores podem fazer na nova aba Moderação das Configurações.
+- De timeout, a caixa de mensagem e a entrada na voz ficam desligadas, com o prazo.
+
 ## 0.5.0
 
 - O dono, e os moderadores que ele liberar, podem impedir um cargo ou uma pessoa de escrever num canal de texto; ler continua liberado.
