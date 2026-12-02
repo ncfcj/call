@@ -17,7 +17,8 @@ use proto::{
     AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
     CreateMessageRequest, ErrorResponse, Guild, GuildId, HealthResponse, LoginRequest, Member,
     Message, MessagesQuery, RegisterRequest, Role, SetRoleRequest, TimeoutDuration, TimeoutRequest,
-    UpdateModerationRequest, User, UserId, VoiceTokenResponse, WsTicketResponse,
+    TransferOwnershipRequest, UpdateModerationRequest, User, UserId, VoiceTokenResponse,
+    WsTicketResponse,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
@@ -236,6 +237,17 @@ impl ApiClient {
 
     pub async fn join_invite(&self, code: &str) -> ApiResult<Guild> {
         self.json(Method::POST, &format!("/invites/{}", code.trim()), None::<&()>).await
+    }
+
+    /// `DELETE /guilds/{id}`: apaga o servidor (só o dono).
+    pub async fn delete_guild(&self, guild: GuildId) -> ApiResult<()> {
+        self.send(Method::DELETE, &format!("/guilds/{guild}"), None::<&()>).await.map(drop)
+    }
+
+    /// `PUT /guilds/{id}/owner`: passa o servidor para outro membro (só o dono).
+    pub async fn transfer_ownership(&self, guild: GuildId, user: UserId) -> ApiResult<Guild> {
+        let body = TransferOwnershipRequest { user_id: user };
+        self.json(Method::PUT, &format!("/guilds/{guild}/owner"), Some(&body)).await
     }
 
     pub async fn leave_guild(&self, guild: GuildId) -> ApiResult<()> {

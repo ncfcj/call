@@ -83,7 +83,18 @@ pub enum Msg {
     ChannelVoice(bool),
     CreateChannel,
     CopyInvite(String),
-    LeaveGuild,
+    /// Botão direito no ícone de um servidor: abre o menu de opções dele.
+    GuildMenu(GuildId),
+    /// Abre as Configurações na aba Servidor, com este servidor aberto.
+    ServerSettings(GuildId),
+    /// Pede confirmação antes de sair, excluir ou transferir.
+    Ask(Confirm),
+    Confirmed,
+    CancelConfirm,
+    /// O membro escolhido para receber a titularidade, na aba Servidor.
+    TransferTo(Choice),
+    Deleted(GuildId, Res<()>),
+    Transferred(Res<Guild>),
     JoinVoice(GuildId, ChannelId),
     /// Resposta da entrada na chamada `session`.
     VoiceJoined(u64, Result<voice::Handle, String>),
@@ -122,7 +133,7 @@ pub enum Msg {
     CloseMenu,
     Moderate(GuildId, UserId, Mod),
     Moderated(Res<()>),
-    /// Um interruptor da aba Moderação (só o dono).
+    /// Um interruptor da moderação, na aba Servidor (só o dono).
     ModerationSwitch(GuildId, UpdateModerationRequest),
     ModerationSaved(Res<Guild>),
     Volume(String, u16),
@@ -140,9 +151,30 @@ pub enum Msg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Audio,
-    /// Só para o dono do servidor aberto.
-    Moderation,
+    /// O servidor aberto: sair, excluir, transferir e, para o dono e os moderadores, a moderação.
+    Server,
     About,
+}
+
+/// O que espera o "tem certeza?".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    Leave(GuildId),
+    Delete(GuildId),
+    Transfer(GuildId, UserId),
+}
+
+/// Um membro na lista de quem pode receber o servidor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    id: UserId,
+    name: String,
+}
+
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
 }
 
 /// Uma ação de moderação sobre alguém, já escolhida no menu.
@@ -235,6 +267,9 @@ pub struct Chat {
     member_menu: Option<MemberMenu>,
     channel_menu: Option<(ChannelId, Point)>,
     restrictions: Option<RestrictionsDialog>,
+    guild_menu: Option<(GuildId, Point)>,
+    confirm: Option<Confirm>,
+    transfer_to: Option<UserId>,
     cursor: Point,
 }
 
@@ -283,6 +318,9 @@ impl Chat {
             member_menu: None,
             channel_menu: None,
             restrictions: None,
+            guild_menu: None,
+            confirm: None,
+            transfer_to: None,
             section: Section::Audio,
             cursor: Point::ORIGIN,
         };
@@ -417,6 +455,8 @@ impl Chat {
             | Msg::Moderated(Err(err))
             | Msg::Restrictions(_, Err(err))
             | Msg::ModerationSaved(Err(err))
+            | Msg::Deleted(_, Err(err))
+            | Msg::Transferred(Err(err))
             | Msg::Left(_, Err(err)) => self.report(&err),
             Msg::SelectGuild(guild) => return self.select_guild(guild),
             Msg::SelectChannel(channel) => return self.select_channel(channel),
@@ -479,13 +519,38 @@ impl Chat {
                 self.notify("Convite copiado.");
                 return iced::clipboard::write(code);
             }
-            Msg::LeaveGuild => {
-                if let Some(guild) = self.selected_guild {
-                    return self.call(
-                        move |api| async move { api.leave_guild(guild).await },
-                        move |res| Msg::Left(guild, res),
-                    );
-                }
+            Msg::GuildMenu(guild) => {
+                self.volume_open = None;
+                self.member_menu = None;
+                self.channel_menu = None;
+                self.guild_menu = Some((guild, self.cursor));
+            }
+            Msg::ServerSettings(guild) => {
+                self.guild_menu = None;
+                let select = if self.selected_guild == Some(guild) {
+                    Task::none()
+                } else {
+                    self.select_guild(guild)
+                };
+                let open = self.handle(Msg::Settings(Some(Section::Server)));
+                return Task::batch([select, open]);
+            }
+            Msg::Ask(confirm) => {
+                self.guild_menu = None;
+                self.confirm = Some(confirm);
+            }
+            Msg::CancelConfirm => self.confirm = None,
+            Msg::Confirmed => return self.confirmed(),
+            Msg::TransferTo(choice) => self.transfer_to = Some(choice.id),
+            Msg::Deleted(guild, Ok(())) => {
+                self.audio_dialog = None;
+                return self.forget_guild(guild);
+            }
+            Msg::Transferred(Ok(guild)) => {
+                self.transfer_to = None;
+                let owner = self.display_name(guild.id, guild.owner_id);
+                self.notify(format!("{owner} agora é o dono de {}.", guild.name));
+                return self.guild_updated(guild);
             }
             Msg::JoinVoice(guild, channel) => return self.join_voice(guild, channel),
             Msg::VoiceJoined(session, result) => {
@@ -673,6 +738,7 @@ impl Chat {
                 }
             }
             Msg::CloseMenu => {
+                self.guild_menu = None;
                 self.volume_open = None;
                 self.member_menu = None;
                 self.channel_menu = None;
@@ -703,11 +769,7 @@ impl Chat {
                     Msg::ModerationSaved,
                 );
             }
-            Msg::ModerationSaved(Ok(guild)) => {
-                if let Some(old) = self.guilds.iter_mut().find(|g| g.id == guild.id) {
-                    *old = guild;
-                }
-            }
+            Msg::ModerationSaved(Ok(guild)) => return self.guild_updated(guild),
             Msg::Volume(identity, volume) => {
                 if volume == 100 {
                     self.volumes.remove(&identity);
@@ -918,6 +980,17 @@ impl Chat {
                     return self.load_channels(guild_id);
                 }
             }
+            ServerEvent::GuildUpdate(guild) => return self.guild_updated(guild),
+            ServerEvent::GuildDelete { guild_id } => {
+                // Quem excluiu já tirou o servidor da lista pela resposta, ou tira agora: sem aviso.
+                if let Some(guild) = self.guilds.iter().find(|g| g.id == guild_id)
+                    && guild.owner_id != self.me.id
+                {
+                    let name = guild.name.clone();
+                    self.notify(format!("O servidor {name} foi excluído pelo dono."));
+                }
+                return self.forget_guild(guild_id);
+            }
             ServerEvent::ChannelPermissionsUpdate { guild_id, .. } => {
                 return self.load_channels(guild_id);
             }
@@ -942,6 +1015,41 @@ impl Chat {
     }
 
     // --- Servidores e canais ----------------------------------------------------------------
+
+    /// O "tem certeza?" foi confirmado: faz a ação.
+    fn confirmed(&mut self) -> Task<Msg> {
+        match self.confirm.take() {
+            Some(Confirm::Leave(guild)) => self.call(
+                move |api| async move { api.leave_guild(guild).await },
+                move |res| Msg::Left(guild, res),
+            ),
+            Some(Confirm::Delete(guild)) => self.call(
+                move |api| async move { api.delete_guild(guild).await },
+                move |res| Msg::Deleted(guild, res),
+            ),
+            Some(Confirm::Transfer(guild, user)) => self.call(
+                move |api| async move { api.transfer_ownership(guild, user).await },
+                Msg::Transferred,
+            ),
+            None => Task::none(),
+        }
+    }
+
+    /// O servidor mudou (nome, dono ou interruptores). Com dono novo, os cargos e o que cada um
+    /// pode nos canais mudam também: pede os membros e os canais de novo.
+    fn guild_updated(&mut self, guild: Guild) -> Task<Msg> {
+        let Some(old) = self.guilds.iter_mut().find(|g| g.id == guild.id) else {
+            return Task::none();
+        };
+        let new_owner = old.owner_id != guild.owner_id;
+        let id = guild.id;
+        *old = guild;
+        if new_owner {
+            Task::batch([self.load_members(id), self.load_channels(id)])
+        } else {
+            Task::none()
+        }
+    }
 
     /// Saiu ou foi expulso: o servidor some da lista, e a chamada nele acaba.
     fn forget_guild(&mut self, guild: GuildId) -> Task<Msg> {
@@ -1181,8 +1289,16 @@ impl Chat {
             row![self.guild_bar(), self.channel_sidebar(), main.push(content)].height(Length::Fill);
         // O mouse é seguido para os menus do botão direito abrirem no cursor.
         let base = mouse_area(base).on_move(Msg::Cursor);
+        if let Some(confirm) = self.confirm {
+            let shade = container(center(opaque(self.confirm_dialog(confirm))))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK }));
+            return stack![base, opaque(shade)].into();
+        }
         let Some(menu) = self
-            .member_menu_view()
+            .guild_menu_view()
+            .or_else(|| self.member_menu_view())
             .or_else(|| self.channel_menu_view())
             .or_else(|| self.volume_menu())
         else {
@@ -1393,6 +1509,7 @@ impl Chat {
                 .height(48)
                 .on_press(Msg::SelectGuild(guild.id))
                 .style(if active { button::primary } else { button::secondary });
+            let icon = mouse_area(icon).on_right_press(Msg::GuildMenu(guild.id));
             bar = bar.push(bar_tip(icon, &guild.name));
         }
         let add = button(text("+").center().width(Length::Fill))
@@ -1504,7 +1621,7 @@ impl Chat {
             } else {
                 side = side.push(
                     button(text("Sair do servidor").style(text::danger))
-                        .on_press(Msg::LeaveGuild)
+                        .on_press(Msg::Ask(Confirm::Leave(guild.id)))
                         .style(button::text),
                 );
             }
@@ -1644,18 +1761,15 @@ impl Chat {
                 .on_press(Msg::Settings(Some(section)))
                 .style(if self.section == section { button::secondary } else { button::text })
         };
-        let owned = self
-            .selected_guild
-            .and_then(|id| self.guilds.iter().find(|g| g.id == id))
-            .filter(|g| g.owner_id == self.me.id);
+        let open = self.selected_guild.and_then(|id| self.guilds.iter().find(|g| g.id == id));
         let mut tabs = row![tab("Áudio", Section::Audio)].spacing(4);
-        if owned.is_some() {
-            tabs = tabs.push(tab("Moderação", Section::Moderation));
+        if open.is_some() {
+            tabs = tabs.push(tab("Servidor", Section::Server));
         }
         tabs = tabs.push(tab("Sobre", Section::About));
-        let body = match (self.section, owned) {
-            (Section::Moderation, Some(guild)) => self.moderation_settings(guild),
-            (Section::Audio | Section::Moderation, _) => self.audio_settings(inputs, outputs),
+        let body = match (self.section, open) {
+            (Section::Server, Some(guild)) => self.server_settings(guild),
+            (Section::Audio | Section::Server, _) => self.audio_settings(inputs, outputs),
             (Section::About, _) => column![
                 text("Call").size(18).font(bold()),
                 text!("Versão {}", env!("CARGO_PKG_VERSION")),
@@ -1677,31 +1791,78 @@ impl Chat {
             .spacing(12),
         )
         .padding(20)
-        .width(420)
-        // Mesmo tamanho em todas as abas: cabe a seção Áudio, a maior, com o Fechar embaixo.
-        .height(380)
+        .width(460)
+        // Mesmo tamanho em todas as abas; a aba Servidor rola quando não cabe.
+        .height(460)
         .style(|_| card_style())
         .into()
     }
 
-    /// A aba Moderação, só do dono: o que os moderadores do servidor aberto podem fazer, e quem
-    /// eles são.
-    fn moderation_settings<'a>(&'a self, guild: &'a Guild) -> Element<'a, Msg> {
+    /// A aba Servidor: sair ou excluir, passar a titularidade (o dono) e a moderação (o dono
+    /// muda; os moderadores só veem).
+    fn server_settings<'a>(&'a self, guild: &'a Guild) -> Element<'a, Msg> {
+        let id = guild.id;
+        let owner = guild.owner_id == self.me.id;
+        let danger = |label, msg| button(text(label).size(13)).on_press(msg).style(button::danger);
+        let mut col = column![
+            text(&guild.name).size(18).font(bold()),
+            text!("Dono: {}", self.display_name(id, guild.owner_id)).size(12).color(theme::MUTED),
+            heading("OPÇÕES"),
+            if owner {
+                danger("Excluir servidor", Msg::Ask(Confirm::Delete(id)))
+            } else {
+                danger("Sair do servidor", Msg::Ask(Confirm::Leave(id)))
+            },
+        ]
+        .spacing(8);
+        if owner {
+            let members = self.members.get(&id).map(Vec::as_slice).unwrap_or_default();
+            let choices: Vec<Choice> = members
+                .iter()
+                .filter(|m| !m.is_owner)
+                .map(|m| Choice { id: m.user.id, name: m.user.display_name.clone() })
+                .collect();
+            let chosen = choices.iter().find(|c| Some(c.id) == self.transfer_to).cloned();
+            let ask = chosen.as_ref().map(|c| Msg::Ask(Confirm::Transfer(id, c.id)));
+            col = col.push(heading("TRANSFERIR TITULARIDADE")).push(
+                row![
+                    pick_list(choices, chosen, Msg::TransferTo)
+                        .placeholder("Escolha um membro")
+                        .width(Length::Fill),
+                    button(text("Transferir").size(13)).on_press_maybe(ask),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
+            );
+        }
+        if owner || self.my_role(id) == Role::Moderator {
+            col = col.push(heading("MODERAÇÃO")).push(self.moderation_settings(guild, owner));
+        }
+        scrollable(col).into()
+    }
+
+    /// O que os moderadores do servidor podem fazer, e quem eles são. Só o dono muda
+    /// (`editable`); os moderadores veem as caixas desligadas.
+    fn moderation_settings<'a>(&'a self, guild: &'a Guild, editable: bool) -> Element<'a, Msg> {
         let (id, m) = (guild.id, guild.moderation);
         let switch = |label, on: bool, set: fn(&mut UpdateModerationRequest, bool)| {
-            checkbox(on).label(label).on_toggle(move |value| {
+            let check = checkbox(on).label(label);
+            if !editable {
+                return check;
+            }
+            check.on_toggle(move |value| {
                 let mut req = UpdateModerationRequest::default();
                 set(&mut req, value);
                 Msg::ModerationSwitch(id, req)
             })
         };
         let mut col = column![
-            text!("Os moderadores de {} podem:", guild.name).color(theme::MUTED),
+            text("Os moderadores podem:").color(theme::MUTED),
             switch("Expulsar membros", m.kick, |r, v| r.kick = Some(v)),
             switch("Dar timeout", m.timeout, |r, v| r.timeout = Some(v)),
             switch("Remover da chamada", m.remove_from_voice, |r, v| r.remove_from_voice = Some(v)),
             switch("Restringir canais", m.restrict_channels, |r, v| r.restrict_channels = Some(v)),
-            heading("MODERADORES"),
+            text("MODERADORES").size(12).font(bold()).color(theme::MUTED),
         ]
         .spacing(8);
         let mods: Vec<&Member> = self
@@ -1718,18 +1879,87 @@ impl Chat {
         }
         for member in mods {
             let user = member.user.id;
+            let demote = Msg::Moderate(id, user, Mod::SetRole(Role::Member));
             col = col.push(
                 row![
                     text(member.user.display_name.clone()).width(Length::Fill),
                     button(text("Destituir").size(12))
                         .padding([2, 8])
-                        .on_press(Msg::Moderate(id, user, Mod::SetRole(Role::Member)))
+                        .on_press_maybe(editable.then_some(demote))
                         .style(button::text),
                 ]
                 .align_y(iced::Alignment::Center),
             );
         }
-        scrollable(col).into()
+        col.into()
+    }
+
+    /// O menu do botão direito no ícone de um servidor.
+    fn guild_menu_view(&self) -> Option<Element<'_, Msg>> {
+        let (id, at) = self.guild_menu?;
+        let guild = self.guilds.iter().find(|g| g.id == id)?;
+        let owner = guild.owner_id == self.me.id;
+        let name = guild.name.clone();
+        let rows = if owner { 3 } else { 2 };
+        Some(menu_at(at, 44.0 + 30.0 * rows as f32, move || {
+            let mut col = column![text(name.clone()).font(bold())].spacing(2);
+            col = col.push(menu_item("Configurações do servidor", Msg::ServerSettings(id), false));
+            if owner {
+                col = col
+                    .push(menu_item("Transferir titularidade", Msg::ServerSettings(id), false))
+                    .push(menu_item("Excluir servidor", Msg::Ask(Confirm::Delete(id)), true));
+            } else {
+                col = col.push(menu_item("Sair do servidor", Msg::Ask(Confirm::Leave(id)), true));
+            }
+            col.into()
+        }))
+    }
+
+    /// O "tem certeza?" de sair, excluir ou transferir, no meio da tela.
+    fn confirm_dialog(&self, confirm: Confirm) -> Element<'_, Msg> {
+        let name = |guild: GuildId| {
+            self.guilds.iter().find(|g| g.id == guild).map_or("", |g| g.name.as_str()).to_owned()
+        };
+        let (title, body, action) = match confirm {
+            Confirm::Leave(g) => (
+                format!("Sair de {}?", name(g)),
+                "Você pode voltar com um convite.".to_owned(),
+                "Sair",
+            ),
+            Confirm::Delete(g) => (
+                format!("Excluir {}?", name(g)),
+                "Os canais e as mensagens somem para todos. Não dá para desfazer.".to_owned(),
+                "Excluir",
+            ),
+            Confirm::Transfer(g, user) => {
+                let who = self.display_name(g, user);
+                (
+                    format!("Passar {} para {who}?", name(g)),
+                    format!(
+                        "{who} vira dono, e você vira membro comum. Só o novo dono pode desfazer."
+                    ),
+                    "Transferir",
+                )
+            }
+        };
+        container(
+            column![
+                text(title).size(18).font(bold()),
+                text(body).size(13).color(theme::MUTED),
+                row![
+                    button(text(action).size(13)).on_press(Msg::Confirmed).style(button::danger),
+                    button(text("Cancelar").size(13))
+                        .on_press(Msg::CancelConfirm)
+                        .style(button::text),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12),
+        )
+        .padding(24)
+        .max_width(400)
+        .style(|_| card_style())
+        .into()
     }
 
     fn audio_settings<'a>(

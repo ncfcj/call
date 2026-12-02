@@ -6,8 +6,8 @@ use axum::{
 use chrono::{DateTime, Utc};
 use proto::{
     ChannelKind, CreateGuildRequest, Guild, GuildId, Member, Moderation, Role, ServerEvent,
-    SetRoleRequest, TimeoutDuration, TimeoutRequest, UpdateGuildRequest, UpdateModerationRequest,
-    User, UserId, guild::validate_guild_name,
+    SetRoleRequest, TimeoutDuration, TimeoutRequest, TransferOwnershipRequest, UpdateGuildRequest,
+    UpdateModerationRequest, User, UserId, guild::validate_guild_name,
 };
 use rand::RngExt;
 use sqlx::PgPool;
@@ -186,7 +186,14 @@ pub async fn update(
     .bind(name)
     .fetch_one(&state.db)
     .await?;
-    Ok(Json(row.into()))
+    Ok(Json(guild_updated(&state, row)))
+}
+
+/// Avisa o servidor da mudança e devolve o servidor novo.
+fn guild_updated(state: &AppState, row: GuildRow) -> Guild {
+    let guild = Guild::from(row);
+    state.hub.publish(guild.id, &ServerEvent::GuildUpdate(guild.clone()), None);
+    guild
 }
 
 /// `DELETE /guilds/{id}`: apaga o servidor, com canais e mensagens. Só o dono.
@@ -197,6 +204,8 @@ pub async fn delete(
 ) -> AppResult<StatusCode> {
     guild_member(&state.db, id, user).await?.require_owner()?;
     sqlx::query("DELETE FROM guilds WHERE id = $1").bind(id.0).execute(&state.db).await?;
+    // O aviso sai antes de o hub esquecer o servidor, para chegar a quem está nele.
+    state.hub.publish(id, &ServerEvent::GuildDelete { guild_id: id }, None);
     state.hub.remove_guild(id);
     state.voice_states.clear_guild(id);
     Ok(StatusCode::NO_CONTENT)
@@ -315,7 +324,44 @@ pub async fn update_moderation(
     .bind(req.restrict_channels)
     .fetch_one(&state.db)
     .await?;
-    Ok(Json(row.into()))
+    Ok(Json(guild_updated(&state, row)))
+}
+
+/// `PUT /guilds/{id}/owner`: passa o servidor para outro membro. Só o dono. Quem era dono fica
+/// como membro comum, e o novo dono deixa o cargo e o timeout que tinha.
+pub async fn transfer(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<GuildId>,
+    Json(req): Json<TransferOwnershipRequest>,
+) -> AppResult<Json<Guild>> {
+    guild_member(&state.db, id, user).await?.require_owner()?;
+    let target = req.user_id;
+    if target == user {
+        return Err(AppError::Validation("o servidor já é seu"));
+    }
+    let mut tx = state.db.begin().await?;
+    let moved = sqlx::query(
+        "UPDATE guild_members SET role = 'member', timeout_until = NULL
+         WHERE guild_id = $1 AND user_id = $2",
+    )
+    .bind(id.0)
+    .bind(target.0)
+    .execute(&mut *tx)
+    .await?;
+    if moved.rows_affected() == 0 {
+        return Err(AppError::Validation("só um membro do servidor pode virar dono"));
+    }
+    let row: GuildRow = sqlx::query_as(&format!(
+        "UPDATE guilds SET owner_id = $2 WHERE id = $1 RETURNING {GUILD_COLUMNS}"
+    ))
+    .bind(id.0)
+    .bind(target.0)
+    .fetch_one(&mut *tx)
+    .await?;
+    log_action(&mut tx, id, user, Some(target), "transfer", None).await?;
+    tx.commit().await?;
+    Ok(Json(guild_updated(&state, row)))
 }
 
 /// `PUT /guilds/{id}/members/{user}/timeout`: timeout com prazo, contado do `now()` do banco.

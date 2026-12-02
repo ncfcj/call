@@ -74,6 +74,12 @@ pub struct SetRoleRequest {
     pub role: Role,
 }
 
+/// `PUT /guilds/{id}/owner`: passa o servidor para outro membro.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferOwnershipRequest {
+    pub user_id: UserId,
+}
+
 /// Prazos de timeout que o app oferece.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TimeoutDuration {

@@ -561,6 +561,29 @@ async fn leaving_tells_the_others_but_not_the_one_who_left(db: PgPool) {
     ws_bia.assert_silent().await;
 }
 
+#[sqlx::test(migrations = "../migrations")]
+async fn guild_changes_and_deletion_reach_the_members(db: PgPool) {
+    let server = serve(db).await;
+    let ana = user(&server, "ana").await;
+    let bia = user(&server, "bia").await;
+    let (g, _) = guild_with_two_members(&server, &ana, &bia).await;
+    let mut ws_bia = Client::connect(&server, &bia).await;
+    ws_bia.subscribe(&g).await;
+
+    let switches = Some(json!({"kick": true}));
+    rest(&server, &ana, "PATCH", &format!("/guilds/{g}/moderation"), switches).await;
+    assert_eq!(ws_bia.next_of("GUILD_UPDATE").await["d"]["moderation"]["kick"], true);
+    let name = Some(json!({"name": "Nossos"}));
+    rest(&server, &ana, "PATCH", &format!("/guilds/{g}"), name).await;
+    assert_eq!(ws_bia.next_of("GUILD_UPDATE").await["d"]["name"], "Nossos");
+    let owner = Some(json!({"user_id": bia.id}));
+    rest(&server, &ana, "PUT", &format!("/guilds/{g}/owner"), owner).await;
+    assert_eq!(ws_bia.next_of("GUILD_UPDATE").await["d"]["owner_id"], bia.id.as_str());
+
+    rest(&server, &bia, "DELETE", &format!("/guilds/{g}"), None).await;
+    assert_eq!(ws_bia.next_of("GUILD_DELETE").await["d"], json!({"guild_id": g}));
+}
+
 // --- Governança: restrições de canal (issue 04) ----------------------------------------------
 
 #[sqlx::test(migrations = "../migrations")]

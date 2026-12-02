@@ -17,7 +17,7 @@ pub use error::{ErrorCode, ErrorResponse};
 pub use guild::{
     Channel, ChannelKind, ChannelRestriction, CreateChannelRequest, CreateGuildRequest, Guild,
     Member, Moderation, RestrictionTarget, Role, SetRoleRequest, TimeoutDuration, TimeoutRequest,
-    UpdateChannelRequest, UpdateGuildRequest, UpdateModerationRequest,
+    TransferOwnershipRequest, UpdateChannelRequest, UpdateGuildRequest, UpdateModerationRequest,
 };
 pub use health::{HealthResponse, HealthStatus};
 pub use ids::{ChannelId, GuildId, MessageId, UserId};

@@ -5,6 +5,13 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.8.0
+
+- No app desktop, o botão direito no ícone de um servidor abre as opções dele: configurações, sair ou, para o dono, excluir.
+- A aba Moderação virou a aba Servidor, com sair ou excluir; a seção de moderação só aparece para o dono e os moderadores.
+- O dono pode passar o servidor para outro membro, na aba Servidor; ele vira membro comum.
+- Sair e excluir pedem confirmação, e quem está num servidor excluído recebe um aviso.
+
 ## 0.7.0
 
 - No app desktop, o botão direito num canal de texto abre as Restrições: marque quem não escreve ou não modifica ali, por cargo ou por pessoa.

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use chrono::{DateTime, Utc};
 
-use crate::{ChannelId, ErrorCode, GuildId, Message, Role, UserId, VoiceState};
+use crate::{ChannelId, ErrorCode, Guild, GuildId, Message, Role, UserId, VoiceState};
 
 /// Resposta de `POST /ws/ticket`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +91,14 @@ pub enum ServerEvent {
     ChannelPermissionsUpdate {
         guild_id: GuildId,
         channel_id: ChannelId,
+    },
+    /// O servidor mudou (nome, dono ou interruptores dos moderadores): troque o seu por este.
+    /// Clients antigos ignoram.
+    GuildUpdate(Guild),
+    /// O dono apagou o servidor: tire-o da lista. Depois disso, nada mais chega dele. Clients
+    /// antigos ignoram.
+    GuildDelete {
+        guild_id: GuildId,
     },
     /// Um evento do client foi recusado. A conexão continua aberta.
     Error {

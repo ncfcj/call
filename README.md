@@ -66,8 +66,9 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-origem.ps1` (a API só atende o app web e clients sem `Origin`, como o desktop),
 `scripts\teste-timeout.ps1` (timeout com prazo e remover da chamada, pelo dono ou por um moderador liberado),
 `scripts\teste-restricoes.ps1` (restringir quem escreve num canal, por cargo ou por pessoa),
-`scripts\teste-desktop-moderacao.ps1` (no app, o menu do botão direito, o selo de cargo, a aba Moderação e o próprio timeout) e
-`scripts\teste-desktop-restricoes.ps1` (no app, o diálogo de restrições do canal e a caixa desligada para quem não pode escrever).
+`scripts\teste-desktop-moderacao.ps1` (no app, o menu do botão direito, o selo de cargo, a aba Moderação e o próprio timeout),
+`scripts\teste-desktop-restricoes.ps1` (no app, o diálogo de restrições do canal e a caixa desligada para quem não pode escrever) e
+`scripts\teste-desktop-servidor.ps1` (no app, o menu do ícone do servidor, a aba Servidor, sair, excluir e passar a titularidade).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):
