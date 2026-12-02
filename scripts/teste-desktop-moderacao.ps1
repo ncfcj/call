@@ -51,6 +51,8 @@ $guild = (Invoke-Api POST "/invites/$($codigo.Trim())" $null $bia).Body
 $g = $guild.id
 Invoke-Api POST "/invites/$($codigo.Trim())" $null $caio | Out-Null
 Test-Step "a bia e o caio entraram em '$($guild.name)'" (@(Get-Membro $bia $g $caioId).Count -eq 1)
+# Os robôs não abrem WebSocket e entrar não gera evento: só recarregando a lista eles aparecem.
+Write-Host "   Clique no ícone do servidor na barra da esquerda para recarregar a lista de membros."
 Confirm-Step "bia$sufixo e caio$sufixo aparecem na lista de membros, e você com o selo 'dono'"
 
 Write-Host ""
