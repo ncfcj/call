@@ -45,12 +45,17 @@ pub fn router(state: AppState) -> Router {
         .route("/guilds/{id}/members/@me", delete(guilds::leave))
         .route("/guilds/{id}/members/{user}", delete(guilds::kick))
         .route("/guilds/{id}/members/{user}/role", put(guilds::set_role))
+        .route(
+            "/guilds/{id}/members/{user}/timeout",
+            put(guilds::set_timeout).delete(guilds::clear_timeout),
+        )
         .route("/guilds/{id}/moderation", patch(guilds::update_moderation))
         .route("/guilds/{id}/channels", get(channels::list).post(channels::create))
         .route("/invites/{code}", post(guilds::join))
         .route("/channels/{id}", patch(channels::update).delete(channels::delete))
         .route("/channels/{id}/messages", get(messages::list).post(messages::create))
         .route("/channels/{id}/voice/token", post(voice::token))
+        .route("/channels/{id}/voice/participants/{user}", delete(voice::remove_participant))
         .route("/livekit/webhook", post(voice::webhook))
         .route("/ws/ticket", post(ws::ticket))
         .route("/ws", get(ws::upgrade))

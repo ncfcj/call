@@ -148,6 +148,7 @@ pub async fn create(
 ) -> AppResult<(StatusCode, Json<Message>)> {
     state.limits.message.check(user)?;
     let access = text_channel(&state, channel, user).await?;
+    access.guild.require_not_timed_out()?;
     validate_message_content(&req.content).map_err(AppError::Validation)?;
 
     let row: MessageRow = sqlx::query_as(

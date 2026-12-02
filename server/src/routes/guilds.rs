@@ -6,8 +6,8 @@ use axum::{
 use chrono::{DateTime, Utc};
 use proto::{
     ChannelKind, CreateGuildRequest, Guild, GuildId, Member, Moderation, Role, ServerEvent,
-    SetRoleRequest, UpdateGuildRequest, UpdateModerationRequest, User, UserId,
-    guild::validate_guild_name,
+    SetRoleRequest, TimeoutDuration, TimeoutRequest, UpdateGuildRequest, UpdateModerationRequest,
+    User, UserId, guild::validate_guild_name,
 };
 use rand::RngExt;
 use sqlx::PgPool;
@@ -228,8 +228,8 @@ impl TryFrom<MemberRow> for Member {
 }
 
 /// O `SELECT` de um [`MemberRow`] (`m` é `guild_members`, `u` é `users`, `g` é `guilds`).
-const MEMBER_COLUMNS: &str =
-    "u.id, u.username, u.display_name, (u.id = g.owner_id) AS is_owner, m.role, m.timeout_until";
+const MEMBER_COLUMNS: &str = "u.id, u.username, u.display_name, (u.id = g.owner_id) AS is_owner, m.role, \
+     CASE WHEN m.timeout_until > now() THEN m.timeout_until END AS timeout_until";
 
 /// `GET /guilds/{id}/members`
 pub async fn members(
@@ -318,8 +318,73 @@ pub async fn update_moderation(
     Ok(Json(row.into()))
 }
 
+/// `PUT /guilds/{id}/members/{user}/timeout`: timeout com prazo, contado do `now()` do banco.
+/// Quem estiver na voz do servidor sai da chamada.
+pub async fn set_timeout(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path((id, target)): Path<(GuildId, UserId)>,
+    Json(req): Json<TimeoutRequest>,
+) -> AppResult<Json<Member>> {
+    let member = timeout(&state, user, id, target, Some(req.duration)).await?;
+    if let Some(channel) = state.voice_states.channel_of(id, target) {
+        super::voice::remove_from_room(&state, channel, target);
+    }
+    Ok(Json(member))
+}
+
+/// `DELETE /guilds/{id}/members/{user}/timeout`: tira o timeout antes do prazo.
+pub async fn clear_timeout(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path((id, target)): Path<(GuildId, UserId)>,
+) -> AppResult<Json<Member>> {
+    Ok(Json(timeout(&state, user, id, target, None).await?))
+}
+
+/// Grava o prazo (ou o tira, com `None`), registra e avisa o servidor.
+async fn timeout(
+    state: &AppState,
+    user: UserId,
+    id: GuildId,
+    target: UserId,
+    duration: Option<TimeoutDuration>,
+) -> AppResult<Member> {
+    let access = guild_member(&state.db, id, user).await?;
+    let target_role = guild_member(&state.db, id, target).await?.role;
+    access.require(Action::Timeout, Target::User(target, target_role))?;
+    let mut tx = state.db.begin().await?;
+    // Sem prazo, `now() + NULL` grava nulo.
+    let row: Option<MemberRow> = sqlx::query_as(&format!(
+        "UPDATE guild_members m SET timeout_until = now() + make_interval(secs => $3)
+         FROM users u, guilds g
+         WHERE m.guild_id = $1 AND m.user_id = $2 AND u.id = m.user_id AND g.id = m.guild_id
+         RETURNING {MEMBER_COLUMNS}"
+    ))
+    .bind(id.0)
+    .bind(target.0)
+    .bind(duration.map(|d| f64::from(d.seconds())))
+    .fetch_optional(&mut *tx)
+    .await?;
+    let member = Member::try_from(row.ok_or(AppError::NotFound)?)?;
+    let (action, detail) = match duration {
+        Some(d) => ("timeout", Some(d.as_str())),
+        None => ("timeout_clear", None),
+    };
+    log_action(&mut tx, id, user, Some(target), action, detail).await?;
+    tx.commit().await?;
+    let event = ServerEvent::GuildMemberUpdate {
+        guild_id: id,
+        user_id: target,
+        role: member.role,
+        timeout_until: member.timeout_until,
+    };
+    state.hub.publish(id, &event, None);
+    Ok(member)
+}
+
 /// Uma linha no registro de moderação, na mesma transação da ação.
-async fn log_action(
+pub(super) async fn log_action(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     guild: GuildId,
     actor: UserId,
@@ -395,6 +460,9 @@ fn member_removed(state: &AppState, guild: GuildId, user: UserId, kicked: bool) 
     } else {
         state.hub.remove_member(guild, user);
         state.hub.publish(guild, &event, None);
+    }
+    if kicked && let Some(channel) = state.voice_states.channel_of(guild, user) {
+        super::voice::remove_from_room(state, channel, user);
     }
     super::voice::publish_voice(state, state.voice_states.remove_member(guild, user));
 }

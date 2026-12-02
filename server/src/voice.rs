@@ -1,13 +1,15 @@
-//! Tokens do LiveKit, assinados aqui com a chave da API, sem chamar o LiveKit.
+//! LiveKit: tokens e webhooks, assinados e conferidos aqui com a chave da API, e a remoção de
+//! alguém de uma sala, a única chamada à API do LiveKit.
 
-use std::time::Duration;
+use std::{future::Future, pin::Pin, time::Duration};
 
 use livekit_api::{
     access_token::{AccessToken, TokenVerifier, VideoGrants},
+    services::room::RoomClient,
     webhooks::WebhookReceiver,
 };
 use livekit_protocol::WebhookEvent;
-use proto::{ChannelId, User};
+use proto::{ChannelId, User, UserId};
 
 /// Validade do token para entrar na sala. Curta: só precisa durar até o client conectar.
 pub const VOICE_TOKEN_TTL: Duration = Duration::from_secs(5 * 60);
@@ -82,6 +84,41 @@ impl LiveKit {
     }
 }
 
+/// Tira pessoas das salas do LiveKit. Os testes trocam o LiveKit por um de mentira.
+pub trait RoomAdmin: Send + Sync {
+    /// Tira `user` da sala de `channel`. Quem já não estava lá conta como removido.
+    fn remove(
+        &self,
+        channel: ChannelId,
+        user: UserId,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
+}
+
+impl RoomAdmin for LiveKit {
+    fn remove(
+        &self,
+        channel: ChannelId,
+        user: UserId,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> {
+        // shortcut: um cliente HTTP por remoção, que é rara; guardar um se ficar frequente.
+        let rooms = RoomClient::with_api_key(&self.url, &self.api_key, &self.api_secret);
+        Box::pin(async move {
+            let res = rooms.remove_participant(&channel.to_string(), &user.to_string()).await;
+            removal_outcome(res.map_err(|err| err.to_string()))
+        })
+    }
+}
+
+/// Quem já não estava na sala conta como removido. O `livekit-api` não exporta o tipo com o
+/// código do erro; o texto traz `not_found`.
+fn removal_outcome(res: Result<(), String>) -> anyhow::Result<()> {
+    match res {
+        Ok(()) => Ok(()),
+        Err(err) if err.contains("not_found") => Ok(()),
+        Err(err) => Err(anyhow::anyhow!("o LiveKit não removeu da sala: {err}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -151,6 +188,15 @@ mod tests {
         let other = r#"{"event":"room_finished","room":{"name":"outra"}}"#;
         assert!(livekit().receive_webhook(other, &signed(body, "segredo-do-livekit")).is_none());
         assert!(livekit().receive_webhook(body, "").is_none());
+    }
+
+    #[test]
+    fn removal_counts_who_was_already_out_of_the_room() {
+        assert!(removal_outcome(Ok(())).is_ok());
+        let gone = "server error: server error: not_found: participant not found";
+        assert!(removal_outcome(Err(gone.into())).is_ok());
+        let err = removal_outcome(Err("server error: unauthenticated: invalid token".into()));
+        assert!(err.unwrap_err().to_string().contains("unauthenticated"));
     }
 
     #[test]
