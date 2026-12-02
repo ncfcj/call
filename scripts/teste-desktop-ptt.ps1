@@ -24,7 +24,7 @@ Write-Host "O app abriu na janela 'Call' (veja na barra de tarefas se ficou atr�
 
 Write-Host ""
 Write-Host "1. No app e na web (outra conta), entrem no mesmo canal de voz." -ForegroundColor Cyan
-Write-Host "2. No app, clique na engrenagem (Configurações, no fim da coluna dos servidores) e, em 'Apertar para falar', em 'Escolher tecla'."
+Write-Host "2. No app, clique na engrenagem (Configurações, no fim da coluna dos servidores) e, em Modo de entrada, em 'Apertar para falar' e 'Escolher tecla'."
 Write-Host "   Aperte F8 (ou outra tecla que você não usa). Deve aparecer 'Tecla: F8'. Feche o diálogo."
 Read-Host "Enter quando estiver na chamada com a tecla escolhida"
 
@@ -33,7 +33,7 @@ $itens = @(
     "segurando a tecla, a web ouve você; soltando, para em menos de meio segundo",
     "com outro programa na frente (o navegador, o Bloco de Notas), segurar a tecla também abre o microfone",
     "com 'Mudo' ligado, segurar a tecla não abre o microfone",
-    "nas Configurações, 'Desligar' volta ao microfone sempre aberto (a web ouve sem apertar nada)",
+    "nas Configurações, 'Sempre aberto' volta ao microfone aberto (a web ouve sem apertar nada) e, de volta em 'Apertar para falar', a tecla de antes continua",
     "em 'Escolher tecla', Esc cancela sem mudar nada"
 )
 foreach ($item in $itens) {

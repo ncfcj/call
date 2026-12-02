@@ -30,7 +30,7 @@ $itens = @(
     "entrando mudo, quem ouve não escuta nada seu (nem um estalo ao entrar)",
     "desligando o 'Mudo' e falando logo em seguida, quem ouve não escuta chiado no começo",
     "ligando e desligando o 'Mudo' umas cinco vezes, nenhuma volta chia",
-    "com o Push-to-Talk numa tecla (engrenagem, 'Escolher tecla'), cada aperto abre sem chiado e soltar corta em menos de meio segundo",
+    "no modo 'Apertar para falar' (engrenagem, Modo de entrada, 'Escolher tecla'), cada aperto abre sem chiado e soltar corta em menos de meio segundo",
     "sem apertar a tecla, quem ouve não escuta nada (nem respiração ou teclado)",
     "trocar o microfone nas Configurações durante a chamada continua funcionando"
 )

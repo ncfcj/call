@@ -5,6 +5,7 @@
 
 mod chat;
 mod gateway;
+mod mic_test;
 mod moderation;
 mod ptt;
 mod session;

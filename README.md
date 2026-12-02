@@ -72,7 +72,7 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-desktop-convites.ps1` (no app, o botão Convite e os convites de uso único ou com prazo, gerados só pelo dono e pelos moderadores),
 `scripts\teste-codigo-fixo.ps1` (o código fixo foi aposentado: só um convite gerado dá entrada),
 `scripts\teste-limite-websocket.ps1` (uma rajada de eventos no WebSocket recebe rate_limited, e o heartbeat continua) e
-`scripts\teste-desktop-limiar.ps1` (com um limiar no config.txt, o microfone só manda a voz, não o teclado).
+`scripts\teste-desktop-limiar.ps1` (o modo de entrada na aba Áudio: sempre aberto, detecção de voz com a barra e o medidor, e o "Testar microfone").
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):

@@ -9,7 +9,7 @@ use std::{
 
 use api_client::{ApiClient, ApiError};
 use call_core::{
-    ConnState, MessageLog, Typing, VoiceControls,
+    AutoThreshold, ConnState, InputKind, InputMode, MessageLog, Typing, VoiceControls,
     ui::{initials, starts_group, typing_label},
 };
 use iced::{
@@ -18,8 +18,8 @@ use iced::{
     futures::channel::mpsc::UnboundedSender,
     widget::{
         Column, Stack, button, center, checkbox, column, container, mouse_area, opaque, pick_list,
-        pin, responsive, row, scrollable, slider, space, svg, text, text_editor, text_input,
-        tooltip,
+        pin, progress_bar, radio, responsive, row, scrollable, slider, space, svg, text,
+        text_editor, text_input, tooltip,
     },
 };
 use proto::{
@@ -32,6 +32,7 @@ use proto::{
 
 use crate::{
     gateway,
+    mic_test::MicTest,
     moderation::{self, Item},
     ptt::{self, Ptt},
     settings::{self, Settings},
@@ -126,7 +127,16 @@ pub enum Msg {
     /// Esperando a próxima tecla para o Push-to-Talk.
     PttCapture,
     PttKey(iced::keyboard::Event),
-    PttOff,
+    /// Sempre aberto, detecção de voz ou Push-to-Talk.
+    Mode(InputKind),
+    /// A barra de sensibilidade mudou (desliga o automático); `ThresholdSaved` ao soltar.
+    Threshold(i16),
+    ThresholdSaved,
+    Auto(bool),
+    /// Liga ou desliga o "Testar microfone".
+    MicTest,
+    /// A cada 100 ms com o medidor na tela ou o automático rodando.
+    Meter,
     /// A tecla do Push-to-Talk foi apertada (`true`) ou solta.
     PttHeld(bool),
     /// Onde está o mouse: é onde os menus do botão direito abrem.
@@ -315,6 +325,12 @@ pub struct Chat {
     /// Com o Push-to-Talk ligado, o microfone só abre com a tecla apertada.
     ptt: Option<Ptt>,
     capturing_key: bool,
+    /// O modo de entrada; no Push-to-Talk, o `ptt` tem a tecla registrada.
+    input_mode: InputMode,
+    auto_threshold: AutoThreshold,
+    mic_test: Option<MicTest>,
+    /// O nível do microfone para o medidor, com o teste ou a chamada abertos.
+    mic_level: Option<f32>,
     /// Volume de cada pessoa na chamada. Só vale para você e fica guardado.
     volumes: voice::Volumes,
     /// De quem é o menu de volume aberto, e onde.
@@ -342,8 +358,12 @@ impl Chat {
     pub fn new(api: ApiClient, me: User) -> (Self, Task<Msg>) {
         let saved = settings::load();
         voice::set_input_mode(saved.input_mode);
+        log::info!("voz: modo de entrada {}", saved.input_mode.encode());
         // A tecla salva é registrada de novo; se outro programa a pegou, fica sem PTT.
-        let ptt = saved.ptt.as_deref().and_then(|key| Ptt::new(key.parse().ok()?).ok());
+        let ptt = (saved.input_mode.kind == InputKind::PushToTalk)
+            .then_some(saved.ptt.as_deref())
+            .flatten()
+            .and_then(|key| Ptt::new(key.parse().ok()?).ok());
         let chat = Self {
             me,
             api,
@@ -376,6 +396,10 @@ impl Chat {
             voice_states: HashMap::new(),
             ptt,
             capturing_key: false,
+            input_mode: saved.input_mode,
+            auto_threshold: AutoThreshold::default(),
+            mic_test: None,
+            mic_level: None,
             volumes: saved.volumes,
             volume_open: None,
             member_menu: None,
@@ -776,6 +800,8 @@ impl Chat {
             }
             Msg::Settings(section) => {
                 self.audio_dialog = None;
+                self.mic_test = None;
+                self.mic_level = None;
                 if let Some(section) = section {
                     self.section = section;
                     // Fora da chamada, abre o áudio do sistema só para listar.
@@ -797,11 +823,13 @@ impl Chat {
                 self.prefs.input = Some(device.id).filter(|id| !id.is_empty());
                 self.apply_devices();
                 self.save_settings();
+                self.restart_mic_test();
             }
             Msg::Output(device) => {
                 self.prefs.output = Some(device.id).filter(|id| !id.is_empty());
                 self.apply_devices();
                 self.save_settings();
+                self.restart_mic_test();
             }
             Msg::PttCapture => self.capturing_key = true,
             Msg::PttKey(event) => {
@@ -819,10 +847,60 @@ impl Chat {
                     }
                 }
             }
-            Msg::PttOff => {
-                self.ptt = None;
-                self.apply_mic();
+            Msg::Mode(kind) => {
+                self.input_mode.kind = kind;
+                self.capturing_key = false;
+                if kind != InputKind::PushToTalk {
+                    self.ptt = None;
+                } else if self.ptt.is_none() {
+                    // A tecla de antes volta; sem ela, espera a pessoa escolher.
+                    let saved = settings::load().ptt.and_then(|key| key.parse().ok());
+                    match saved.map(Ptt::new) {
+                        Some(Ok(ptt)) => self.ptt = Some(ptt),
+                        Some(Err(err)) => self.notify(format!("Push-to-Talk: {err}.")),
+                        None => self.capturing_key = true,
+                    }
+                }
+                self.apply_input_mode();
                 self.save_settings();
+                log::info!("voz: modo de entrada {}", self.input_mode.encode());
+            }
+            Msg::Threshold(db) => {
+                self.input_mode.auto = false;
+                self.input_mode.threshold_db = db;
+                self.apply_input_mode();
+            }
+            Msg::ThresholdSaved => {
+                self.save_settings();
+                log::info!("voz: modo de entrada {}", self.input_mode.encode());
+            }
+            Msg::Auto(on) => {
+                self.input_mode.auto = on;
+                self.auto_threshold = AutoThreshold::default();
+                self.save_settings();
+            }
+            Msg::MicTest => {
+                if self.mic_test.take().is_none() {
+                    self.restart_mic_test_now();
+                } else {
+                    self.mic_level = None;
+                }
+            }
+            Msg::Meter => {
+                self.mic_level = match &self.mic_test {
+                    Some(test) => Some(test.level_db()),
+                    None => self.call.is_some().then(voice::mic_level_db),
+                };
+                if let Some(level) = self.mic_level
+                    && self.input_mode.kind == InputKind::Voice
+                    && self.input_mode.auto
+                {
+                    let db = self.auto_threshold.push(level);
+                    if db != self.input_mode.threshold_db {
+                        self.input_mode.threshold_db = db;
+                        self.apply_input_mode();
+                    }
+                }
             }
             Msg::PttHeld(held) => {
                 if let Some(ptt) = &mut self.ptt {
@@ -940,6 +1018,8 @@ impl Chat {
             return Task::none();
         }
         let leave = self.leave_voice();
+        // O teste usa o mesmo microfone; a chamada tem o medidor dela.
+        self.mic_test = None;
         self.voice_session += 1;
         let session = self.voice_session;
         self.call = Some(Call::new(guild, channel, session));
@@ -978,9 +1058,36 @@ impl Chat {
         self.apply_mic();
     }
 
-    /// O microfone abre sem mute e sem deaf e, com o Push-to-Talk, só com a tecla apertada.
+    /// O microfone abre sem mute e sem deaf e, no Push-to-Talk, só com a tecla apertada (sem
+    /// tecla escolhida, fica fechado).
     fn mic_live(&self) -> bool {
-        self.controls.mic_open() && self.ptt.as_ref().is_none_or(|p| p.held)
+        self.controls.mic_open()
+            && (self.input_mode.kind != InputKind::PushToTalk
+                || self.ptt.as_ref().is_some_and(|p| p.held))
+    }
+
+    /// O limiar vai para a porta da chamada e para a do teste, e o microfone reabre ou fecha.
+    fn apply_input_mode(&mut self) {
+        voice::set_input_mode(self.input_mode);
+        if let Some(test) = &self.mic_test {
+            test.set_threshold(self.input_mode.gate_db());
+        }
+        self.apply_mic();
+    }
+
+    /// Reabre o teste com o microfone e a saída escolhidos, se ele estiver rodando.
+    fn restart_mic_test(&mut self) {
+        if self.mic_test.take().is_some() {
+            self.restart_mic_test_now();
+        }
+    }
+
+    fn restart_mic_test_now(&mut self) {
+        self.auto_threshold = AutoThreshold::default();
+        match MicTest::start(&self.prefs, self.input_mode.gate_db()) {
+            Ok(test) => self.mic_test = Some(test),
+            Err(err) => self.notify(format!("O teste do microfone não abriu ({err}).")),
+        }
     }
 
     fn apply_mic(&mut self) {
@@ -992,12 +1099,15 @@ impl Chat {
     }
 
     fn save_settings(&self) {
+        let saved = settings::load();
         settings::save(&Settings {
             prefs: self.prefs.clone(),
-            ptt: self.ptt.as_ref().map(|p| p.label.clone()),
+            // Fora do Push-to-Talk a tecla fica guardada para quando ele voltar.
+            ptt: self.ptt.as_ref().map(|p| p.label.clone()).or(saved.ptt.clone()),
+            input_mode: self.input_mode,
             volumes: self.volumes.clone(),
             // A versão vista é do `main`; aqui só não pode se perder.
-            ..settings::load()
+            ..saved
         });
     }
 
@@ -1020,7 +1130,14 @@ impl Chat {
             true => iced::keyboard::listen().map(Msg::PttKey),
             false => iced::Subscription::none(),
         };
-        iced::Subscription::batch([call, held, capture])
+        let auto = self.input_mode.kind == InputKind::Voice && self.input_mode.auto;
+        let measuring = self.mic_test.is_some()
+            || (self.call.is_some() && (self.audio_dialog.is_some() || auto));
+        let meter = match measuring {
+            true => iced::time::every(Duration::from_millis(100)).map(|_| Msg::Meter),
+            false => iced::Subscription::none(),
+        };
+        iced::Subscription::batch([call, held, capture, meter])
     }
 
     // --- WebSocket --------------------------------------------------------------------------
@@ -2321,19 +2438,61 @@ impl Chat {
         let option = |label, control: Element<'a, Msg>| {
             column![text(label).color(theme::MUTED), control].spacing(6)
         };
-        let ptt = row![
-            text(match &self.ptt {
-                Some(ptt) => format!("Tecla: {}", ptt.label),
-                None => "Desligado".to_owned(),
-            })
-            .width(Length::Fill),
-            button(if self.capturing_key { "Aperte uma tecla..." } else { "Escolher tecla" })
-                .on_press(Msg::PttCapture),
-            button("Desligar").on_press_maybe(self.ptt.is_some().then_some(Msg::PttOff)),
+        let mode = self.input_mode;
+        let choice = |label, kind| radio(label, kind, Some(mode.kind), Msg::Mode).size(16);
+        let mut input = column![
+            choice("Sempre aberto", InputKind::Open),
+            choice("Detecção de voz", InputKind::Voice),
+            choice("Apertar para falar", InputKind::PushToTalk),
         ]
-        .spacing(8)
+        .spacing(8);
+        input = input.push(match mode.kind {
+            InputKind::Open => {
+                Element::from(text("Tudo o que o microfone capta vai para a chamada.").size(13))
+            }
+            InputKind::Voice => column![
+                checkbox(mode.auto)
+                    .label("Ajustar automaticamente pelo ruído de fundo")
+                    .on_toggle(Msg::Auto),
+                text!("Sensibilidade: {} dB", mode.threshold_db).size(13),
+                self.mic_meter(),
+                slider(-100..=0, mode.threshold_db, Msg::Threshold).on_release(Msg::ThresholdSaved),
+                text("Só passa o som acima da barra. Fale e veja o medidor ficar verde; o teclado e o ruído devem ficar abaixo.")
+                    .size(12)
+                    .color(theme::MUTED),
+            ]
+            .spacing(6)
+            .into(),
+            InputKind::PushToTalk => row![
+                text(match &self.ptt {
+                    Some(ptt) => format!("Tecla: {}", ptt.label),
+                    None => "Escolha uma tecla: até lá, o microfone fica fechado.".to_owned(),
+                })
+                .width(Length::Fill),
+                button(if self.capturing_key { "Aperte uma tecla..." } else { "Escolher tecla" })
+                    .on_press(Msg::PttCapture),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center)
+            .into(),
+        });
+        let in_call = self.call.is_some();
+        let test = row![
+            button(if self.mic_test.is_some() { "Parar o teste" } else { "Testar microfone" })
+                .on_press_maybe((!in_call).then_some(Msg::MicTest)),
+            text(if in_call {
+                "Na chamada, o medidor mostra o microfone ao vivo; o teste é fora dela."
+            } else if self.mic_test.is_some() {
+                "Fale: você se ouve na saída como os outros ouviriam, já com o limiar."
+            } else {
+                "Use fone, para o som da saída não voltar no microfone."
+            })
+            .size(12)
+            .color(theme::MUTED),
+        ]
+        .spacing(12)
         .align_y(iced::Alignment::Center);
-        column![
+        let content = column![
             option(
                 "Microfone",
                 pick_list(inputs, chosen(inputs, &self.prefs.input), Msg::Input)
@@ -2352,10 +2511,25 @@ impl Chat {
                     .menu_style(dropdown_menu)
                     .into(),
             ),
-            option("Apertar para falar", ptt.into()),
+            option("Modo de entrada", input.into()),
+            option("Teste", test.into()),
         ]
-        .spacing(24)
-        .into()
+        .spacing(24);
+        scrollable(content).into()
+    }
+
+    /// O nível do microfone de -100 a 0 dB, verde quando passa do limiar.
+    fn mic_meter(&self) -> Element<'_, Msg> {
+        let level = self.mic_level.unwrap_or(-100.0);
+        let passes = level >= f32::from(self.input_mode.threshold_db);
+        progress_bar(-100.0..=0.0, level)
+            .girth(8)
+            .style(move |_| progress_bar::Style {
+                background: theme::SURFACE_HIGH.into(),
+                bar: if passes { theme::ONLINE } else { theme::MUTED }.into(),
+                border: Border { radius: 4.0.into(), ..Border::default() },
+            })
+            .into()
     }
 
     /// Criar um servidor ou entrar num por convite: duas seções, separadas por um "ou".

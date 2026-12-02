@@ -12,7 +12,9 @@ pub mod ui;
 mod voice_controls;
 
 pub use backoff::Backoff;
-pub use input_mode::{AutoThreshold, InputMode, THRESHOLD_OFF_DB};
+pub use input_mode::{
+    AutoThreshold, Gate, HANGOVER_MS, InputKind, InputMode, THRESHOLD_OFF_DB, level_db,
+};
 pub use messages::MessageLog;
 pub use typing::Typing;
 pub use voice_controls::VoiceControls;

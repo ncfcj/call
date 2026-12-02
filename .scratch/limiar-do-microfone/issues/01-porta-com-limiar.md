@@ -36,3 +36,8 @@ Depende de: nada. Spec: `.scratch/limiar-do-microfone/spec.md`
 - O cálculo do nível em dBFS é C++ no vendor, sem teste de unidade (o vendor fica fora dos testes
   do workspace). Quem confere é o `scripts\teste-desktop-limiar.ps1`, que põe a linha no
   `config.txt`, pede para conferir que teclado não passa e fala passa, e devolve o arquivo.
+- No primeiro teste do usuário, só com a linha no `config.txt` (-40 dB), o teclado e a respiração
+  ainda passavam; a fala passava inteira. Sem medidor não dava para saber se o teclado chegava
+  acima de -40 dB (o nível é medido antes do ganho automático) ou se o limiar não chegava à
+  porta. A tela da issue 02 entrou no mesmo PR, com o medidor, e o app passou a registrar
+  `voz: modo de entrada ...` no `log.txt` ao abrir e a cada mudança.

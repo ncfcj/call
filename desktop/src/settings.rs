@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use call_core::InputMode;
+use call_core::{InputKind, InputMode};
 
 use crate::voice::{Prefs, VOLUME_MAX, Volumes};
 
@@ -14,7 +14,8 @@ pub struct Settings {
     /// O nome da tecla, como "F8".
     pub ptt: Option<String>,
     /// `input_mode=voz,auto,-45`. Sem a linha (de antes do limiar), quem tinha tecla fica no
-    /// Push-to-Talk e os outros com o microfone sempre aberto.
+    /// Push-to-Talk e os outros com o microfone sempre aberto; sem arquivo (instalação nova),
+    /// detecção de voz com o ajuste automático.
     pub input_mode: InputMode,
     /// `volume.<id do usuário>=<%>`; só os diferentes de 100%.
     pub volumes: Volumes,
@@ -31,9 +32,12 @@ fn path() -> Option<PathBuf> {
     dir().map(|dir| dir.join("config.txt"))
 }
 
-/// Sem arquivo (primeira abertura) ou ilegível, volta ao padrão.
+/// Sem arquivo (primeira abertura) ou ilegível, volta ao padrão de uma instalação nova.
 pub fn load() -> Settings {
-    path().and_then(|p| std::fs::read_to_string(p).ok()).map(|s| parse(&s)).unwrap_or_default()
+    path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|s| parse(&s))
+        .unwrap_or_else(|| Settings { input_mode: InputMode::NEW_INSTALL, ..Settings::default() })
 }
 
 pub fn save(settings: &Settings) {
@@ -71,10 +75,9 @@ fn parse(text: &str) -> Settings {
             _ => {}
         }
     }
-    settings.input_mode = input_mode.unwrap_or(if settings.ptt.is_some() {
-        InputMode::PushToTalk
-    } else {
-        InputMode::default()
+    settings.input_mode = input_mode.unwrap_or(InputMode {
+        kind: if settings.ptt.is_some() { InputKind::PushToTalk } else { InputKind::Open },
+        ..InputMode::default()
     });
     settings
 }
@@ -105,7 +108,7 @@ mod tests {
         let settings = Settings {
             prefs: Prefs { input: Some("{0.0.1.00000000}.{6a1b-77}".into()), output: None },
             ptt: Some("F8".into()),
-            input_mode: InputMode::Voice { auto: true, threshold_db: -45 },
+            input_mode: InputMode { kind: InputKind::Voice, auto: false, threshold_db: -45 },
             volumes: [("u1".to_owned(), 0), ("u2".to_owned(), 150)].into(),
             seen: Some("0.1.6".into()),
         };
@@ -127,39 +130,13 @@ mod tests {
 
     #[test]
     fn a_config_from_before_the_threshold_keeps_working_as_it_did() {
+        let kind = |text| parse(text).input_mode.kind;
+        assert_eq!(kind("ptt=F8\n"), InputKind::PushToTalk);
+        assert_eq!(kind("input=\n"), InputKind::Open);
+        assert_eq!(kind("ptt=F8\ninput_mode=lixo\n"), InputKind::PushToTalk);
         assert_eq!(
-            parse(
-                "ptt=F8
-"
-            )
-            .input_mode,
-            InputMode::PushToTalk
-        );
-        assert_eq!(
-            parse(
-                "input=
-"
-            )
-            .input_mode,
-            InputMode::default()
-        );
-        assert_eq!(
-            parse(
-                "ptt=F8
-input_mode=lixo
-"
-            )
-            .input_mode,
-            InputMode::PushToTalk
-        );
-        assert_eq!(
-            parse(
-                "ptt=F8
-input_mode=voz,manual,-40
-"
-            )
-            .input_mode,
-            InputMode::Voice { auto: false, threshold_db: -40 }
+            parse("ptt=F8\ninput_mode=voz,manual,-40\n").input_mode,
+            InputMode { kind: InputKind::Voice, auto: false, threshold_db: -40 }
         );
     }
 }

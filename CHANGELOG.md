@@ -7,7 +7,10 @@ existir.
 
 ## 0.10.0
 
-- O microfone do app desktop já sabe ignorar sons abaixo de um volume, como o teclado; a escolha na aba Áudio chega na próxima versão, e até lá nada muda.
+- Nas Configurações, aba Áudio, o "Modo de entrada": sempre aberto, detecção de voz ou apertar para falar.
+- Na detecção de voz, o microfone só transmite acima de uma barra de sensibilidade, com um medidor ao vivo; o teclado e o ruído ficam de fora. Ela pode se ajustar sozinha ao ruído do ambiente.
+- O botão "Testar microfone" deixa você se ouvir, já com a sensibilidade escolhida.
+- Quem já usava o app continua como antes: microfone sempre aberto, ou apertar para falar se tinha tecla.
 
 ## 0.9.1
 
