@@ -12,8 +12,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use proto::{
-    ChannelId, ChannelRestriction, Guild, GuildId, Member, Moderation, RestrictionTarget, Role,
-    TimeoutDuration, UpdateModerationRequest, User, UserId,
+    ChannelId, ChannelRestriction, CreateInviteRequest, Guild, GuildId, InviteDuration, Member,
+    Moderation, RestrictionTarget, Role, TimeoutDuration, UpdateModerationRequest, User, UserId,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -44,7 +44,7 @@ async fn any(State(seen): State<Seen>, req: Request) -> Response {
         };
         return Json(list).into_response();
     }
-    if path.ends_with("/moderation") {
+    if path.ends_with("/moderation") || path.ends_with("/owner") {
         let guild = Guild {
             id: GUILD,
             name: "Amigos".into(),
@@ -53,6 +53,13 @@ async fn any(State(seen): State<Seen>, req: Request) -> Response {
             moderation: Moderation { kick: true, ..Moderation::default() },
         };
         return Json(guild).into_response();
+    }
+    if path.ends_with("/invites") {
+        let invite = json!({
+            "code": "hCXDYXjN", "guild_id": GUILD, "expires_at": "2026-12-03T12:00:00Z",
+            "max_uses": 5, "uses": 0,
+        });
+        return (StatusCode::CREATED, Json(invite)).into_response();
     }
     if path.ends_with("/role") {
         return Json(member(Role::Moderator)).into_response();
@@ -79,6 +86,11 @@ async fn moderation_routes_send_the_right_requests() {
     let req = UpdateModerationRequest { kick: Some(true), ..Default::default() };
     assert!(api.update_moderation(GUILD, &req).await.unwrap().moderation.kick);
     api.remove_from_voice(CHANNEL, USER).await.unwrap();
+    assert_eq!(api.transfer_ownership(GUILD, USER).await.unwrap().id, GUILD);
+    api.delete_guild(GUILD).await.unwrap();
+    let req = CreateInviteRequest { expires_in: InviteDuration::OneHour, max_uses: Some(5) };
+    let invite = api.create_invite(GUILD, &req).await.unwrap();
+    assert_eq!((invite.code.as_str(), invite.max_uses, invite.uses), ("hCXDYXjN", Some(5), 0));
     let got = api.restrictions(CHANNEL).await.unwrap();
     assert_eq!(got[0].target, RestrictionTarget::Role(Role::Member));
     assert!(got[0].deny_send && !got[0].deny_modify);
@@ -97,6 +109,9 @@ async fn moderation_routes_send_the_right_requests() {
         ("DELETE", format!("/guilds/{g}/members/{u}/timeout"), Value::Null),
         ("PATCH", format!("/guilds/{g}/moderation"), json!({"kick": true})),
         ("DELETE", format!("/channels/{c}/voice/participants/{u}"), Value::Null),
+        ("PUT", format!("/guilds/{g}/owner"), json!({"user_id": u})),
+        ("DELETE", format!("/guilds/{g}"), Value::Null),
+        ("POST", format!("/guilds/{g}/invites"), json!({"expires_in": "1h", "max_uses": 5})),
         ("GET", format!("/channels/{c}/restrictions"), Value::Null),
         (
             "PUT",
@@ -122,4 +137,6 @@ async fn refused_moderation_is_an_error() {
     let api = ApiClient::new(format!("http://{addr}"));
     assert_eq!(api.kick(GUILD, USER).await.unwrap_err().to_string(), "não pode");
     assert!(api.remove_from_voice(CHANNEL, USER).await.is_err());
+    assert!(api.delete_guild(GUILD).await.is_err());
+    assert!(api.create_invite(GUILD, &CreateInviteRequest::single_use()).await.is_err());
 }

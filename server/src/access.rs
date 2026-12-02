@@ -57,6 +57,15 @@ impl GuildAccess {
         }
     }
 
+    /// Só o dono e os moderadores geram convites.
+    pub fn require_inviter(&self) -> AppResult<()> {
+        if self.is_owner() || self.role == Role::Moderator {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden("só o dono e os moderadores geram convites"))
+        }
+    }
+
     /// Quem pode fazer o quê, num lugar só. Ninguém age sobre si mesmo nem sobre o dono; o dono
     /// age sobre todos os outros; um moderador age só sobre membros comuns (ou o cargo de
     /// membro), e só se o dono ligou o interruptor daquela ação.
@@ -311,6 +320,14 @@ mod tests {
             moderation: Moderation::default(),
             timeout_until: None,
         }
+    }
+
+    #[test]
+    fn only_owner_and_moderators_invite() {
+        assert!(access(1, 1).require_inviter().is_ok(), "dono");
+        let moderator = GuildAccess { role: Role::Moderator, ..access(1, 2) };
+        assert!(moderator.require_inviter().is_ok(), "moderador");
+        assert!(matches!(access(1, 3).require_inviter(), Err(AppError::Forbidden(_))), "membro");
     }
 
     const OWNER: u128 = 1;

@@ -17,16 +17,16 @@ use iced::{
     font::Weight,
     futures::channel::mpsc::UnboundedSender,
     widget::{
-        Column, button, center, checkbox, column, container, mouse_area, opaque, pick_list, pin,
-        responsive, row, scrollable, slider, space, stack, svg, text, text_editor, text_input,
+        Column, Stack, button, center, checkbox, column, container, mouse_area, opaque, pick_list,
+        pin, responsive, row, scrollable, slider, space, svg, text, text_editor, text_input,
         tooltip,
     },
 };
 use proto::{
     Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
-    ErrorCode, Guild, GuildId, Member, Message, MessageId, MessagesQuery, PresenceStatus,
-    RestrictionTarget, Role, ServerEvent, TimeoutDuration, UpdateModerationRequest, User, UserId,
-    VoiceState,
+    CreateInviteRequest, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
+    MessageId, MessagesQuery, PresenceStatus, RestrictionTarget, Role, ServerEvent,
+    TimeoutDuration, UpdateModerationRequest, User, UserId, VoiceState,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 
@@ -83,7 +83,35 @@ pub enum Msg {
     ChannelVoice(bool),
     CreateChannel,
     CopyInvite(String),
-    LeaveGuild,
+    /// Botão direito no ícone de um servidor: abre o menu de opções dele.
+    GuildMenu(GuildId),
+    /// Abre as Configurações na aba Servidor, com este servidor aberto.
+    ServerSettings(GuildId),
+    /// Pede confirmação antes de sair, excluir ou transferir.
+    Ask(Confirm),
+    Confirmed,
+    CancelConfirm,
+    /// Abre a lista de quem pode receber a titularidade do servidor.
+    OpenTransfer(GuildId),
+    /// O membro escolhido nessa lista.
+    TransferTo(UserId),
+    CloseTransfer,
+    /// Abre a moderação do servidor: os interruptores e quem é moderador.
+    OpenModeration(GuildId),
+    CloseModeration,
+    /// Abre o diálogo de gerar convite deste servidor.
+    OpenInvite(GuildId),
+    CloseInvite,
+    /// Uso único (`true`) ou com prazo.
+    InviteMode(bool),
+    InviteLasts(Lasts),
+    InviteUses(Uses),
+    CreateInvite,
+    InviteCreated(Res<Invite>),
+    /// O texto da busca por nome nas listas de membros dos diálogos.
+    MemberFilter(String),
+    Deleted(GuildId, Res<()>),
+    Transferred(Res<Guild>),
     JoinVoice(GuildId, ChannelId),
     /// Resposta da entrada na chamada `session`.
     VoiceJoined(u64, Result<voice::Handle, String>),
@@ -122,7 +150,7 @@ pub enum Msg {
     CloseMenu,
     Moderate(GuildId, UserId, Mod),
     Moderated(Res<()>),
-    /// Um interruptor da aba Moderação (só o dono).
+    /// Um interruptor da moderação, na aba Servidor (só o dono).
     ModerationSwitch(GuildId, UpdateModerationRequest),
     ModerationSaved(Res<Guild>),
     Volume(String, u16),
@@ -140,9 +168,17 @@ pub enum Msg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Audio,
-    /// Só para o dono do servidor aberto.
-    Moderation,
+    /// O servidor aberto: sair, excluir, transferir e, para o dono e os moderadores, a moderação.
+    Server,
     About,
+}
+
+/// O que espera o "tem certeza?".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    Leave(GuildId),
+    Delete(GuildId),
+    Transfer(GuildId, UserId),
 }
 
 /// Uma ação de moderação sobre alguém, já escolhida no menu.
@@ -162,6 +198,55 @@ pub enum MenuStep {
     Timeout,
     ConfirmKick,
 }
+
+/// O diálogo de gerar convite: as escolhas e o último convite gerado.
+struct InviteDialog {
+    guild: GuildId,
+    single: bool,
+    lasts: InviteDuration,
+    uses: Option<u32>,
+    busy: bool,
+    made: Option<Invite>,
+}
+
+/// Um prazo de convite, como aparece na lista.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lasts(InviteDuration);
+
+impl std::fmt::Display for Lasts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.0 {
+            InviteDuration::ThirtyMinutes => "30 minutos",
+            InviteDuration::OneHour => "1 hora",
+            InviteDuration::OneDay => "1 dia",
+            InviteDuration::SevenDays => "7 dias",
+        })
+    }
+}
+
+/// Quantas entradas um convite com prazo aceita; `None` é sem limite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Uses(Option<u32>);
+
+impl std::fmt::Display for Uses {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(1) => f.write_str("1 entrada"),
+            Some(n) => write!(f, "{n} entradas"),
+            None => f.write_str("Sem limite"),
+        }
+    }
+}
+
+const USES: [Uses; 7] = [
+    Uses(Some(1)),
+    Uses(Some(5)),
+    Uses(Some(10)),
+    Uses(Some(25)),
+    Uses(Some(50)),
+    Uses(Some(100)),
+    Uses(None),
+];
 
 /// O diálogo de restrições de um canal: a lista que vai no `PUT`, inteira.
 struct RestrictionsDialog {
@@ -206,6 +291,8 @@ pub struct Chat {
     ws: Option<UnboundedSender<ClientEvent>>,
     message_ttl_days: Option<u32>,
     notice: Option<(String, Instant)>,
+    /// Aviso curto e bom (ex.: convite copiado), no canto de cima à direita.
+    toast: Option<(String, Instant)>,
     draft: String,
     last_typing: Option<Instant>,
     loading_older: bool,
@@ -235,12 +322,21 @@ pub struct Chat {
     member_menu: Option<MemberMenu>,
     channel_menu: Option<(ChannelId, Point)>,
     restrictions: Option<RestrictionsDialog>,
+    guild_menu: Option<(GuildId, Point)>,
+    confirm: Option<Confirm>,
+    /// A lista de transferência aberta: o servidor e o membro escolhido.
+    transfer: Option<(GuildId, Option<UserId>)>,
+    /// O diálogo de moderação aberto, deste servidor.
+    moderation_open: Option<GuildId>,
+    invite: Option<InviteDialog>,
+    member_filter: String,
     cursor: Point,
 }
 
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
 const TYPING_RESEND: Duration = Duration::from_secs(7);
 const NOTICE_TTL: Duration = Duration::from_secs(6);
+const TOAST_TTL: Duration = Duration::from_secs(2);
 
 impl Chat {
     pub fn new(api: ApiClient, me: User) -> (Self, Task<Msg>) {
@@ -264,6 +360,7 @@ impl Chat {
             ws: None,
             message_ttl_days: None,
             notice: None,
+            toast: None,
             draft: String::new(),
             last_typing: None,
             loading_older: false,
@@ -283,6 +380,12 @@ impl Chat {
             member_menu: None,
             channel_menu: None,
             restrictions: None,
+            guild_menu: None,
+            confirm: None,
+            transfer: None,
+            moderation_open: None,
+            invite: None,
+            member_filter: String::new(),
             section: Section::Audio,
             cursor: Point::ORIGIN,
         };
@@ -346,6 +449,9 @@ impl Chat {
                 if self.notice.as_ref().is_some_and(|(_, at)| at.elapsed() >= NOTICE_TTL) {
                     self.notice = None;
                 }
+                if self.toast.as_ref().is_some_and(|(_, at)| at.elapsed() >= TOAST_TTL) {
+                    self.toast = None;
+                }
             }
             Msg::Guilds(Ok(guilds)) => {
                 self.guilds = guilds;
@@ -390,7 +496,7 @@ impl Chat {
                 self.forms.busy = false;
                 match &*err {
                     ApiError::Api { body, .. } if body.code == ErrorCode::NotFound => {
-                        self.notify("Convite não encontrado.");
+                        self.notify("Convite não encontrado, vencido ou esgotado.");
                     }
                     other => self.report(other),
                 }
@@ -417,8 +523,14 @@ impl Chat {
             | Msg::Moderated(Err(err))
             | Msg::Restrictions(_, Err(err))
             | Msg::ModerationSaved(Err(err))
+            | Msg::Deleted(_, Err(err))
+            | Msg::Transferred(Err(err))
             | Msg::Left(_, Err(err)) => self.report(&err),
-            Msg::SelectGuild(guild) => return self.select_guild(guild),
+            Msg::SelectGuild(guild) => {
+                // Trocar de servidor desiste de criar ou entrar num.
+                self.forms.adding = false;
+                return self.select_guild(guild);
+            }
             Msg::SelectChannel(channel) => return self.select_channel(channel),
             Msg::LoadOlder => return self.load_older(),
             Msg::Select(id, action) => {
@@ -476,16 +588,115 @@ impl Chat {
                 );
             }
             Msg::CopyInvite(code) => {
-                self.notify("Convite copiado.");
+                self.toast = Some(("Convite copiado".to_owned(), Instant::now()));
                 return iced::clipboard::write(code);
             }
-            Msg::LeaveGuild => {
-                if let Some(guild) = self.selected_guild {
-                    return self.call(
-                        move |api| async move { api.leave_guild(guild).await },
-                        move |res| Msg::Left(guild, res),
-                    );
+            Msg::GuildMenu(guild) => {
+                self.volume_open = None;
+                self.member_menu = None;
+                self.channel_menu = None;
+                self.guild_menu = Some((guild, self.cursor));
+            }
+            Msg::ServerSettings(guild) => {
+                self.guild_menu = None;
+                let select = if self.selected_guild == Some(guild) {
+                    Task::none()
+                } else {
+                    self.select_guild(guild)
+                };
+                let open = self.handle(Msg::Settings(Some(Section::Server)));
+                return Task::batch([select, open]);
+            }
+            Msg::Ask(confirm) => {
+                self.guild_menu = None;
+                self.confirm = Some(confirm);
+            }
+            Msg::CancelConfirm => self.confirm = None,
+            Msg::Confirmed => return self.confirmed(),
+            Msg::OpenTransfer(guild) => {
+                self.member_filter.clear();
+                self.transfer = Some((guild, None));
+            }
+            Msg::OpenModeration(guild) => {
+                self.member_filter.clear();
+                self.moderation_open = Some(guild);
+            }
+            Msg::CloseModeration => self.moderation_open = None,
+            Msg::OpenInvite(guild) => {
+                self.invite = Some(InviteDialog {
+                    guild,
+                    single: true,
+                    lasts: InviteDuration::OneDay,
+                    uses: Some(10),
+                    busy: false,
+                    made: None,
+                });
+            }
+            Msg::CloseInvite => self.invite = None,
+            Msg::InviteMode(single) => {
+                if let Some(d) = &mut self.invite {
+                    d.single = single;
+                    d.made = None;
                 }
+            }
+            Msg::InviteLasts(Lasts(lasts)) => {
+                if let Some(d) = &mut self.invite {
+                    d.lasts = lasts;
+                    d.made = None;
+                }
+            }
+            Msg::InviteUses(Uses(uses)) => {
+                if let Some(d) = &mut self.invite {
+                    d.uses = uses;
+                    d.made = None;
+                }
+            }
+            Msg::CreateInvite => {
+                let Some(d) = &mut self.invite else { return Task::none() };
+                d.busy = true;
+                let guild = d.guild;
+                let req = if d.single {
+                    CreateInviteRequest::single_use()
+                } else {
+                    CreateInviteRequest { expires_in: d.lasts, max_uses: d.uses }
+                };
+                return self.call(
+                    move |api| async move { api.create_invite(guild, &req).await },
+                    Msg::InviteCreated,
+                );
+            }
+            Msg::InviteCreated(res) => {
+                if let Some(d) = &mut self.invite {
+                    d.busy = false;
+                }
+                match res {
+                    Ok(invite) => {
+                        if let Some(d) = &mut self.invite {
+                            d.made = Some(invite);
+                        }
+                    }
+                    Err(err) => self.report(&err),
+                }
+            }
+            Msg::MemberFilter(value) => self.member_filter = value,
+            Msg::TransferTo(user) => {
+                if let Some((_, chosen)) = &mut self.transfer {
+                    *chosen = Some(user);
+                }
+            }
+            Msg::CloseTransfer => self.transfer = None,
+            Msg::Deleted(guild, Ok(())) => {
+                self.audio_dialog = None;
+                self.transfer = None;
+                self.moderation_open = None;
+                return self.forget_guild(guild);
+            }
+            Msg::Transferred(Ok(guild)) => {
+                self.transfer = None;
+                self.moderation_open = None;
+                let owner = self.display_name(guild.id, guild.owner_id);
+                self.notify(format!("{owner} agora é o dono de {}.", guild.name));
+                return self.guild_updated(guild);
             }
             Msg::JoinVoice(guild, channel) => return self.join_voice(guild, channel),
             Msg::VoiceJoined(session, result) => {
@@ -673,6 +884,7 @@ impl Chat {
                 }
             }
             Msg::CloseMenu => {
+                self.guild_menu = None;
                 self.volume_open = None;
                 self.member_menu = None;
                 self.channel_menu = None;
@@ -703,11 +915,7 @@ impl Chat {
                     Msg::ModerationSaved,
                 );
             }
-            Msg::ModerationSaved(Ok(guild)) => {
-                if let Some(old) = self.guilds.iter_mut().find(|g| g.id == guild.id) {
-                    *old = guild;
-                }
-            }
+            Msg::ModerationSaved(Ok(guild)) => return self.guild_updated(guild),
             Msg::Volume(identity, volume) => {
                 if volume == 100 {
                     self.volumes.remove(&identity);
@@ -918,8 +1126,26 @@ impl Chat {
                     return self.load_channels(guild_id);
                 }
             }
+            ServerEvent::GuildUpdate(guild) => return self.guild_updated(guild),
+            ServerEvent::GuildDelete { guild_id } => {
+                // Quem excluiu já tirou o servidor da lista pela resposta, ou tira agora: sem aviso.
+                if let Some(guild) = self.guilds.iter().find(|g| g.id == guild_id)
+                    && guild.owner_id != self.me.id
+                {
+                    let name = guild.name.clone();
+                    self.notify(format!("O servidor {name} foi excluído pelo dono."));
+                }
+                return self.forget_guild(guild_id);
+            }
             ServerEvent::ChannelPermissionsUpdate { guild_id, .. } => {
                 return self.load_channels(guild_id);
+            }
+            ServerEvent::GuildMemberAdd { guild_id, member } => {
+                if let Some(list) = self.members.get_mut(&guild_id)
+                    && !list.iter().any(|m| m.user.id == member.user.id)
+                {
+                    list.push(member);
+                }
             }
             ServerEvent::GuildMemberRemove { guild_id, user_id } => {
                 if user_id == self.me.id {
@@ -942,6 +1168,41 @@ impl Chat {
     }
 
     // --- Servidores e canais ----------------------------------------------------------------
+
+    /// O "tem certeza?" foi confirmado: faz a ação.
+    fn confirmed(&mut self) -> Task<Msg> {
+        match self.confirm.take() {
+            Some(Confirm::Leave(guild)) => self.call(
+                move |api| async move { api.leave_guild(guild).await },
+                move |res| Msg::Left(guild, res),
+            ),
+            Some(Confirm::Delete(guild)) => self.call(
+                move |api| async move { api.delete_guild(guild).await },
+                move |res| Msg::Deleted(guild, res),
+            ),
+            Some(Confirm::Transfer(guild, user)) => self.call(
+                move |api| async move { api.transfer_ownership(guild, user).await },
+                Msg::Transferred,
+            ),
+            None => Task::none(),
+        }
+    }
+
+    /// O servidor mudou (nome, dono ou interruptores). Com dono novo, os cargos e o que cada um
+    /// pode nos canais mudam também: pede os membros e os canais de novo.
+    fn guild_updated(&mut self, guild: Guild) -> Task<Msg> {
+        let Some(old) = self.guilds.iter_mut().find(|g| g.id == guild.id) else {
+            return Task::none();
+        };
+        let new_owner = old.owner_id != guild.owner_id;
+        let id = guild.id;
+        *old = guild;
+        if new_owner {
+            Task::batch([self.load_members(id), self.load_channels(id)])
+        } else {
+            Task::none()
+        }
+    }
 
     /// Saiu ou foi expulso: o servidor some da lista, e a chamada nele acaba.
     fn forget_guild(&mut self, guild: GuildId) -> Task<Msg> {
@@ -1155,8 +1416,6 @@ impl Chat {
     pub fn view(&self) -> Element<'_, Msg> {
         let content: Element<'_, Msg> = if self.forms.adding {
             center(self.add_guild_dialog()).into()
-        } else if let Some((inputs, outputs)) = &self.audio_dialog {
-            center(self.settings_dialog(inputs, outputs)).into()
         } else if let Some(dialog) = &self.restrictions {
             center(self.restrictions_dialog(dialog)).into()
         } else if self.selected_guild.is_some() {
@@ -1181,17 +1440,42 @@ impl Chat {
             row![self.guild_bar(), self.channel_sidebar(), main.push(content)].height(Length::Fill);
         // O mouse é seguido para os menus do botão direito abrirem no cursor.
         let base = mouse_area(base).on_move(Msg::Cursor);
-        let Some(menu) = self
-            .member_menu_view()
+        // Os diálogos ficam por cima do app, um sobre o outro: Configurações, a lista de
+        // transferência e o "tem certeza?".
+        let mut layers: Vec<Element<'_, Msg>> = vec![base.into()];
+        if let Some((inputs, outputs)) = &self.audio_dialog {
+            layers.push(modal(self.settings_dialog(inputs, outputs)));
+        }
+        if let Some((guild, chosen)) = self.transfer {
+            layers.push(modal(self.transfer_dialog(guild, chosen)));
+        }
+        if let Some(guild) = self.moderation_open {
+            layers.push(modal(self.moderation_dialog(guild)));
+        }
+        if let Some(dialog) = &self.invite {
+            layers.push(modal(self.invite_dialog(dialog)));
+        }
+        if let Some(confirm) = self.confirm {
+            layers.push(modal(self.confirm_dialog(confirm)));
+        }
+        let menu = self
+            .guild_menu_view()
+            .or_else(|| self.member_menu_view())
             .or_else(|| self.channel_menu_view())
-            .or_else(|| self.volume_menu())
-        else {
-            return base.into();
-        };
-        let close = mouse_area(space().width(Length::Fill).height(Length::Fill))
-            .on_press(Msg::CloseMenu)
-            .on_right_press(Msg::CloseMenu);
-        stack![base, opaque(close), menu].into()
+            .or_else(|| self.volume_menu());
+        if layers.len() == 1
+            && let Some(menu) = menu
+        {
+            let close = mouse_area(space().width(Length::Fill).height(Length::Fill))
+                .on_press(Msg::CloseMenu)
+                .on_right_press(Msg::CloseMenu);
+            layers.push(opaque(close));
+            layers.push(menu);
+        }
+        if let Some((message, _)) = &self.toast {
+            layers.push(toast(message));
+        }
+        Stack::with_children(layers).into()
     }
 
     /// O menu do botão direito numa pessoa da chamada, como o do Discord: o volume dela, de 0% a
@@ -1393,6 +1677,7 @@ impl Chat {
                 .height(48)
                 .on_press(Msg::SelectGuild(guild.id))
                 .style(if active { button::primary } else { button::secondary });
+            let icon = mouse_area(icon).on_right_press(Msg::GuildMenu(guild.id));
             bar = bar.push(bar_tip(icon, &guild.name));
         }
         let add = button(text("+").center().width(Length::Fill))
@@ -1420,17 +1705,19 @@ impl Chat {
         let mut side = Column::new().spacing(6).padding(12);
         let guild = self.selected_guild.and_then(|id| self.guilds.iter().find(|g| g.id == id));
         if let Some(guild) = guild {
-            side = side.push(text(&guild.name).size(18).font(bold())).push(
-                row![
-                    text!("Convite: {}", guild.invite_code).color(theme::MUTED),
-                    button(text("copiar").size(12))
-                        .padding([2, 6])
-                        .on_press(Msg::CopyInvite(guild.invite_code.clone()))
-                        .style(button::text),
-                ]
-                .spacing(4)
-                .align_y(iced::Alignment::Center),
-            );
+            let mut title = row![text(&guild.name).size(18).font(bold()).width(Length::Fill)]
+                .spacing(8)
+                .align_y(iced::Alignment::Center);
+            // Só o dono e os moderadores geram convites; o código fixo não aparece mais.
+            if guild.owner_id == self.me.id || self.my_role(guild.id) == Role::Moderator {
+                title = title.push(
+                    button(text("Convite").size(12))
+                        .padding([4, 10])
+                        .on_press(Msg::OpenInvite(guild.id))
+                        .style(button::secondary),
+                );
+            }
+            side = side.push(title);
             let channels = self.channels.get(&guild.id).map(Vec::as_slice).unwrap_or_default();
             side = side.push(heading("CANAIS DE TEXTO"));
             let restricts = self.restrict_allowed(guild.id, RestrictionTarget::Role(Role::Member));
@@ -1504,7 +1791,7 @@ impl Chat {
             } else {
                 side = side.push(
                     button(text("Sair do servidor").style(text::danger))
-                        .on_press(Msg::LeaveGuild)
+                        .on_press(Msg::Ask(Confirm::Leave(guild.id)))
                         .style(button::text),
                 );
             }
@@ -1548,13 +1835,14 @@ impl Chat {
             bottom = bottom.push(self.voice_panel(call));
         }
         bottom = bottom.push(user).push(buttons);
-        column![
+        let side = column![
             scrollable(side).height(Length::Fill),
             container(bottom).padding(12).style(|_| panel(theme::SURFACE_DARK)),
         ]
         .width(240)
-        .height(Length::Fill)
-        .into()
+        .height(Length::Fill);
+        // Um tom abaixo do chat, para a barra de canais se separar dele.
+        container(side).style(|_| panel(theme::SURFACE_CARD)).into()
     }
 
     /// Quem está num canal de voz: na chamada, a sala do LiveKit (com quem está falando); fora
@@ -1644,24 +1932,18 @@ impl Chat {
                 .on_press(Msg::Settings(Some(section)))
                 .style(if self.section == section { button::secondary } else { button::text })
         };
-        let owned = self
-            .selected_guild
-            .and_then(|id| self.guilds.iter().find(|g| g.id == id))
-            .filter(|g| g.owner_id == self.me.id);
+        let open = self.selected_guild.and_then(|id| self.guilds.iter().find(|g| g.id == id));
         let mut tabs = row![tab("Áudio", Section::Audio)].spacing(4);
-        if owned.is_some() {
-            tabs = tabs.push(tab("Moderação", Section::Moderation));
+        if open.is_some() {
+            tabs = tabs.push(tab("Servidor", Section::Server));
         }
         tabs = tabs.push(tab("Sobre", Section::About));
-        let body = match (self.section, owned) {
-            (Section::Moderation, Some(guild)) => self.moderation_settings(guild),
-            (Section::Audio | Section::Moderation, _) => self.audio_settings(inputs, outputs),
+        let body = match (self.section, open) {
+            (Section::Server, Some(guild)) => self.server_settings(guild),
+            (Section::Audio | Section::Server, _) => self.audio_settings(inputs, outputs),
             (Section::About, _) => column![
                 text("Call").size(18).font(bold()),
                 text!("Versão {}", env!("CARGO_PKG_VERSION")),
-                text("Chat de texto e voz. Atualiza sozinho quando sai uma versão nova.")
-                    .size(12)
-                    .color(theme::MUTED),
                 button("Novidades desta versão").on_press(Msg::News).style(button::secondary),
             ]
             .spacing(8)
@@ -1676,60 +1958,353 @@ impl Chat {
             ]
             .spacing(12),
         )
-        .padding(20)
-        .width(420)
-        // Mesmo tamanho em todas as abas: cabe a seção Áudio, a maior, com o Fechar embaixo.
-        .height(380)
+        .padding(24)
+        .width(620)
+        // Mesmo tamanho em todas as abas; a aba Servidor rola quando não cabe.
+        .height(580)
         .style(|_| card_style())
         .into()
     }
 
-    /// A aba Moderação, só do dono: o que os moderadores do servidor aberto podem fazer, e quem
-    /// eles são.
-    fn moderation_settings<'a>(&'a self, guild: &'a Guild) -> Element<'a, Msg> {
-        let (id, m) = (guild.id, guild.moderation);
+    /// A aba Servidor: o nome, os botões que abrem a transferência (o dono) e a moderação (o
+    /// dono e os moderadores) e, embaixo deles, sair ou excluir.
+    fn server_settings<'a>(&'a self, guild: &'a Guild) -> Element<'a, Msg> {
+        let id = guild.id;
+        let owner = guild.owner_id == self.me.id;
+        let (label, ask) = if owner {
+            ("Excluir servidor", Confirm::Delete(id))
+        } else {
+            ("Sair do servidor", Confirm::Leave(id))
+        };
+        let header = column![
+            text(&guild.name).size(20).font(bold()),
+            text!("Dono: {}", self.display_name(id, guild.owner_id)).size(12).color(theme::MUTED),
+        ]
+        .spacing(2);
+        let mut options = row![].spacing(8);
+        if owner {
+            options = options.push(
+                button(text("Transferir titularidade").size(13))
+                    .padding([6, 12])
+                    .on_press(Msg::OpenTransfer(id))
+                    .style(button::secondary),
+            );
+        }
+        if owner || self.my_role(id) == Role::Moderator {
+            options = options.push(
+                button(text("Moderação").size(13))
+                    .padding([6, 12])
+                    .on_press(Msg::OpenModeration(id))
+                    .style(button::secondary),
+            );
+        }
+        let mut col = column![header].spacing(8);
+        if owner || self.my_role(id) == Role::Moderator {
+            col = col.push(heading("OPÇÕES")).push(options);
+        }
+        // Excluir (ou sair) fica logo abaixo das outras opções, com um respiro antes.
+        col.push(space().height(8))
+            .push(
+                button(text(label).size(13))
+                    .padding([6, 12])
+                    .on_press(Msg::Ask(ask))
+                    .style(button::danger),
+            )
+            .into()
+    }
+
+    /// Os membros de `guild` (menos o dono) cujo nome bate com a busca.
+    fn filtered_members(&self, guild: GuildId) -> (bool, Vec<&Member>) {
+        let members = self.members.get(&guild).map(Vec::as_slice).unwrap_or_default();
+        let others: Vec<&Member> = members.iter().filter(|m| !m.is_owner).collect();
+        let any = !others.is_empty();
+        let found = others
+            .into_iter()
+            .filter(|m| moderation::name_matches(&m.user.display_name, &self.member_filter))
+            .collect();
+        (any, found)
+    }
+
+    /// A moderação do servidor: o que os moderadores podem e quem eles são. Só o dono muda; os
+    /// moderadores veem tudo desligado.
+    fn moderation_dialog(&self, guild: GuildId) -> Element<'_, Msg> {
+        let Some(g) = self.guilds.iter().find(|g| g.id == guild) else { return space().into() };
+        let editable = g.owner_id == self.me.id;
+        let m = g.moderation;
         let switch = |label, on: bool, set: fn(&mut UpdateModerationRequest, bool)| {
-            checkbox(on).label(label).on_toggle(move |value| {
+            let check = checkbox(on).label(label).size(16).text_size(14).width(Length::Fill);
+            if !editable {
+                return check;
+            }
+            check.on_toggle(move |value| {
                 let mut req = UpdateModerationRequest::default();
                 set(&mut req, value);
-                Msg::ModerationSwitch(id, req)
+                Msg::ModerationSwitch(guild, req)
             })
         };
+        let switches = container(
+            column![
+                row![
+                    switch("Expulsar membros", m.kick, |r, v| r.kick = Some(v)),
+                    switch("Dar timeout", m.timeout, |r, v| r.timeout = Some(v)),
+                ]
+                .spacing(12),
+                row![
+                    switch("Remover da chamada", m.remove_from_voice, |r, v| {
+                        r.remove_from_voice = Some(v);
+                    }),
+                    switch("Restringir canais", m.restrict_channels, |r, v| {
+                        r.restrict_channels = Some(v);
+                    }),
+                ]
+                .spacing(12),
+            ]
+            .spacing(12),
+        )
+        .padding(14)
+        .width(Length::Fill)
+        .style(|_| section_style());
+        let (any, found) = self.filtered_members(guild);
+        let rows = found.into_iter().map(|member| {
+            let user = member.user.id;
+            let (label, role) = match member.role {
+                Role::Member => ("Nomear moderador", Role::Moderator),
+                Role::Moderator => ("Destituir", Role::Member),
+            };
+            let action: Option<Element<'_, Msg>> = editable.then(|| {
+                button(text(label).size(12))
+                    .padding([4, 10])
+                    .on_press(Msg::Moderate(guild, user, Mod::SetRole(role)))
+                    .style(if role == Role::Member { button::text } else { button::secondary })
+                    .into()
+            });
+            let badge = (member.role == Role::Moderator).then_some("moderador");
+            container(person(&member.user.display_name, badge, action)).padding([6, 10]).into()
+        });
+        let subtitle = if editable {
+            "Escolha o que os moderadores podem fazer e quem é moderador."
+        } else {
+            "Só o dono muda estas opções."
+        };
+        dialog_card(
+            560,
+            560,
+            column![
+                text("Moderação").size(20).font(bold()),
+                text(subtitle).size(13).color(theme::MUTED),
+                heading("OS MODERADORES PODEM"),
+                switches,
+                heading("MEMBROS"),
+                search_box(&self.member_filter),
+                member_rows(any, rows.collect()),
+                row![
+                    space().width(Length::Fill),
+                    button("Fechar").padding([6, 14]).on_press(Msg::CloseModeration),
+                ],
+            ]
+            .spacing(10),
+        )
+    }
+
+    /// O menu do botão direito no ícone de um servidor.
+    fn guild_menu_view(&self) -> Option<Element<'_, Msg>> {
+        let (id, at) = self.guild_menu?;
+        let guild = self.guilds.iter().find(|g| g.id == id)?;
+        let owner = guild.owner_id == self.me.id;
+        let name = guild.name.clone();
+        let rows = 2;
+        Some(menu_at(at, 44.0 + 30.0 * rows as f32, move || {
+            let mut col = column![text(name.clone()).font(bold())].spacing(2);
+            col = col.push(menu_item("Configurações do servidor", Msg::ServerSettings(id), false));
+            if owner {
+                col = col.push(menu_item("Excluir servidor", Msg::Ask(Confirm::Delete(id)), true));
+            } else {
+                col = col.push(menu_item("Sair do servidor", Msg::Ask(Confirm::Leave(id)), true));
+            }
+            col.into()
+        }))
+    }
+
+    /// Gerar convite: uso único ou com prazo (quanto tempo e quantas entradas), e o código gerado
+    /// para copiar.
+    fn invite_dialog<'a>(&'a self, d: &'a InviteDialog) -> Element<'a, Msg> {
+        let name = self.guilds.iter().find(|g| g.id == d.guild).map_or("", |g| g.name.as_str());
+        let mode = |label, hint, single: bool| {
+            let selected = d.single == single;
+            button(
+                column![
+                    text(label).size(14).font(bold()),
+                    text(hint).size(12).color(theme::MUTED),
+                ]
+                .spacing(2),
+            )
+            .width(Length::Fill)
+            .padding([10, 12])
+            .on_press(Msg::InviteMode(single))
+            .style(move |theme, status| row_button(theme, status, selected))
+        };
         let mut col = column![
-            text!("Os moderadores de {} podem:", guild.name).color(theme::MUTED),
-            switch("Expulsar membros", m.kick, |r, v| r.kick = Some(v)),
-            switch("Dar timeout", m.timeout, |r, v| r.timeout = Some(v)),
-            switch("Remover da chamada", m.remove_from_voice, |r, v| r.remove_from_voice = Some(v)),
-            switch("Restringir canais", m.restrict_channels, |r, v| r.restrict_channels = Some(v)),
-            heading("MODERADORES"),
+            text!("Convidar para {name}").size(20).font(bold()),
+            text("Gere um convite e mande o código para quem você quer chamar.")
+                .size(13)
+                .color(theme::MUTED),
+            row![
+                mode("Uso único", "Uma pessoa entra. Vence em 7 dias.", true),
+                mode("Com prazo", "Vale por um tempo, para várias entradas.", false),
+            ]
+            .spacing(8),
         ]
-        .spacing(8);
-        let mods: Vec<&Member> = self
-            .members
-            .get(&id)
-            .map(|list| list.iter().filter(|m| m.role == Role::Moderator).collect())
-            .unwrap_or_default();
-        if mods.is_empty() {
+        .spacing(14);
+        if !d.single {
+            let lasts =
+                pick_list(InviteDuration::ALL.map(Lasts), Some(Lasts(d.lasts)), Msg::InviteLasts)
+                    .width(Length::Fill)
+                    .padding([8, 10])
+                    .style(dropdown)
+                    .menu_style(dropdown_menu);
+            let uses = pick_list(USES, Some(Uses(d.uses)), Msg::InviteUses)
+                .width(Length::Fill)
+                .padding([8, 10])
+                .style(dropdown)
+                .menu_style(dropdown_menu);
+            let field = |label, control: Element<'a, Msg>| {
+                column![text(label).size(12).color(theme::MUTED), control]
+                    .spacing(6)
+                    .width(Length::Fill)
+            };
             col = col.push(
-                text("Ninguém ainda. Nomeie com o botão direito na lista de membros.")
-                    .size(12)
-                    .color(theme::MUTED),
+                container(
+                    row![field("Vale por", lasts.into()), field("Entradas", uses.into())]
+                        .spacing(12),
+                )
+                .padding(14)
+                .width(Length::Fill)
+                .style(|_| section_style()),
             );
         }
-        for member in mods {
-            let user = member.user.id;
+        col = col.push(
+            button(text(if d.busy { "Gerando..." } else { "Gerar convite" }).size(14))
+                .padding([8, 18])
+                .on_press_maybe((!d.busy).then_some(Msg::CreateInvite)),
+        );
+        if let Some(invite) = &d.made {
             col = col.push(
+                container(
+                    column![
+                        row![
+                            text(invite.code.clone()).size(22).font(bold()).width(Length::Fill),
+                            button(text("Copiar").size(13))
+                                .padding([6, 14])
+                                .on_press(Msg::CopyInvite(invite.code.clone()))
+                                .style(button::secondary),
+                        ]
+                        .align_y(iced::Alignment::Center),
+                        text(invite_summary(invite)).size(12).color(theme::MUTED),
+                    ]
+                    .spacing(6),
+                )
+                .padding(14)
+                .width(Length::Fill)
+                .style(|_| section_style()),
+            );
+        }
+        container(col.push(row![
+            space().width(Length::Fill),
+            button("Fechar").padding([6, 14]).on_press(Msg::CloseInvite),
+        ]))
+        .padding(24)
+        .width(500)
+        .style(|_| card_style())
+        .into()
+    }
+
+    /// A lista de quem pode receber o servidor, com busca: escolhe um e clica em Transferir.
+    fn transfer_dialog(&self, guild: GuildId, chosen: Option<UserId>) -> Element<'_, Msg> {
+        let name = self.guilds.iter().find(|g| g.id == guild).map_or("", |g| g.name.as_str());
+        let (any, found) = self.filtered_members(guild);
+        let rows = found.into_iter().map(|m| {
+            let id = m.user.id;
+            let selected = chosen == Some(id);
+            let badge = (m.role == Role::Moderator).then_some("moderador");
+            button(person(&m.user.display_name, badge, None))
+                .width(Length::Fill)
+                .padding([6, 10])
+                .on_press(Msg::TransferTo(id))
+                .style(move |theme, status| row_button(theme, status, selected))
+                .into()
+        });
+        dialog_card(
+            440,
+            520,
+            column![
+                text("Transferir titularidade").size(20).font(bold()),
+                text!("Escolha o novo dono de {name}. Você vira membro comum.")
+                    .size(13)
+                    .color(theme::MUTED),
+                search_box(&self.member_filter),
+                member_rows(any, rows.collect()),
                 row![
-                    text(member.user.display_name.clone()).width(Length::Fill),
-                    button(text("Destituir").size(12))
-                        .padding([2, 8])
-                        .on_press(Msg::Moderate(id, user, Mod::SetRole(Role::Member)))
+                    space().width(Length::Fill),
+                    button("Cancelar")
+                        .padding([6, 14])
+                        .on_press(Msg::CloseTransfer)
+                        .style(button::secondary),
+                    button("Transferir")
+                        .padding([6, 14])
+                        .on_press_maybe(chosen.map(|u| Msg::Ask(Confirm::Transfer(guild, u))))
+                        .style(button::danger),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12),
+        )
+    }
+
+    /// O "tem certeza?" de sair, excluir ou transferir, no meio da tela.
+    fn confirm_dialog(&self, confirm: Confirm) -> Element<'_, Msg> {
+        let name = |guild: GuildId| {
+            self.guilds.iter().find(|g| g.id == guild).map_or("", |g| g.name.as_str()).to_owned()
+        };
+        let (title, body, action) = match confirm {
+            Confirm::Leave(g) => (
+                format!("Sair de {}?", name(g)),
+                "Você pode voltar com um convite.".to_owned(),
+                "Sair",
+            ),
+            Confirm::Delete(g) => (
+                format!("Excluir {}?", name(g)),
+                "Os canais e as mensagens somem para todos. Não dá para desfazer.".to_owned(),
+                "Excluir",
+            ),
+            Confirm::Transfer(g, user) => {
+                let who = self.display_name(g, user);
+                (
+                    format!("Passar {} para {who}?", name(g)),
+                    format!(
+                        "{who} vira dono, e você vira membro comum. Só o novo dono pode desfazer."
+                    ),
+                    "Transferir",
+                )
+            }
+        };
+        container(
+            column![
+                text(title).size(18).font(bold()),
+                text(body).size(13).color(theme::MUTED),
+                row![
+                    button(text(action).size(13)).on_press(Msg::Confirmed).style(button::danger),
+                    button(text("Cancelar").size(13))
+                        .on_press(Msg::CancelConfirm)
                         .style(button::text),
                 ]
-                .align_y(iced::Alignment::Center),
-            );
-        }
-        scrollable(col).into()
+                .spacing(8),
+            ]
+            .spacing(12),
+        )
+        .padding(24)
+        .max_width(400)
+        .style(|_| card_style())
+        .into()
     }
 
     fn audio_settings<'a>(
@@ -1741,49 +2316,119 @@ impl Chat {
             let id = id.as_deref().unwrap_or("");
             list.iter().find(|d| d.id == id).or(list.first()).cloned()
         };
-        column![
-            text("Microfone").color(theme::MUTED),
-            pick_list(inputs, chosen(inputs, &self.prefs.input), Msg::Input).width(Length::Fill),
-            text("Saída").color(theme::MUTED),
-            pick_list(outputs, chosen(outputs, &self.prefs.output), Msg::Output)
-                .width(Length::Fill),
-            text("Apertar para falar").color(theme::MUTED),
-            row![
-                text(match &self.ptt {
-                    Some(ptt) => format!("Tecla: {}", ptt.label),
-                    None => "Desligado".to_owned(),
-                })
-                .width(Length::Fill),
-                button(if self.capturing_key { "Aperte uma tecla..." } else { "Escolher tecla" })
-                    .on_press(Msg::PttCapture),
-                button("Desligar").on_press_maybe(self.ptt.is_some().then_some(Msg::PttOff)),
-            ]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
+        // Cada opção é o rótulo junto do controle; entre uma opção e outra, mais espaço.
+        let option = |label, control: Element<'a, Msg>| {
+            column![text(label).color(theme::MUTED), control].spacing(6)
+        };
+        let ptt = row![
+            text(match &self.ptt {
+                Some(ptt) => format!("Tecla: {}", ptt.label),
+                None => "Desligado".to_owned(),
+            })
+            .width(Length::Fill),
+            button(if self.capturing_key { "Aperte uma tecla..." } else { "Escolher tecla" })
+                .on_press(Msg::PttCapture),
+            button("Desligar").on_press_maybe(self.ptt.is_some().then_some(Msg::PttOff)),
         ]
         .spacing(8)
+        .align_y(iced::Alignment::Center);
+        column![
+            option(
+                "Microfone",
+                pick_list(inputs, chosen(inputs, &self.prefs.input), Msg::Input)
+                    .width(Length::Fill)
+                    .padding([8, 10])
+                    .style(dropdown)
+                    .menu_style(dropdown_menu)
+                    .into(),
+            ),
+            option(
+                "Saída",
+                pick_list(outputs, chosen(outputs, &self.prefs.output), Msg::Output)
+                    .width(Length::Fill)
+                    .padding([8, 10])
+                    .style(dropdown)
+                    .menu_style(dropdown_menu)
+                    .into(),
+            ),
+            option("Apertar para falar", ptt.into()),
+        ]
+        .spacing(24)
         .into()
     }
 
-    fn add_guild_dialog(&self) -> Element<'_, Msg> {
+    /// Criar um servidor ou entrar num por convite: duas seções, separadas por um "ou".
+    fn add_guild_dialog<'a>(&'a self) -> Element<'a, Msg> {
         let busy = self.forms.busy;
-        let body = column![
-            text("Criar um servidor").size(20),
+        let section = |title, hint, field: Element<'a, Msg>, action: Element<'a, Msg>| {
+            container(
+                column![
+                    text(title).size(12).font(bold()).color(theme::MUTED),
+                    text(hint).size(13).color(theme::MUTED),
+                    row![field, action].spacing(8).align_y(iced::Alignment::Center),
+                ]
+                .spacing(8),
+            )
+            .padding(16)
+            .width(Length::Fill)
+            .style(|_| section_style())
+        };
+        let ready = |value: &str| (!busy && !value.trim().is_empty()).then_some(());
+        let create = section(
+            "CRIAR UM SERVIDOR",
+            "Você vira o dono e pode chamar quem quiser.",
             text_input("Nome do servidor", &self.forms.guild_name)
                 .on_input(Msg::GuildName)
                 .on_submit(Msg::CreateGuild)
-                .padding(10),
-            button("Criar").on_press_maybe((!busy).then_some(Msg::CreateGuild)),
-            text("Entrar com um convite").size(20),
-            text_input("Código, ex.: hCXDYXjN", &self.forms.invite)
+                .padding([8, 12])
+                .style(field_style)
+                .into(),
+            button(text("Criar").size(14))
+                .padding([8, 18])
+                .on_press_maybe(ready(&self.forms.guild_name).map(|()| Msg::CreateGuild))
+                .into(),
+        );
+        let join = section(
+            "ENTRAR COM UM CONVITE",
+            "Cole o código que recebeu, ex.: hCXDYXjN.",
+            text_input("Código do convite", &self.forms.invite)
                 .on_input(Msg::InviteCode)
                 .on_submit(Msg::JoinGuild)
-                .padding(10),
-            button("Entrar").on_press_maybe((!busy).then_some(Msg::JoinGuild)),
-            button("Cancelar").on_press(Msg::Dialog(false)).style(button::text),
-        ]
-        .spacing(12);
-        container(body).padding(32).max_width(380).style(|_| card_style()).into()
+                .padding([8, 12])
+                .style(field_style)
+                .into(),
+            button(text("Entrar").size(14))
+                .padding([8, 18])
+                .on_press_maybe(ready(&self.forms.invite).map(|()| Msg::JoinGuild))
+                .into(),
+        );
+        let line = || {
+            container(space()).height(1).width(Length::Fill).style(|_| panel(theme::SURFACE_HIGH))
+        };
+        let or = row![line(), text("ou").size(12).color(theme::MUTED), line()]
+            .spacing(10)
+            .align_y(iced::Alignment::Center);
+        container(
+            column![
+                text("Adicionar um servidor").size(20).font(bold()),
+                text("Crie o seu ou entre num que já existe.").size(13).color(theme::MUTED),
+                create,
+                or,
+                join,
+                row![
+                    space().width(Length::Fill),
+                    button("Cancelar")
+                        .padding([6, 14])
+                        .on_press(Msg::Dialog(false))
+                        .style(button::secondary),
+                ],
+            ]
+            .spacing(14),
+        )
+        .padding(24)
+        .width(480)
+        .style(|_| card_style())
+        .into()
     }
 
     fn message_pane(&self) -> Element<'_, Msg> {
@@ -1890,18 +2535,19 @@ impl Chat {
             .unwrap_or_default();
         let now = chrono::Utc::now();
         let row_of = |member: &Member, is_online: bool| -> Element<'_, Msg> {
-            let dot = text("●").color(if is_online { theme::ONLINE } else { theme::MUTED });
+            let ring = if is_online { theme::ONLINE } else { iced::Color::TRANSPARENT };
             let timeout = moderation::timed_out(member, now);
-            let name = text(member.user.display_name.clone())
-                .color_maybe(timeout.is_some().then_some(theme::MUTED));
-            let mut line = row![dot, name].spacing(8);
+            let faded = timeout.is_some() || !is_online;
+            let name =
+                text(member.user.display_name.clone()).color_maybe(faded.then_some(theme::MUTED));
+            let mut line = row![avatar(&member.user.display_name, ring), name].spacing(8);
             let badge = match (member.is_owner, member.role) {
                 (true, _) => Some("dono"),
                 (false, Role::Moderator) => Some("moderador"),
                 (false, Role::Member) => None,
             };
-            if let Some(badge) = badge {
-                line = line.push(text(badge).size(11).color(theme::MUTED));
+            if let Some(label) = badge {
+                line = line.push(pill(label));
             }
             let line: Element<'_, Msg> = match timeout {
                 Some(until) => column![
@@ -1973,7 +2619,7 @@ fn menu_at<'a>(
     content: impl Fn() -> Element<'a, Msg> + 'a,
 ) -> Element<'a, Msg> {
     responsive(move |area| {
-        let card = container(content()).padding(12).width(MENU_WIDTH).style(|_| card_style());
+        let card = container(content()).padding(8).width(MENU_WIDTH).style(|_| float_style());
         let x = at.x.min(area.width - MENU_WIDTH).max(0.0);
         let y = at.y.min(area.height - height).max(0.0);
         pin(opaque(card)).x(x).y(y).into()
@@ -1985,6 +2631,16 @@ fn menu_item(label: &str, msg: Msg, danger: bool) -> Element<'_, Msg> {
     let label = text(label).size(13);
     let label = if danger { label.style(text::danger) } else { label };
     button(label).width(Length::Fill).padding([4, 8]).on_press(msg).style(button::text).into()
+}
+
+/// O que um convite gerado aceita e até quando, numa linha.
+fn invite_summary(invite: &Invite) -> String {
+    let until = until_label(invite.expires_at);
+    match invite.max_uses {
+        Some(1) => format!("Uso único · vale até {until}"),
+        Some(n) => format!("{n} entradas · vale até {until}"),
+        None => format!("Sem limite de entradas · vale até {until}"),
+    }
 }
 
 /// O fim de um timeout, na hora local: só a hora se for hoje, com o dia se não.
@@ -2073,9 +2729,191 @@ fn panel(color: iced::Color) -> container::Style {
 pub fn card_style() -> container::Style {
     container::Style {
         background: Some(theme::SURFACE_CARD.into()),
-        border: Border { radius: 12.0.into(), ..Border::default() },
+        border: Border { color: theme::SURFACE_HIGH, width: 1.0, radius: 12.0.into() },
+        shadow: shadow(24.0),
         ..container::Style::default()
     }
+}
+
+fn shadow(blur: f32) -> iced::Shadow {
+    iced::Shadow {
+        color: iced::Color { a: 0.45, ..iced::Color::BLACK },
+        offset: iced::Vector::new(0.0, 8.0),
+        blur_radius: blur,
+    }
+}
+
+/// Menus do botão direito: mais escuros que tudo atrás deles.
+fn float_style() -> container::Style {
+    container::Style {
+        background: Some(theme::SURFACE_FLOAT.into()),
+        border: Border { color: theme::SURFACE_HIGH, width: 1.0, radius: 8.0.into() },
+        shadow: shadow(16.0),
+        ..container::Style::default()
+    }
+}
+
+/// Um bloco dentro de um diálogo (ex.: os interruptores da moderação).
+fn section_style() -> container::Style {
+    container::Style {
+        background: Some(theme::SURFACE_DARK.into()),
+        border: Border { radius: 8.0.into(), ..Border::default() },
+        ..container::Style::default()
+    }
+}
+
+fn dropdown(theme: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
+    let hovered = !matches!(status, pick_list::Status::Active);
+    pick_list::Style {
+        background: theme::SURFACE_DARK.into(),
+        border: Border {
+            color: if hovered { theme.palette().primary } else { theme::SURFACE_HIGH },
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..pick_list::default(theme, status)
+    }
+}
+
+fn dropdown_menu(theme: &iced::Theme) -> iced::overlay::menu::Style {
+    iced::overlay::menu::Style {
+        background: theme::SURFACE_FLOAT.into(),
+        border: Border { color: theme::SURFACE_HIGH, width: 1.0, radius: 6.0.into() },
+        selected_background: theme::SURFACE_HIGH.into(),
+        shadow: shadow(16.0),
+        ..iced::overlay::menu::default(theme)
+    }
+}
+
+/// Uma linha clicável de uma lista: realça ao passar o mouse e, escolhida, ganha a borda da cor
+/// principal.
+fn row_button(theme: &iced::Theme, status: button::Status, selected: bool) -> button::Style {
+    let primary = theme.palette().primary;
+    let background = match (selected, status) {
+        (true, _) => Some(iced::Color { a: 0.25, ..primary }.into()),
+        (false, button::Status::Hovered | button::Status::Pressed) => {
+            Some(theme::SURFACE_HIGH.into())
+        }
+        _ => None,
+    };
+    button::Style {
+        background,
+        text_color: theme.palette().text,
+        border: Border {
+            color: if selected { primary } else { iced::Color::TRANSPARENT },
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..button::Style::default()
+    }
+}
+
+/// O círculo com as iniciais de alguém; `ring` em volta (verde quando online).
+fn avatar<'a>(name: &str, ring: iced::Color) -> Element<'a, Msg> {
+    container(text(initials(name)).size(11).font(bold()))
+        .center(28)
+        .style(move |_| container::Style {
+            background: Some(theme::SURFACE_HIGH.into()),
+            border: Border { color: ring, width: 2.0, radius: 14.0.into() },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Um selo pequeno, como "dono" ou "moderador".
+fn pill<'a>(label: &'a str) -> Element<'a, Msg> {
+    container(text(label).size(11).color(theme::MUTED))
+        .padding([1, 7])
+        .style(|_| container::Style {
+            background: Some(theme::SURFACE_HIGH.into()),
+            border: Border { radius: 9.0.into(), ..Border::default() },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Uma pessoa numa lista de diálogo: o círculo, o nome, o selo e, à direita, uma ação.
+fn person<'a>(
+    name: &str,
+    badge: Option<&'a str>,
+    action: Option<Element<'a, Msg>>,
+) -> Element<'a, Msg> {
+    let mut line = row![avatar(name, iced::Color::TRANSPARENT), text(name.to_owned()).size(14)]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+    if let Some(label) = badge {
+        line = line.push(pill(label));
+    }
+    line = line.push(space().width(Length::Fill));
+    if let Some(action) = action {
+        line = line.push(action);
+    }
+    line.into()
+}
+
+/// A caixa de busca por nome das listas de membros.
+fn search_box(value: &str) -> Element<'_, Msg> {
+    text_input("Buscar pelo nome", value)
+        .on_input(Msg::MemberFilter)
+        .padding([8, 12])
+        .style(field_style)
+        .into()
+}
+
+/// As caixas de texto dos diálogos: escuras, com a borda da cor principal quando em foco.
+fn field_style(theme: &iced::Theme, status: text_input::Status) -> text_input::Style {
+    text_input::Style {
+        background: theme::SURFACE_DARK.into(),
+        border: Border {
+            color: match status {
+                text_input::Status::Focused { .. } => theme.palette().primary,
+                _ => theme::SURFACE_HIGH,
+            },
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..text_input::default(theme, status)
+    }
+}
+
+/// As linhas de uma lista de membros, rolando, num bloco; sem ninguém, o porquê.
+fn member_rows(any: bool, rows: Vec<Element<'_, Msg>>) -> Element<'_, Msg> {
+    let body: Element<'_, Msg> = if rows.is_empty() {
+        let why =
+            if any { "Ninguém com esse nome." } else { "Ninguém além do dono no servidor." };
+        container(text(why).size(13).color(theme::MUTED)).padding(14).into()
+    } else {
+        scrollable(Column::with_children(rows).spacing(2).padding(6)).into()
+    };
+    container(body).width(Length::Fill).height(Length::Fill).style(|_| section_style()).into()
+}
+
+/// Um diálogo do tamanho dado, com o estilo dos cartões.
+fn dialog_card<'a>(
+    width: u32,
+    height: u32,
+    content: impl Into<Element<'a, Msg>>,
+) -> Element<'a, Msg> {
+    container(content).padding(24).width(width).height(height).style(|_| card_style()).into()
+}
+
+/// O aviso curto no canto de cima à direita, em verde claro. Não pega cliques.
+fn toast(message: &str) -> Element<'_, Msg> {
+    let card = container(text(message).size(14).font(bold()).color(theme::TOAST_TEXT))
+        .padding([10, 16])
+        .style(|_| container::Style {
+            background: Some(theme::TOAST_BG.into()),
+            border: Border { radius: 8.0.into(), ..Border::default() },
+            shadow: shadow(12.0),
+            ..container::Style::default()
+        });
+    container(card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .padding(16)
+        .align_right(Length::Fill)
+        .align_top(Length::Fill)
+        .into()
 }
 
 /// Acompanha o canal aberto: cria o texto das mensagens novas e solta o das que saíram.
@@ -2105,6 +2943,16 @@ fn message_text_style(theme: &iced::Theme, status: text_editor::Status) -> text_
         border: Border::default(),
         ..text_editor::default(theme, status)
     }
+}
+
+/// Um diálogo no meio da tela, sobre uma sombra que deixa ver o app e bloqueia os cliques nele.
+fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
+    opaque(
+        container(center(opaque(card)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK })),
+    )
 }
 
 #[cfg(test)]

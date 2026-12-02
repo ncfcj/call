@@ -94,6 +94,12 @@ pub fn timed_out(member: &Member, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     member.timeout_until.filter(|until| *until > now)
 }
 
+/// O nome bate com a busca: sem diferença de maiúsculas, em qualquer parte; busca vazia mostra
+/// todos.
+pub fn name_matches(name: &str, query: &str) -> bool {
+    name.to_lowercase().contains(&query.trim().to_lowercase())
+}
+
 /// Os itens do menu de `target`, na ordem em que aparecem.
 pub fn menu(
     guild: &Guild,
@@ -103,9 +109,6 @@ pub fn menu(
     now: DateTime<Utc>,
 ) -> Vec<Item> {
     let mut items = Vec::new();
-    if can(guild, me, my_role, Action::Kick, target) {
-        items.push(Item::Kick);
-    }
     if can(guild, me, my_role, Action::Timeout, target) {
         items.push(if timed_out(target, now).is_some() {
             Item::ClearTimeout
@@ -119,6 +122,10 @@ pub fn menu(
             Role::Member => Item::Promote,
             Role::Moderator => Item::Demote,
         });
+    }
+    // Expulsar, a mais drástica, fica por último.
+    if can(guild, me, my_role, Action::Kick, target) {
+        items.push(Item::Kick);
     }
     items
 }
@@ -154,6 +161,14 @@ mod tests {
         Member { user, is_owner: n == OWNER, role, timeout_until: None }
     }
 
+    #[test]
+    fn search_ignores_case_and_spaces_and_matches_any_part() {
+        assert!(name_matches("Ana Clara", ""));
+        assert!(name_matches("Ana Clara", "  clara "));
+        assert!(name_matches("Ana Clara", "NA C"));
+        assert!(!name_matches("Ana Clara", "bia"));
+    }
+
     const ALL: Moderation =
         Moderation { kick: true, timeout: true, remove_from_voice: true, restrict_channels: true };
 
@@ -165,9 +180,9 @@ mod tests {
     fn owner_gets_everything_on_others_and_nothing_on_himself() {
         let g = guild(Moderation::default());
         let m = menu(&g, id(OWNER), Role::Member, &member(MEMBER, Role::Member), now());
-        assert_eq!(m, [Item::Kick, Item::Timeout, Item::Promote]);
+        assert_eq!(m, [Item::Timeout, Item::Promote, Item::Kick]);
         let m = menu(&g, id(OWNER), Role::Member, &member(MOD, Role::Moderator), now());
-        assert_eq!(m, [Item::Kick, Item::Timeout, Item::Demote]);
+        assert_eq!(m, [Item::Timeout, Item::Demote, Item::Kick]);
         assert!(menu(&g, id(OWNER), Role::Member, &member(OWNER, Role::Member), now()).is_empty());
         assert!(can(
             &g,
@@ -252,10 +267,10 @@ mod tests {
         let until = now() + chrono::Duration::minutes(5);
         let target = Member { timeout_until: Some(until), ..member(MEMBER, Role::Member) };
         let m = menu(&g, id(OWNER), Role::Member, &target, now());
-        assert_eq!(m, [Item::Kick, Item::ClearTimeout, Item::Promote]);
+        assert_eq!(m, [Item::ClearTimeout, Item::Promote, Item::Kick]);
         assert_eq!(timed_out(&target, now()), Some(until));
         // Venceu: some o "Tirar timeout" e volta o "Dar timeout".
         assert_eq!(timed_out(&target, until), None);
-        assert_eq!(menu(&g, id(OWNER), Role::Member, &target, until)[1], Item::Timeout);
+        assert_eq!(menu(&g, id(OWNER), Role::Member, &target, until)[0], Item::Timeout);
     }
 }

@@ -496,8 +496,11 @@ impl Store {
             // A web está congelada: não mostra cargos nem timeout.
             ServerEvent::HeartbeatAck
             | ServerEvent::GuildMemberUpdate { .. }
+            | ServerEvent::GuildMemberAdd { .. }
             | ServerEvent::GuildMemberRemove { .. }
-            | ServerEvent::ChannelPermissionsUpdate { .. } => {}
+            | ServerEvent::ChannelPermissionsUpdate { .. }
+            | ServerEvent::GuildUpdate(_)
+            | ServerEvent::GuildDelete { .. } => {}
             ServerEvent::Subscribed { guild_id, online, voice } => {
                 self.online.update(|o| {
                     o.insert(guild_id, online.into_iter().collect());

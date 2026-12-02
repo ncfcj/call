@@ -60,7 +60,8 @@ $rui = New-User "rui$sufixo"
 $lia = New-User "lia$sufixo"
 
 Write-Host "Parte 1: você é o dono" -ForegroundColor Cyan
-Write-Host "1. No app, entre com a sua conta e crie um servidor (o + na barra). Copie o convite dele."
+Write-Host "1. No app, entre com a sua conta e crie um servidor (o + na barra)."
+Write-Host "   Depois, clique em 'Convite', escolha 'Com prazo' e 'Sem limite', gere e copie o código."
 $codigo = Read-Host "Cole o código do convite"
 $guild = (Invoke-Api POST "/invites/$($codigo.Trim())" $null $rui).Body
 Invoke-Api POST "/invites/$($codigo.Trim())" $null $lia | Out-Null
