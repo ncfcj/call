@@ -8,7 +8,7 @@ com um patch, e entram no build pelo `[patch.crates-io]` do `Cargo.toml` da raiz
 | `webrtc-sys/` | `webrtc-sys` 0.3.55 | `AudioTrack::set_volume` em C++ (`include/livekit/audio_track.h`, `src/audio_track.cpp`) e na ponte cxx (`src/audio_track.rs`) |
 | `libwebrtc/` | `libwebrtc` 0.4.2 | `RtcAudioTrack::set_volume` (`src/audio_track.rs`, `src/native/audio_track.rs`) |
 
-Mais dois patches em cima dele, ambos no `AdmProxy` (`webrtc-sys/src/adm_proxy.cpp`):
+Mais três patches em cima dele, todos no `AdmProxy` (`webrtc-sys/src/adm_proxy.cpp`):
 
 - `aec-do-windows.patch` esconde o AEC do Windows (`BuiltInAECIsAvailable` e
   `EnableBuiltInAEC`). Motivo: o WebRTC o ligava ou não conforme a ordem em que a chamada abria,
@@ -17,6 +17,9 @@ Mais dois patches em cima dele, ambos no `AdmProxy` (`webrtc-sys/src/adm_proxy.c
 - `porta-do-microfone.patch` põe uma porta entre o microfone e o WebRTC: `GatedTransport` e
   `set_capture_gated` em `webrtc-sys` (`include/livekit/adm_proxy.h`, `src/adm_proxy.cpp`,
   `src/audio_device_controller.rs`), reexportada como `libwebrtc::native::set_capture_gated`.
+- `limiar-do-microfone.patch` (depois do anterior) dá limiar à porta: mede o nível RMS de cada
+  quadro em dBFS e só deixa passar acima do limiar, com 300 ms de soltura. Reexporta
+  `set_capture_threshold_db` (-100 desliga) e `capture_level_db` em `libwebrtc::native`.
 
 O resto é o conteúdo publicado no crates.io, sem mudança. A licença das duas é Apache-2.0
 (veja o `Cargo.toml` e o `NOTICE.md` de cada uma).
@@ -41,9 +44,11 @@ processamento do WebRTC. O SDK 0.12.1 não deixa fazer isso pelo `RtpSender` (o 
 2. Se não, copie as versões novas das duas crates do registro do cargo
    (`~/.cargo/registry/src/index.crates.io-*/`) para cá, apague o `.cargo-ok` e reaplique o
    patch na raiz desta pasta: `git apply --directory=vendor vendor/volume-remoto.patch`,
-   `git apply --directory=vendor vendor/aec-do-windows.patch` e
-   `git apply --directory=vendor vendor/porta-do-microfone.patch`.
+   `git apply --directory=vendor vendor/aec-do-windows.patch`,
+   `git apply --directory=vendor vendor/porta-do-microfone.patch` e
+   `git apply --directory=vendor vendor/limiar-do-microfone.patch`.
 3. Confira o volume com `scripts\teste-desktop-volume.ps1`, o microfone e a saída com
-   `scripts\teste-desktop-dispositivo.ps1` e o chiado com `scripts\teste-desktop-chiado.ps1`.
+   `scripts\teste-desktop-dispositivo.ps1` e o chiado com `scripts\teste-desktop-chiado.ps1` e o limiar com
+   `scripts\teste-desktop-limiar.ps1`.
 
 O `exclude = ["vendor"]` do workspace deixa estas crates fora do clippy e dos testes do projeto.

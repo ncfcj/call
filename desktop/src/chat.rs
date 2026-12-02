@@ -341,6 +341,7 @@ const TOAST_TTL: Duration = Duration::from_secs(2);
 impl Chat {
     pub fn new(api: ApiClient, me: User) -> (Self, Task<Msg>) {
         let saved = settings::load();
+        voice::set_input_mode(saved.input_mode);
         // A tecla salva é registrada de novo; se outro programa a pegou, fica sem PTT.
         let ptt = saved.ptt.as_deref().and_then(|key| Ptt::new(key.parse().ok()?).ok());
         let chat = Self {

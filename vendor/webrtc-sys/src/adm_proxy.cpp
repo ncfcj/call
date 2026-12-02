@@ -16,6 +16,9 @@
 
 #include "livekit/adm_proxy.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 
 #include "api/audio/audio_device.h"
@@ -36,10 +39,42 @@ namespace livekit_ffi {
 
 namespace {
 std::atomic<bool> g_capture_gated{false};
+
+// Patch do Call (limiar do microfone).
+constexpr float kSilenceDb = -100.0f;
+constexpr uint32_t kHangoverMs = 300;
+std::atomic<float> g_threshold_db{kSilenceDb};
+std::atomic<float> g_level_db{kSilenceDb};
+
+// Nível RMS do quadro em dBFS (PCM de 16 bits intercalado), no mínimo kSilenceDb.
+float FrameLevelDb(const void* samples, size_t count) {
+  if (count == 0) {
+    return kSilenceDb;
+  }
+  const auto* pcm = static_cast<const int16_t*>(samples);
+  double sum = 0;
+  for (size_t i = 0; i < count; ++i) {
+    double s = pcm[i] / 32768.0;
+    sum += s * s;
+  }
+  double rms = std::sqrt(sum / count);
+  if (rms <= 0) {
+    return kSilenceDb;
+  }
+  return std::max(kSilenceDb, static_cast<float>(20.0 * std::log10(rms)));
+}
 }  // namespace
 
 void set_capture_gated(bool gated) {
   g_capture_gated.store(gated);
+}
+
+void set_capture_threshold_db(float db) {
+  g_threshold_db.store(db);
+}
+
+float capture_level_db() {
+  return g_level_db.load();
 }
 
 int32_t GatedTransport::RecordedDataIsAvailable(const void* audioSamples,
@@ -72,10 +107,28 @@ int32_t GatedTransport::RecordedDataIsAvailable(
     std::optional<int64_t> estimatedCaptureTimeNS) {
   newMicLevel = 0;
   auto* target = target_.load();
+  // O nível vale mesmo com a porta fechada: o medidor mostra o microfone no mute também.
+  float level = nBytesPerSample == 2 * nChannels
+                    ? FrameLevelDb(audioSamples, nSamples * nChannels)
+                    : kSilenceDb;
+  g_level_db.store(level);
   // Descarta o quadro inteiro (em vez de mandar zeros): o processamento de áudio guarda o estado
   // de quando a porta fechou e não aprende um "ruído de fundo" de silêncio digital.
   if (!target || g_capture_gated.load()) {
+    hold_samples_ = 0;
     return 0;
+  }
+  float threshold = g_threshold_db.load();
+  if (threshold > kSilenceDb) {
+    if (level >= threshold) {
+      hold_samples_ = static_cast<size_t>(samplesPerSec) * kHangoverMs / 1000;
+    } else if (hold_samples_ > nSamples) {
+      hold_samples_ -= nSamples;
+    } else if (hold_samples_ > 0) {
+      hold_samples_ = 0;
+    } else {
+      return 0;
+    }
   }
   return target->RecordedDataIsAvailable(
       audioSamples, nSamples, nBytesPerSample, nChannels, samplesPerSec,

@@ -1,6 +1,6 @@
 # Limiar de acionamento do microfone (sensibilidade de entrada)
 
-Status: needs-triage
+Status: ready-for-agent
 Prioridade: alta (3) — com o microfone aberto, respiração e teclado vão para a chamada; mexe pouco no código
 Depende de: nada. Mexe na porta do microfone do patch em `vendor/webrtc-sys` (issue 04 dos ajustes
 do desktop).
@@ -153,3 +153,12 @@ passa = porta aberta (mute, deaf e PTT, como hoje)  E  (limiar desligado OU nív
    sem tela.
 2. **Desktop:** o "Modo de entrada", a barra com o medidor (dentro e fora de chamada) e a
    migração da tecla de PTT.
+
+## Comments
+
+### Triagem (02/12/2026)
+
+- Três issues em vez de duas: o medidor fora da chamada vira a 03, porque exige abrir a captura
+  só para ele.
+- Padrão confirmado: quem já usa o app continua como hoje (sempre aberto, ou PTT se tinha tecla);
+  só instalação nova vem com o ajuste automático.

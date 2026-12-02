@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.10.0
+
+- O microfone do app desktop já sabe ignorar sons abaixo de um volume, como o teclado; a escolha na aba Áudio chega na próxima versão, e até lá nada muda.
+
 ## 0.9.1
 
 - O servidor limita quantos avisos por segundo cada conta manda pela conexão em tempo real, para um app com defeito não deixar o serviço lento para todos.

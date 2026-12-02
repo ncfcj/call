@@ -5,12 +5,14 @@
 //! só reage a eles.
 
 mod backoff;
+mod input_mode;
 mod messages;
 mod typing;
 pub mod ui;
 mod voice_controls;
 
 pub use backoff::Backoff;
+pub use input_mode::{AutoThreshold, InputMode, THRESHOLD_OFF_DB};
 pub use messages::MessageLog;
 pub use typing::Typing;
 pub use voice_controls::VoiceControls;

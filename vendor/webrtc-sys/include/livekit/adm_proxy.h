@@ -37,6 +37,12 @@ namespace livekit_ffi {
 // dispositivo nem o processamento de áudio (o que deixava um chiado curto ao desmutar).
 void set_capture_gated(bool gated);
 
+// Patch do Call (limiar do microfone): com o limiar acima de -100 dBFS, um quadro abaixo dele é
+// descartado como na porta fechada, menos nos 300 ms seguintes a um quadro acima (a soltura).
+// O nível do último quadro fica disponível para o medidor e o ajuste automático.
+void set_capture_threshold_db(float db);
+float capture_level_db();
+
 /// Repassa os callbacks de áudio ao transporte do WebRTC, menos a captura com a porta fechada.
 class GatedTransport : public webrtc::AudioTransport {
  public:
@@ -82,6 +88,8 @@ class GatedTransport : public webrtc::AudioTransport {
 
  private:
   std::atomic<webrtc::AudioTransport*> target_{nullptr};
+  // Amostras que ainda passam depois do último quadro acima do limiar (só a thread de áudio).
+  size_t hold_samples_ = 0;
 };
 
 /// ADM Proxy that manages synthetic and platform audio modes.

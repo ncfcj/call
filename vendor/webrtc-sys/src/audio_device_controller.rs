@@ -70,6 +70,12 @@ pub mod ffi {
         /// Patch do Call: com `true`, o áudio do microfone não chega ao WebRTC, mas a captura
         /// continua ligada. Vale para o processo todo.
         fn set_capture_gated(gated: bool);
+
+        /// Patch do Call: abaixo deste nível (dBFS) o microfone não passa, menos na soltura de
+        /// 300 ms. -100 ou menos desliga o limiar.
+        fn set_capture_threshold_db(db: f32);
+        /// Patch do Call: o nível do último quadro do microfone, em dBFS (-100 é silêncio).
+        fn capture_level_db() -> f32;
     }
 }
 
