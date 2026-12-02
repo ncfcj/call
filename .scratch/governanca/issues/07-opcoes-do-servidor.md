@@ -55,6 +55,8 @@ Script `scripts/teste-desktop-servidor.ps1` com o app e dois robôs:
     dropdowns um tom mais escuro, e os diálogos borda e sombra.
 - Terceira rodada, a pedido: "Expulsar" é o último item do menu do botão direito num membro,
   a aba Áudio tem mais espaço entre as opções, e o Sobre perdeu o texto de descrição.
+- Quarta rodada, a pedido: "Excluir servidor" (ou "Sair") voltou para o fim da aba Servidor,
+  logo acima do Fechar; e trocar de servidor fecha o diálogo de criar ou entrar num servidor.
 - A skill frontend-design não carregou nesta sessão (o plugin foi ativado depois de ela
   começar); o visual seguiu as cores que o app já usa.
 - Script: `scripts/teste-desktop-servidor.ps1`.

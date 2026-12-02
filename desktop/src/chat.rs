@@ -466,7 +466,11 @@ impl Chat {
             | Msg::Deleted(_, Err(err))
             | Msg::Transferred(Err(err))
             | Msg::Left(_, Err(err)) => self.report(&err),
-            Msg::SelectGuild(guild) => return self.select_guild(guild),
+            Msg::SelectGuild(guild) => {
+                // Trocar de servidor desiste de criar ou entrar num.
+                self.forms.adding = false;
+                return self.select_guild(guild);
+            }
             Msg::SelectChannel(channel) => return self.select_channel(channel),
             Msg::LoadOlder => return self.load_older(),
             Msg::Select(id, action) => {
@@ -1841,8 +1845,8 @@ impl Chat {
         .into()
     }
 
-    /// A aba Servidor: o nome com sair ou excluir colado à direita, e os botões que abrem a
-    /// transferência (o dono) e a moderação (o dono e os moderadores).
+    /// A aba Servidor: o nome, os botões que abrem a transferência (o dono) e a moderação (o
+    /// dono e os moderadores) e, no fim, sair ou excluir.
     fn server_settings<'a>(&'a self, guild: &'a Guild) -> Element<'a, Msg> {
         let id = guild.id;
         let owner = guild.owner_id == self.me.id;
@@ -1851,22 +1855,11 @@ impl Chat {
         } else {
             ("Sair do servidor", Confirm::Leave(id))
         };
-        let header = row![
-            column![
-                text(&guild.name).size(20).font(bold()),
-                text!("Dono: {}", self.display_name(id, guild.owner_id))
-                    .size(12)
-                    .color(theme::MUTED),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-            button(text(label).size(13))
-                .padding([6, 12])
-                .on_press(Msg::Ask(ask))
-                .style(button::danger),
+        let header = column![
+            text(&guild.name).size(20).font(bold()),
+            text!("Dono: {}", self.display_name(id, guild.owner_id)).size(12).color(theme::MUTED),
         ]
-        .spacing(12)
-        .align_y(iced::Alignment::Center);
+        .spacing(2);
         let mut options = row![].spacing(8);
         if owner {
             options = options.push(
@@ -1888,7 +1881,15 @@ impl Chat {
         if owner || self.my_role(id) == Role::Moderator {
             col = col.push(heading("OPÇÕES")).push(options);
         }
-        col.into()
+        // Excluir (ou sair) fica no fim da aba, logo acima do Fechar, longe das outras opções.
+        col.push(space().height(Length::Fill))
+            .push(
+                button(text(label).size(13))
+                    .padding([6, 12])
+                    .on_press(Msg::Ask(ask))
+                    .style(button::danger),
+            )
+            .into()
     }
 
     /// Os membros de `guild` (menos o dono) cujo nome bate com a busca.
