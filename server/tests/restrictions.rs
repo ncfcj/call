@@ -236,6 +236,13 @@ async fn restriction_list_is_validated(db: PgPool) {
     let r = s.restrict(&eve, &s.geral, json!([])).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND, "de fora não vê o canal");
 
+    // A linha de quem já saiu do servidor pode sair da lista.
+    let r = s.restrict(&s.ana, &s.geral, json!([person(&s.duda, true, false)])).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let leave = format!("/guilds/{}/members/@me", s.guild);
+    assert_eq!(send(&s.app, &s.duda, "DELETE", &leave, None).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(s.restrict(&s.ana, &s.geral, json!([])).await.status, StatusCode::OK);
+
     // Linhas sem restrição nenhuma não ficam guardadas.
     let r = s.restrict(&s.ana, &s.geral, json!([role("member", false, false)])).await;
     assert_eq!(r.status, StatusCode::OK);
