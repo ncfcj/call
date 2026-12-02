@@ -239,7 +239,14 @@ mod tests {
         ] {
             assert_eq!(serde_json::to_string(&d).unwrap(), format!("\"{}\"", d.as_str()));
         }
-        assert_eq!(TimeoutDuration::OneWeek.seconds(), 604_800);
+        let seconds = [
+            TimeoutDuration::FiveMinutes,
+            TimeoutDuration::OneHour,
+            TimeoutDuration::OneDay,
+            TimeoutDuration::OneWeek,
+        ]
+        .map(TimeoutDuration::seconds);
+        assert_eq!(seconds, [300, 3_600, 86_400, 604_800]);
         assert!(serde_json::from_str::<TimeoutDuration>("\"2h\"").is_err());
     }
 
