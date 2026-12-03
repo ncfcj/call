@@ -15,7 +15,7 @@ pub use backoff::Backoff;
 pub use input_mode::{
     AutoThreshold, Gate, HANGOVER_MS, InputKind, InputMode, THRESHOLD_OFF_DB, level_db,
 };
-pub use messages::MessageLog;
+pub use messages::{MessageLog, unread_count};
 pub use typing::Typing;
 pub use voice_controls::VoiceControls;
 

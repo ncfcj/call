@@ -5,6 +5,14 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.14.0
+
+- Mensagens não lidas: cada amigo mostra quantas chegaram, e o ícone de Amigos mostra o total, com os pedidos recebidos.
+- O ícone do Call na barra de tarefas mostra quantas mensagens privadas você não leu.
+- Servidor com canal não lido ganha um ponto no ícone.
+- Em Configurações, aba Notificações, dá para desligar cada um desses avisos.
+- As não lidas continuam contadas depois de fechar e abrir o app.
+
 ## 0.13.0
 
 - Mensagens privadas: clique num amigo em Amigos para conversar só com ele.

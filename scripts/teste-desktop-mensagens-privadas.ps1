@@ -1,6 +1,7 @@
 ﻿# Teste das conversas privadas no app desktop (conversas 02, ADR 0001): abrir a conversa com um
-# amigo, mandar e receber, o "digitando", a ordem pela última mensagem, o histórico depois de
-# reabrir o app e a caixa desligada depois de desfeita a amizade.
+# amigo, mandar e receber, o "digitando", a ordem pela última mensagem, as não lidas (o contador,
+# o ponto em Amigos e no ícone da barra de tarefas, nao-lidas 03), o histórico depois de reabrir o
+# app e a caixa desligada depois de desfeita a amizade.
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-mensagens-privadas.ps1
@@ -19,9 +20,16 @@ function Confirm-Step([string]$Pergunta) {
     Test-Step $Pergunta ($resposta.Trim() -eq "s")
 }
 
-# Token novo do robô `$Nome`: o access token dura 15 minutos, menos que este teste.
+# Token do robô `$Nome`, guardado por 10 minutos: o access token dura 15, e o login tem limite de
+# 10 por IP (depois, um a cada 6 s), que um login por chamada estoura no meio do teste.
+$script:tokens = @{}
 function Get-Token([string]$Nome) {
-    (Invoke-Api POST "/auth/login" @{ username = $Nome; password = "senha-forte-1" }).Body.access_token
+    $guardado = $script:tokens[$Nome]
+    if ($guardado -and $guardado.Ate -gt (Get-Date)) { return $guardado.Token }
+    $r = Invoke-Api POST "/auth/login" @{ username = $Nome; password = "senha-forte-1" }
+    if ($r.Status -ne 200) { throw "login do $Nome falhou (status $($r.Status))" }
+    $script:tokens[$Nome] = @{ Token = $r.Body.access_token; Ate = (Get-Date).AddMinutes(10) }
+    $r.Body.access_token
 }
 
 # A conversa do robô `$Nome` com você (abre se preciso).
@@ -59,6 +67,7 @@ foreach ($nome in $lu, $teo) {
     $r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token $nome)
     Test-Step "$nome pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
 }
+Confirm-Step "o ícone de Amigos (o primeiro da barra da esquerda) mostra 2, um por pedido"
 Write-Host "   Aceite os pedidos da $lu e do $teo."
 Read-Host "Enter quando tiver aceitado os dois" | Out-Null
 $amigos = @((Invoke-Api GET "/friends" $null (Get-Token $lu)).Body | Where-Object { $_.relation -eq "friend" })
@@ -86,25 +95,50 @@ Test-Step "a lu vê a sua resposta na conversa" ($ultima.author.id -eq $euId -an
 Write-Host ""
 Write-Host "3. A ordem da lista segue a última mensagem." -ForegroundColor Cyan
 Confirm-Step "em 'MENSAGENS DIRETAS', a $lu está acima do $teo (vocês acabaram de conversar)"
-Send-Dm $teo $euId "e aí, sumido" | Out-Null
-Confirm-Step "o $teo mandou uma mensagem e subiu para cima da $lu"
+$r = Send-Dm $teo $euId "e aí, sumido"
+Test-Step "o teo manda uma mensagem (201)" ($r.Status -eq 201) "(status $($r.Status))"
+Confirm-Step "o $teo mandou uma mensagem e subiu para cima da $lu, com um 1 vermelho ao lado do nome"
 Write-Host "   Volte para a conversa com a $lu e mande qualquer mensagem."
 Read-Host "Enter quando tiver mandado" | Out-Null
-Confirm-Step "a $lu voltou para o topo"
+Confirm-Step "a $lu voltou para o topo, e o $teo continua com o 1"
 
 Write-Host ""
-Write-Host "4. Feche o app (o X da janela). O script abre de novo." -ForegroundColor Cyan
+Write-Host "4. Minimize o app (o _ da janela), sem fechar." -ForegroundColor Cyan
+Read-Host "Enter quando tiver minimizado" | Out-Null
+$r = Send-Dm $teo $euId "tá aí?"
+Test-Step "o teo manda outra mensagem (201)" ($r.Status -eq 201) "(status $($r.Status))"
+Confirm-Step "o ícone do Call na barra de tarefas mostra um círculo vermelho redondo com o número 2"
+Write-Host "   Volte para o app, sem clicar no $teo."
+Confirm-Step "o $teo mostra 2, e o ícone de Amigos (o primeiro da barra da esquerda) também mostra 2"
+
+Write-Host ""
+Write-Host "5. Feche o app (o X da janela). O script abre de novo." -ForegroundColor Cyan
 Read-Host "Enter quando tiver fechado" | Out-Null
 Start-Process $exe | Out-Null
-Write-Host "   Entre de novo, abra Amigos e clique na $lu."
+Write-Host "   Entre de novo e abra Amigos, sem clicar em ninguém."
+Confirm-Step "o $teo continua com 2 não lidas, e o 2 na barra de tarefas voltou"
+Write-Host "   Clique no $teo."
+Confirm-Step "o 2 do $teo, o de Amigos e o da barra de tarefas sumiram"
+Write-Host "   Clique na ${lu}: a conversa aberta, com a janela em foco, conta como lida."
 Confirm-Step "o histórico da conversa com a $lu continua lá, e a ordem da lista também"
+Write-Host "   Abra as Configurações (a engrenagem), aba Notificações, desmarque as três opções e feche."
+Read-Host "Enter quando tiver desmarcado e fechado, com a conversa da $lu na tela" | Out-Null
+$r = Send-Dm $teo $euId "e agora?"
+Test-Step "o teo manda mais uma (201)" ($r.Status -eq 201) "(status $($r.Status))"
+Confirm-Step "o $teo mostra 1 na lista, mas o botão de Amigos e a barra de tarefas ficaram sem número"
+Write-Host "   Marque as três opções de novo."
+Confirm-Step "o 1 voltou no botão de Amigos e na barra de tarefas"
+Write-Host "   Clique no $teo e depois volte para a $lu (o passo 6 começa com a conversa dela aberta)."
+Read-Host "Enter quando estiver na conversa da $lu" | Out-Null
 
 Write-Host ""
-Write-Host "5. A $lu vai desfazer a amizade, com a conversa dela aberta no app." -ForegroundColor Cyan
+Write-Host "6. A $lu vai desfazer a amizade, com a conversa dela aberta no app." -ForegroundColor Cyan
 Invoke-Api DELETE "/friends/$euId" $null (Get-Token $lu) | Out-Null
 Confirm-Step "a $lu sumiu da lista, mas a conversa continua na tela, com a caixa desligada dizendo 'Vocês não são mais amigos'"
 $r = Invoke-Api POST "/channels/$($dm.channel_id)/messages" @{ content = "ainda dá?" } (Get-Token $lu)
 Test-Step "a lu também não manda mais (403)" ($r.Status -eq 403) "(status $($r.Status))"
+Write-Host "   Clique em 'Amigos', no alto da coluna."
+Confirm-Step "a conversa fechou e abriu a tela 'Pedidos de amizade'"
 
 if ($script:falhas -gt 0) { Write-Host "`n$($script:falhas) falha(s)." -ForegroundColor Red; exit 1 }
-Write-Host "`nConversas privadas no app desktop (conversas 02) OK." -ForegroundColor Green
+Write-Host "`nConversas privadas e não lidas no app desktop (conversas 02, nao-lidas 03) OK." -ForegroundColor Green

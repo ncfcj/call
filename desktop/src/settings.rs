@@ -1,10 +1,13 @@
 //! As escolhas do usuário que valem entre aberturas do app: microfone, saída, a tecla do
-//! Push-to-Talk, o modo de entrada, o volume de cada pessoa e a última versão aberta. Ficam num arquivo de texto em `%APPDATA%\Call\config.txt`, uma `chave=valor`
-//! por linha.
+//! Push-to-Talk, o modo de entrada, o volume de cada pessoa, a última versão aberta e a última
+//! mensagem lida de cada conversa. Ficam num arquivo de texto em `%APPDATA%\Call\config.txt`,
+//! uma `chave=valor` por linha.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use call_core::{InputKind, InputMode};
+use proto::{ChannelId, MessageId};
 
 use crate::voice::{Prefs, VOLUME_MAX, Volumes};
 
@@ -23,6 +26,27 @@ pub struct Settings {
     pub seen: Option<String>,
     /// A versão que o instalador foi rodar; se a abertura seguinte ainda for a antiga, falhou.
     pub updating: Option<String>,
+    /// `read.<id da conversa>=<id da mensagem>`: a última mensagem lida de cada conversa privada.
+    pub read: BTreeMap<ChannelId, MessageId>,
+    /// `alert_servers`, `alert_friends` e `alert_taskbar` (`1` ou `0`).
+    pub alerts: Alerts,
+}
+
+/// Onde aparecem os avisos de mensagem nova. Tudo ligado numa instalação nova.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Alerts {
+    /// O ponto no ícone do servidor com canal não lido.
+    pub servers: bool,
+    /// O número de não lidas (ou o ponto de pedido de amizade) no botão de Amigos.
+    pub friends: bool,
+    /// O número de não lidas no ícone do Call na barra de tarefas.
+    pub taskbar: bool,
+}
+
+impl Default for Alerts {
+    fn default() -> Self {
+        Self { servers: true, friends: true, taskbar: true }
+    }
 }
 
 /// `%APPDATA%\Call`: as configurações e o log.
@@ -67,6 +91,12 @@ fn parse(text: &str) -> Settings {
             }
             continue;
         }
+        if let Some(channel) = key.strip_prefix("read.") {
+            if let (Ok(channel), Ok(message)) = (channel.parse(), value.trim().parse()) {
+                settings.read.insert(ChannelId(channel), MessageId(message));
+            }
+            continue;
+        }
         let value = Some(value.trim().to_owned()).filter(|v| !v.is_empty());
         match key {
             "input" => settings.prefs.input = value,
@@ -75,6 +105,9 @@ fn parse(text: &str) -> Settings {
             "seen" => settings.seen = value,
             "updating" => settings.updating = value,
             "input_mode" => input_mode = value.as_deref().and_then(InputMode::decode),
+            "alert_servers" => settings.alerts.servers = value.as_deref() != Some("0"),
+            "alert_friends" => settings.alerts.friends = value.as_deref() != Some("0"),
+            "alert_taskbar" => settings.alerts.taskbar = value.as_deref() != Some("0"),
             _ => {}
         }
     }
@@ -95,10 +128,16 @@ fn format(settings: &Settings) -> String {
         line("seen", &settings.seen),
         line("updating", &settings.updating),
         line("input_mode", &Some(settings.input_mode.encode())),
+        line("alert_servers", &Some(u8::from(settings.alerts.servers).to_string())),
+        line("alert_friends", &Some(u8::from(settings.alerts.friends).to_string())),
+        line("alert_taskbar", &Some(u8::from(settings.alerts.taskbar).to_string())),
     ]
     .concat();
     for (user, volume) in &settings.volumes {
         out.push_str(&format!("volume.{user}={volume}\n"));
+    }
+    for (channel, message) in &settings.read {
+        out.push_str(&format!("read.{channel}={message}\n"));
     }
     out
 }
@@ -116,8 +155,12 @@ mod tests {
             volumes: [("u1".to_owned(), 0), ("u2".to_owned(), 150)].into(),
             seen: Some("0.1.6".into()),
             updating: Some("0.11.0".into()),
+            read: [(ChannelId(uuid::Uuid::from_u128(1)), MessageId(uuid::Uuid::from_u128(2)))]
+                .into(),
+            alerts: Alerts { servers: false, friends: true, taskbar: false },
         };
         assert_eq!(parse(&format(&settings)), settings);
+        assert_eq!(parse("").alerts, Alerts::default(), "sem a linha, o aviso fica ligado");
     }
 
     #[test]

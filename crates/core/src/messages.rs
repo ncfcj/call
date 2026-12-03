@@ -1,4 +1,4 @@
-use proto::{Message, MessageId};
+use proto::{Message, MessageId, UserId};
 
 /// Histórico carregado de um canal, em ordem cronológica e sem duplicatas.
 ///
@@ -54,6 +54,15 @@ impl MessageLog {
     }
 }
 
+/// As não lidas de uma conversa: as mensagens de outra pessoa depois de `last_read` (sem nada
+/// lido, todas). Só conta o que está em `messages`, a página carregada.
+pub fn unread_count(messages: &[Message], last_read: Option<MessageId>, me: UserId) -> usize {
+    messages
+        .iter()
+        .filter(|m| Some(m.id) > last_read && m.author.as_ref().is_none_or(|a| a.id != me))
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,6 +83,25 @@ mod tests {
 
     fn contents(log: &MessageLog) -> Vec<&str> {
         log.messages().iter().map(|m| m.content.as_str()).collect()
+    }
+
+    #[test]
+    fn unread_counts_only_others_after_the_last_read() {
+        let me = UserId(Uuid::from_u128(7));
+        let by = |n, author: u128| Message {
+            author: Some(proto::User {
+                id: UserId(Uuid::from_u128(author)),
+                username: "u".into(),
+                display_name: "U".into(),
+            }),
+            ..msg(n)
+        };
+        let page = [by(1, 8), by(2, 7), by(3, 8), by(4, 8)];
+        assert_eq!(unread_count(&page, None, me), 3);
+        assert_eq!(unread_count(&page, Some(MessageId(Uuid::from_u128(2))), me), 2);
+        assert_eq!(unread_count(&page, Some(MessageId(Uuid::from_u128(4))), me), 0);
+        // As suas próprias não contam, nem depois da última lida.
+        assert_eq!(unread_count(&[by(5, 7)], Some(MessageId(Uuid::from_u128(4))), me), 0);
     }
 
     #[test]
