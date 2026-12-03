@@ -2516,7 +2516,9 @@ impl Chat {
             option("Modo de entrada", input.into()),
             option("Teste", test.into()),
         ]
-        .spacing(24);
+        .spacing(24)
+        // Um pouco mais estreito que a aba (cerca de 690 px), para os campos não irem de ponta a ponta.
+        .max_width(600);
         // A barra de rolagem fica ao lado dos campos, não por cima deles.
         scrollable(content).spacing(12).into()
     }
