@@ -2077,9 +2077,11 @@ impl Chat {
             .spacing(12),
         )
         .padding(24)
-        .width(620)
-        // Mesmo tamanho em todas as abas; a aba Servidor rola quando não cabe.
-        .height(580)
+        // Mesmo tamanho em todas as abas, encolhendo numa janela menor; o conteúdo rola.
+        .width(Length::Fill)
+        .max_width(760)
+        .height(Length::Fill)
+        .max_height(680)
         .style(|_| card_style())
         .into()
     }
@@ -2515,7 +2517,8 @@ impl Chat {
             option("Teste", test.into()),
         ]
         .spacing(24);
-        scrollable(content).into()
+        // A barra de rolagem fica ao lado dos campos, não por cima deles.
+        scrollable(content).spacing(12).into()
     }
 
     /// O nível do microfone de -100 a 0 dB, verde quando passa do limiar.
