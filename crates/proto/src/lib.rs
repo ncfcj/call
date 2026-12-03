@@ -15,7 +15,7 @@ pub mod voice;
 pub mod ws;
 
 pub use auth::{AuthResponse, LoginRequest, RegisterRequest, User};
-pub use dm::{Dm, OpenDmRequest};
+pub use dm::{CallEndReason, Dm, OpenDmRequest};
 pub use error::{ErrorCode, ErrorResponse};
 pub use friend::{FriendRequest, Relation, Relationship};
 pub use guild::{
