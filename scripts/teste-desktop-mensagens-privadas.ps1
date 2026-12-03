@@ -118,15 +118,17 @@ Write-Host "   Entre de novo e abra Amigos, sem clicar em ninguém."
 Confirm-Step "o $teo continua com 2 não lidas, e o 2 na barra de tarefas voltou"
 Write-Host "   Clique no $teo."
 Confirm-Step "o 2 do $teo, o de Amigos e o da barra de tarefas sumiram"
-Write-Host "   Abra as Configurações (a engrenagem), aba Notificações, e desmarque as três opções."
-Read-Host "Enter quando tiver desligado" | Out-Null
+Write-Host "   Clique na $lu: a conversa aberta, com a janela em foco, conta como lida."
+Confirm-Step "o histórico da conversa com a $lu continua lá, e a ordem da lista também"
+Write-Host "   Abra as Configurações (a engrenagem), aba Notificações, desmarque as três opções e feche."
+Read-Host "Enter quando tiver desmarcado e fechado, com a conversa da $lu na tela" | Out-Null
 $r = Send-Dm $teo $euId "e agora?"
 Test-Step "o teo manda mais uma (201)" ($r.Status -eq 201) "(status $($r.Status))"
 Confirm-Step "o $teo mostra 1 na lista, mas o botão de Amigos e a barra de tarefas ficaram sem número"
-Write-Host "   Marque as três de novo e clique no $teo."
-Read-Host "Enter quando tiver feito" | Out-Null
-Write-Host "   Clique na $lu."
-Confirm-Step "o histórico da conversa com a $lu continua lá, e a ordem da lista também"
+Write-Host "   Marque as três opções de novo."
+Confirm-Step "o 1 voltou no botão de Amigos e na barra de tarefas"
+Write-Host "   Clique no $teo e depois volte para a $lu (o passo 6 começa com a conversa dela aberta)."
+Read-Host "Enter quando estiver na conversa da $lu" | Out-Null
 
 Write-Host ""
 Write-Host "6. A $lu vai desfazer a amizade, com a conversa dela aberta no app." -ForegroundColor Cyan
