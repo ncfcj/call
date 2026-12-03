@@ -1,6 +1,6 @@
 # Mensagens privadas entre usuários
 
-Status: needs-triage
+Status: ready-for-agent
 Prioridade: alta (4) — funcionalidade básica de um chat; destrava a chamada privada e o vídeo privado
 Depende de: nada (é a base da chamada privada)
 Bloqueia: `chamada-privada`
@@ -19,8 +19,8 @@ tempo real dos canais de texto.
 
 ## Fora do escopo
 
-Grupos privados, anexos, edição e exclusão de mensagens (ainda não existem nos canais), lista de
-amigos.
+Grupos privados, anexos, edição e exclusão de mensagens (ainda não existem nos canais). A
+lista de amigos entrou no escopo na triagem.
 
 ## Pontos de atenção
 
@@ -66,3 +66,24 @@ continua; bloquear e confirmar que a outra conta não consegue mais mandar.
 
 Regressão: a comum (plano, "Funcionalidades documentadas"), com atenção a `teste-websocket.ps1` e
 `teste-desktop-chat.ps1`: os canais de servidor continuam entregando só aos inscritos.
+
+## Triagem (03/12/2026)
+
+Decisões do usuário:
+
+- **Modelo de dados:** canal sem servidor (`guild_id` nulo, tipo `dm`) com tabela de
+  participantes, reaproveitando `messages`. Registrado em `docs/adr/0001`.
+- **Quem manda para quem:** só amigos. Entram os pedidos de amizade e uma tela de amigos, que é o
+  primeiro item da barra da esquerda, com os amigos online em destaque. Isso substitui a proposta
+  do "servidor em comum" e o bloqueio. Desfazer a amizade corta o envio.
+- **Aviso de mensagem nova:** um ponto no ícone do app. A notificação do Windows fica para
+  depois.
+
+Issues:
+
+- `01-amizades.md`: pedidos de amizade, presença dos amigos e a tela de Amigos.
+- `02-conversas-privadas.md`: as conversas, sobre as rotas de mensagens de sempre.
+- `03-nao-lidas-e-ponto-no-icone.md`: contador de não lidas e o ponto no ícone.
+
+Fora destas issues: o bloqueio (recusar o pedido e desfazer a amizade cobrem o caso por ora) e a
+notificação do Windows.

@@ -2,7 +2,7 @@
 
 Status: needs-triage
 Prioridade: média (11) — depende das mensagens privadas
-Depende de: `mensagens-privadas` (a chamada nasce de uma conversa privada)
+Depende de: `mensagens-privadas` (a chamada nasce de uma conversa privada; só entre amigos, ADR 0001)
 Bloqueia: a parte privada de `chamada-de-video`
 
 ## Objetivo
