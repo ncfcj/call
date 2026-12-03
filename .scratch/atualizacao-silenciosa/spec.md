@@ -1,6 +1,6 @@
 # Atualização silenciosa: o Call se atualiza sem abrir o instalador
 
-Status: needs-triage
+Status: ready-for-agent
 Prioridade: média (8) — a janela do instalador assusta quem atualiza
 Depende de: nada. Mexe em `desktop/src/update.rs` e nas telas de atualização em `desktop/src/main.rs`.
 
@@ -108,7 +108,11 @@ serve para instalação por usuário. **A do Call é por usuário** (`RequestExe
     instala; para a falha do instalador, matar o processo dele): o aviso aparece na abertura
     seguinte.
 
-## Issues (a quebrar depois da triagem)
+## Issues
+
+Triagem de 02/12/2026: uma issue só, com a instalação ao fechar. Ver `issues/01`.
+
+A quebra proposta antes da triagem:
 
 1. Modo silencioso e aviso de falha: trocar para `Quiet` e implementar o registro `updating=`.
    Sozinha, já atende ao pedido.

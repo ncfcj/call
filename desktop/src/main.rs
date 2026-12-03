@@ -17,7 +17,7 @@ mod voice;
 use std::{
     fs::{File, OpenOptions},
     io::Write,
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use api_client::{ApiClient, ApiError};
@@ -48,6 +48,8 @@ fn main() -> iced::Result {
         .title("Call")
         .theme(|_: &State| theme::theme())
         .subscription(subscription)
+        // Fechar a janela passa pelo `update`: com a versão nova baixada, instala na saída.
+        .exit_on_close_request(false)
         .window(iced::window::Settings {
             size: Size::new(1100.0, 720.0),
             // Abaixo disso as colunas fixas (72 + 240 + 240) espremem as mensagens e os diálogos
@@ -170,9 +172,14 @@ enum Message {
     CheckUpdate,
     /// Resultado da procura. `true` na abertura: aí instala sem perguntar.
     UpdateFound(Option<Box<cargo_packager_updater::Update>>, bool),
-    Install,
-    /// Só chega se a instalação falhar: dando certo, o app fecha para o instalador.
-    Installed(Result<(), String>),
+    /// Fim do download do instalador, já com a assinatura conferida.
+    Downloaded(Result<Arc<Vec<u8>>, String>),
+    /// Redesenha o progresso do download.
+    DownloadTick,
+    /// Instala; sem o download pronto, baixa e instala em seguida.
+    Install(update::How),
+    /// A pessoa fechou a janela.
+    CloseRequested,
     /// "Continuar sem atualizar" na tela de atualização: segue para o app, com a faixa no topo.
     SkipUpdate,
     /// Abre ou fecha (`None`) o modal de novidades.
@@ -190,6 +197,16 @@ enum Notes {
     Current,
 }
 
+/// O instalador da versão nova.
+#[derive(Debug, Default)]
+enum Fetch {
+    #[default]
+    Idle,
+    Downloading(Arc<update::Progress>),
+    Ready(Arc<Vec<u8>>),
+    Failed(String),
+}
+
 struct State {
     api: ApiClient,
     screen: Screen,
@@ -197,9 +214,13 @@ struct State {
     epoch: u64,
     /// O cookie que está no cofre, para só regravar quando o refresh o trocar.
     saved: Option<String>,
-    /// Release nova, se houver, e o estado da instalação dela.
+    /// Release nova, se houver, e o download do instalador dela.
     update: Option<Box<cargo_packager_updater::Update>>,
-    updating: Option<Result<(), String>>,
+    fetch: Fetch,
+    /// Instalar assim que o download terminar, e de que jeito.
+    install_when_ready: Option<update::How>,
+    /// A versão de uma atualização anterior que não terminou (o `updating=` do `config.txt`).
+    failed: Option<String>,
     /// A tela de atualização da abertura cobre o app até instalar ou o usuário seguir sem.
     update_screen: bool,
     notes: Option<Notes>,
@@ -228,12 +249,31 @@ fn boot() -> (State, Task<Message>) {
         epoch: 0,
         saved,
         update: None,
-        updating: None,
+        fetch: Fetch::Idle,
+        install_when_ready: None,
+        failed: failed_update(),
         update_screen: false,
         notes: None,
         news_pending,
     };
     (state, Task::batch([task, check]))
+}
+
+/// A atualização da vez anterior não terminou? Se terminou, o registro sai.
+fn failed_update() -> Option<String> {
+    let mut saved = settings::load();
+    match update::after_update(saved.updating.as_deref(), env!("CARGO_PKG_VERSION")) {
+        update::AfterUpdate::Nothing => None,
+        update::AfterUpdate::Done => {
+            saved.updating = None;
+            settings::save(&saved);
+            None
+        }
+        update::AfterUpdate::Failed(version) => {
+            log::warn!("atualização: a da vez anterior, para {version}, não terminou");
+            Some(version)
+        }
+    }
 }
 
 /// Primeira abertura desta versão? Grava a versão, para o modal aparecer uma vez só.
@@ -314,7 +354,7 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
             };
         }
         Message::CheckUpdate => {
-            if state.updating.is_none() {
+            if !matches!(state.fetch, Fetch::Downloading(_)) {
                 return Task::perform(update::check(), |found| {
                     Message::UpdateFound(found.map(Box::new), false)
                 });
@@ -322,30 +362,48 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
         }
         Message::UpdateFound(found, at_open) => {
             // Sem resposta (ex.: sem rede), não apaga um aviso que já está na tela.
-            if found.is_some() {
-                state.update = found;
+            let mut task = Task::none();
+            if let Some(found) = found {
+                let other = state.update.as_ref().is_none_or(|u| u.version != found.version);
+                if other || matches!(state.fetch, Fetch::Idle | Fetch::Failed(_)) {
+                    task = start_download(state, &found);
+                }
+                state.update = Some(found);
             }
             // Na abertura instala sozinho, se não estiver numa chamada; depois, só avisa, para
-            // não fechar o app no meio de uma conversa.
+            // não fechar o app no meio de uma conversa. Se a vez anterior falhou, a pessoa decide.
             let in_call = matches!(&state.screen, Screen::Home(chat) if chat.in_call());
             if at_open && !in_call && state.update.is_some() {
                 state.update_screen = true;
-                return Task::done(Message::Install);
+                if state.failed.is_none() {
+                    state.install_when_ready = Some(update::How::Quiet);
+                }
+            }
+            return task;
+        }
+        Message::Downloaded(Ok(bytes)) => {
+            state.fetch = Fetch::Ready(bytes);
+            if let Some(how) = state.install_when_ready {
+                return Task::done(Message::Install(how));
             }
         }
-        Message::Install => {
-            if let Some(found) = state.update.clone() {
-                state.updating = Some(Ok(()));
-                // Sai da chamada antes: o instalador fecha o app.
-                let hang_up = leave_voice(state);
-                let install = Task::perform(update::install(*found), Message::Installed);
-                return Task::batch([hang_up, install]);
-            }
+        Message::Downloaded(Err(err)) => {
+            log::warn!("atualização: o download falhou ({err})");
+            state.fetch = Fetch::Failed(err);
+            state.install_when_ready = None;
         }
-        Message::Installed(result) => state.updating = Some(result),
+        Message::DownloadTick => {}
+        Message::Install(how) => return install(state, how),
+        Message::CloseRequested => {
+            // Com o download pronto, instala sem janela e sem reabrir; o processo termina lá.
+            if matches!(state.fetch, Fetch::Ready(_)) {
+                let _ = install(state, update::How::OnClose);
+            }
+            return iced::exit();
+        }
         Message::SkipUpdate => {
             state.update_screen = false;
-            state.updating = None;
+            state.install_when_ready = None;
         }
         Message::Notes(notes) => state.notes = notes,
         Message::Changelog(version) => {
@@ -392,6 +450,47 @@ fn start_chat(state: &mut State, user: User) -> Task<Message> {
 }
 
 /// Fecha a chamada antes de sair da tela do chat. A resposta chega depois e é descartada.
+/// Baixa o instalador de `found` em segundo plano.
+fn start_download(state: &mut State, found: &cargo_packager_updater::Update) -> Task<Message> {
+    let progress = Arc::new(update::Progress::default());
+    state.fetch = Fetch::Downloading(progress.clone());
+    Task::perform(update::download(found.clone(), progress), Message::Downloaded)
+}
+
+/// Roda o instalador baixado (o app fecha) ou, sem ele, baixa e instala depois.
+fn install(state: &mut State, how: update::How) -> Task<Message> {
+    let Some(found) = state.update.clone() else { return Task::none() };
+    let in_call = matches!(&state.screen, Screen::Home(chat) if chat.in_call());
+    match &state.fetch {
+        // Na chamada, só ao fechar: o resto espera o botão "Reiniciar para atualizar".
+        Fetch::Ready(_) if in_call && how != update::How::OnClose => {
+            state.install_when_ready = None;
+            Task::none()
+        }
+        Fetch::Ready(bytes) => {
+            // Se o app não voltar na versão nova, a próxima abertura sabe que falhou.
+            let mut saved = settings::load();
+            saved.updating = Some(found.version.clone());
+            settings::save(&saved);
+            let bytes = bytes.as_ref().clone();
+            if let Err(err) = update::install(&found, bytes, how) {
+                log::warn!("atualização: o instalador não abriu ({err})");
+                state.fetch = Fetch::Failed(err);
+                state.install_when_ready = None;
+            }
+            Task::none()
+        }
+        Fetch::Downloading(_) => {
+            state.install_when_ready = Some(how);
+            Task::none()
+        }
+        Fetch::Idle | Fetch::Failed(_) => {
+            state.install_when_ready = Some(how);
+            start_download(state, &found)
+        }
+    }
+}
+
 fn leave_voice(state: &mut State) -> Task<Message> {
     let Screen::Home(chat) = &mut state.screen else { return Task::none() };
     chat.leave_voice().discard()
@@ -399,7 +498,14 @@ fn leave_voice(state: &mut State) -> Task<Message> {
 
 /// O WebSocket, a voz e o relógio do chat, só com a sessão aberta.
 fn subscription(state: &State) -> Subscription<Message> {
-    let mut check = iced::time::every(UPDATE_EVERY).map(|_| Message::CheckUpdate);
+    let mut check = Subscription::batch([
+        iced::time::every(UPDATE_EVERY).map(|_| Message::CheckUpdate),
+        iced::window::close_requests().map(|_| Message::CloseRequested),
+    ]);
+    if matches!(state.fetch, Fetch::Downloading(_)) {
+        let tick = iced::time::every(std::time::Duration::from_millis(250));
+        check = Subscription::batch([check, tick.map(|_| Message::DownloadTick)]);
+    }
     if state.notes.is_some() {
         check = Subscription::batch([check, iced::keyboard::listen().filter_map(close_key)]);
     }
@@ -494,7 +600,7 @@ fn view(state: &State) -> Element<'_, Message> {
     if state.update_screen
         && let Some(found) = &state.update
     {
-        return update_screen(found, state.updating.as_ref());
+        return update_screen(state, found);
     }
     let content = match &state.screen {
         Screen::Booting(error) => {
@@ -511,7 +617,7 @@ fn view(state: &State) -> Element<'_, Message> {
         }
     };
     let page = match &state.update {
-        Some(found) => column![update_bar(found, state.updating.as_ref()), content].into(),
+        Some(found) => column![update_bar(state, found), content].into(),
         None => content,
     };
     let (version, notes) = match (state.notes, &state.update) {
@@ -565,27 +671,51 @@ fn notes_list<'a>(notes: Vec<&str>) -> Element<'a, Message> {
     column(notes.into_iter().map(|note| text!("• {note}").into())).spacing(6).into()
 }
 
+/// O que o download e a instalação estão fazendo, para as duas telas.
+fn fetch_status(state: &State) -> String {
+    match &state.fetch {
+        Fetch::Downloading(progress) => match progress.percent() {
+            Some(percent) => format!("Baixando... {percent}%"),
+            None => "Baixando...".to_owned(),
+        },
+        Fetch::Ready(_) if state.install_when_ready.is_some() => {
+            "Instalando; o Call abre de novo sozinho...".to_owned()
+        }
+        Fetch::Idle => "Baixando...".to_owned(),
+        Fetch::Ready(_) => "Pronta para instalar.".to_owned(),
+        Fetch::Failed(err) => format!("A atualização falhou: {err}"),
+    }
+}
+
 /// A tela da abertura com versão nova: cobre o app enquanto baixa e instala, com as novidades.
 fn update_screen<'a>(
+    state: &'a State,
     found: &'a cargo_packager_updater::Update,
-    updating: Option<&'a Result<(), String>>,
 ) -> Element<'a, Message> {
-    let status: Element<'a, Message> = match updating {
-        Some(Err(err)) => column![
-            text!("A atualização falhou: {err}").color(theme::DANGER),
+    let skip =
+        button("Continuar sem atualizar").on_press(Message::SkipUpdate).style(button::secondary);
+    let retry = button("Tentar de novo").on_press(Message::Install(update::How::Quiet));
+    let status: Element<'a, Message> = match (&state.fetch, &state.failed) {
+        (Fetch::Failed(_), _) => {
+            column![text(fetch_status(state)).color(theme::DANGER), row![retry, skip].spacing(8),]
+                .spacing(8)
+                .into()
+        }
+        // A vez anterior não terminou: em vez de tentar sozinho de novo, a pessoa escolhe.
+        (_, Some(version)) if state.install_when_ready.is_none() => column![
+            text!("A atualização para {version} não terminou.").color(theme::DANGER),
             row![
-                button("Tentar de novo").on_press(Message::Install),
-                button("Continuar sem atualizar")
-                    .on_press(Message::SkipUpdate)
+                retry,
+                button("Instalar manualmente")
+                    .on_press(Message::Install(update::How::Manual))
                     .style(button::secondary),
+                skip,
             ]
             .spacing(8),
         ]
         .spacing(8)
         .into(),
-        _ => {
-            text("Baixando e instalando; o Call abre de novo sozinho...").color(theme::MUTED).into()
-        }
+        _ => text(fetch_status(state)).color(theme::MUTED).into(),
     };
     let mut body = column![
         text("Atualizando o Call").size(22).font(chat::bold()),
@@ -600,43 +730,50 @@ fn update_screen<'a>(
     center(card).into()
 }
 
-/// Faixa no topo quando há uma versão nova.
+/// Faixa no topo quando há uma versão nova: o download, depois "Reiniciar para atualizar".
 fn update_bar<'a>(
+    state: &'a State,
     found: &'a cargo_packager_updater::Update,
-    updating: Option<&'a Result<(), String>>,
 ) -> Element<'a, Message> {
-    let action: Element<'a, Message> = match updating {
-        None => row![
-            button("Ver novidades")
-                .on_press(Message::Notes(Some(Notes::Update)))
-                .style(button::secondary),
-            button("Atualizar agora").on_press(Message::Install),
-        ]
-        .spacing(8)
-        .into(),
-        Some(Ok(())) => text("Baixando e instalando; o Call abre de novo sozinho...").into(),
-        Some(Err(err)) => row![
-            text!("A atualização falhou: {err}").color(theme::DANGER),
-            button("Tentar de novo").on_press(Message::Install),
-        ]
-        .spacing(8)
-        .into(),
+    let news = button("Ver novidades")
+        .on_press(Message::Notes(Some(Notes::Update)))
+        .style(button::secondary);
+    let in_call = matches!(&state.screen, Screen::Home(chat) if chat.in_call());
+    let (label, action): (String, Element<'a, Message>) = match &state.fetch {
+        Fetch::Ready(_) if state.install_when_ready.is_none() => (
+            format!("A versão {} do Call está pronta.", found.version),
+            row![
+                news,
+                // Reiniciar fecha o app: nunca no meio de uma chamada.
+                button(if in_call {
+                    "Reiniciar depois da chamada"
+                } else {
+                    "Reiniciar para atualizar"
+                })
+                .on_press_maybe((!in_call).then_some(Message::Install(update::How::Quiet))),
+            ]
+            .spacing(8)
+            .into(),
+        ),
+        Fetch::Failed(_) => (
+            fetch_status(state),
+            row![news, button("Tentar de novo").on_press(Message::Install(update::How::Quiet))]
+                .spacing(8)
+                .into(),
+        ),
+        _ => (format!("Versão {} do Call: {}", found.version, fetch_status(state)), news.into()),
     };
-    container(
-        row![
-            text!("A versão {} do Call está disponível.", found.version).width(Length::Fill),
-            action
-        ]
-        .spacing(12)
-        .align_y(iced::Alignment::Center),
-    )
-    .padding([6, 12])
-    .width(Length::Fill)
-    .style(|_| container::Style {
-        background: Some(theme::SURFACE_CARD.into()),
-        ..container::Style::default()
-    })
-    .into()
+    let label = text(label).width(Length::Fill);
+    let label =
+        if matches!(state.fetch, Fetch::Failed(_)) { label.color(theme::DANGER) } else { label };
+    container(row![label, action].spacing(12).align_y(iced::Alignment::Center))
+        .padding([6, 12])
+        .width(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(theme::SURFACE_CARD.into()),
+            ..container::Style::default()
+        })
+        .into()
 }
 
 fn auth_view(auth: &Auth) -> Element<'_, Message> {
