@@ -3007,11 +3007,17 @@ impl Chat {
         let top = row![
             container(label).width(Length::Fill).padding([6, 4]),
             bar_tip(
-                button(center(text("+").size(18).font(bold())))
-                    .width(28)
-                    .height(28)
-                    .padding(0)
-                    .on_press(Msg::FriendDialog(true)),
+                // Um ícone, não o caractere "+": a fonte deixa o sinal fora do centro.
+                button(center(
+                    svg(svg::Handle::from_memory(include_bytes!("../assets/plus.svg")))
+                        .width(14)
+                        .height(14)
+                        .style(|_, _| svg::Style { color: Some(iced::Color::WHITE) }),
+                ))
+                .width(28)
+                .height(28)
+                .padding(0)
+                .on_press(Msg::FriendDialog(true)),
                 "Adicionar amigo",
             ),
         ]
