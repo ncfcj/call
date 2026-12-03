@@ -15,10 +15,11 @@ use std::sync::{Arc, Mutex};
 
 use proto::{
     AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
-    CreateInviteRequest, CreateMessageRequest, ErrorResponse, FriendRequest, Guild, GuildId,
-    HealthResponse, Invite, LoginRequest, Member, Message, MessagesQuery, RegisterRequest,
-    Relationship, Role, SetRoleRequest, TimeoutDuration, TimeoutRequest, TransferOwnershipRequest,
-    UpdateModerationRequest, User, UserId, VoiceTokenResponse, WsTicketResponse,
+    CreateInviteRequest, CreateMessageRequest, Dm, ErrorResponse, FriendRequest, Guild, GuildId,
+    HealthResponse, Invite, LoginRequest, Member, Message, MessagesQuery, OpenDmRequest,
+    RegisterRequest, Relationship, Role, SetRoleRequest, TimeoutDuration, TimeoutRequest,
+    TransferOwnershipRequest, UpdateModerationRequest, User, UserId, VoiceTokenResponse,
+    WsTicketResponse,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
@@ -295,6 +296,18 @@ impl ApiClient {
     /// `DELETE /friends/{user}`: desfaz a amizade.
     pub async fn unfriend(&self, user: UserId) -> ApiResult<()> {
         self.send(Method::DELETE, &format!("/friends/{user}"), None::<&()>).await.map(drop)
+    }
+
+    // --- Conversas privadas -------------------------------------------------------------------
+
+    /// `GET /dms`: as suas conversas, da mais recente para a mais antiga.
+    pub async fn dms(&self) -> ApiResult<Vec<Dm>> {
+        self.get("/dms").await
+    }
+
+    /// `POST /dms`: abre (ou devolve) a conversa com um amigo.
+    pub async fn open_dm(&self, user: UserId) -> ApiResult<Dm> {
+        self.json(Method::POST, "/dms", Some(&OpenDmRequest { user_id: user })).await
     }
 
     // --- Moderação ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@
 //! (wasm32). Mantenha-o sem dependências de runtime: só tipos e `serde`.
 
 pub mod auth;
+pub mod dm;
 pub mod error;
 pub mod friend;
 pub mod guild;
@@ -14,6 +15,7 @@ pub mod voice;
 pub mod ws;
 
 pub use auth::{AuthResponse, LoginRequest, RegisterRequest, User};
+pub use dm::{Dm, OpenDmRequest};
 pub use error::{ErrorCode, ErrorResponse};
 pub use friend::{FriendRequest, Relation, Relationship};
 pub use guild::{

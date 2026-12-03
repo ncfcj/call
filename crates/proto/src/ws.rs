@@ -68,6 +68,11 @@ pub enum ServerEvent {
         channel_id: ChannelId,
         user_id: UserId,
     },
+    /// O amigo começou a digitar na conversa privada com você.
+    DmTyping {
+        channel_id: ChannelId,
+        user_id: UserId,
+    },
     /// Alguém ficou online ou offline neste servidor.
     PresenceUpdate {
         guild_id: GuildId,
