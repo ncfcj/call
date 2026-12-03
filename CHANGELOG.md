@@ -7,9 +7,11 @@ existir.
 
 ## 0.16.0
 
-- Ligue para um amigo pelo botão "Ligar" na conversa privada, e atenda ou recuse quando ele ligar.
-- A chamada recebida toca um som e faz o Call piscar na barra de tarefas com o app minimizado.
+- Ligue para um amigo pelo telefone da conversa ou pelo "Ligar" do menu do botão direito, e atenda ou recuse quando ele ligar.
+- Em chamada, a conversa mostra vocês dois e os controles, com as mensagens embaixo.
+- A chamada recebida toca um som, que você pode trocar por um áudio seu, e faz o Call piscar na barra de tarefas.
 - Uma voz por vez: atender ou ligar sai do canal de voz, e entrar num canal de voz desliga a chamada.
+- "Sair do servidor" fica no menu do ícone e nas Configurações; o dono escolhe quem fica com o servidor antes de sair.
 
 ## 0.15.0
 

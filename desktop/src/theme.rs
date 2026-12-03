@@ -15,6 +15,8 @@ pub const TOAST_TEXT: Color = color!(0x0d3b20);
 pub const SURFACE_HIGH: Color = color!(0x383a40);
 pub const MUTED: Color = color!(0x949ba4);
 pub const ONLINE: Color = color!(0x23a55a);
+/// O "Ligar" nos menus: verde claro, para se destacar das outras opções.
+pub const CALL: Color = color!(0x57d68d);
 pub const DANGER: Color = color!(0xf23f43);
 /// Fundo da faixa de aviso.
 pub const DANGER_BG: Color = color!(0x5c1d1f);

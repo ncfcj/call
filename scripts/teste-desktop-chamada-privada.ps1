@@ -1,6 +1,7 @@
 ﻿# Teste da chamada privada no app desktop (chamada-privada 02): receber com o diálogo e o toque,
-# recusar, deixar desistir, atender e desligar, ligar e cancelar, uma voz por vez e ligar para
-# quem está offline.
+# recusar, deixar desistir, atender e desligar, a página da chamada, ligar e cancelar, uma voz por
+# vez, ligar para quem está offline, Ligar e Enviar mensagem no menu de uma pessoa, o toque
+# personalizado e sair do servidor só pelo menu (o dono passa o servidor antes).
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-chamada-privada.ps1
@@ -79,14 +80,14 @@ $amigos = @((Invoke-Api GET "/friends" $null (Get-Token $lu)).Body | Where-Objec
 Test-Step "para a lu, vocês são amigos" ($amigos.Count -eq 1)
 $euId = $amigos[0].user.id
 $dm = (Invoke-Api POST "/dms" @{ user_id = $euId } (Get-Token $lu)).Body.channel_id
-Confirm-Step "o cabeçalho da conversa tem o botão verde 'Ligar' à direita"
+Confirm-Step "o cabeçalho da conversa tem, à direita, um botão verde com o ícone de telefone (passe o mouse: 'Ligar')"
 
 Write-Host ""
 Write-Host "2. A $lu liga. Recuse." -ForegroundColor Cyan
 $ws = Connect-Robo
 Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
 [void](Receive-Call $ws)
-Confirm-Step "apareceu o diálogo '$lu está ligando' com Atender e Recusar, e um toque soa em loop"
+Confirm-Step "apareceu, no meio da tela e com tudo centralizado nele, o diálogo '$lu está ligando' com Atender e Recusar, e um toque soa em loop"
 Write-Host "   Clique em Recusar."
 $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe CALL_ENDED declined" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "declined") "($($ev | ConvertTo-Json -Compress -Depth 4))"
@@ -115,23 +116,26 @@ Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
 Write-Host "   Clique em Atender."
 $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe CALL_ACCEPTED" ($ev.t -eq "CALL_ACCEPTED") "($($ev | ConvertTo-Json -Compress -Depth 4))"
-Confirm-Step "o diálogo fechou, o cabeçalho diz 'Em chamada', e o painel embaixo da coluna mostra 'Voz conectada', 'Em chamada com $lu' e o botão Desligar"
+Confirm-Step "o diálogo fechou e a conversa virou a página da chamada: os avatares grandes de vocês dois, 'Voz conectada', os botões Microfone, Som e Desligar, e as mensagens embaixo"
+Confirm-Step "o painel embaixo da coluna mostra 'Voz conectada', 'Em chamada com $lu' e o botão Desligar"
+Write-Host "   Fale alguma coisa: o seu avatar grande ganha um anel verde enquanto você fala."
+Confirm-Step "o anel verde aparece no seu avatar quando você fala"
 Test-Step "a lu desliga (204)" ((Call-Api "/end") -eq 204)
 Close-Ws $ws
-Confirm-Step "o painel de voz sumiu, o aviso diz 'A chamada com $lu terminou.' e o botão 'Ligar' voltou"
+Confirm-Step "a página da chamada e o painel de voz sumiram, o aviso diz 'A chamada com $lu terminou.' e o telefone voltou ao cabeçalho"
 
 Write-Host ""
 Write-Host "5. Você liga e cancela." -ForegroundColor Cyan
 $ws = Connect-Robo
-Write-Host "   Clique em 'Ligar'."
+Write-Host "   Clique no telefone do cabeçalho."
 $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe o CALL_RING de você" ($ev.t -eq "CALL_RING" -and $ev.d.caller.id -eq $euId) "($($ev | ConvertTo-Json -Compress -Depth 4))"
-Confirm-Step "o cabeçalho mostra 'Chamando $lu...' com o botão Cancelar"
+Confirm-Step "a página da chamada mostra os dois avatares (o da $lu apagado), 'Chamando $lu...' e o botão Cancelar"
 Write-Host "   Clique em Cancelar."
 $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe CALL_ENDED cancelled" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "cancelled") "($($ev | ConvertTo-Json -Compress -Depth 4))"
 Close-Ws $ws
-Confirm-Step "o 'Chamando...' sumiu e o botão 'Ligar' voltou"
+Confirm-Step "a página da chamada sumiu e o telefone voltou ao cabeçalho"
 
 Write-Host ""
 Write-Host "6. Uma voz por vez. A $lu cria um servidor para você entrar no canal de voz." -ForegroundColor Cyan
@@ -140,9 +144,11 @@ $codigo = New-Invite $guild.id (Get-Token $lu)
 Write-Host "   No app, entre no servidor com o convite $codigo (o + da barra da esquerda) e volte para a conversa com a $lu."
 Read-Host "Enter quando tiver entrado e voltado para a conversa" | Out-Null
 $ws = Connect-Robo
-Write-Host "   Clique em 'Ligar'."
+Write-Host "   Clique no telefone do cabeçalho."
 [void](Receive-Call $ws 50000)
 Test-Step "a lu atende (204)" ((Call-Api "/accept") -eq 204)
+# O CALL_ACCEPTED do próprio atendimento chega à lu também.
+[void](Receive-Call $ws)
 Confirm-Step "você está em chamada com a $lu (o painel mostra 'Em chamada com $lu')"
 Write-Host "   Entre no canal de voz 'Geral' do servidor 'Voz da $lu'."
 $ev = Receive-Call $ws 50000
@@ -165,8 +171,8 @@ Close-Ws $ws
 
 Write-Host ""
 Write-Host "7. Ligar para a $lu offline, e ela conectar enquanto toca." -ForegroundColor Cyan
-Write-Host "   Clique em 'Ligar' e, em seguida, Enter aqui (dentro de 30 s)."
-Read-Host "Enter logo depois de clicar em Ligar" | Out-Null
+Write-Host "   Clique no telefone e, em seguida, Enter aqui (dentro de 30 s)."
+Read-Host "Enter logo depois de clicar no telefone" | Out-Null
 $ws = Connect-Robo
 $ev = Receive-Call $ws
 Test-Step "a lu conecta e recebe o CALL_RING que ainda toca" ($ev.t -eq "CALL_RING" -and $ev.d.caller.id -eq $euId) "($($ev | ConvertTo-Json -Compress -Depth 4))"
@@ -174,6 +180,65 @@ Test-Step "a lu atende (204)" ((Call-Api "/accept") -eq 204)
 Confirm-Step "o painel mostra 'Em chamada com $lu'"
 Test-Step "a lu desliga (204)" ((Call-Api "/end") -eq 204)
 Close-Ws $ws
+
+Write-Host ""
+Write-Host "8. Ligar e Enviar mensagem no menu do botão direito." -ForegroundColor Cyan
+Write-Host "   Abra o servidor 'Voz da $lu' e clique com o botão direito na $lu, na lista de membros."
+Confirm-Step "o menu tem 'Ligar' em verde claro e 'Enviar mensagem'"
+Write-Host "   Clique em 'Enviar mensagem'."
+Confirm-Step "abriu a tela de Amigos com a conversa da $lu"
+$ws = Connect-Robo
+Write-Host "   Clique com o botão direito na $lu, em 'MENSAGENS DIRETAS', e depois em 'Ligar'."
+$ev = Receive-Call $ws 50000
+Test-Step "a lu recebe o CALL_RING de você" ($ev.t -eq "CALL_RING" -and $ev.d.caller.id -eq $euId) "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Test-Step "a lu recusa (204)" ((Call-Api "/decline") -eq 204)
+Close-Ws $ws
+Confirm-Step "o aviso diz '$lu recusou a chamada.'"
+
+Write-Host ""
+Write-Host "9. O toque personalizado." -ForegroundColor Cyan
+Write-Host "   Abra as Configurações (a engrenagem), aba Notificações."
+Confirm-Step "a seção 'Toque da chamada' diz 'Atual: Padrão', com os botões 'Escolher arquivo' e 'Ouvir'"
+Write-Host "   Clique em 'Ouvir' e depois em 'Parar'."
+Confirm-Step "o toque padrão tocou e parou"
+Write-Host "   Clique em 'Escolher arquivo' e escolha um áudio seu (mp3, wav, ogg ou flac) de até 60 s."
+Confirm-Step "apareceu o aviso verde 'Toque da chamada trocado', e 'Atual:' mostra o nome do arquivo"
+Write-Host "   Se tiver um áudio com mais de 60 s, escolha ele também (pule se não tiver)."
+Confirm-Step "o áudio longo foi recusado com o aviso de que passa de 60 s, e o toque anterior continua (s se pulou)"
+Write-Host "   Feche as Configurações. A $lu liga."
+$ws = Connect-Robo
+Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
+[void](Receive-Call $ws)
+Confirm-Step "o seu áudio toca em loop no lugar do toque padrão"
+Write-Host "   Recuse."
+[void](Receive-Call $ws 50000)
+Close-Ws $ws
+Write-Host "   Feche o app (o X) e o script abre de novo. Entre e abra Configurações > Notificações."
+Read-Host "Enter quando tiver fechado o app" | Out-Null
+Start-Process $exe | Out-Null
+Read-Host "Enter quando estiver na aba Notificações" | Out-Null
+Confirm-Step "o seu toque continua escolhido depois de reabrir o app"
+Write-Host "   Clique em 'Usar o padrão'."
+Confirm-Step "'Atual:' voltou para 'Padrão'"
+
+Write-Host ""
+Write-Host "10. Sair do servidor, só pelo menu do ícone e pelas Configurações." -ForegroundColor Cyan
+Write-Host "   Feche as Configurações e abra o servidor 'Voz da $lu'."
+Confirm-Step "a coluna de canais não tem mais o botão 'Sair do servidor'"
+$r = Invoke-Api PUT "/guilds/$($guild.id)/owner" @{ user_id = $euId } (Get-Token $lu)
+Test-Step "a lu passa o servidor para você (200)" ($r.Status -eq 200) "(status $($r.Status): $($r.Body.message))"
+Write-Host "   Clique com o botão direito no ícone do servidor 'Voz da $lu'."
+Confirm-Step "o menu tem 'Configurações do servidor', 'Sair do servidor' e 'Excluir servidor'"
+Write-Host "   Clique em 'Sair do servidor'."
+Confirm-Step "abriu 'Sair do servidor', pedindo para escolher quem fica com ele antes de sair"
+Write-Host "   Escolha a $lu, clique em 'Transferir e sair' e confirme."
+Read-Host "Enter quando tiver confirmado" | Out-Null
+$g = (Invoke-Api GET "/guilds/$($guild.id)" $null (Get-Token $lu)).Body
+$luId = (Invoke-Api GET "/users/@me" $null (Get-Token $lu)).Body.id
+Test-Step "a lu voltou a ser a dona" ($g.owner_id -eq $luId) "(dono: $($g.owner_id))"
+$membros = @((Invoke-Api GET "/guilds/$($guild.id)/members" $null (Get-Token $lu)).Body)
+Test-Step "você saiu do servidor" (-not ($membros | Where-Object { $_.user.id -eq $euId }))
+Confirm-Step "o servidor 'Voz da $lu' sumiu da barra da esquerda"
 
 Write-Host ""
 Write-Host "Regressão: rode também scripts\teste-desktop-voz.ps1 e scripts\teste-desktop-ptt.ps1."

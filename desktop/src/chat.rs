@@ -36,7 +36,7 @@ use crate::{
     mic_test::MicTest,
     moderation::{self, Item},
     ptt::{self, Ptt},
-    ringtone::Ringer,
+    ringtone::{self, Clip, Ringer},
     settings::{self, Alerts, Settings},
     taskbar, theme,
     voice::{self, Call, Device},
@@ -208,6 +208,21 @@ pub enum Msg {
     EndCall,
     /// Resposta de ligar, atender, recusar ou desligar.
     CallSent(Res<()>),
+    /// "Ligar" no menu de uma pessoa: abre a conversa e liga.
+    CallUser(UserId),
+    /// "Enviar mensagem" no menu de uma pessoa: abre a conversa com ela.
+    MessageUser(UserId),
+    /// "Sair do servidor" para o dono: escolhe o novo dono antes de sair.
+    LeaveAsOwner(GuildId),
+    /// Abre a janela do Windows para escolher o áudio do toque.
+    PickRingtone,
+    RingtonePicked(Option<std::path::PathBuf>),
+    /// O toque decodificado (o nome do arquivo e o áudio), ou por que não serve.
+    RingtoneLoaded(String, Result<Arc<Clip>, String>),
+    /// Toca ou para o toque nas Configurações.
+    PreviewRingtone,
+    /// Volta ao toque padrão.
+    DefaultRingtone,
 }
 
 /// As seções das Configurações.
@@ -225,6 +240,8 @@ pub enum Section {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Confirm {
     Leave(GuildId),
+    /// O dono passa o servidor para alguém e sai.
+    TransferAndLeave(GuildId, UserId),
     Delete(GuildId),
     Transfer(GuildId, UserId),
     Unfriend(UserId),
@@ -407,6 +424,14 @@ pub struct Chat {
     dms: Vec<Dm>,
     /// A chamada privada tocando ou em andamento.
     dm_call: Option<DmCall>,
+    /// Ligar para esta pessoa assim que a conversa com ela abrir.
+    pending_call: Option<UserId>,
+    /// A transferência aberta é para o dono poder sair.
+    transfer_to_leave: bool,
+    /// O toque escolhido pela pessoa (o nome do arquivo e o áudio); sem ele, o padrão.
+    ringtone: Option<(String, Arc<Clip>)>,
+    /// O toque tocando nas Configurações.
+    preview: Option<Ringer>,
 }
 
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
@@ -484,9 +509,17 @@ impl Chat {
             dm_open: None,
             dms: Vec::new(),
             dm_call: None,
+            pending_call: None,
+            transfer_to_leave: false,
+            ringtone: None,
+            preview: None,
         };
         let guilds = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
-        let task = Task::batch([guilds, chat.load_friends(), chat.load_dms()]);
+        let ringtone = match saved.ringtone {
+            Some(name) => load_ringtone(name, None),
+            None => Task::none(),
+        };
+        let task = Task::batch([guilds, chat.load_friends(), chat.load_dms(), ringtone]);
         (chat, task)
     }
 
@@ -544,7 +577,10 @@ impl Chat {
             Msg::Gateway(event) => return self.on_gateway(event),
             Msg::Tick => {
                 self.typing.prune(self.now_ms());
-                if self.notice.as_ref().is_some_and(|(_, at)| at.elapsed() >= NOTICE_TTL) {
+                // Com a janela fora de foco, o aviso espera a pessoa voltar (ex.: chamada perdida).
+                if self.focused
+                    && self.notice.as_ref().is_some_and(|(_, at)| at.elapsed() >= NOTICE_TTL)
+                {
                     self.notice = None;
                 }
                 if self.toast.as_ref().is_some_and(|(_, at)| at.elapsed() >= TOAST_TTL) {
@@ -633,7 +669,16 @@ impl Chat {
                 self.dms = list;
                 return self.load_unread();
             }
-            Msg::Focus(focused) => self.focused = focused,
+            Msg::Focus(focused) => {
+                // O aviso que chegou com a janela fora de foco conta o tempo a partir da volta.
+                if focused
+                    && !self.focused
+                    && let Some((_, at)) = &mut self.notice
+                {
+                    *at = Instant::now();
+                }
+                self.focused = focused;
+            }
             Msg::Alerts(alerts) => {
                 self.alerts = alerts;
                 self.save_settings();
@@ -643,7 +688,12 @@ impl Chat {
                 self.dms.retain(|d| d.channel_id != channel);
                 self.dms.push(dm);
                 if self.friends_open && self.dm_open == Some(user) {
-                    return self.select_channel(channel);
+                    let select = self.select_channel(channel);
+                    let place = match self.pending_call.take_if(|u| *u == user) {
+                        Some(_) => self.place_call(channel),
+                        None => Task::none(),
+                    };
+                    return Task::batch([select, place]);
                 }
             }
             Msg::Friends(Ok(list)) => self.friends = list,
@@ -823,6 +873,7 @@ impl Chat {
             Msg::OpenTransfer(guild) => {
                 self.member_filter.clear();
                 self.transfer = Some((guild, None));
+                self.transfer_to_leave = false;
             }
             Msg::OpenModeration(guild) => {
                 self.member_filter.clear();
@@ -1003,6 +1054,78 @@ impl Chat {
                 return Task::batch([decline, attention(false)]);
             }
             Msg::EndCall => return self.end_dm_call(),
+            Msg::PickRingtone => {
+                self.preview = None;
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Toque da chamada")
+                            .add_filter("Áudio", &ringtone::EXTENSIONS)
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    Msg::RingtonePicked,
+                );
+            }
+            Msg::RingtonePicked(None) => {}
+            Msg::RingtonePicked(Some(path)) => {
+                let name =
+                    path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                return load_ringtone(name, Some(path));
+            }
+            Msg::RingtoneLoaded(name, Ok(clip)) => {
+                // Escolhido nas Configurações (e não o salvo, lido ao abrir o app): grava e avisa.
+                let picked = self.audio_dialog.is_some();
+                self.ringtone = Some((name, clip));
+                if picked {
+                    self.save_settings();
+                    self.toast = Some(("Toque da chamada trocado".to_owned(), Instant::now()));
+                }
+            }
+            Msg::RingtoneLoaded(name, Err(err)) => {
+                if self.audio_dialog.is_some() {
+                    self.notify(format!("{name} não serve de toque: {err}."));
+                } else {
+                    // O salvo não abriu mais: fica o padrão até a pessoa escolher outro.
+                    log::warn!("chamada: o toque {name} não abriu ({err})");
+                }
+            }
+            Msg::PreviewRingtone => {
+                if self.preview.take().is_none() {
+                    let clip = self.ringtone.as_ref().map(|(_, c)| c.clone());
+                    match Ringer::start(self.prefs.output.clone(), clip) {
+                        Ok(ringer) => self.preview = Some(ringer),
+                        Err(err) => self.notify(format!("O toque não tocou ({err}).")),
+                    }
+                }
+            }
+            Msg::DefaultRingtone => {
+                self.preview = None;
+                self.ringtone = None;
+                self.save_settings();
+            }
+            Msg::MessageUser(user) => {
+                self.member_menu = None;
+                let _ = self.handle(Msg::OpenFriends);
+                return self.handle(Msg::OpenDm(user));
+            }
+            Msg::CallUser(user) => {
+                let open = self.handle(Msg::MessageUser(user));
+                if let Some(dm) = self.dms.iter().find(|d| d.user.id == user) {
+                    let place = self.place_call(dm.channel_id);
+                    return Task::batch([open, place]);
+                }
+                self.pending_call = Some(user);
+                return open;
+            }
+            Msg::LeaveAsOwner(guild) => {
+                self.guild_menu = None;
+                self.member_filter.clear();
+                self.transfer = Some((guild, None));
+                self.transfer_to_leave = true;
+                return self.load_members(guild);
+            }
             Msg::CallSent(Err(err)) => {
                 // A chamada que não saiu não fica pendurada na tela.
                 if let Some(call) = self.dm_call.take() {
@@ -1023,6 +1146,7 @@ impl Chat {
             }
             Msg::Settings(section) => {
                 self.audio_dialog = None;
+                self.preview = None;
                 self.mic_test = None;
                 self.mic_level = None;
                 if let Some(section) = section {
@@ -1308,7 +1432,10 @@ impl Chat {
             return Task::none();
         }
         let mut call = DmCall::incoming(self.me.id, channel, caller);
-        match Ringer::start(self.prefs.output.clone()) {
+        match Ringer::start(
+            self.prefs.output.clone(),
+            self.ringtone.as_ref().map(|(_, c)| c.clone()),
+        ) {
             Ok(ringer) => call.ringer = Some(ringer),
             Err(err) => log::warn!("chamada: o toque não abriu ({err})"),
         }
@@ -1386,6 +1513,7 @@ impl Chat {
             volumes: self.volumes.clone(),
             read: self.read.clone(),
             alerts: self.alerts,
+            ringtone: self.ringtone.as_ref().map(|(name, _)| name.clone()),
             // A versão vista é do `main`; aqui só não pode se perder.
             ..saved
         });
@@ -1631,6 +1759,16 @@ impl Chat {
                 move |api| async move { api.delete_guild(guild).await },
                 move |res| Msg::Deleted(guild, res),
             ),
+            Some(Confirm::TransferAndLeave(guild, user)) => {
+                self.transfer = None;
+                self.call(
+                    move |api| async move {
+                        api.transfer_ownership(guild, user).await?;
+                        api.leave_guild(guild).await
+                    },
+                    move |res| Msg::Left(guild, res),
+                )
+            }
             Some(Confirm::Transfer(guild, user)) => self.call(
                 move |api| async move { api.transfer_ownership(guild, user).await },
                 Msg::Transferred,
@@ -2055,9 +2193,15 @@ impl Chat {
             .then(|| self.member(guild, user).map(|m| m.user.username.clone()))
             .flatten();
         let cancel = friends::relation_with(&self.friends, user) == Relation::Outgoing;
+        let friend = friends::relation_with(&self.friends, user) == Relation::Friend;
         let moderate = move |action| Msg::Moderate(guild, user, action);
         let rows = match step {
-            MenuStep::Actions => items.len() + usize::from(add.is_some()) + usize::from(cancel),
+            MenuStep::Actions => {
+                items.len()
+                    + usize::from(add.is_some())
+                    + usize::from(cancel)
+                    + 2 * usize::from(friend)
+            }
             MenuStep::Timeout => TIMEOUTS.len() + 1,
             MenuStep::ConfirmKick => 3,
         };
@@ -2065,6 +2209,13 @@ impl Chat {
             let mut col = column![text(name.clone()).font(bold())].spacing(2);
             match step {
                 MenuStep::Actions => {
+                    if friend {
+                        col = col.push(call_item(user)).push(menu_item(
+                            "Enviar mensagem",
+                            Msg::MessageUser(user),
+                            false,
+                        ));
+                    }
                     if let Some(username) = &add {
                         col = col.push(menu_item(
                             "Adicionar amigo",
@@ -2335,12 +2486,6 @@ impl Chat {
                     .spacing(6)
                     .align_y(iced::Alignment::Center),
                 );
-            } else {
-                side = side.push(
-                    button(text("Sair do servidor").size(13))
-                        .on_press(Msg::Ask(Confirm::Leave(guild.id)))
-                        .style(button::danger),
-                );
             }
         } else if self.friends_open {
             side = side.push(self.friends_sidebar());
@@ -2541,7 +2686,31 @@ impl Chat {
                 Msg::Alerts(alerts)
             })
         };
+        let current = self.ringtone.as_ref().map_or("Padrão", |(name, _)| name.as_str());
+        let mut ring = row![
+            button(text("Escolher arquivo").size(13)).padding([6, 12]).on_press(Msg::PickRingtone),
+            button(text(if self.preview.is_some() { "Parar" } else { "Ouvir" }).size(13))
+                .padding([6, 12])
+                .on_press(Msg::PreviewRingtone)
+                .style(button::secondary),
+        ]
+        .spacing(8);
+        if self.ringtone.is_some() {
+            ring = ring.push(
+                button(text("Usar o padrão").size(13))
+                    .padding([6, 12])
+                    .on_press(Msg::DefaultRingtone)
+                    .style(button::secondary),
+            );
+        }
         column![
+            text("Toque da chamada").size(16).font(bold()),
+            text!("Toca em loop quando um amigo liga. Atual: {current}").size(13),
+            text!("Um áudio seu, em mp3, wav, ogg ou flac, de até {} s.", ringtone::MAX_SECS)
+                .size(12)
+                .color(theme::MUTED),
+            ring,
+            space().height(8),
             text("Mensagem não lida").size(16).font(bold()),
             switch("Mensagens de canais de texto em servidores", a.servers, |a, v| a.servers = v),
             switch("Mensagens privadas no botão de Amigos", a.friends, |a, v| a.friends = v,),
@@ -2589,15 +2758,23 @@ impl Chat {
         if owner || self.my_role(id) == Role::Moderator {
             col = col.push(heading("OPÇÕES")).push(options);
         }
-        // Excluir (ou sair) fica logo abaixo das outras opções, com um respiro antes.
-        col.push(space().height(8))
-            .push(
-                button(text(label).size(13))
+        // Sair (e, para o dono, excluir) fica logo abaixo das outras opções, com um respiro antes.
+        let mut danger = row![].spacing(8);
+        if owner {
+            danger = danger.push(
+                button(text("Sair do servidor").size(13))
                     .padding([6, 12])
-                    .on_press(Msg::Ask(ask))
+                    .on_press(Msg::LeaveAsOwner(id))
                     .style(button::danger),
-            )
-            .into()
+            );
+        }
+        danger = danger.push(
+            button(text(label).size(13))
+                .padding([6, 12])
+                .on_press(Msg::Ask(ask))
+                .style(button::danger),
+        );
+        col.push(space().height(8)).push(danger).into()
     }
 
     /// Os membros de `guild` (menos o dono) cujo nome bate com a busca.
@@ -2699,11 +2876,12 @@ impl Chat {
         let guild = self.guilds.iter().find(|g| g.id == id)?;
         let owner = guild.owner_id == self.me.id;
         let name = guild.name.clone();
-        let rows = 2;
+        let rows = if owner { 3 } else { 2 };
         Some(menu_at(at, 44.0 + 30.0 * rows as f32, move || {
             let mut col = column![text(name.clone()).font(bold())].spacing(2);
             col = col.push(menu_item("Configurações do servidor", Msg::ServerSettings(id), false));
             if owner {
+                col = col.push(menu_item("Sair do servidor", Msg::LeaveAsOwner(id), true));
                 col = col.push(menu_item("Excluir servidor", Msg::Ask(Confirm::Delete(id)), true));
             } else {
                 col = col.push(menu_item("Sair do servidor", Msg::Ask(Confirm::Leave(id)), true));
@@ -2809,6 +2987,20 @@ impl Chat {
     fn transfer_dialog(&self, guild: GuildId, chosen: Option<UserId>) -> Element<'_, Msg> {
         let name = self.guilds.iter().find(|g| g.id == guild).map_or("", |g| g.name.as_str());
         let (any, found) = self.filtered_members(guild);
+        let leaving = self.transfer_to_leave;
+        let (title, hint, action) = if leaving {
+            (
+                "Sair do servidor",
+                format!("Você é o dono de {name}: escolha quem fica com ele antes de sair."),
+                "Transferir e sair",
+            )
+        } else {
+            (
+                "Transferir titularidade",
+                format!("Escolha o novo dono de {name}. Você vira membro comum."),
+                "Transferir",
+            )
+        };
         let rows = found.into_iter().map(|m| {
             let id = m.user.id;
             let selected = chosen == Some(id);
@@ -2824,10 +3016,8 @@ impl Chat {
             440,
             520,
             column![
-                text("Transferir titularidade").size(20).font(bold()),
-                text!("Escolha o novo dono de {name}. Você vira membro comum.")
-                    .size(13)
-                    .color(theme::MUTED),
+                text(title).size(20).font(bold()),
+                text(hint).size(13).color(theme::MUTED),
                 search_box(&self.member_filter),
                 member_rows(any, rows.collect()),
                 row![
@@ -2836,9 +3026,15 @@ impl Chat {
                         .padding([6, 14])
                         .on_press(Msg::CloseTransfer)
                         .style(button::secondary),
-                    button("Transferir")
+                    button(action)
                         .padding([6, 14])
-                        .on_press_maybe(chosen.map(|u| Msg::Ask(Confirm::Transfer(guild, u))))
+                        .on_press_maybe(chosen.map(|u| {
+                            Msg::Ask(if leaving {
+                                Confirm::TransferAndLeave(guild, u)
+                            } else {
+                                Confirm::Transfer(guild, u)
+                            })
+                        }))
                         .style(button::danger),
                 ]
                 .spacing(8),
@@ -2863,6 +3059,16 @@ impl Chat {
                 "Os canais e as mensagens somem para todos. Não dá para desfazer.".to_owned(),
                 "Excluir",
             ),
+            Confirm::TransferAndLeave(g, user) => {
+                let who = self.display_name(g, user);
+                (
+                    format!("Passar {} para {who} e sair?", name(g)),
+                    format!(
+                        "{who} vira dono, e você sai do servidor. Para voltar, só com um convite."
+                    ),
+                    "Transferir e sair",
+                )
+            }
             Confirm::Transfer(g, user) => {
                 let who = self.display_name(g, user);
                 (
@@ -3296,35 +3502,108 @@ impl Chat {
             );
         };
         let friends = friend.is_some_and(|r| r.relation == Relation::Friend);
-        let header = row![header, space().width(Length::Fill), self.call_controls(dm, friends)]
-            .align_y(iced::Alignment::Center)
-            .into();
+        let header = row![header, space().width(Length::Fill), self.call_button(dm, friends)]
+            .align_y(iced::Alignment::Center);
+        // Em chamada (ou chamando), a página mostra os dois e os controles acima das mensagens.
+        let stage = self
+            .dm_call
+            .as_ref()
+            .filter(|c| c.channel == dm.channel_id && (c.active() || c.i_called()))
+            .map(|c| self.call_stage(c));
+        let header = match stage {
+            Some(stage) => column![header, stage].spacing(12).into(),
+            None => header.into(),
+        };
         let blocked = (!friends).then(|| "Vocês não são mais amigos".to_owned());
         let name = person.display_name.clone();
         Some(self.conversation(header, dm.channel_id, move |_| name.clone(), blocked))
     }
 
-    /// No cabeçalho da conversa: o botão de ligar, ou "Chamando Fulano..." com o de cancelar.
-    fn call_controls(&self, dm: &Dm, friends: bool) -> Element<'_, Msg> {
-        let here = self.dm_call.as_ref().filter(|c| c.channel == dm.channel_id);
-        match here {
-            Some(call) if call.i_called() && !call.active() => row![
-                text!("Chamando {}...", call.peer.display_name).size(13).color(theme::MUTED),
-                button(text("Cancelar").size(13)).on_press(Msg::EndCall).style(button::danger),
+    /// O botão verde do telefone no cabeçalho da conversa. Tocando para você nesta conversa,
+    /// ligar atende.
+    fn call_button(&self, dm: &Dm, friends: bool) -> Element<'_, Msg> {
+        let free =
+            self.dm_call.as_ref().is_none_or(|c| c.channel == dm.channel_id && c.ringing_me());
+        let phone = svg(svg::Handle::from_memory(include_bytes!("../assets/phone.svg")))
+            .width(18)
+            .height(18)
+            .style(|_, _| svg::Style { color: Some(iced::Color::WHITE) });
+        bar_tip(
+            button(center(phone))
+                .width(36)
+                .height(32)
+                .padding(0)
+                .on_press_maybe((friends && free).then_some(Msg::PlaceCall(dm.channel_id)))
+                .style(button::success),
+            "Ligar",
+        )
+    }
+
+    /// A página da chamada, como a do Discord: os dois avatares (com o anel em quem fala), o
+    /// estado e os botões de mudo, som e desligar. Chamando, só o cancelar.
+    fn call_stage(&self, call: &DmCall) -> Element<'_, Msg> {
+        let voice = self.call.as_ref().filter(|c| c.guild.is_none() && c.channel == call.channel);
+        let speaking = |id: UserId| voice.is_some_and(|c| c.speaking.contains(&id.to_string()));
+        let person = |name: &str, id: UserId, here: bool| -> Element<'_, Msg> {
+            let ring = if speaking(id) { theme::ONLINE } else { iced::Color::TRANSPARENT };
+            let label = text(name.to_owned()).size(13);
+            let label = if here { label } else { label.color(theme::MUTED) };
+            column![avatar_sized(name, ring, 80.0), label]
+                .spacing(8)
+                .align_x(iced::Alignment::Center)
+                .into()
+        };
+        let status = match (call.active(), voice.map(|c| c.status)) {
+            (false, _) => format!("Chamando {}...", call.peer.display_name),
+            (true, Some(voice::Status::Connected)) => "Voz conectada".to_owned(),
+            (true, Some(voice::Status::Reconnecting)) => "Voz reconectando...".to_owned(),
+            (true, Some(voice::Status::NoUplink)) => "Seu áudio não sai".to_owned(),
+            (true, _) => "Conectando à voz...".to_owned(),
+        };
+        let toggle = |label, on: bool, msg| {
+            button(text(label).size(13)).padding([6, 12]).on_press(msg).style(if on {
+                button::danger
+            } else {
+                button::secondary
+            })
+        };
+        let controls = if call.active() {
+            let c = self.controls;
+            row![
+                toggle(
+                    if c.mic_shown_muted() { "Mudo" } else { "Microfone" },
+                    c.mic_shown_muted(),
+                    Msg::ToggleMute
+                ),
+                toggle(if c.deafened { "Sem som" } else { "Som" }, c.deafened, Msg::ToggleDeaf),
+                button(text("Desligar").size(13))
+                    .padding([6, 12])
+                    .on_press(Msg::EndCall)
+                    .style(button::danger),
             ]
-            .spacing(10)
-            .align_y(iced::Alignment::Center)
-            .into(),
-            Some(call) if call.active() => {
-                text("Em chamada").size(13).color(theme::ONLINE).font(bold()).into()
-            }
-            _ => button(text("Ligar").size(13))
-                .on_press_maybe(
-                    (friends && self.dm_call.is_none()).then_some(Msg::PlaceCall(dm.channel_id)),
-                )
-                .style(button::success)
-                .into(),
-        }
+        } else {
+            row![
+                button(text("Cancelar").size(13))
+                    .padding([6, 12])
+                    .on_press(Msg::EndCall)
+                    .style(button::danger)
+            ]
+        };
+        let people = row![
+            person(&self.me.display_name, self.me.id, true),
+            person(&call.peer.display_name, call.peer.id, call.active()),
+        ]
+        .spacing(48);
+        container(
+            column![people, text(status).size(13).color(theme::MUTED), controls.spacing(8)]
+                .spacing(16)
+                .width(Length::Fill)
+                .align_x(iced::Alignment::Center),
+        )
+        .padding(24)
+        .width(Length::Fill)
+        .style(|_| panel(theme::SURFACE_DARK))
+        .into()
     }
 
     /// A barra lateral com Amigos aberto, como a das mensagens diretas do Discord: o item Amigos
@@ -3433,11 +3712,20 @@ impl Chat {
         let (user, at) = self.friend_menu?;
         let r = self.friends.iter().find(|r| r.user.id == user)?;
         let (name, relation) = (r.user.display_name.clone(), r.relation);
-        let rows = if relation == Relation::Incoming { 2.0 } else { 1.0 };
+        let rows = match relation {
+            Relation::Incoming => 2.0,
+            Relation::Friend => 3.0,
+            _ => 1.0,
+        };
         Some(menu_at(at, 44.0 + 30.0 * rows, move || {
             let mut col = column![text(name.clone()).font(bold())].spacing(2);
             match relation {
                 Relation::Friend => {
+                    col = col.push(call_item(user)).push(menu_item(
+                        "Enviar mensagem",
+                        Msg::MessageUser(user),
+                        false,
+                    ));
                     col = col.push(menu_item(
                         "Desfazer amizade",
                         Msg::Ask(Confirm::Unfriend(user)),
@@ -3614,6 +3902,17 @@ fn menu_at<'a>(
         pin(opaque(card)).x(x).y(y).into()
     })
     .into()
+}
+
+/// "Ligar" no menu de uma pessoa, em verde claro.
+fn call_item<'a>(user: UserId) -> Element<'a, Msg> {
+    let label = text("Ligar").size(13).color(theme::CALL);
+    button(label)
+        .width(Length::Fill)
+        .padding([4, 8])
+        .on_press(Msg::CallUser(user))
+        .style(button::text)
+        .into()
 }
 
 fn menu_item(label: &str, msg: Msg, danger: bool) -> Element<'_, Msg> {
@@ -3799,11 +4098,20 @@ fn row_button(theme: &iced::Theme, status: button::Status, selected: bool) -> bu
 
 /// O círculo com as iniciais de alguém; `ring` em volta (verde quando online).
 fn avatar<'a>(name: &str, ring: iced::Color) -> Element<'a, Msg> {
-    container(text(initials(name)).size(11).font(bold()))
-        .center(28)
+    avatar_sized(name, ring, 28.0)
+}
+
+/// O avatar com o lado `side` (o texto cresce junto), como os grandes da página da chamada.
+fn avatar_sized<'a>(name: &str, ring: iced::Color, side: f32) -> Element<'a, Msg> {
+    container(text(initials(name)).size(side * 0.4).font(bold()))
+        .center(side)
         .style(move |_| container::Style {
             background: Some(theme::SURFACE_HIGH.into()),
-            border: Border { color: ring, width: 2.0, radius: 14.0.into() },
+            border: Border {
+                color: ring,
+                width: (side / 14.0).max(2.0),
+                radius: (side / 2.0).into(),
+            },
             ..container::Style::default()
         })
         .into()
@@ -3882,7 +4190,7 @@ fn incoming_call(call: &DmCall) -> Element<'_, Msg> {
     let name = call.peer.display_name.as_str();
     container(
         column![
-            avatar(name, theme::ONLINE),
+            avatar_sized(name, theme::ONLINE, 64.0),
             text!("{name} está ligando").size(18).font(bold()),
             text!("@{}", call.peer.username).size(13).color(theme::MUTED),
             row![
@@ -3892,12 +4200,40 @@ fn incoming_call(call: &DmCall) -> Element<'_, Msg> {
             .spacing(8),
         ]
         .spacing(12)
+        .width(Length::Fill)
         .align_x(iced::Alignment::Center),
     )
     .padding(24)
     .width(320)
     .style(|_| card_style())
     .into()
+}
+
+/// Decodifica o toque fora da thread da tela. Com `source` (escolhido agora), copia para a pasta
+/// do app; sem ele, lê a cópia já salva.
+fn load_ringtone(name: String, source: Option<std::path::PathBuf>) -> Task<Msg> {
+    let job = {
+        let name = name.clone();
+        move || -> Result<Arc<Clip>, String> {
+            let saved = settings::ringtone_path(&name).ok_or("arquivo sem extensão")?;
+            let path = source.as_deref().unwrap_or(&saved);
+            let clip = ringtone::decode(path)?;
+            if source.is_some() {
+                for ext in ringtone::EXTENSIONS {
+                    let _ = std::fs::remove_file(saved.with_extension(ext));
+                }
+                if let Some(dir) = saved.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                std::fs::copy(path, &saved).map_err(|e| format!("não copiei o arquivo ({e})"))?;
+            }
+            Ok(Arc::new(clip))
+        }
+    };
+    Task::perform(
+        async move { tokio::task::spawn_blocking(job).await.unwrap_or_else(|e| Err(e.to_string())) },
+        move |res| Msg::RingtoneLoaded(name, res),
+    )
 }
 
 /// Pisca o botão do Call na barra de tarefas (e a janela) até ela ganhar o foco, ou para.

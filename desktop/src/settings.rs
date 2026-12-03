@@ -30,6 +30,9 @@ pub struct Settings {
     pub read: BTreeMap<ChannelId, MessageId>,
     /// `alert_servers`, `alert_friends` e `alert_taskbar` (`1` ou `0`).
     pub alerts: Alerts,
+    /// O nome do arquivo escolhido como toque da chamada; a cópia fica em [`ringtone_path`].
+    /// Sem ela, o toque padrão.
+    pub ringtone: Option<String>,
 }
 
 /// Onde aparecem os avisos de mensagem nova. Tudo ligado numa instalação nova.
@@ -52,6 +55,17 @@ impl Default for Alerts {
 /// `%APPDATA%\Call`: as configurações e o log.
 pub fn dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("Call"))
+}
+
+/// A cópia do toque escolhido, `%APPDATA%\Call\toque.<extensão do original>`: o original pode
+/// sumir ou mudar sem o app saber.
+pub fn ringtone_path(name: &str) -> Option<PathBuf> {
+    dir().zip(ringtone_file(name)).map(|(dir, file)| dir.join(file))
+}
+
+fn ringtone_file(name: &str) -> Option<String> {
+    let ext = std::path::Path::new(name).extension()?.to_str()?.to_lowercase();
+    Some(format!("toque.{ext}"))
 }
 
 fn path() -> Option<PathBuf> {
@@ -104,6 +118,7 @@ fn parse(text: &str) -> Settings {
             "ptt" => settings.ptt = value,
             "seen" => settings.seen = value,
             "updating" => settings.updating = value,
+            "ringtone" => settings.ringtone = value,
             "input_mode" => input_mode = value.as_deref().and_then(InputMode::decode),
             "alert_servers" => settings.alerts.servers = value.as_deref() != Some("0"),
             "alert_friends" => settings.alerts.friends = value.as_deref() != Some("0"),
@@ -127,6 +142,7 @@ fn format(settings: &Settings) -> String {
         line("ptt", &settings.ptt),
         line("seen", &settings.seen),
         line("updating", &settings.updating),
+        line("ringtone", &settings.ringtone),
         line("input_mode", &Some(settings.input_mode.encode())),
         line("alert_servers", &Some(u8::from(settings.alerts.servers).to_string())),
         line("alert_friends", &Some(u8::from(settings.alerts.friends).to_string())),
@@ -158,9 +174,13 @@ mod tests {
             read: [(ChannelId(uuid::Uuid::from_u128(1)), MessageId(uuid::Uuid::from_u128(2)))]
                 .into(),
             alerts: Alerts { servers: false, friends: true, taskbar: false },
+            ringtone: Some("minha música.mp3".into()),
         };
         assert_eq!(parse(&format(&settings)), settings);
         assert_eq!(parse("").alerts, Alerts::default(), "sem a linha, o aviso fica ligado");
+        assert_eq!(parse("").ringtone, None, "sem a linha, o toque padrão");
+        assert_eq!(ringtone_file("Minha.Música.MP3").as_deref(), Some("toque.mp3"));
+        assert_eq!(ringtone_file("sem-extensao"), None);
     }
 
     #[test]
