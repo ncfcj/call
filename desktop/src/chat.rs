@@ -25,13 +25,13 @@ use iced::{
 use proto::{
     Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
     CreateInviteRequest, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
-    MessageId, MessagesQuery, PresenceStatus, RestrictionTarget, Role, ServerEvent,
-    TimeoutDuration, UpdateModerationRequest, User, UserId, VoiceState,
+    MessageId, MessagesQuery, PresenceStatus, Relation, Relationship, RestrictionTarget, Role,
+    ServerEvent, TimeoutDuration, UpdateModerationRequest, User, UserId, VoiceState,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 
 use crate::{
-    gateway,
+    friends, gateway,
     mic_test::MicTest,
     moderation::{self, Item},
     ptt::{self, Ptt},
@@ -172,6 +172,20 @@ pub enum Msg {
     Logout,
     /// "Novidades desta versão" na aba Sobre; o modal é do `main`.
     News,
+    Friends(Res<Vec<Relationship>>),
+    /// O primeiro item da barra da esquerda: a tela de Amigos.
+    OpenFriends,
+    /// O nome de usuário na caixa de adicionar amigo.
+    FriendName(String),
+    /// Pede amizade a este nome de usuário (pela caixa ou pelo menu de um membro).
+    AddFriend(String),
+    FriendAdded(Res<Relationship>),
+    AcceptFriend(UserId),
+    FriendAccepted(Res<Relationship>),
+    /// Recusa o pedido recebido ou cancela o enviado.
+    CancelFriend(UserId),
+    /// O pedido ou a amizade com essa pessoa acabou.
+    FriendRemoved(UserId, Res<()>),
 }
 
 /// As seções das Configurações.
@@ -189,6 +203,7 @@ pub enum Confirm {
     Leave(GuildId),
     Delete(GuildId),
     Transfer(GuildId, UserId),
+    Unfriend(UserId),
 }
 
 /// Uma ação de moderação sobre alguém, já escolhida no menu.
@@ -281,6 +296,7 @@ struct Forms {
     invite: String,
     channel_name: String,
     channel_voice: bool,
+    friend_name: String,
 }
 
 pub struct Chat {
@@ -347,6 +363,9 @@ pub struct Chat {
     invite: Option<InviteDialog>,
     member_filter: String,
     cursor: Point,
+    /// Amigos e pedidos (ADR 0001), e se a tela de Amigos está aberta.
+    friends: Vec<Relationship>,
+    friends_open: bool,
 }
 
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
@@ -413,8 +432,11 @@ impl Chat {
             member_filter: String::new(),
             section: Section::Audio,
             cursor: Point::ORIGIN,
+            friends: Vec::new(),
+            friends_open: false,
         };
-        let task = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
+        let guilds = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
+        let task = Task::batch([guilds, chat.load_friends()]);
         (chat, task)
     }
 
@@ -550,7 +572,57 @@ impl Chat {
             | Msg::ModerationSaved(Err(err))
             | Msg::Deleted(_, Err(err))
             | Msg::Transferred(Err(err))
-            | Msg::Left(_, Err(err)) => self.report(&err),
+            | Msg::Left(_, Err(err))
+            | Msg::Friends(Err(err))
+            | Msg::FriendAccepted(Err(err))
+            | Msg::FriendRemoved(_, Err(err)) => self.report(&err),
+            Msg::Friends(Ok(list)) => self.friends = list,
+            Msg::OpenFriends => {
+                self.friends_open = true;
+                self.forms.adding = false;
+                self.member_menu = None;
+                self.selected_guild = None;
+                self.selected_channel = None;
+            }
+            Msg::FriendName(value) => self.forms.friend_name = value,
+            Msg::AddFriend(username) => {
+                self.member_menu = None;
+                return self.call(
+                    move |api| async move { api.request_friend(&username).await },
+                    Msg::FriendAdded,
+                );
+            }
+            Msg::FriendAdded(Ok(rel)) => {
+                self.forms.friend_name.clear();
+                let toast = match rel.relation {
+                    Relation::Friend => {
+                        format!("Agora você e {} são amigos", rel.user.display_name)
+                    }
+                    _ => "Pedido de amizade enviado".to_owned(),
+                };
+                self.toast = Some((toast, Instant::now()));
+                friends::upsert(&mut self.friends, rel);
+            }
+            Msg::FriendAdded(Err(err)) => match &*err {
+                ApiError::Api { body, .. } if body.code == ErrorCode::NotFound => {
+                    self.notify("Ninguém com esse nome de usuário.");
+                }
+                other => self.report(other),
+            },
+            Msg::AcceptFriend(user) => {
+                return self.call(
+                    move |api| async move { api.accept_friend(user).await },
+                    Msg::FriendAccepted,
+                );
+            }
+            Msg::FriendAccepted(Ok(rel)) => friends::upsert(&mut self.friends, rel),
+            Msg::CancelFriend(user) => {
+                return self.call(
+                    move |api| async move { api.cancel_friend_request(user).await },
+                    move |res| Msg::FriendRemoved(user, res),
+                );
+            }
+            Msg::FriendRemoved(user, Ok(())) => self.friends.retain(|r| r.user.id != user),
             Msg::SelectGuild(guild) => {
                 // Trocar de servidor desiste de criar ou entrar num.
                 self.forms.adding = false;
@@ -1154,6 +1226,9 @@ impl Chat {
                 // Sem conexão, não dá para saber quem está online.
                 self.ws = None;
                 self.online.clear();
+                for friend in &mut self.friends {
+                    friend.online = false;
+                }
                 self.typing = Typing::default();
                 self.conn = ConnState::Connecting;
             }
@@ -1176,7 +1251,9 @@ impl Chat {
         let catch_up = self.logs.keys().map(|&channel| self.catch_up(channel));
         // Quem entrou nos servidores enquanto a conexão estava caída.
         let members = self.members.keys().map(|&guild| self.load_members(guild));
-        Task::batch(catch_up.chain(members).collect::<Vec<_>>())
+        // A presença dos amigos e os pedidos que chegaram com a conexão caída.
+        let friends = std::iter::once(self.load_friends());
+        Task::batch(catch_up.chain(members).chain(friends).collect::<Vec<_>>())
     }
 
     fn apply(&mut self, event: ServerEvent) -> Task<Msg> {
@@ -1279,6 +1356,10 @@ impl Chat {
                     list.retain(|m| m.user.id != user_id);
                 }
             }
+            ServerEvent::FriendUpdate(rel) => friends::upsert(&mut self.friends, rel),
+            ServerEvent::FriendPresence { user_id, status } => {
+                friends::set_online(&mut self.friends, user_id, status == PresenceStatus::Online);
+            }
             // O servidor recusar um evento não muda a tela.
             ServerEvent::HeartbeatAck | ServerEvent::Error { .. } => {}
         }
@@ -1301,6 +1382,10 @@ impl Chat {
             Some(Confirm::Transfer(guild, user)) => self.call(
                 move |api| async move { api.transfer_ownership(guild, user).await },
                 Msg::Transferred,
+            ),
+            Some(Confirm::Unfriend(user)) => self.call(
+                move |api| async move { api.unfriend(user).await },
+                move |res| Msg::FriendRemoved(user, res),
             ),
             None => Task::none(),
         }
@@ -1354,7 +1439,12 @@ impl Chat {
             .map(|(guild, _)| *guild)
     }
 
+    fn load_friends(&self) -> Task<Msg> {
+        self.call(|api| async move { api.friends().await }, Msg::Friends)
+    }
+
     fn select_guild(&mut self, guild: GuildId) -> Task<Msg> {
+        self.friends_open = false;
         self.selected_guild = Some(guild);
         self.member_menu = None;
         let channels = if self.channels.contains_key(&guild) {
@@ -1536,6 +1626,8 @@ impl Chat {
             center(self.add_guild_dialog()).into()
         } else if let Some(dialog) = &self.restrictions {
             center(self.restrictions_dialog(dialog)).into()
+        } else if self.friends_open {
+            self.friends_page()
         } else if self.selected_guild.is_some() {
             row![self.message_pane(), self.member_list()].into()
         } else {
@@ -1643,9 +1735,12 @@ impl Chat {
         let name = self.member(guild, menu.user)?.user.display_name.clone();
         let (user, step) = (menu.user, menu.step);
         let items = self.menu_items(guild, user);
+        let add = friends::can_add(&self.friends, self.me.id, user)
+            .then(|| self.member(guild, user).map(|m| m.user.username.clone()))
+            .flatten();
         let moderate = move |action| Msg::Moderate(guild, user, action);
         let rows = match step {
-            MenuStep::Actions => items.len(),
+            MenuStep::Actions => items.len() + usize::from(add.is_some()),
             MenuStep::Timeout => TIMEOUTS.len() + 1,
             MenuStep::ConfirmKick => 3,
         };
@@ -1653,6 +1748,13 @@ impl Chat {
             let mut col = column![text(name.clone()).font(bold())].spacing(2);
             match step {
                 MenuStep::Actions => {
+                    if let Some(username) = &add {
+                        col = col.push(menu_item(
+                            "Adicionar amigo",
+                            Msg::AddFriend(username.clone()),
+                            false,
+                        ));
+                    }
                     for item in &items {
                         col = col.push(match item {
                             Item::Kick => {
@@ -1788,6 +1890,7 @@ impl Chat {
 
     fn guild_bar(&self) -> Element<'_, Msg> {
         let mut bar = Column::new().spacing(8).padding(12).width(72);
+        bar = bar.push(bar_tip(self.friends_button(), "Amigos"));
         for guild in &self.guilds {
             let active = self.selected_guild == Some(guild.id);
             let icon = button(text(initials(&guild.name)).center().width(Length::Fill))
@@ -2406,6 +2509,20 @@ impl Chat {
                     "Transferir",
                 )
             }
+            Confirm::Unfriend(user) => {
+                let who = self
+                    .friends
+                    .iter()
+                    .find(|r| r.user.id == user)
+                    .map_or("essa pessoa", |r| r.user.display_name.as_str());
+                (
+                    format!("Desfazer a amizade com {who}?"),
+                    "Vocês deixam de ver a presença um do outro. Para voltar, um dos dois pede \
+                     de novo."
+                        .to_owned(),
+                    "Desfazer",
+                )
+            }
         };
         container(
             column![
@@ -2705,6 +2822,104 @@ impl Chat {
         .into()
     }
 
+    /// O primeiro item da barra: a tela de Amigos, com um ponto quando há pedido recebido.
+    fn friends_button(&self) -> Element<'_, Msg> {
+        let icon = svg(svg::Handle::from_memory(include_bytes!("../assets/friends.svg")))
+            .width(24)
+            .height(24)
+            .style(|_, _| svg::Style { color: Some(iced::Color::BLACK) });
+        let button = button(center(icon))
+            .width(48)
+            .height(48)
+            .on_press(Msg::OpenFriends)
+            .style(if self.friends_open { button::primary } else { button::secondary });
+        if !self.friends.iter().any(|r| r.relation == Relation::Incoming) {
+            return button.into();
+        }
+        let dot = container(space()).width(12).height(12).style(|_| container::Style {
+            background: Some(theme::DANGER.into()),
+            border: Border { color: theme::SURFACE_DARK, width: 2.0, radius: 6.0.into() },
+            ..container::Style::default()
+        });
+        let dot = container(dot)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::alignment::Horizontal::Right)
+            .align_y(iced::alignment::Vertical::Top);
+        Stack::with_children([button.into(), dot.into()]).into()
+    }
+
+    /// A tela de Amigos: adicionar pelo nome de usuário, os pedidos e os amigos, os online
+    /// primeiro e em destaque.
+    fn friends_page(&self) -> Element<'_, Msg> {
+        let groups = friends::groups(&self.friends);
+        let name = self.forms.friend_name.trim().to_owned();
+        let add_msg = (!name.is_empty()).then(|| Msg::AddFriend(name.clone()));
+        let add = row![
+            text_input("Nome de usuário", &self.forms.friend_name)
+                .on_input(Msg::FriendName)
+                .on_submit_maybe(add_msg.clone())
+                .padding([8, 12])
+                .style(field_style),
+            button(text("Enviar pedido").size(13)).padding([8, 14]).on_press_maybe(add_msg),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+        let mut col = column![
+            text("Amigos").size(20).font(bold()),
+            text(
+                "Só amigos conversam em particular. Peça amizade pelo nome de usuário ou pelo \
+                  botão direito em alguém de um servidor."
+            )
+            .size(13)
+            .color(theme::MUTED),
+            add,
+        ]
+        .spacing(10);
+        let small = |label, msg, primary: bool| -> Element<'_, Msg> {
+            button(text(label).size(12))
+                .padding([4, 10])
+                .on_press(msg)
+                .style(if primary { button::primary } else { button::text })
+                .into()
+        };
+        if !groups.incoming.is_empty() {
+            col = col.push(heading(format!("PEDIDOS RECEBIDOS — {}", groups.incoming.len())));
+            for r in &groups.incoming {
+                let id = r.user.id;
+                col = col.push(friend_row(
+                    r,
+                    row![
+                        small("Aceitar", Msg::AcceptFriend(id), true),
+                        small("Recusar", Msg::CancelFriend(id), false),
+                    ]
+                    .spacing(4),
+                ));
+            }
+        }
+        if !groups.outgoing.is_empty() {
+            col = col.push(heading(format!("PEDIDOS ENVIADOS — {}", groups.outgoing.len())));
+            for r in &groups.outgoing {
+                col =
+                    col.push(friend_row(r, small("Cancelar", Msg::CancelFriend(r.user.id), false)));
+            }
+        }
+        let remove =
+            |r: &Relationship| small("Desfazer", Msg::Ask(Confirm::Unfriend(r.user.id)), false);
+        col = col.push(heading(format!("ONLINE — {}", groups.online.len())));
+        for r in &groups.online {
+            col = col.push(friend_row(r, remove(r)));
+        }
+        col = col.push(heading(format!("OFFLINE — {}", groups.offline.len())));
+        for r in &groups.offline {
+            col = col.push(friend_row(r, remove(r)));
+        }
+        container(scrollable(container(col).padding(24).max_width(640)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
     fn member_list(&self) -> Element<'_, Msg> {
         let Some(guild) = self.selected_guild else { return column![].into() };
         let online = self.online.get(&guild);
@@ -2738,7 +2953,9 @@ impl Chat {
                 None => line.align_y(iced::Alignment::Center).into(),
             };
             // Só abre menu quem tem o que fazer com essa pessoa.
-            if self.menu_items(guild, member.user.id).is_empty() {
+            if self.menu_items(guild, member.user.id).is_empty()
+                && !friends::can_add(&self.friends, self.me.id, member.user.id)
+            {
                 line
             } else {
                 mouse_area(line).on_right_press(Msg::MemberMenu(member.user.id)).into()
@@ -2759,6 +2976,24 @@ impl Chat {
             .style(|_| panel(theme::SURFACE_CARD))
             .into()
     }
+}
+
+/// Uma pessoa da tela de Amigos: o círculo (verde se online), o nome em destaque se for um
+/// amigo online, o `@usuário` embaixo e as ações à direita.
+fn friend_row<'a>(r: &'a Relationship, actions: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
+    let online = r.relation == Relation::Friend && r.online;
+    let ring = if online { theme::ONLINE } else { iced::Color::TRANSPARENT };
+    let name = text(r.user.display_name.as_str());
+    let name = if online { name.font(bold()) } else { name.color(theme::MUTED) };
+    row![
+        avatar(&r.user.display_name, ring),
+        column![name, text!("@{}", r.user.username).size(11).color(theme::MUTED)]
+            .width(Length::Fill),
+        actions.into(),
+    ]
+    .spacing(10)
+    .align_y(iced::Alignment::Center)
+    .into()
 }
 
 /// Uma pessoa na lista de um canal de voz.

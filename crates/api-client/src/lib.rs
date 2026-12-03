@@ -15,10 +15,10 @@ use std::sync::{Arc, Mutex};
 
 use proto::{
     AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
-    CreateInviteRequest, CreateMessageRequest, ErrorResponse, Guild, GuildId, HealthResponse,
-    Invite, LoginRequest, Member, Message, MessagesQuery, RegisterRequest, Role, SetRoleRequest,
-    TimeoutDuration, TimeoutRequest, TransferOwnershipRequest, UpdateModerationRequest, User,
-    UserId, VoiceTokenResponse, WsTicketResponse,
+    CreateInviteRequest, CreateMessageRequest, ErrorResponse, FriendRequest, Guild, GuildId,
+    HealthResponse, Invite, LoginRequest, Member, Message, MessagesQuery, RegisterRequest,
+    Relationship, Role, SetRoleRequest, TimeoutDuration, TimeoutRequest, TransferOwnershipRequest,
+    UpdateModerationRequest, User, UserId, VoiceTokenResponse, WsTicketResponse,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
@@ -267,6 +267,34 @@ impl ApiClient {
 
     pub async fn members(&self, guild: GuildId) -> ApiResult<Vec<Member>> {
         self.get(&format!("/guilds/{guild}/members")).await
+    }
+
+    // --- Amigos -------------------------------------------------------------------------------
+
+    /// `GET /friends`: os amigos e os pedidos recebidos e enviados.
+    pub async fn friends(&self) -> ApiResult<Vec<Relationship>> {
+        self.get("/friends").await
+    }
+
+    /// `POST /friends/requests`: pede amizade pelo nome de usuário.
+    pub async fn request_friend(&self, username: &str) -> ApiResult<Relationship> {
+        let body = FriendRequest { username: username.to_owned() };
+        self.json(Method::POST, "/friends/requests", Some(&body)).await
+    }
+
+    /// `POST /friends/requests/{user}/accept`
+    pub async fn accept_friend(&self, user: UserId) -> ApiResult<Relationship> {
+        self.json(Method::POST, &format!("/friends/requests/{user}/accept"), None::<&()>).await
+    }
+
+    /// `DELETE /friends/requests/{user}`: recusa o pedido recebido ou cancela o enviado.
+    pub async fn cancel_friend_request(&self, user: UserId) -> ApiResult<()> {
+        self.send(Method::DELETE, &format!("/friends/requests/{user}"), None::<&()>).await.map(drop)
+    }
+
+    /// `DELETE /friends/{user}`: desfaz a amizade.
+    pub async fn unfriend(&self, user: UserId) -> ApiResult<()> {
+        self.send(Method::DELETE, &format!("/friends/{user}"), None::<&()>).await.map(drop)
     }
 
     // --- Moderação ---------------------------------------------------------------------------

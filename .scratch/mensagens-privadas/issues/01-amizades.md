@@ -1,6 +1,6 @@
 # Amizades: pedidos, lista de amigos e a tela inicial
 
-Status: ready-for-agent
+Status: ready-for-human
 Prioridade: alta (4)
 Depende de: nada. Spec: `.scratch/mensagens-privadas/spec.md`; ADR `docs/adr/0001`.
 
@@ -43,3 +43,17 @@ Depende de: nada. Spec: `.scratch/mensagens-privadas/spec.md`; ADR `docs/adr/000
 - `scripts/teste-desktop-amigos.ps1` com duas contas.
 
 ## Comments
+
+- 03/12/2026: feita no branch `amizades-01` (v0.12.0). Dois desvios do texto acima, para
+  enxugar:
+  - um evento só, `FRIEND_UPDATE {user, relation, online}`, no lugar de `FRIEND_REQUEST` e
+    `FRIEND_UPDATE`. A `relation` é `friend`, `incoming`, `outgoing` ou `none`.
+  - a presença inicial vem no `online` de cada amigo do `GET /friends`, que o app pede ao
+    conectar e a cada reconexão. O `READY` não mudou.
+
+  A presença dos amigos é decidida no `ws::run`: a primeira conexão avisa "online", e o fim da
+  última avisa "offline", inclusive quando o hub desliga uma conexão lenta.
+
+  Teste: `scripts/teste-desktop-amigos.ps1`. Os testes de integração (`server/tests/friends.rs`
+  e o de presença no `server/tests/ws.rs`) passaram contra o Postgres local.
+

@@ -68,6 +68,8 @@ pub struct Limits {
     /// Eventos do WebSocket que consultam o banco (`SUBSCRIBE`, `TYPING_START` e
     /// `VOICE_STATE_UPDATE`), somando todas as conexões do usuário.
     pub ws_event: RateLimit<UserId>,
+    /// Pedidos de amizade, para ninguém varrer os nomes de usuário nem insistir com alguém.
+    pub friend_request: RateLimit<UserId>,
 }
 
 impl Default for Limits {
@@ -82,6 +84,7 @@ impl Default for Limits {
             voice_token: RateLimit::new(10, secs(6)),
             // Folga para o app, que manda um SUBSCRIBE por servidor ao conectar.
             ws_event: RateLimit::new(60, Duration::from_millis(250)),
+            friend_request: RateLimit::new(10, secs(30)),
         }
     }
 }

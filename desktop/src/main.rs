@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chat;
+mod friends;
 mod gateway;
 mod mic_test;
 mod moderation;

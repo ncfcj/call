@@ -5,6 +5,7 @@
 
 pub mod auth;
 pub mod error;
+pub mod friend;
 pub mod guild;
 pub mod health;
 pub mod ids;
@@ -14,6 +15,7 @@ pub mod ws;
 
 pub use auth::{AuthResponse, LoginRequest, RegisterRequest, User};
 pub use error::{ErrorCode, ErrorResponse};
+pub use friend::{FriendRequest, Relation, Relationship};
 pub use guild::{
     Channel, ChannelKind, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
     CreateInviteRequest, Guild, Invite, InviteDuration, Member, Moderation, RestrictionTarget,

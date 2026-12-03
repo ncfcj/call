@@ -22,6 +22,8 @@ pub enum ErrorCode {
     /// Requisições demais; o header `Retry-After` diz quantos segundos esperar.
     RateLimited,
     Internal,
+    /// O pedido bate com o que já existe (ex.: pedir amizade a quem já é amigo).
+    Conflict,
     /// Código que esta versão do client ainda não conhece.
     #[serde(other)]
     Unknown,
