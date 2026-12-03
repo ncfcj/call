@@ -175,8 +175,12 @@ pub enum Msg {
     Friends(Res<Vec<Relationship>>),
     /// O primeiro item da barra da esquerda: a tela de Amigos.
     OpenFriends,
-    /// O nome de usuário na caixa de adicionar amigo.
+    /// Abre ou fecha o diálogo de adicionar amigo (o "+" ao lado de Amigos).
+    FriendDialog(bool),
+    /// O nome de usuário no diálogo de adicionar amigo.
     FriendName(String),
+    /// O menu do botão direito num amigo ou pedido.
+    FriendMenu(UserId),
     /// Pede amizade a este nome de usuário (pela caixa ou pelo menu de um membro).
     AddFriend(String),
     FriendAdded(Res<Relationship>),
@@ -296,7 +300,10 @@ struct Forms {
     invite: String,
     channel_name: String,
     channel_voice: bool,
+    friend_open: bool,
     friend_name: String,
+    /// O erro do último pedido, mostrado no diálogo.
+    friend_error: Option<String>,
 }
 
 pub struct Chat {
@@ -366,6 +373,7 @@ pub struct Chat {
     /// Amigos e pedidos (ADR 0001), e se a tela de Amigos está aberta.
     friends: Vec<Relationship>,
     friends_open: bool,
+    friend_menu: Option<(UserId, Point)>,
 }
 
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
@@ -434,6 +442,7 @@ impl Chat {
             cursor: Point::ORIGIN,
             friends: Vec::new(),
             friends_open: false,
+            friend_menu: None,
         };
         let guilds = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
         let task = Task::batch([guilds, chat.load_friends()]);
@@ -584,7 +593,21 @@ impl Chat {
                 self.selected_guild = None;
                 self.selected_channel = None;
             }
-            Msg::FriendName(value) => self.forms.friend_name = value,
+            Msg::FriendDialog(open) => {
+                self.forms.friend_open = open;
+                self.forms.friend_name.clear();
+                self.forms.friend_error = None;
+            }
+            Msg::FriendName(value) => {
+                self.forms.friend_name = value;
+                self.forms.friend_error = None;
+            }
+            Msg::FriendMenu(user) => {
+                self.volume_open = None;
+                self.member_menu = None;
+                self.channel_menu = None;
+                self.friend_menu = Some((user, self.cursor));
+            }
             Msg::AddFriend(username) => {
                 self.member_menu = None;
                 return self.call(
@@ -593,6 +616,7 @@ impl Chat {
                 );
             }
             Msg::FriendAdded(Ok(rel)) => {
+                self.forms.friend_open = false;
                 self.forms.friend_name.clear();
                 let toast = match rel.relation {
                     Relation::Friend => {
@@ -603,13 +627,24 @@ impl Chat {
                 self.toast = Some((toast, Instant::now()));
                 friends::upsert(&mut self.friends, rel);
             }
-            Msg::FriendAdded(Err(err)) => match &*err {
-                ApiError::Api { body, .. } if body.code == ErrorCode::NotFound => {
-                    self.notify("Ninguém com esse nome de usuário.");
+            Msg::FriendAdded(Err(err)) => {
+                let not_found =
+                    matches!(&*err, ApiError::Api { body, .. } if body.code == ErrorCode::NotFound);
+                let message = if not_found {
+                    "Ninguém com esse nome de usuário.".to_owned()
+                } else {
+                    err.to_string()
+                };
+                if self.forms.friend_open && !err.is_unauthorized() {
+                    self.forms.friend_error = Some(message);
+                } else if not_found {
+                    self.notify(message);
+                } else {
+                    self.report(&err);
                 }
-                other => self.report(other),
-            },
+            }
             Msg::AcceptFriend(user) => {
+                self.friend_menu = None;
                 return self.call(
                     move |api| async move { api.accept_friend(user).await },
                     Msg::FriendAccepted,
@@ -617,6 +652,7 @@ impl Chat {
             }
             Msg::FriendAccepted(Ok(rel)) => friends::upsert(&mut self.friends, rel),
             Msg::CancelFriend(user) => {
+                self.friend_menu = None;
                 return self.call(
                     move |api| async move { api.cancel_friend_request(user).await },
                     move |res| Msg::FriendRemoved(user, res),
@@ -706,6 +742,7 @@ impl Chat {
             }
             Msg::Ask(confirm) => {
                 self.guild_menu = None;
+                self.friend_menu = None;
                 self.confirm = Some(confirm);
             }
             Msg::CancelConfirm => self.confirm = None,
@@ -1039,6 +1076,7 @@ impl Chat {
                 self.volume_open = None;
                 self.member_menu = None;
                 self.channel_menu = None;
+                self.friend_menu = None;
             }
             Msg::Moderate(guild, user, action) => {
                 self.volume_open = None;
@@ -1665,6 +1703,9 @@ impl Chat {
         if let Some(dialog) = &self.invite {
             layers.push(modal(self.invite_dialog(dialog)));
         }
+        if self.forms.friend_open {
+            layers.push(modal(self.add_friend_dialog()));
+        }
         if let Some(confirm) = self.confirm {
             layers.push(modal(self.confirm_dialog(confirm)));
         }
@@ -1672,6 +1713,7 @@ impl Chat {
             .guild_menu_view()
             .or_else(|| self.member_menu_view())
             .or_else(|| self.channel_menu_view())
+            .or_else(|| self.friend_menu_view())
             .or_else(|| self.volume_menu());
         if layers.len() == 1
             && let Some(menu) = menu
@@ -1799,7 +1841,7 @@ impl Chat {
                                     .style(button::danger),
                                 button(text("Cancelar").size(13))
                                     .on_press(Msg::CloseMenu)
-                                    .style(button::text),
+                                    .style(button::secondary),
                             ]
                             .spacing(8),
                         );
@@ -1875,7 +1917,7 @@ impl Chat {
                 row![
                     button("Salvar")
                         .on_press_maybe((!dialog.busy).then_some(Msg::SaveRestrictions)),
-                    button("Cancelar").on_press(Msg::CloseRestrictions).style(button::text),
+                    button("Cancelar").on_press(Msg::CloseRestrictions).style(button::secondary),
                 ]
                 .spacing(8),
             ]
@@ -2011,11 +2053,13 @@ impl Chat {
                 );
             } else {
                 side = side.push(
-                    button(text("Sair do servidor").style(text::danger))
+                    button(text("Sair do servidor").size(13))
                         .on_press(Msg::Ask(Confirm::Leave(guild.id)))
-                        .style(button::text),
+                        .style(button::danger),
                 );
             }
+        } else if self.friends_open {
+            side = side.push(self.friends_sidebar());
         }
         let (status, color) = match self.conn {
             ConnState::Connected => ("Conectado".to_owned(), theme::ONLINE),
@@ -2027,7 +2071,10 @@ impl Chat {
         let user = row![
             column![text(&self.me.display_name).font(bold()), text(status).size(12).color(color)]
                 .width(Length::Fill),
-            button(text("Sair").size(12)).padding([4, 6]).on_press(Msg::Logout).style(button::text),
+            button(text("Sair").size(12))
+                .padding([4, 8])
+                .on_press(Msg::Logout)
+                .style(button::secondary),
         ]
         .align_y(iced::Alignment::Center);
         let controls = self.controls;
@@ -2151,7 +2198,7 @@ impl Chat {
             button(text(label).size(12))
                 .padding([4, 10])
                 .on_press(Msg::Settings(Some(section)))
-                .style(if self.section == section { button::secondary } else { button::text })
+                .style(if self.section == section { button::primary } else { button::secondary })
         };
         let open = self.selected_guild.and_then(|id| self.guilds.iter().find(|g| g.id == id));
         let mut tabs = row![tab("Áudio", Section::Audio)].spacing(4);
@@ -2298,7 +2345,7 @@ impl Chat {
                 button(text(label).size(12))
                     .padding([4, 10])
                     .on_press(Msg::Moderate(guild, user, Mod::SetRole(role)))
-                    .style(if role == Role::Member { button::text } else { button::secondary })
+                    .style(button::secondary)
                     .into()
             });
             let badge = (member.role == Role::Moderator).then_some("moderador");
@@ -2532,7 +2579,7 @@ impl Chat {
                     button(text(action).size(13)).on_press(Msg::Confirmed).style(button::danger),
                     button(text("Cancelar").size(13))
                         .on_press(Msg::CancelConfirm)
-                        .style(button::text),
+                        .style(button::secondary),
                 ]
                 .spacing(8),
             ]
@@ -2741,9 +2788,9 @@ impl Chat {
         let mut list = Column::new().spacing(2).padding([8, 16]);
         if log.is_some_and(|l| l.has_older) {
             list = list.push(
-                button("Carregar mensagens antigas")
+                button(text("Carregar mensagens antigas").size(13))
                     .on_press_maybe((!self.loading_older).then_some(Msg::LoadOlder))
-                    .style(button::text),
+                    .style(button::secondary),
             );
         } else if let Some(days) = self.message_ttl_days.filter(|_| log.is_some()) {
             // Só no começo do histórico: antes disso, ainda há o que carregar.
@@ -2852,72 +2899,161 @@ impl Chat {
     /// A tela de Amigos: adicionar pelo nome de usuário, os pedidos e os amigos, os online
     /// primeiro e em destaque.
     fn friends_page(&self) -> Element<'_, Msg> {
-        let groups = friends::groups(&self.friends);
-        let name = self.forms.friend_name.trim().to_owned();
-        let add_msg = (!name.is_empty()).then(|| Msg::AddFriend(name.clone()));
-        let add = row![
-            text_input("Nome de usuário", &self.forms.friend_name)
-                .on_input(Msg::FriendName)
-                .on_submit_maybe(add_msg.clone())
-                .padding([8, 12])
-                .style(field_style),
-            button(text("Enviar pedido").size(13)).padding([8, 14]).on_press_maybe(add_msg),
-        ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center);
-        let mut col = column![
-            text("Amigos").size(20).font(bold()),
-            text(
-                "Só amigos conversam em particular. Peça amizade pelo nome de usuário ou pelo \
-                  botão direito em alguém de um servidor."
-            )
-            .size(13)
-            .color(theme::MUTED),
-            add,
-        ]
-        .spacing(10);
-        let small = |label, msg, primary: bool| -> Element<'_, Msg> {
-            button(text(label).size(12))
-                .padding([4, 10])
-                .on_press(msg)
-                .style(if primary { button::primary } else { button::text })
-                .into()
+        let lists = friends::groups(&self.friends);
+        let mut col = column![text("Pedidos de amizade").size(20).font(bold())].spacing(10);
+        if lists.incoming.is_empty() && lists.outgoing.is_empty() {
+            col = col.push(
+                text("Nenhum pedido pendente. Para chamar alguém, use o + ao lado de Amigos.")
+                    .size(13)
+                    .color(theme::MUTED),
+            );
+        }
+        let small = |label, msg, style: fn(&iced::Theme, button::Status) -> button::Style| {
+            button(text(label).size(12)).padding([4, 10]).on_press(msg).style(style)
         };
-        if !groups.incoming.is_empty() {
-            col = col.push(heading(format!("PEDIDOS RECEBIDOS — {}", groups.incoming.len())));
-            for r in &groups.incoming {
+        if !lists.incoming.is_empty() {
+            col = col.push(heading(format!("RECEBIDOS — {}", lists.incoming.len())));
+            for r in &lists.incoming {
                 let id = r.user.id;
-                col = col.push(friend_row(
-                    r,
-                    row![
-                        small("Aceitar", Msg::AcceptFriend(id), true),
-                        small("Recusar", Msg::CancelFriend(id), false),
-                    ]
-                    .spacing(4),
-                ));
+                let actions = row![
+                    small("Aceitar", Msg::AcceptFriend(id), button::primary),
+                    small("Recusar", Msg::CancelFriend(id), button::secondary),
+                ]
+                .spacing(6);
+                col = col
+                    .push(mouse_area(friend_row(r, actions)).on_right_press(Msg::FriendMenu(id)));
             }
         }
-        if !groups.outgoing.is_empty() {
-            col = col.push(heading(format!("PEDIDOS ENVIADOS — {}", groups.outgoing.len())));
-            for r in &groups.outgoing {
-                col =
-                    col.push(friend_row(r, small("Cancelar", Msg::CancelFriend(r.user.id), false)));
+        if !lists.outgoing.is_empty() {
+            col = col.push(heading(format!("ENVIADOS — {}", lists.outgoing.len())));
+            for r in &lists.outgoing {
+                let waiting = text("Aguardando resposta").size(12).color(theme::MUTED);
+                col = col.push(
+                    mouse_area(friend_row(r, waiting)).on_right_press(Msg::FriendMenu(r.user.id)),
+                );
             }
-        }
-        let remove =
-            |r: &Relationship| small("Desfazer", Msg::Ask(Confirm::Unfriend(r.user.id)), false);
-        col = col.push(heading(format!("ONLINE — {}", groups.online.len())));
-        for r in &groups.online {
-            col = col.push(friend_row(r, remove(r)));
-        }
-        col = col.push(heading(format!("OFFLINE — {}", groups.offline.len())));
-        for r in &groups.offline {
-            col = col.push(friend_row(r, remove(r)));
         }
         container(scrollable(container(col).padding(24).max_width(640)))
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
+    }
+
+    /// A barra lateral com Amigos aberto, como a das mensagens diretas do Discord: o item Amigos
+    /// (com os pedidos recebidos), o "+" de adicionar e os amigos.
+    fn friends_sidebar(&self) -> Element<'_, Msg> {
+        let lists = friends::groups(&self.friends);
+        let mut label =
+            row![text("Amigos").font(bold()).width(Length::Fill)].align_y(iced::Alignment::Center);
+        if !lists.incoming.is_empty() {
+            let count = text(lists.incoming.len().to_string()).size(11).font(bold());
+            label = label.push(container(count).padding([1, 7]).style(|_| container::Style {
+                background: Some(theme::DANGER.into()),
+                text_color: Some(iced::Color::WHITE),
+                border: Border { radius: 9.0.into(), ..Border::default() },
+                ..container::Style::default()
+            }));
+        }
+        let top = row![
+            button(label)
+                .width(Length::Fill)
+                .padding([6, 10])
+                .on_press(Msg::OpenFriends)
+                .style(|t, s| row_button(t, s, true)),
+            bar_tip(
+                button(text("+").size(16).font(bold()))
+                    .padding([4, 12])
+                    .on_press(Msg::FriendDialog(true))
+                    .style(button::secondary),
+                "Adicionar amigo",
+            ),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center);
+        let mut col = column![top, heading("MENSAGENS DIRETAS")].spacing(4);
+        if lists.friends.is_empty() {
+            col = col.push(text("Seus amigos aparecem aqui.").size(12).color(theme::MUTED));
+        }
+        for r in &lists.friends {
+            let ring = if r.online { theme::ONLINE } else { iced::Color::TRANSPARENT };
+            let name = text(r.user.display_name.as_str());
+            let name = if r.online { name } else { name.color(theme::MUTED) };
+            let line = row![avatar(&r.user.display_name, ring), name]
+                .spacing(10)
+                .align_y(iced::Alignment::Center);
+            // shortcut: sem conversas ainda, o clique abre o menu; com a issue 02 abre a conversa.
+            let line = button(line)
+                .width(Length::Fill)
+                .padding([4, 8])
+                .on_press(Msg::FriendMenu(r.user.id))
+                .style(|t, s| row_button(t, s, false));
+            col = col.push(mouse_area(line).on_right_press(Msg::FriendMenu(r.user.id)));
+        }
+        col.into()
+    }
+
+    /// O "+" ao lado de Amigos: pedir amizade pelo nome de usuário.
+    fn add_friend_dialog(&self) -> Element<'_, Msg> {
+        let name = self.forms.friend_name.trim().to_owned();
+        let send = (!name.is_empty()).then(|| Msg::AddFriend(name));
+        let mut col = column![
+            text("Adicionar amigo").size(20).font(bold()),
+            text("Peça amizade pelo nome de usuário. Só amigos conversam em particular.")
+                .size(13)
+                .color(theme::MUTED),
+            text_input("Nome de usuário", &self.forms.friend_name)
+                .on_input(Msg::FriendName)
+                .on_submit_maybe(send.clone())
+                .padding([8, 12])
+                .style(field_style),
+        ]
+        .spacing(12);
+        if let Some(error) = &self.forms.friend_error {
+            col = col.push(text(error).size(13).style(text::danger));
+        }
+        col = col.push(
+            row![
+                space().width(Length::Fill),
+                button("Cancelar")
+                    .padding([6, 14])
+                    .on_press(Msg::FriendDialog(false))
+                    .style(button::secondary),
+                button("Enviar pedido").padding([6, 14]).on_press_maybe(send),
+            ]
+            .spacing(8),
+        );
+        container(col).padding(24).width(440).style(|_| card_style()).into()
+    }
+
+    /// O menu do botão direito num amigo (desfazer a amizade) ou num pedido (aceitar, recusar
+    /// ou cancelar).
+    fn friend_menu_view(&self) -> Option<Element<'_, Msg>> {
+        let (user, at) = self.friend_menu?;
+        let r = self.friends.iter().find(|r| r.user.id == user)?;
+        let (name, relation) = (r.user.display_name.clone(), r.relation);
+        let rows = if relation == Relation::Incoming { 2.0 } else { 1.0 };
+        Some(menu_at(at, 44.0 + 30.0 * rows, move || {
+            let mut col = column![text(name.clone()).font(bold())].spacing(2);
+            match relation {
+                Relation::Friend => {
+                    col = col.push(menu_item(
+                        "Desfazer amizade",
+                        Msg::Ask(Confirm::Unfriend(user)),
+                        true,
+                    ));
+                }
+                Relation::Outgoing => {
+                    col = col.push(menu_item("Cancelar pedido", Msg::CancelFriend(user), true));
+                }
+                Relation::Incoming => {
+                    col = col
+                        .push(menu_item("Aceitar pedido", Msg::AcceptFriend(user), false))
+                        .push(menu_item("Recusar pedido", Msg::CancelFriend(user), true));
+                }
+                Relation::None => {}
+            }
+            col.into()
+        }))
     }
 
     fn member_list(&self) -> Element<'_, Msg> {

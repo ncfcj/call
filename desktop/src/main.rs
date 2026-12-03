@@ -849,7 +849,7 @@ fn update_bar<'a>(
 
 fn auth_view(auth: &Auth) -> Element<'_, Message> {
     let tab = |label, mode: Mode| {
-        let style = if auth.mode == mode { button::primary } else { button::text };
+        let style = if auth.mode == mode { button::primary } else { button::secondary };
         button(label).on_press(Message::Mode(mode)).style(style)
     };
     let field = |placeholder, value, on_input: fn(String) -> Message| {

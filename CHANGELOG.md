@@ -7,10 +7,11 @@ existir.
 
 ## 0.12.0
 
-- Amigos: o primeiro ícone da barra da esquerda abre a tela de Amigos, com quem está online em destaque.
-- Peça amizade pelo nome de usuário ou pelo botão direito em alguém de um servidor; a outra pessoa aceita ou recusa.
+- Amigos: o primeiro ícone da barra da esquerda abre os amigos na coluna dos canais, com quem está online destacado, e os pedidos no meio.
+- Peça amizade pelo "+" ao lado de Amigos ou pelo botão direito em alguém de um servidor; a outra pessoa aceita ou recusa.
 - Um ponto vermelho no ícone de Amigos avisa que chegou um pedido.
-- Dá para cancelar um pedido enviado e desfazer uma amizade.
+- Desfazer uma amizade e cancelar um pedido ficam no botão direito.
+- Os links clicáveis viraram botões.
 
 ## 0.11.0
 

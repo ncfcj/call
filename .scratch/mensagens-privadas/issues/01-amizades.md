@@ -57,3 +57,13 @@ Depende de: nada. Spec: `.scratch/mensagens-privadas/spec.md`; ADR `docs/adr/000
   Teste: `scripts/teste-desktop-amigos.ps1`. Os testes de integração (`server/tests/friends.rs`
   e o de presença no `server/tests/ws.rs`) passaram contra o Postgres local.
 
+- 03/12/2026: tela de Amigos refeita a pedido, no jeito das mensagens diretas do Discord:
+  - na coluna dos canais, o botão "Amigos" (com o número de pedidos recebidos), um "+" que abre o
+    diálogo "Adicionar amigo" e a lista "MENSAGENS DIRETAS" com os amigos, sem separar online e
+    offline (o online tem o círculo verde);
+  - no meio, os pedidos: recebidos com Aceitar e Recusar, enviados com "Aguardando resposta";
+  - desfazer a amizade, cancelar e recusar um pedido ficam no menu do botão direito;
+  - os links clicáveis do app viraram botões (regra do projeto: nunca texto clicável).
+
+  A lista fica em ordem de nome até existirem conversas: a ordem pela última mensagem enviada ou
+  recebida entrou na issue 02.

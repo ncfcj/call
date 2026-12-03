@@ -23,13 +23,13 @@ pub fn can_add(list: &[Relationship], me: UserId, user: UserId) -> bool {
     user != me && !list.iter().any(|r| r.user.id == user)
 }
 
-/// As seções da tela de Amigos, cada uma em ordem de nome.
+/// Os pedidos (recebidos e enviados) e os amigos, cada lista em ordem de nome.
 #[derive(Debug, Default, PartialEq)]
 pub struct Groups<'a> {
     pub incoming: Vec<&'a Relationship>,
     pub outgoing: Vec<&'a Relationship>,
-    pub online: Vec<&'a Relationship>,
-    pub offline: Vec<&'a Relationship>,
+    // shortcut: os amigos em ordem de nome; com as conversas (issue 02), pela última mensagem.
+    pub friends: Vec<&'a Relationship>,
 }
 
 pub fn groups(list: &[Relationship]) -> Groups<'_> {
@@ -37,12 +37,11 @@ pub fn groups(list: &[Relationship]) -> Groups<'_> {
     sorted.sort_by_key(|r| r.user.display_name.to_lowercase());
     let mut groups = Groups::default();
     for r in sorted {
-        match (r.relation, r.online) {
-            (Relation::Incoming, _) => groups.incoming.push(r),
-            (Relation::Outgoing, _) => groups.outgoing.push(r),
-            (Relation::Friend, true) => groups.online.push(r),
-            (Relation::Friend, false) => groups.offline.push(r),
-            (Relation::None, _) => {}
+        match r.relation {
+            Relation::Incoming => groups.incoming.push(r),
+            Relation::Outgoing => groups.outgoing.push(r),
+            Relation::Friend => groups.friends.push(r),
+            Relation::None => {}
         }
     }
     groups
@@ -110,8 +109,7 @@ mod tests {
         let names = |v: &[&Relationship]| -> Vec<String> {
             v.iter().map(|r| r.user.display_name.clone()).collect()
         };
-        assert_eq!(names(&g.online), ["Bia", "caio"]);
-        assert_eq!(names(&g.offline), ["Duda"]);
+        assert_eq!(names(&g.friends), ["Bia", "caio", "Duda"], "online e offline juntos");
         assert_eq!(names(&g.incoming), ["Eva"]);
         assert_eq!(names(&g.outgoing), ["Fábio"]);
     }

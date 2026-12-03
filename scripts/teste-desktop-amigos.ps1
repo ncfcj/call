@@ -1,5 +1,6 @@
 ﻿# Teste das amizades no app desktop (amizades 01, ADR 0001): a tela de Amigos, os pedidos pelo
-# nome e pelo menu de um membro, aceitar, recusar, cancelar, desfazer e a presença dos amigos.
+# "+" e pelo menu de um membro, aceitar, recusar, cancelar e desfazer pelo botão direito, e a
+# presença dos amigos.
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-amigos.ps1
@@ -50,36 +51,36 @@ $sufixo = Get-Random -Maximum 99999
 foreach ($nome in "caio", "lia", "bia", "dona") { New-User "$nome$sufixo" | Out-Null }
 
 Write-Host "1. No app, entre com a sua conta e clique no primeiro ícone da barra da esquerda (Amigos)." -ForegroundColor Cyan
-Confirm-Step "abriu a tela de Amigos, com a caixa de nome de usuário e as seções ONLINE e OFFLINE"
+Confirm-Step "na coluna dos canais apareceram o botão 'Amigos', um '+' ao lado e 'MENSAGENS DIRETAS'; no meio, 'Pedidos de amizade'"
 $eu = (Read-Host "Qual é o seu nome de usuário (o do login)").Trim().ToLower()
 
 Write-Host ""
 Write-Host "2. O caio vai te pedir amizade." -ForegroundColor Cyan
 $r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token "caio$sufixo")
 Test-Step "o caio pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
-Confirm-Step "na hora, o ícone de Amigos ganhou um ponto vermelho e o caio$sufixo apareceu em 'PEDIDOS RECEBIDOS'"
+Confirm-Step "na hora, o ícone de Amigos ganhou um ponto vermelho, o botão Amigos um 1 vermelho, e o caio$sufixo apareceu em 'RECEBIDOS', com os botões Aceitar e Recusar"
 Write-Host "   Clique em 'Aceitar'."
 Read-Host "Enter quando tiver aceitado" | Out-Null
 Test-Step "para o caio, vocês são amigos" ((Get-Relation "caio$sufixo" $eu) -eq "friend")
-Confirm-Step "o ponto vermelho sumiu, e o caio está em OFFLINE, apagado"
+Confirm-Step "o ponto vermelho sumiu, e o caio está em 'MENSAGENS DIRETAS', com o nome apagado"
 
 Write-Host ""
 Write-Host "3. O caio vai abrir o app (um WebSocket) e depois fechar." -ForegroundColor Cyan
 $ws = Connect-Ws (Get-Token "caio$sufixo")
-Confirm-Step "o caio passou para ONLINE, com o círculo verde e o nome em negrito"
+Confirm-Step "o caio ganhou o círculo verde no avatar, e o nome dele acendeu"
 Close-Ws $ws
-Confirm-Step "fechando, o caio voltou para OFFLINE"
+Confirm-Step "fechando, o círculo verde sumiu, e o nome voltou a ficar apagado"
 
 Write-Host ""
-Write-Host "4. Na caixa, digite lia$sufixo e clique em 'Enviar pedido'." -ForegroundColor Cyan
+Write-Host "4. Clique no '+' ao lado de Amigos, digite lia$sufixo e clique em 'Enviar pedido'." -ForegroundColor Cyan
 Read-Host "Enter quando tiver enviado" | Out-Null
 Test-Step "a lia recebeu o pedido" ((Get-Relation "lia$sufixo" $eu) -eq "incoming")
-Confirm-Step "apareceu o aviso verde 'Pedido de amizade enviado' e a lia está em 'PEDIDOS ENVIADOS'"
+Confirm-Step "o diálogo fechou, apareceu o aviso verde 'Pedido de amizade enviado', e a lia está em 'ENVIADOS', com 'Aguardando resposta'"
 $r = Invoke-Api DELETE "/friends/requests/$((Invoke-Api GET "/friends" $null (Get-Token "lia$sufixo")).Body[0].user.id)" $null (Get-Token "lia$sufixo")
 Test-Step "a lia recusa (204)" ($r.Status -eq 204) "(status $($r.Status))"
-Confirm-Step "a lia sumiu de 'PEDIDOS ENVIADOS' sozinha"
-Write-Host "   Agora digite ninguem$sufixo e envie."
-Confirm-Step "apareceu o aviso 'Ninguém com esse nome de usuário.'"
+Confirm-Step "a lia sumiu de 'ENVIADOS' sozinha"
+Write-Host "   Agora, pelo '+', digite ninguem$sufixo e envie."
+Confirm-Step "o diálogo continuou aberto, com 'Ninguém com esse nome de usuário.' em vermelho; feche-o em Cancelar"
 
 Write-Host ""
 Write-Host "5. Entre num servidor da dona, em que a bia também está." -ForegroundColor Cyan
@@ -92,12 +93,12 @@ Write-Host "   Na lista de membros, clique com o botão direito na bia$sufixo e 
 Read-Host "Enter quando tiver clicado" | Out-Null
 Test-Step "a bia recebeu o pedido" ((Get-Relation "bia$sufixo" $eu) -eq "incoming")
 Confirm-Step "com o botão direito de novo na bia, o menu não abre mais (já há pedido), e no seu próprio nome também não"
-Write-Host "   Volte para Amigos e clique em 'Cancelar' no pedido da bia."
+Write-Host "   Volte para Amigos, clique com o botão direito no pedido da bia e em 'Cancelar pedido'."
 Read-Host "Enter quando tiver cancelado" | Out-Null
 Test-Step "o pedido da bia foi cancelado" ((Get-Relation "bia$sufixo" $eu) -eq "none")
 
 Write-Host ""
-Write-Host "6. Clique em 'Desfazer' no caio e confirme." -ForegroundColor Cyan
+Write-Host "6. Clique com o botão direito no caio, em 'MENSAGENS DIRETAS', depois em 'Desfazer amizade', e confirme." -ForegroundColor Cyan
 Read-Host "Enter quando tiver desfeito" | Out-Null
 Test-Step "para o caio, a amizade acabou" ((Get-Relation "caio$sufixo" $eu) -eq "none")
 Confirm-Step "o diálogo perguntou 'Desfazer a amizade com caio$sufixo?' e o caio sumiu da lista"

@@ -63,7 +63,7 @@ pub async fn list(
                 username: row.username,
                 display_name: row.display_name,
             });
-            let online = relation == Relation::Friend && state.hub.is_online(user.id);
+            let online = shows_online(relation, state.hub.is_online(user.id));
             Relationship { user, relation, online }
         })
         .collect();
@@ -210,19 +210,23 @@ async fn both(db: &PgPool, me: UserId, them: UserId) -> AppResult<(User, User)> 
     Ok((me, them))
 }
 
+/// A presença só aparece entre amigos: um pedido pendente não mostra se a pessoa está online.
+fn shows_online(relation: Relation, online: bool) -> bool {
+    relation == Relation::Friend && online
+}
+
 /// Manda a relação nova aos dois (`mine` é a de `me`) e devolve a de `me`.
 fn tell(state: &AppState, me: &User, them: &User, mine: Relation) -> Relationship {
-    let friends = mine == Relation::Friend;
     let for_them = Relationship {
         user: me.clone(),
         relation: mine.flipped(),
-        online: friends && state.hub.is_online(me.id),
+        online: shows_online(mine, state.hub.is_online(me.id)),
     };
     state.hub.send_to(&[them.id], &ServerEvent::FriendUpdate(for_them));
     let for_me = Relationship {
         user: them.clone(),
         relation: mine,
-        online: friends && state.hub.is_online(them.id),
+        online: shows_online(mine, state.hub.is_online(them.id)),
     };
     state.hub.send_to(&[me.id], &ServerEvent::FriendUpdate(for_me.clone()));
     for_me
@@ -264,5 +268,13 @@ mod tests {
         assert_eq!(relation(me, other, false), Relation::Incoming);
         assert_eq!(relation(me, me.0, true), Relation::Friend);
         assert_eq!(relation(me, other, true), Relation::Friend);
+    }
+
+    #[test]
+    fn only_friends_show_presence() {
+        assert!(shows_online(Relation::Friend, true));
+        assert!(!shows_online(Relation::Friend, false));
+        assert!(!shows_online(Relation::Incoming, true));
+        assert!(!shows_online(Relation::Outgoing, true));
     }
 }
