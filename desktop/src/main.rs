@@ -515,6 +515,7 @@ fn subscription(state: &State) -> Subscription<Message> {
     let mut check = Subscription::batch([
         iced::time::every(UPDATE_EVERY).map(|_| Message::CheckUpdate),
         iced::window::close_requests().map(|_| Message::CloseRequested),
+        iced::event::listen_with(log_screen_event),
     ]);
     if matches!(state.fetch, Fetch::Downloading(_)) {
         let tick = iced::time::every(std::time::Duration::from_millis(250));
@@ -540,6 +541,37 @@ fn subscription(state: &State) -> Subscription<Message> {
     .with(state.epoch)
     .map(|(epoch, msg)| Message::Chat(epoch, msg));
     Subscription::batch([check, home])
+}
+
+/// Onde o cursor estava no último movimento, em unidades lógicas.
+static CURSOR: Mutex<iced::Point> = Mutex::new(iced::Point::ORIGIN);
+
+/// Diagnóstico da issue 10 (clique fora do lugar ao trocar a resolução): a escala, o tamanho e a
+/// posição da janela quando mudam, e onde cada clique caiu, vão para o log. Não gera mensagem.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "o listen_with do iced entrega o evento por valor"
+)]
+fn log_screen_event(
+    event: iced::Event,
+    _: iced::event::Status,
+    _: iced::window::Id,
+) -> Option<Message> {
+    use iced::{Event, mouse, window};
+    match event {
+        Event::Window(window::Event::Rescaled(scale)) => log::info!("janela: escala {scale}"),
+        Event::Window(window::Event::Resized(size)) => {
+            log::info!("janela: tamanho {}x{} (lógico)", size.width, size.height);
+        }
+        Event::Window(window::Event::Moved(at)) => log::info!("janela: posição {}, {}", at.x, at.y),
+        Event::Mouse(mouse::Event::CursorMoved { position }) => *CURSOR.lock().unwrap() = position,
+        Event::Mouse(mouse::Event::ButtonPressed(button)) => {
+            let at = *CURSOR.lock().unwrap();
+            log::info!("clique {button:?} em {}, {} (lógico)", at.x, at.y);
+        }
+        _ => {}
+    }
+    None
 }
 
 /// Teclas que nenhum campo usou na tela de entrada: Tab e Shift+Tab trocam de campo, e Enter
