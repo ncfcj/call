@@ -1,6 +1,6 @@
 # Backlog priorizado
 
-Levantamento de 02/12/2026, depois da v0.8.0. O número é a ordem sugerida para atacar. A
+Levantamento de 02/12/2026, depois da v0.8.0; atualizado em 03/12, depois da v0.11.0. O número é a ordem sugerida para atacar. A
 prioridade também está na linha `Prioridade:` de cada spec ou issue.
 
 - **Alta:** segurança, qualidade da voz ou base de outras funcionalidades.
@@ -11,14 +11,10 @@ prioridade também está na linha `Prioridade:` de cada spec ou issue.
 
 | # | Prioridade | O quê | Onde | Observação |
 | --- | --- | --- | --- | --- |
-| 1 | Alta | Aposentar o código de convite fixo | `convites/issues/02` | Precisa da sua decisão; pode ser MAJOR (quebra o web congelado e apps antigos) |
-| 2 | Alta | Limite de frequência nos eventos do WebSocket | `limites/issues/01` | `SUBSCRIBE`, `TYPING_START` e `VOICE_STATE_UPDATE` consultam o banco sem limite |
-| 3 | Alta | Limiar do microfone | `limiar-do-microfone/spec.md` | Precisa de triagem |
-| 4 | Alta | Mensagens privadas | `mensagens-privadas/spec.md` | Destrava a chamada privada |
+| 4 | Alta | Amizades e mensagens privadas | `mensagens-privadas/issues/01` a `03` | Triada em 03/12: só entre amigos (ADR 0001), tela de Amigos e ponto no ícone |
 | 5 | Alta | Teste de aceite com cinco pessoas por 30 min (5c) | Plano de MVP, Fase 5 | Fora do código; com você |
 | 6 | Média | Teclado e foco (6d): Esc fecha os diálogos; restrições do canal como modal; adicionar servidor fecha na engrenagem | Plano de MVP, Fase 6 | Pendências do handoff. Sem issue ainda |
 | 7 | Média | Instalador assinado | `assinatura-do-instalador/spec.md` | Custo do certificado |
-| 8 | Média | Atualização silenciosa | `atualizacao-silenciosa/spec.md` | |
 | 9 | Média | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | |
 | 10 | Média | Imagens no chat | `imagens-no-chat/spec.md` | Antes, o ADR de armazenamento de arquivos |
 | 11 | Média | Chamada privada | `chamada-privada/spec.md` | Depois do 4 |
@@ -52,3 +48,8 @@ Esperando informação: o amigo sem áudio (issue 06 de `desktop-ajustes`) esper
 - **Governança (01 a 07):** cargos, expulsar, timeout, remover da chamada, restrições de canal,
   moderação no desktop e opções do servidor com transferência de titularidade.
 - **Convites 01:** convites gerados de uso único ou com prazo (v0.8.0).
+- **Convites 02:** o código fixo de cada servidor aposentado (v0.9.0).
+- **Limites 01:** limite de frequência nos eventos do WebSocket (v0.9.1).
+- **Limiar do microfone (01 a 03):** modo de entrada, sensibilidade e teste do microfone (v0.10.0).
+- **Atualização silenciosa 01:** sem a janela do instalador, baixada antes e instalada ao fechar
+  (v0.11.0).
