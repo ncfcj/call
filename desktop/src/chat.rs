@@ -1471,8 +1471,12 @@ impl Chat {
             ServerEvent::FriendPresence { user_id, status } => {
                 friends::set_online(&mut self.friends, user_id, status == PresenceStatus::Online);
             }
-            // O servidor recusar um evento não muda a tela.
-            ServerEvent::HeartbeatAck | ServerEvent::Error { .. } => {}
+            // O servidor recusar um evento não muda a tela. A chamada privada chega na issue 02.
+            ServerEvent::HeartbeatAck
+            | ServerEvent::Error { .. }
+            | ServerEvent::CallRing { .. }
+            | ServerEvent::CallAccepted { .. }
+            | ServerEvent::CallEnded { .. } => {}
         }
         Task::none()
     }

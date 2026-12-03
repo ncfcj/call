@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use chrono::{DateTime, Utc};
 
 use crate::{
-    ChannelId, ErrorCode, Guild, GuildId, Member, Message, Relationship, Role, UserId, VoiceState,
+    CallEndReason, ChannelId, ErrorCode, Guild, GuildId, Member, Message, Relationship, Role, User,
+    UserId, VoiceState,
 };
 
 /// Resposta de `POST /ws/ticket`.
@@ -121,6 +122,22 @@ pub enum ServerEvent {
     FriendPresence {
         user_id: UserId,
         status: PresenceStatus,
+    },
+    /// Um amigo está ligando na conversa privada. Chega também ao conectar, se a chamada ainda
+    /// toca. Clients antigos ignoram.
+    CallRing {
+        channel_id: ChannelId,
+        caller: User,
+    },
+    /// A chamada foi atendida, aos dois: peçam o token da sala (`POST /channels/{id}/voice/token`).
+    /// Clients antigos ignoram.
+    CallAccepted {
+        channel_id: ChannelId,
+    },
+    /// A chamada acabou, aos dois. Clients antigos ignoram.
+    CallEnded {
+        channel_id: ChannelId,
+        reason: CallEndReason,
     },
     /// Um evento do client foi recusado. A conexão continua aberta.
     Error {

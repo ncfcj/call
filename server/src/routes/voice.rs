@@ -3,31 +3,43 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
 };
-use proto::{ChannelId, ChannelKind, GuildId, ServerEvent, UserId, VoiceState, VoiceTokenResponse};
+use proto::{
+    CallEndReason, ChannelId, ChannelKind, GuildId, ServerEvent, UserId, VoiceState,
+    VoiceTokenResponse,
+};
 use uuid::Uuid;
 
 use super::{guilds::log_action, users::find_user};
 use crate::{
-    access::{Action, Target, channel_member, guild_member},
+    access::{Action, MessagePlace, Target, channel_member, guild_member, message_place},
     auth::AuthUser,
+    calls::finish,
     error::{AppError, AppResult},
     state::AppState,
     voice::VOICE_TOKEN_TTL,
 };
 
-/// `POST /channels/{id}/voice/token`: confere que o usuário é membro do servidor e emite um
-/// token do LiveKit para a sala do canal. O token é assinado aqui, sem chamar o LiveKit.
+/// `POST /channels/{id}/voice/token`: confere que o usuário é membro do servidor, ou que está
+/// na chamada atendida da conversa privada, e emite um token do LiveKit para a sala do canal.
+/// O token é assinado aqui, sem chamar o LiveKit.
 pub async fn token(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(channel): Path<ChannelId>,
 ) -> AppResult<Json<VoiceTokenResponse>> {
     state.limits.voice_token.check(user)?;
-    let access = channel_member(&state.db, channel, user).await?;
-    if access.channel.kind != ChannelKind::Voice {
-        return Err(AppError::Validation("só canais de voz têm chamada"));
+    match message_place(&state.db, channel, user).await? {
+        MessagePlace::Guild(access) => {
+            if access.channel.kind != ChannelKind::Voice {
+                return Err(AppError::Validation("só canais de voz têm chamada"));
+            }
+            access.guild.require_not_timed_out()?;
+        }
+        MessagePlace::Dm { .. } if !state.calls.is_active_for(channel, user) => {
+            return Err(AppError::Forbidden("a chamada não está em andamento"));
+        }
+        MessagePlace::Dm { .. } => {}
     }
-    access.guild.require_not_timed_out()?;
     let me = find_user(&state.db, user).await?.ok_or(AppError::Unauthorized)?;
     let token = state.livekit.join_token(&me, channel)?;
     Ok(Json(VoiceTokenResponse {
@@ -40,7 +52,8 @@ pub async fn token(
 /// `POST /livekit/webhook`: eventos do LiveKit. Sem a assinatura certa, 401.
 ///
 /// Usa `participant_joined`, `participant_left`, `participant_connection_aborted` e
-/// `room_finished` para manter o mapa de voz e avisar os membros pelo WebSocket. Responde 200
+/// `room_finished` para manter o mapa de voz e avisar os membros pelo WebSocket. A sala de uma
+/// conversa privada não entra no mapa de voz: o `room_finished` dela encerra a chamada. Responde 200
 /// também para eventos que ignora, senão o LiveKit tenta de novo.
 pub async fn webhook(
     State(state): State<AppState>,
@@ -70,7 +83,12 @@ pub async fn webhook(
         ("participant_left" | "participant_connection_aborted", Some(user)) => {
             state.voice_states.leave(channel, user, &sid).into_iter().collect()
         }
-        ("room_finished", _) => state.voice_states.clear_channel(channel),
+        ("room_finished", _) => {
+            if let Some(call) = state.calls.remove_active(channel) {
+                finish(&state, channel, &call, CallEndReason::HungUp);
+            }
+            state.voice_states.clear_channel(channel)
+        }
         _ => Vec::new(),
     };
     tracing::debug!(event = %event.event, %channel, "webhook do LiveKit");

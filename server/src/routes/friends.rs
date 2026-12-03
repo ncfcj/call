@@ -201,6 +201,9 @@ async fn remove(
         return Err(AppError::NotFound);
     }
     tell(state, &me_user, &them_user, Relation::None);
+    if accepted && let Some((channel, call)) = state.calls.remove_between(me, them) {
+        crate::calls::finish(state, channel, &call, proto::CallEndReason::HungUp);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

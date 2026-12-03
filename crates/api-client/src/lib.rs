@@ -310,6 +310,32 @@ impl ApiClient {
         self.json(Method::POST, "/dms", Some(&OpenDmRequest { user_id: user })).await
     }
 
+    /// `POST /dms/{id}/call{action}`: liga (`""`), atende (`"/accept"`), recusa (`"/decline"`)
+    /// ou desliga (`"/end"`). O resto chega pelo WebSocket.
+    async fn dm_call(&self, channel: ChannelId, action: &str) -> ApiResult<()> {
+        self.send(Method::POST, &format!("/dms/{channel}/call{action}"), None::<&()>)
+            .await
+            .map(drop)
+    }
+
+    /// Liga para o amigo da conversa. Se ele já ligava para você, a chamada é atendida.
+    pub async fn place_call(&self, channel: ChannelId) -> ApiResult<()> {
+        self.dm_call(channel, "").await
+    }
+
+    pub async fn accept_call(&self, channel: ChannelId) -> ApiResult<()> {
+        self.dm_call(channel, "/accept").await
+    }
+
+    pub async fn decline_call(&self, channel: ChannelId) -> ApiResult<()> {
+        self.dm_call(channel, "/decline").await
+    }
+
+    /// Desliga; antes de atenderem, cancela.
+    pub async fn end_call(&self, channel: ChannelId) -> ApiResult<()> {
+        self.dm_call(channel, "/end").await
+    }
+
     // --- Moderação ---------------------------------------------------------------------------
 
     /// `DELETE /guilds/{id}/members/{user}`: expulsa.

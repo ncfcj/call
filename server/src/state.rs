@@ -5,6 +5,7 @@ use sqlx::PgPool;
 
 use crate::{
     auth::jwt::JwtKeys,
+    calls::Calls,
     limit::Limits,
     voice::{LiveKit, RoomAdmin},
     voice_state::VoiceStates,
@@ -25,6 +26,8 @@ pub struct AppState {
     /// Quem tira as pessoas das salas: o próprio LiveKit, ou um de mentira nos testes.
     pub rooms: Arc<dyn RoomAdmin>,
     pub voice_states: Arc<VoiceStates>,
+    /// Chamadas privadas tocando ou atendidas.
+    pub calls: Arc<Calls>,
     pub limits: Arc<Limits>,
     /// Header com o IP do client, escrito por um proxy na frente (ver `limit.rs`).
     pub client_ip_header: Option<HeaderName>,
@@ -53,6 +56,7 @@ impl AppState {
             rooms: Arc::new(livekit.clone()),
             livekit: Arc::new(livekit),
             voice_states: Arc::new(VoiceStates::new()),
+            calls: Arc::default(),
             limits: Arc::default(),
             client_ip_header: None,
             signup_code: None,

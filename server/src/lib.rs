@@ -3,6 +3,7 @@
 
 pub mod access;
 pub mod auth;
+pub mod calls;
 pub mod config;
 pub mod error;
 pub mod limit;

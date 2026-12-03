@@ -69,9 +69,9 @@ async fn friends_talk_in_one_conversation(db: PgPool) {
     assert_eq!(list.body.as_array().unwrap().len(), 1);
     assert_eq!(list.body[0]["last_message_id"], last);
 
-    // A conversa não aparece entre os canais de nenhum servidor nem ganha voz.
+    // A sala de voz da conversa só abre com uma chamada atendida (`tests/calls.rs`).
     let r = send(&app, &ana, "POST", &format!("/channels/{channel}/voice/token"), None).await;
-    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
 
 #[sqlx::test(migrations = "../migrations")]

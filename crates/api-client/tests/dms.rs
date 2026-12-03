@@ -41,11 +41,21 @@ async fn dm_routes_send_the_right_requests() {
 
     assert_eq!(api.dms().await.unwrap(), [dm()]);
     assert_eq!(api.open_dm(BIA).await.unwrap(), dm());
+    let channel = dm().channel_id;
+    api.place_call(channel).await.unwrap();
+    api.accept_call(channel).await.unwrap();
+    api.decline_call(channel).await.unwrap();
+    api.end_call(channel).await.unwrap();
 
     let seen = seen.lock().unwrap().clone();
+    let call = format!("/dms/{}/call", dm().channel_id);
     let expected = [
         ("GET".to_owned(), "/dms".to_owned(), Value::Null),
         ("POST".to_owned(), "/dms".to_owned(), json!({"user_id": BIA})),
+        ("POST".to_owned(), call.clone(), Value::Null),
+        ("POST".to_owned(), format!("{call}/accept"), Value::Null),
+        ("POST".to_owned(), format!("{call}/decline"), Value::Null),
+        ("POST".to_owned(), format!("{call}/end"), Value::Null),
     ];
     assert_eq!(seen, expected);
 }

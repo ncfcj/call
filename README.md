@@ -147,6 +147,7 @@ powershell -ExecutionPolicy Bypass -File scripts\teste-servidores.ps1
 | `teste-websocket.ps1` | Ticket, heartbeat, inscrição, presença, digitação e mensagem em tempo real com três conexões |
 | `teste-client.ps1 -Convite <código>` | Um robô entra no seu servidor e conversa com você no navegador (veja abaixo) |
 | `teste-voz-token.ps1` | Token de voz: emissão, validação no próprio LiveKit e recusas |
+| `teste-chamada-servidor.ps1` | Chamada privada no servidor, com robôs: tocar ao conectar, atender e o token da sala no LiveKit, recusar, cancelar, ligações cruzadas, ocupado, perdida (30 s) e a amizade desfeita |
 | `teste-rate-limit.ps1` | Limite de tentativas (429), tamanho do corpo (413) e formato dos erros |
 | (manual) | Retenção de mensagens (veja abaixo) |
 | (manual) | Chamada de voz entre duas janelas (veja abaixo) |
@@ -217,11 +218,12 @@ LiveKit avisa o servidor de quem entra e sai pelo webhook `POST /livekit/webhook
 | `GET /friends`, `POST /friends/requests` | Bearer | Amigos e pedidos; pede amizade pelo nome de usuário (201, ou 200 se a outra pessoa já tinha pedido) |
 | `POST /friends/requests/{user}/accept`, `DELETE /friends/requests/{user}`, `DELETE /friends/{user}` | Bearer | Aceita, recusa ou cancela um pedido, e desfaz a amizade |
 | `GET /dms`, `POST /dms` | Bearer | Conversas privadas, da última mensagem mais recente para a mais antiga; abre (ou devolve) a conversa com um amigo (403 para quem não é amigo). As mensagens usam `/channels/{id}/messages` |
+| `POST /dms/{id}/call`, `.../call/accept`, `.../call/decline`, `.../call/end` | Bearer | Chamada privada entre amigos: liga (se o outro já ligava, atende), atende, recusa e desliga (antes de atender, cancela). Sem resposta em 30 s, acaba como perdida. 404 para quem não é da conversa, 403 para quem não é mais amigo, 409 para quem já está em outra chamada |
 | `GET/POST /guilds/{id}/channels`, `PATCH/DELETE /channels/{id}` | Bearer | Canais de texto e voz (mudanças só para o dono) |
 | `GET/POST /channels/{id}/messages` | Bearer | Histórico paginado (`before`, `after`, `limit`) e envio de mensagem |
 | `POST /ws/ticket` | Bearer | Ticket de uso único (30 s) para abrir o WebSocket |
-| `GET /ws?ticket=...` | ticket | WebSocket do chat: `SUBSCRIBE`, `MESSAGE_CREATE`, `TYPING_START`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`, `FRIEND_UPDATE`, `FRIEND_PRESENCE`, `DM_TYPING` e heartbeat |
-| `POST /channels/{id}/voice/token` | Bearer | Token do LiveKit para entrar no canal de voz (membros, 5 min) |
+| `GET /ws?ticket=...` | ticket | WebSocket do chat: `SUBSCRIBE`, `MESSAGE_CREATE`, `TYPING_START`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`, `FRIEND_UPDATE`, `FRIEND_PRESENCE`, `DM_TYPING`, `CALL_RING`, `CALL_ACCEPTED`, `CALL_ENDED` e heartbeat |
+| `POST /channels/{id}/voice/token` | Bearer | Token do LiveKit para entrar no canal de voz (membros, 5 min) ou na sala da conversa privada (os dois, só com a chamada atendida) |
 | `POST /livekit/webhook` | assinatura do LiveKit | Entrou e saiu das salas de voz; vira `VOICE_STATE_UPDATE` no WebSocket |
 
 O access token (JWT, 15 min) vai no corpo da resposta e é enviado como

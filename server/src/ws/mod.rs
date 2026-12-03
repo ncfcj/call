@@ -25,6 +25,7 @@ use crate::voice_state::VoiceFlags;
 use crate::{
     access::{MessagePlace, channel_member, channel_rights, guild_member, message_place},
     auth::AuthUser,
+    calls,
     error::{AppError, AppResult},
     routes::{MAX_BODY, friends},
     state::AppState,
@@ -78,7 +79,7 @@ async fn run(state: AppState, user: UserId, mut socket: WebSocket) {
     };
     let mut deadline = Instant::now() + HEARTBEAT_TIMEOUT;
 
-    if send(&mut socket, &hello).await {
+    if send(&mut socket, &hello).await && send_rings(&state, user, &mut socket).await {
         loop {
             tokio::select! {
                 incoming = socket.recv() => {
@@ -120,6 +121,22 @@ async fn run(state: AppState, user: UserId, mut socket: WebSocket) {
     }
     let _ = socket.send(WsMessage::Close(None)).await;
     tracing::info!(conn, %user, "WS desconectado");
+}
+
+/// Quem conecta enquanto uma chamada toca para ele recebe o `CALL_RING` logo depois do `HELLO`.
+/// Devolve `false` se o socket caiu.
+async fn send_rings(state: &AppState, user: UserId, socket: &mut WebSocket) -> bool {
+    for (channel, caller) in state.calls.ringing_for(user) {
+        match calls::ring_event(state, channel, caller).await {
+            Ok(ring) => {
+                if !send(socket, &ring).await {
+                    return false;
+                }
+            }
+            Err(err) => tracing::warn!(error = %err, %channel, "CALL_RING pendente não saiu"),
+        }
+    }
+    true
 }
 
 /// Trata um evento do client. Devolve a resposta direta, se houver.

@@ -578,6 +578,10 @@ impl Store {
             ServerEvent::Error { message, .. } => {
                 leptos::logging::warn!("WS recusou um evento: {message}");
             }
+            // A web está congelada: não toca nem atende a chamada privada.
+            ServerEvent::CallRing { .. }
+            | ServerEvent::CallAccepted { .. }
+            | ServerEvent::CallEnded { .. } => {}
         }
     }
 
