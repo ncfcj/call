@@ -11,3 +11,10 @@
 !web/index.html
 !web/style.css
 !web/vendor
+# O desktop é membro do workspace: sem o manifesto (e um alvo), o cargo nem carrega o workspace.
+!desktop/Cargo.toml
+!desktop/build.rs
+!desktop/src
+# O [patch] do Cargo.toml aponta para estas cópias; sem elas, o workspace não carrega.
+!vendor/libwebrtc
+!vendor/webrtc-sys
