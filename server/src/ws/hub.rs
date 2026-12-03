@@ -8,7 +8,8 @@
 //! por Redis pub/sub ou NATS mantendo a mesma interface.
 //!
 //! Presença: um usuário está online num servidor enquanto tiver ao menos uma conexão inscrita
-//! nele. O `Mutex` nunca é segurado durante um `await`.
+//! nele. Para os amigos, enquanto tiver uma conexão aberta (ADR 0001). O `Mutex` nunca é
+//! segurado durante um `await`.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -73,6 +74,11 @@ impl Inner {
     /// Devolve as conexões lentas, que precisam ser desligadas.
     fn send(&self, guild: GuildId, event: &ServerEvent, except: Option<ConnId>) -> Vec<ConnId> {
         let Some(conns) = self.guilds.get(&guild) else { return Vec::new() };
+        self.enqueue(conns.iter().copied().filter(|id| Some(*id) != except), event)
+    }
+
+    /// Põe o evento na fila das conexões `ids`. Devolve as lentas.
+    fn enqueue(&self, ids: impl Iterator<Item = ConnId>, event: &ServerEvent) -> Vec<ConnId> {
         let json: Outbound = match serde_json::to_string(event) {
             Ok(json) => json.into(),
             Err(err) => {
@@ -81,11 +87,11 @@ impl Inner {
             }
         };
         let mut slow = Vec::new();
-        for id in conns.iter().filter(|id| Some(**id) != except) {
-            if let Some(conn) = self.conns.get(id)
+        for id in ids {
+            if let Some(conn) = self.conns.get(&id)
                 && let Err(mpsc::error::TrySendError::Full(_)) = conn.tx.try_send(json.clone())
             {
-                slow.push(*id);
+                slow.push(id);
             }
         }
         slow
@@ -165,6 +171,32 @@ impl Hub {
     pub fn publish(&self, guild: GuildId, event: &ServerEvent, except: Option<ConnId>) {
         let mut inner = self.inner.lock().unwrap();
         let slow = inner.send(guild, event, except);
+        Self::drop_slow(&mut inner, slow);
+    }
+
+    /// Quantas conexões o usuário tem abertas, inscritas ou não.
+    pub fn connections(&self, user: UserId) -> usize {
+        self.inner.lock().unwrap().conns.values().filter(|c| c.user == user).count()
+    }
+
+    /// Tem alguma conexão aberta: é o online que os amigos veem.
+    pub fn is_online(&self, user: UserId) -> bool {
+        self.connections(user) > 0
+    }
+
+    /// Envia o evento a todas as conexões de cada um de `users`, sem inscrição (ADR 0001).
+    pub fn send_to(&self, users: &[UserId], event: &ServerEvent) {
+        if users.is_empty() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        let ids: Vec<ConnId> = inner
+            .conns
+            .iter()
+            .filter(|(_, c)| users.contains(&c.user))
+            .map(|(id, _)| *id)
+            .collect();
+        let slow = inner.enqueue(ids.into_iter(), event);
         Self::drop_slow(&mut inner, slow);
     }
 
@@ -335,6 +367,33 @@ mod tests {
         hub.publish(guild, &ServerEvent::HeartbeatAck, None);
         assert!(drain(&mut rx_a).is_empty());
         assert_eq!(hub.subscribe(a, guild), vec![user(1)], "pode se inscrever de novo");
+    }
+
+    #[test]
+    fn send_to_reaches_every_connection_of_the_user_without_subscribing() {
+        let hub = Hub::new();
+        let (_a1, mut rx_a1) = hub.register(user(1));
+        let (_a2, mut rx_a2) = hub.register(user(1));
+        let (_b, mut rx_b) = hub.register(user(2));
+        assert_eq!(hub.connections(user(1)), 2);
+        assert!(hub.is_online(user(2)));
+        assert!(!hub.is_online(user(3)));
+
+        hub.send_to(&[user(1)], &ServerEvent::HeartbeatAck);
+        assert_eq!(drain(&mut rx_a1).len(), 1);
+        assert_eq!(drain(&mut rx_a2).len(), 1);
+        assert!(drain(&mut rx_b).is_empty(), "só quem foi chamado recebe");
+    }
+
+    #[test]
+    fn closing_the_last_connection_goes_offline_for_friends() {
+        let hub = Hub::new();
+        let (a1, _r1) = hub.register(user(1));
+        let (a2, _r2) = hub.register(user(1));
+        hub.unregister(a1);
+        assert!(hub.is_online(user(1)), "ainda tem uma conexão");
+        hub.unregister(a2);
+        assert!(!hub.is_online(user(1)));
     }
 
     #[test]

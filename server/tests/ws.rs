@@ -661,3 +661,37 @@ async fn burst_of_events_is_rate_limited_but_heartbeat_is_not(db: PgPool) {
     ws.send(json!({"t": "HEARTBEAT"})).await;
     ws.next_of("HEARTBEAT_ACK").await;
 }
+
+#[sqlx::test(migrations = "../migrations")]
+async fn friend_updates_and_presence_reach_only_friends(db: PgPool) {
+    let server = serve(db).await;
+    let (ana, bia, caio) =
+        (user(&server, "ana").await, user(&server, "bia").await, user(&server, "caio").await);
+    // O caio divide um servidor com a ana, mas não é amigo dela.
+    guild_with_two_members(&server, &ana, &caio).await;
+    let mut a = Client::connect(&server, &ana).await;
+    let mut b = Client::connect(&server, &bia).await;
+    let mut c = Client::connect(&server, &caio).await;
+
+    rest(&server, &ana, "POST", "/friends/requests", Some(json!({"username": "bia"}))).await;
+    let event = b.next_of("FRIEND_UPDATE").await;
+    assert_eq!(event["d"]["relation"], "incoming");
+    assert_eq!(event["d"]["user"]["id"], ana.id.as_str());
+    assert_eq!(a.next_of("FRIEND_UPDATE").await["d"]["relation"], "outgoing");
+
+    rest(&server, &bia, "POST", &format!("/friends/requests/{}/accept", ana.id), None).await;
+    let event = a.next_of("FRIEND_UPDATE").await;
+    assert_eq!(event["d"]["relation"], "friend");
+    assert_eq!(event["d"]["online"], true, "a bia está conectada");
+    b.next_of("FRIEND_UPDATE").await;
+
+    // A bia fecha a única conexão: só a ana, amiga dela, fica sabendo.
+    drop(b);
+    let event = a.next_of("FRIEND_PRESENCE").await;
+    assert_eq!(event["d"], json!({"user_id": bia.id, "status": "offline"}));
+    let mut b = Client::connect(&server, &bia).await;
+    let event = a.next_of("FRIEND_PRESENCE").await;
+    assert_eq!(event["d"]["status"], "online");
+    c.assert_silent().await;
+    b.assert_silent().await;
+}

@@ -5,6 +5,14 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.12.0
+
+- Amigos: o primeiro ícone da barra da esquerda abre os amigos na coluna dos canais, com quem está online destacado, e os pedidos no meio.
+- Peça amizade pelo "+" ao lado de Amigos ou pelo botão direito em alguém de um servidor; a outra pessoa aceita ou recusa.
+- Um ponto vermelho no ícone de Amigos avisa que chegou um pedido.
+- Desfazer uma amizade e cancelar um pedido ficam no botão direito.
+- Os links clicáveis viraram botões.
+
 ## 0.11.0
 
 - O Call se atualiza sem abrir a janela do instalador: baixa a versão nova enquanto você usa e reabre sozinho já atualizado.

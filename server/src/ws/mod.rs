@@ -16,7 +16,9 @@ use axum::{
     },
     response::Response,
 };
-use proto::{ClientEvent, ErrorCode, ServerEvent, UserId, WsQuery, WsTicketResponse};
+use proto::{
+    ClientEvent, ErrorCode, PresenceStatus, ServerEvent, UserId, WsQuery, WsTicketResponse,
+};
 use tokio::time::Instant;
 
 use crate::voice_state::VoiceFlags;
@@ -24,7 +26,7 @@ use crate::{
     access::{channel_member, channel_rights, guild_member},
     auth::AuthUser,
     error::{AppError, AppResult},
-    routes::MAX_BODY,
+    routes::{MAX_BODY, friends},
     state::AppState,
 };
 use hub::ConnId;
@@ -64,6 +66,10 @@ pub async fn upgrade(
 async fn run(state: AppState, user: UserId, mut socket: WebSocket) {
     let (conn, mut queue) = state.hub.register(user);
     tracing::info!(conn, %user, "WS conectado");
+    // A primeira conexão deixa o usuário online para os amigos.
+    if state.hub.connections(user) == 1 {
+        friends::announce(&state, user, PresenceStatus::Online).await;
+    }
 
     let hello = ServerEvent::Hello {
         heartbeat_interval_ms: HEARTBEAT_INTERVAL_MS,
@@ -109,6 +115,9 @@ async fn run(state: AppState, user: UserId, mut socket: WebSocket) {
     }
 
     state.hub.unregister(conn);
+    if !state.hub.is_online(user) {
+        friends::announce(&state, user, PresenceStatus::Offline).await;
+    }
     let _ = socket.send(WsMessage::Close(None)).await;
     tracing::info!(conn, %user, "WS desconectado");
 }

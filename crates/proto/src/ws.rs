@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use chrono::{DateTime, Utc};
 
-use crate::{ChannelId, ErrorCode, Guild, GuildId, Member, Message, Role, UserId, VoiceState};
+use crate::{
+    ChannelId, ErrorCode, Guild, GuildId, Member, Message, Relationship, Role, UserId, VoiceState,
+};
 
 /// Resposta de `POST /ws/ticket`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +107,15 @@ pub enum ServerEvent {
     /// antigos ignoram.
     GuildDelete {
         guild_id: GuildId,
+    },
+    /// A sua relação com alguém mudou: pedido recebido ou enviado, aceito, recusado, cancelado ou
+    /// amizade desfeita. Chega a todas as suas conexões, sem inscrição. Clients antigos ignoram.
+    FriendUpdate(Relationship),
+    /// Um amigo ficou online (abriu a primeira conexão) ou offline (fechou a última). Clients
+    /// antigos ignoram.
+    FriendPresence {
+        user_id: UserId,
+        status: PresenceStatus,
     },
     /// Um evento do client foi recusado. A conexão continua aberta.
     Error {

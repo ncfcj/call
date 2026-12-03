@@ -19,7 +19,11 @@ Depende de: 01 (amizades). ADR `docs/adr/0001`.
   - Conferir os lugares que leem `channels` supondo um servidor (canais do servidor, restrições,
     voz e expurgo) para que um `dm` não apareça nem quebre nada.
 - **Desktop:**
-  - na tela de Amigos, a lista de conversas. Clicar num amigo abre ou cria a conversa.
+  - na tela de Amigos, a lista "MENSAGENS DIRETAS" da coluna dos canais (feita na 01) passa a
+    ficar na ordem da última mensagem enviada ou recebida: se você falou com a Maria hoje e com o
+    João ontem, a Maria fica acima. Quem ainda não tem conversa vem depois, em ordem de nome.
+    Clicar num amigo abre ou cria a conversa: a 01 já seleciona o amigo e mostra o
+    `dm_page` vazio, que ganha o histórico e a caixa de texto.
   - A conversa usa o mesmo painel de mensagens dos canais: histórico paginado, envio e
     "digitando", com o `MessageLog`.
   - Desfeita a amizade, a caixa de texto fica desligada com o aviso.

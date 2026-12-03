@@ -500,7 +500,10 @@ impl Store {
             | ServerEvent::GuildMemberRemove { .. }
             | ServerEvent::ChannelPermissionsUpdate { .. }
             | ServerEvent::GuildUpdate(_)
-            | ServerEvent::GuildDelete { .. } => {}
+            | ServerEvent::GuildDelete { .. }
+            // Nem amigos (ADR 0001).
+            | ServerEvent::FriendUpdate(_)
+            | ServerEvent::FriendPresence { .. } => {}
             ServerEvent::Subscribed { guild_id, online, voice } => {
                 self.online.update(|o| {
                     o.insert(guild_id, online.into_iter().collect());
