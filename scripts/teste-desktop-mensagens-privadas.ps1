@@ -71,15 +71,17 @@ Confirm-Step "abriu a conversa com a $lu, vazia, com a caixa 'Mensagem (Enter en
 $ws = Connect-Ws (Get-Token $lu)
 $dm = Open-Dm $lu $euId
 Send-Ws $ws @{ t = "TYPING_START"; d = @{ channel_id = $dm.channel_id } }
+# O robô não manda heartbeat: fecha logo, antes de o servidor derrubar a conexão.
+Close-Ws $ws
 Confirm-Step "apareceu '$lu está digitando' embaixo da conversa (some em uns 8 s)"
 $r = Send-Dm $lu $euId "oi! tudo bem?"
 Test-Step "a lu manda uma mensagem (201)" ($r.Status -eq 201) "(status $($r.Status))"
 Confirm-Step "a mensagem 'oi! tudo bem?' da $lu apareceu na hora, e o 'digitando' sumiu"
-Write-Host "   Responda 'tudo ótimo' e aperte Enter."
-# A lu também recebe a própria mensagem: espera a sua.
-do { $resposta = Receive-WsOf $ws "MESSAGE_CREATE" 120000 } while ($null -ne $resposta -and $resposta.d.author.id -ne $euId)
-Test-Step "a lu recebeu a sua resposta pelo WebSocket" ($null -ne $resposta -and $resposta.d.content -eq "tudo ótimo") "(chegou: $($resposta.d.content))"
-Close-Ws $ws
+Write-Host "   Responda 'tudo ótimo' e aperte Enter no app."
+Read-Host "Enter aqui quando tiver mandado" | Out-Null
+$historico = @((Invoke-Api GET "/channels/$($dm.channel_id)/messages" $null (Get-Token $lu)).Body)
+$ultima = $historico[-1]
+Test-Step "a lu vê a sua resposta na conversa" ($ultima.author.id -eq $euId -and $ultima.content -eq "tudo ótimo") "(última: $($ultima.content))"
 
 Write-Host ""
 Write-Host "3. A ordem da lista segue a última mensagem." -ForegroundColor Cyan
