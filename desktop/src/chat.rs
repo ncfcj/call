@@ -2079,7 +2079,7 @@ impl Chat {
         .padding(24)
         // Mesmo tamanho em todas as abas, encolhendo numa janela menor; o conteúdo rola.
         .width(Length::Fill)
-        .max_width(760)
+        .max_width(680)
         .height(Length::Fill)
         .max_height(680)
         .style(|_| card_style())
@@ -2517,7 +2517,7 @@ impl Chat {
             option("Teste", test.into()),
         ]
         .spacing(24)
-        // Um pouco mais estreito que a aba (cerca de 690 px), para os campos não irem de ponta a ponta.
+        // Um pouco mais estreito que a aba, com um respiro antes da barra de rolagem.
         .max_width(600);
         // A barra de rolagem fica ao lado dos campos, não por cima deles.
         scrollable(content).spacing(12).into()
