@@ -295,6 +295,12 @@ async fn connecting_while_it_rings_gets_the_ring(db: PgPool) {
     assert_eq!(ring["d"]["caller"]["id"], ana.id.as_str());
     let mut a = Client::connect(&server, &ana).await;
     a.assert_no_call().await;
+    // A conexão segue viva depois do toque pendente.
+    assert_eq!(
+        post(&server, &bia, &format!("/dms/{dm}/call/accept")).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(b.next_call().await["t"], "CALL_ACCEPTED");
 }
 
 /// Webhook como o LiveKit manda: corpo JSON e um JWT com o SHA-256 do corpo.

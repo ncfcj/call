@@ -225,6 +225,16 @@ mod tests {
     }
 
     #[test]
+    fn remove_between_needs_both() {
+        let (dm, _, ana, bia, teo) = ids();
+        let calls = Calls::default();
+        calls.place(dm, ana, bia).unwrap();
+        assert!(calls.remove_between(teo, bia).is_none(), "só a bia está nela");
+        assert_eq!(calls.remove_between(bia, ana).map(|(c, _)| c), Some(dm));
+        assert!(calls.ringing_for(bia).is_empty());
+    }
+
+    #[test]
     fn expire_only_takes_the_same_unanswered_call() {
         let (dm, _, ana, bia, _) = ids();
         let calls = Calls::new(Duration::ZERO);

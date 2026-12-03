@@ -83,6 +83,13 @@ mod tests {
     }
 
     #[test]
+    fn has_is_only_the_two() {
+        let (ana, bia, teo) = users();
+        let call = CallState::ring(ana, bia, 0);
+        assert!(call.has(ana) && call.has(bia) && !call.has(teo));
+    }
+
+    #[test]
     fn only_the_callee_accepts_and_only_while_ringing() {
         let (ana, bia, teo) = users();
         let mut call = CallState::ring(ana, bia, 0);
