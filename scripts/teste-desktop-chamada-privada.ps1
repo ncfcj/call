@@ -1,0 +1,181 @@
+﻿# Teste da chamada privada no app desktop (chamada-privada 02): receber com o diálogo e o toque,
+# recusar, deixar desistir, atender e desligar, ligar e cancelar, uma voz por vez e ligar para
+# quem está offline.
+#
+# Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
+#   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-chamada-privada.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-chamada-privada.ps1 -Api http://127.0.0.1:3001
+#
+# Você (no app) e a robô lu, que liga, atende e desliga pela API. O áudio da lu não existe: a
+# fala de verdade (ouvir e ser ouvido, mudo e Push-to-Talk) precisa de duas pessoas. Para isso,
+# abra o app em outra máquina (ou numa segunda conta do Windows) com outra conta, faça amizade e
+# liguem um para o outro.
+
+param([string]$Api = "http://127.0.0.1:3000")
+
+$ErrorActionPreference = "Stop"
+. "$PSScriptRoot\comum.ps1"
+
+function Confirm-Step([string]$Pergunta) {
+    $resposta = Read-Host "Confere: $($Pergunta)? (s/n)"
+    Test-Step $Pergunta ($resposta.Trim() -eq "s")
+}
+
+# O token da lu, guardado por 10 minutos (o login tem limite por IP).
+$script:tokens = @{}
+function Get-Token([string]$Nome) {
+    $guardado = $script:tokens[$Nome]
+    if ($guardado -and $guardado.Ate -gt (Get-Date)) { return $guardado.Token }
+    $r = Invoke-Api POST "/auth/login" @{ username = $Nome; password = "senha-forte-1" }
+    if ($r.Status -ne 200) { throw "login do $Nome falhou (status $($r.Status))" }
+    $script:tokens[$Nome] = @{ Token = $r.Body.access_token; Ate = (Get-Date).AddMinutes(10) }
+    $r.Body.access_token
+}
+
+# A robô conecta o WebSocket para ver os eventos da chamada. Ela não manda heartbeat: cada passo
+# abre e fecha a sua conexão antes de o servidor derrubá-la (60 s).
+function Connect-Robo {
+    $ws = Connect-Ws (Get-Token $lu)
+    [void](Receive-WsOf $ws "HELLO")
+    $ws
+}
+
+# Próximo evento de chamada que a lu recebe (pula presença e amizade), ou $null no prazo.
+function Receive-Call($Client, [int]$TimeoutMs = 3000) {
+    while ($true) {
+        $ev = Receive-Ws $Client $TimeoutMs
+        if ($null -eq $ev -or $ev.t -like "CALL_*") { return $ev }
+    }
+}
+
+function Call-Api([string]$Acao) {
+    (Invoke-Api POST "/dms/$dm/call$Acao" $null (Get-Token $lu)).Status
+}
+
+$health = Invoke-Api GET "/health"
+if ($health.Status -ne 200) { throw "API fora do ar em $Api" }
+$versao = (Select-String -Path "$PSScriptRoot\..\Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+if ($health.Body.version -ne $versao) {
+    throw "O servidor em $Api é a v$($health.Body.version), e este teste é da v$versao. Pare o servidor e rode de novo: cargo run -p call-server"
+}
+Write-Host "Compilando o app (a primeira vez demora)..."
+cargo build -q -p call-desktop
+$env:CALL_API_URL = $Api
+$exe = Join-Path (cargo metadata -q --format-version 1 --no-deps | ConvertFrom-Json).target_directory "debug\call-desktop.exe"
+Start-Process $exe | Out-Null
+Write-Host "O app abriu na janela 'Call' (veja na barra de tarefas se ficou atrás desta).`n"
+
+$sufixo = Get-Random -Maximum 99999
+$lu = "lu$sufixo"
+New-User $lu | Out-Null
+
+Write-Host "1. No app, entre com a sua conta e abra Amigos (o primeiro ícone da barra da esquerda)." -ForegroundColor Cyan
+$eu = (Read-Host "Qual é o seu nome de usuário (o do login)").Trim().ToLower()
+$r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token $lu)
+Test-Step "a $lu pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
+Write-Host "   Aceite o pedido da $lu e clique nela, em 'MENSAGENS DIRETAS'."
+Read-Host "Enter quando a conversa com a $lu estiver aberta" | Out-Null
+$amigos = @((Invoke-Api GET "/friends" $null (Get-Token $lu)).Body | Where-Object { $_.relation -eq "friend" })
+Test-Step "para a lu, vocês são amigos" ($amigos.Count -eq 1)
+$euId = $amigos[0].user.id
+$dm = (Invoke-Api POST "/dms" @{ user_id = $euId } (Get-Token $lu)).Body.channel_id
+Confirm-Step "o cabeçalho da conversa tem o botão verde 'Ligar' à direita"
+
+Write-Host ""
+Write-Host "2. A $lu liga. Recuse." -ForegroundColor Cyan
+$ws = Connect-Robo
+Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
+[void](Receive-Call $ws)
+Confirm-Step "apareceu o diálogo '$lu está ligando' com Atender e Recusar, e um toque soa em loop"
+Write-Host "   Clique em Recusar."
+$ev = Receive-Call $ws 50000
+Test-Step "a lu recebe CALL_ENDED declined" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "declined") "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Close-Ws $ws
+Confirm-Step "o diálogo fechou e o toque parou"
+
+Write-Host ""
+Write-Host "3. Minimize o app (o _ da janela). A $lu liga e você não atende." -ForegroundColor Cyan
+Read-Host "Enter quando tiver minimizado" | Out-Null
+$ws = Connect-Robo
+Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
+[void](Receive-Call $ws)
+Confirm-Step "o botão do Call na barra de tarefas pisca, e o toque soa"
+Write-Host "   Não atenda: a chamada desiste em 30 s."
+$ev = Receive-Call $ws 40000
+Test-Step "a lu recebe CALL_ENDED missed" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "missed") "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Close-Ws $ws
+Write-Host "   Volte para o app."
+Confirm-Step "o toque parou, a barra parou de piscar e o aviso no alto diz 'Chamada perdida de $lu.'"
+
+Write-Host ""
+Write-Host "4. A $lu liga. Atenda, e ela desliga." -ForegroundColor Cyan
+$ws = Connect-Robo
+Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
+[void](Receive-Call $ws)
+Write-Host "   Clique em Atender."
+$ev = Receive-Call $ws 50000
+Test-Step "a lu recebe CALL_ACCEPTED" ($ev.t -eq "CALL_ACCEPTED") "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Confirm-Step "o diálogo fechou, o cabeçalho diz 'Em chamada', e o painel embaixo da coluna mostra 'Voz conectada', 'Em chamada com $lu' e o botão Desligar"
+Test-Step "a lu desliga (204)" ((Call-Api "/end") -eq 204)
+Close-Ws $ws
+Confirm-Step "o painel de voz sumiu, o aviso diz 'A chamada com $lu terminou.' e o botão 'Ligar' voltou"
+
+Write-Host ""
+Write-Host "5. Você liga e cancela." -ForegroundColor Cyan
+$ws = Connect-Robo
+Write-Host "   Clique em 'Ligar'."
+$ev = Receive-Call $ws 50000
+Test-Step "a lu recebe o CALL_RING de você" ($ev.t -eq "CALL_RING" -and $ev.d.caller.id -eq $euId) "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Confirm-Step "o cabeçalho mostra 'Chamando $lu...' com o botão Cancelar"
+Write-Host "   Clique em Cancelar."
+$ev = Receive-Call $ws 50000
+Test-Step "a lu recebe CALL_ENDED cancelled" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "cancelled") "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Close-Ws $ws
+Confirm-Step "o 'Chamando...' sumiu e o botão 'Ligar' voltou"
+
+Write-Host ""
+Write-Host "6. Uma voz por vez. A $lu cria um servidor para você entrar no canal de voz." -ForegroundColor Cyan
+$guild = (Invoke-Api POST "/guilds" @{ name = "Voz da $lu" } (Get-Token $lu)).Body
+$codigo = New-Invite $guild.id (Get-Token $lu)
+Write-Host "   No app, entre no servidor com o convite $codigo (o + da barra da esquerda) e volte para a conversa com a $lu."
+Read-Host "Enter quando tiver entrado e voltado para a conversa" | Out-Null
+$ws = Connect-Robo
+Write-Host "   Clique em 'Ligar'."
+[void](Receive-Call $ws 50000)
+Test-Step "a lu atende (204)" ((Call-Api "/accept") -eq 204)
+Confirm-Step "você está em chamada com a $lu (o painel mostra 'Em chamada com $lu')"
+Write-Host "   Entre no canal de voz 'Geral' do servidor 'Voz da $lu'."
+$ev = Receive-Call $ws 50000
+Test-Step "a chamada privada acabou: a lu recebe CALL_ENDED hung_up" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "hung_up") "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Close-Ws $ws
+Confirm-Step "o painel mostra 'Voz conectada' e o nome do canal 'Geral', com 'Sair da voz'"
+Write-Host "   Ainda no canal de voz, a $lu liga."
+Write-Host "   Volte para Amigos e a conversa com a $lu (o diálogo aparece em qualquer tela)."
+$ws = Connect-Robo
+Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
+[void](Receive-Call $ws)
+Write-Host "   Clique em Atender."
+$ev = Receive-Call $ws 50000
+Test-Step "a lu recebe CALL_ACCEPTED" ($ev.t -eq "CALL_ACCEPTED")
+Confirm-Step "você saiu do canal 'Geral', e o painel mostra 'Em chamada com $lu'"
+Write-Host "   Clique em Desligar, no painel."
+$ev = Receive-Call $ws 50000
+Test-Step "a lu recebe CALL_ENDED hung_up" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "hung_up") "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Close-Ws $ws
+
+Write-Host ""
+Write-Host "7. Ligar para a $lu offline, e ela conectar enquanto toca." -ForegroundColor Cyan
+Write-Host "   Clique em 'Ligar' e, em seguida, Enter aqui (dentro de 30 s)."
+Read-Host "Enter logo depois de clicar em Ligar" | Out-Null
+$ws = Connect-Robo
+$ev = Receive-Call $ws
+Test-Step "a lu conecta e recebe o CALL_RING que ainda toca" ($ev.t -eq "CALL_RING" -and $ev.d.caller.id -eq $euId) "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Test-Step "a lu atende (204)" ((Call-Api "/accept") -eq 204)
+Confirm-Step "o painel mostra 'Em chamada com $lu'"
+Test-Step "a lu desliga (204)" ((Call-Api "/end") -eq 204)
+Close-Ws $ws
+
+Write-Host ""
+Write-Host "Regressão: rode também scripts\teste-desktop-voz.ps1 e scripts\teste-desktop-ptt.ps1."
+if ($script:falhas -gt 0) { Write-Host "`n$($script:falhas) falha(s)." -ForegroundColor Red; exit 1 }
+Write-Host "`nChamada privada no app desktop (chamada-privada 02) OK." -ForegroundColor Green

@@ -5,6 +5,12 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.16.0
+
+- Ligue para um amigo pelo botão "Ligar" na conversa privada, e atenda ou recuse quando ele ligar.
+- A chamada recebida toca um som e faz o Call piscar na barra de tarefas com o app minimizado.
+- Uma voz por vez: atender ou ligar sai do canal de voz, e entrar num canal de voz desliga a chamada.
+
 ## 0.15.0
 
 - O servidor já faz chamadas de voz privadas entre amigos. O botão de ligar chega ao app na próxima versão.

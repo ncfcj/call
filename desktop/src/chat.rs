@@ -31,10 +31,12 @@ use proto::{
 };
 
 use crate::{
+    dm_call::{self, DmCall},
     friends, gateway,
     mic_test::MicTest,
     moderation::{self, Item},
     ptt::{self, Ptt},
+    ringtone::Ringer,
     settings::{self, Alerts, Settings},
     taskbar, theme,
     voice::{self, Call, Device},
@@ -198,6 +200,14 @@ pub enum Msg {
     CancelFriend(UserId),
     /// O pedido ou a amizade com essa pessoa acabou.
     FriendRemoved(UserId, Res<()>),
+    /// Liga para o amigo desta conversa (ou atende, se ele já ligava).
+    PlaceCall(ChannelId),
+    AcceptCall,
+    DeclineCall,
+    /// Cancela a ligação ou desliga a chamada.
+    EndCall,
+    /// Resposta de ligar, atender, recusar ou desligar.
+    CallSent(Res<()>),
 }
 
 /// As seções das Configurações.
@@ -395,6 +405,8 @@ pub struct Chat {
     dm_open: Option<UserId>,
     /// As suas conversas privadas (ADR 0001).
     dms: Vec<Dm>,
+    /// A chamada privada tocando ou em andamento.
+    dm_call: Option<DmCall>,
 }
 
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
@@ -471,6 +483,7 @@ impl Chat {
             friend_menu: None,
             dm_open: None,
             dms: Vec::new(),
+            dm_call: None,
         };
         let guilds = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
         let task = Task::batch([guilds, chat.load_friends(), chat.load_dms()]);
@@ -892,7 +905,11 @@ impl Chat {
                 self.notify(format!("{owner} agora é o dono de {}.", guild.name));
                 return self.guild_updated(guild);
             }
-            Msg::JoinVoice(guild, channel) => return self.join_voice(guild, channel),
+            // Uma voz por vez: entrar num canal de servidor encerra a chamada privada.
+            Msg::JoinVoice(guild, channel) => {
+                let end = self.end_dm_call();
+                return Task::batch([end, self.join_voice(Some(guild), channel)]);
+            }
             Msg::VoiceJoined(session, result) => {
                 let current = self.call.as_mut().filter(|c| c.session == session);
                 match (current, result) {
@@ -951,6 +968,11 @@ impl Chat {
                         );
                     }
                     voice::Event::Uplink(false) => {}
+                    voice::Event::Disconnected if call.guild.is_none() => {
+                        let task = self.end_dm_call();
+                        self.notify("A chamada caiu: a conexão de voz fechou.");
+                        return task;
+                    }
                     voice::Event::Disconnected => {
                         let task = self.leave_voice();
                         self.notify("Você saiu da chamada de voz: a conexão caiu.");
@@ -959,6 +981,38 @@ impl Chat {
                 }
             }
             Msg::LeaveVoice => return self.leave_voice(),
+            Msg::PlaceCall(channel) => return self.place_call(channel),
+            Msg::AcceptCall => {
+                let Some(call) = self.dm_call.as_mut().filter(|c| c.ringing_me()) else {
+                    return Task::none();
+                };
+                call.mine = true;
+                call.ringer = None;
+                let channel = call.channel;
+                // Uma voz por vez: atender sai do canal de voz do servidor.
+                let leave = self.leave_voice();
+                let accept = self
+                    .call(move |api| async move { api.accept_call(channel).await }, Msg::CallSent);
+                return Task::batch([leave, accept, attention(false)]);
+            }
+            Msg::DeclineCall => {
+                let Some(call) = self.dm_call.take() else { return Task::none() };
+                let channel = call.channel;
+                let decline = self
+                    .call(move |api| async move { api.decline_call(channel).await }, Msg::CallSent);
+                return Task::batch([decline, attention(false)]);
+            }
+            Msg::EndCall => return self.end_dm_call(),
+            Msg::CallSent(Err(err)) => {
+                // A chamada que não saiu não fica pendurada na tela.
+                if let Some(call) = self.dm_call.take() {
+                    let leave = if call.active() { self.leave_voice() } else { Task::none() };
+                    self.report(&err);
+                    return Task::batch([leave, attention(false)]);
+                }
+                self.report(&err);
+            }
+            Msg::CallSent(Ok(())) => {}
             Msg::ToggleMute => {
                 self.controls.toggle_mute();
                 self.apply_controls();
@@ -1183,7 +1237,8 @@ impl Chat {
 
     // --- Voz --------------------------------------------------------------------------------
 
-    fn join_voice(&mut self, guild: GuildId, channel: ChannelId) -> Task<Msg> {
+    /// Entra na sala de `channel`: um canal de voz de `guild`, ou a conversa privada (`None`).
+    fn join_voice(&mut self, guild: Option<GuildId>, channel: ChannelId) -> Task<Msg> {
         if self.call.as_ref().is_some_and(|c| c.channel == channel) {
             return Task::none();
         }
@@ -1212,10 +1267,63 @@ impl Chat {
         Task::perform(call.close(), |()| Msg::Done)
     }
 
+    /// Liga para o amigo da conversa. Se ele já ligava, o servidor junta as duas e atende.
+    fn place_call(&mut self, channel: ChannelId) -> Task<Msg> {
+        if self.dm_call.as_ref().is_some_and(|c| c.channel != channel || c.i_called()) {
+            return Task::none();
+        }
+        if let Some(call) = &mut self.dm_call {
+            call.mine = true;
+            call.ringer = None;
+        } else {
+            let Some(dm) = self.dms.iter().find(|d| d.channel_id == channel) else {
+                return Task::none();
+            };
+            self.dm_call = Some(DmCall::outgoing(self.me.id, channel, dm.user.clone()));
+        }
+        // Uma voz por vez: ligar sai do canal de voz do servidor.
+        let leave = self.leave_voice();
+        let place =
+            self.call(move |api| async move { api.place_call(channel).await }, Msg::CallSent);
+        Task::batch([leave, place])
+    }
+
+    /// Cancela ou desliga a chamada privada, se houver, e sai da sala dela.
+    fn end_dm_call(&mut self) -> Task<Msg> {
+        let Some(call) = self.dm_call.take() else { return Task::none() };
+        let channel = call.channel;
+        let leave = if self.call.as_ref().is_some_and(|c| c.channel == channel) {
+            self.leave_voice()
+        } else {
+            Task::none()
+        };
+        let end = self.call(move |api| async move { api.end_call(channel).await }, Msg::CallSent);
+        Task::batch([leave, end])
+    }
+
+    /// Um amigo está ligando: o diálogo, o toque e, fora de foco, o botão piscando na barra.
+    fn on_ring(&mut self, channel: ChannelId, caller: User) -> Task<Msg> {
+        // A sua própria ligação (desta ou de outra janela), ou já em outra chamada.
+        if caller.id == self.me.id || self.dm_call.is_some() {
+            return Task::none();
+        }
+        let mut call = DmCall::incoming(self.me.id, channel, caller);
+        match Ringer::start(self.prefs.output.clone()) {
+            Ok(ringer) => call.ringer = Some(ringer),
+            Err(err) => log::warn!("chamada: o toque não abriu ({err})"),
+        }
+        self.dm_call = Some(call);
+        if self.focused { Task::none() } else { attention(true) }
+    }
+
     /// Avisa o servidor do canal de voz (só depois de conectado ao LiveKit) e do mute e deaf.
     fn send_voice_state(&self) {
-        let channel_id =
-            self.call.as_ref().filter(|c| c.status != voice::Status::Connecting).map(|c| c.channel);
+        // A sala da conversa privada não é de servidor: o servidor sabe dela pela chamada.
+        let channel_id = self
+            .call
+            .as_ref()
+            .filter(|c| c.status != voice::Status::Connecting && c.guild.is_some())
+            .map(|c| c.channel);
         self.send_ws(ClientEvent::VoiceStateUpdate {
             channel_id,
             muted: self.controls.muted,
@@ -1359,6 +1467,39 @@ impl Chat {
     fn apply(&mut self, event: ServerEvent) -> Task<Msg> {
         match event {
             ServerEvent::Hello { message_ttl_days, .. } => self.message_ttl_days = message_ttl_days,
+            ServerEvent::CallRing { channel_id, caller } => {
+                return self.on_ring(channel_id, caller);
+            }
+            ServerEvent::CallAccepted { channel_id } => {
+                let Some(call) = self.dm_call.as_mut().filter(|c| c.channel == channel_id) else {
+                    return Task::none();
+                };
+                if !call.mine {
+                    // Outra janela sua atendeu.
+                    self.dm_call = None;
+                    return attention(false);
+                }
+                call.ringer = None;
+                let callee = call.state.callee;
+                let _ = call.state.accept(callee, 0);
+                return Task::batch([self.join_voice(None, channel_id), attention(false)]);
+            }
+            ServerEvent::CallEnded { channel_id, reason } => {
+                let Some(call) = self.dm_call.take_if(|c| c.channel == channel_id) else {
+                    return Task::none();
+                };
+                self.notify(dm_call::ended_notice(
+                    reason,
+                    call.i_called(),
+                    &call.peer.display_name,
+                ));
+                let leave = if self.call.as_ref().is_some_and(|c| c.channel == channel_id) {
+                    self.leave_voice()
+                } else {
+                    Task::none()
+                };
+                return Task::batch([leave, attention(false)]);
+            }
             ServerEvent::Subscribed { guild_id, online, voice } => {
                 self.online.insert(guild_id, online.into_iter().collect());
                 let tasks: Vec<_> =
@@ -1471,12 +1612,8 @@ impl Chat {
             ServerEvent::FriendPresence { user_id, status } => {
                 friends::set_online(&mut self.friends, user_id, status == PresenceStatus::Online);
             }
-            // O servidor recusar um evento não muda a tela. A chamada privada chega na issue 02.
-            ServerEvent::HeartbeatAck
-            | ServerEvent::Error { .. }
-            | ServerEvent::CallRing { .. }
-            | ServerEvent::CallAccepted { .. }
-            | ServerEvent::CallEnded { .. } => {}
+            // O servidor recusar um evento não muda a tela.
+            ServerEvent::HeartbeatAck | ServerEvent::Error { .. } => {}
         }
         Task::none()
     }
@@ -1531,7 +1668,7 @@ impl Chat {
         self.online.remove(&guild);
         self.members.remove(&guild);
         self.voice_states.remove(&guild);
-        let leave = if self.call.as_ref().is_some_and(|c| c.guild == guild) {
+        let leave = if self.call.as_ref().is_some_and(|c| c.guild == Some(guild)) {
             self.leave_voice()
         } else {
             Task::none()
@@ -1841,6 +1978,10 @@ impl Chat {
         if let Some(confirm) = self.confirm {
             layers.push(modal(self.confirm_dialog(confirm)));
         }
+        // Atendido aqui, o diálogo some enquanto a sala conecta.
+        if let Some(call) = self.dm_call.as_ref().filter(|c| c.ringing_me() && !c.mine) {
+            layers.push(modal(incoming_call(call)));
+        }
         let menu = self
             .guild_menu_view()
             .or_else(|| self.member_menu_view())
@@ -1869,11 +2010,12 @@ impl Chat {
         let (identity, at) = self.volume_open.clone()?;
         let name = call.participants.iter().find(|p| p.identity == identity)?.name.clone();
         let remove = identity.parse().ok().map(UserId).and_then(|user| {
-            let guild = self.guilds.iter().find(|g| g.id == call.guild)?;
-            let target = self.member(call.guild, user)?;
+            let gid = call.guild?;
+            let guild = self.guilds.iter().find(|g| g.id == gid)?;
+            let target = self.member(gid, user)?;
             let action = moderation::Action::RemoveFromVoice;
-            moderation::can(guild, self.me.id, self.my_role(call.guild), action, target)
-                .then_some(Msg::Moderate(call.guild, user, Mod::RemoveFromVoice(call.channel)))
+            moderation::can(guild, self.me.id, self.my_role(gid), action, target)
+                .then_some(Msg::Moderate(gid, user, Mod::RemoveFromVoice(call.channel)))
         });
         let height = if remove.is_some() { 130.0 } else { 96.0 };
         let volume = self.volumes.get(&identity).copied().unwrap_or(100);
@@ -2312,19 +2454,28 @@ impl Chat {
             voice::Status::Reconnecting => ("Voz reconectando...", theme::DANGER),
             voice::Status::NoUplink => ("Seu áudio não sai", theme::DANGER),
         };
-        let name = self
-            .channels
-            .get(&call.guild)
-            .and_then(|list| list.iter().find(|c| c.id == call.channel))
-            .map(|c| c.name.as_str())
-            .unwrap_or_default();
+        let name = match call.guild {
+            Some(guild) => self
+                .channels
+                .get(&guild)
+                .and_then(|list| list.iter().find(|c| c.id == call.channel))
+                .map(|c| c.name.clone())
+                .unwrap_or_default(),
+            None => self
+                .dm_call
+                .as_ref()
+                .map(|d| format!("Em chamada com {}", d.peer.display_name))
+                .unwrap_or_default(),
+        };
+        let (leave, msg) = if call.guild.is_some() {
+            ("Sair da voz", Msg::LeaveVoice)
+        } else {
+            ("Desligar", Msg::EndCall)
+        };
         row![
             column![text(label).size(12).color(color).font(bold()), text(name).size(12)]
                 .width(Length::Fill),
-            button(text("Sair da voz").size(12))
-                .padding([4, 8])
-                .on_press(Msg::LeaveVoice)
-                .style(button::danger),
+            button(text(leave).size(12)).padding([4, 8]).on_press(msg).style(button::danger),
         ]
         .align_y(iced::Alignment::Center)
         .into()
@@ -3134,8 +3285,7 @@ impl Chat {
             text!("@{}", person.username).size(12).color(theme::MUTED),
         ]
         .spacing(10)
-        .align_y(iced::Alignment::Center)
-        .into();
+        .align_y(iced::Alignment::Center);
         let Some(dm) = dm else {
             return Some(
                 column![
@@ -3146,9 +3296,35 @@ impl Chat {
             );
         };
         let friends = friend.is_some_and(|r| r.relation == Relation::Friend);
+        let header = row![header, space().width(Length::Fill), self.call_controls(dm, friends)]
+            .align_y(iced::Alignment::Center)
+            .into();
         let blocked = (!friends).then(|| "Vocês não são mais amigos".to_owned());
         let name = person.display_name.clone();
         Some(self.conversation(header, dm.channel_id, move |_| name.clone(), blocked))
+    }
+
+    /// No cabeçalho da conversa: o botão de ligar, ou "Chamando Fulano..." com o de cancelar.
+    fn call_controls(&self, dm: &Dm, friends: bool) -> Element<'_, Msg> {
+        let here = self.dm_call.as_ref().filter(|c| c.channel == dm.channel_id);
+        match here {
+            Some(call) if call.i_called() && !call.active() => row![
+                text!("Chamando {}...", call.peer.display_name).size(13).color(theme::MUTED),
+                button(text("Cancelar").size(13)).on_press(Msg::EndCall).style(button::danger),
+            ]
+            .spacing(10)
+            .align_y(iced::Alignment::Center)
+            .into(),
+            Some(call) if call.active() => {
+                text("Em chamada").size(13).color(theme::ONLINE).font(bold()).into()
+            }
+            _ => button(text("Ligar").size(13))
+                .on_press_maybe(
+                    (friends && self.dm_call.is_none()).then_some(Msg::PlaceCall(dm.channel_id)),
+                )
+                .style(button::success)
+                .into(),
+        }
     }
 
     /// A barra lateral com Amigos aberto, como a das mensagens diretas do Discord: o item Amigos
@@ -3699,6 +3875,35 @@ fn member_rows(any: bool, rows: Vec<Element<'_, Msg>>) -> Element<'_, Msg> {
         scrollable(Column::with_children(rows).spacing(2).padding(6)).into()
     };
     container(body).width(Length::Fill).height(Length::Fill).style(|_| section_style()).into()
+}
+
+/// "Fulano está ligando", com Atender e Recusar, no estilo dos outros diálogos.
+fn incoming_call(call: &DmCall) -> Element<'_, Msg> {
+    let name = call.peer.display_name.as_str();
+    container(
+        column![
+            avatar(name, theme::ONLINE),
+            text!("{name} está ligando").size(18).font(bold()),
+            text!("@{}", call.peer.username).size(13).color(theme::MUTED),
+            row![
+                button(text("Atender").size(13)).on_press(Msg::AcceptCall).style(button::success),
+                button(text("Recusar").size(13)).on_press(Msg::DeclineCall).style(button::danger),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12)
+        .align_x(iced::Alignment::Center),
+    )
+    .padding(24)
+    .width(320)
+    .style(|_| card_style())
+    .into()
+}
+
+/// Pisca o botão do Call na barra de tarefas (e a janela) até ela ganhar o foco, ou para.
+fn attention(on: bool) -> Task<Msg> {
+    let level = on.then_some(iced::window::UserAttention::Critical);
+    iced::window::oldest().and_then(move |id| iced::window::request_user_attention(id, level))
 }
 
 /// Um diálogo do tamanho dado, com o estilo dos cartões.

@@ -4,11 +4,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chat;
+mod dm_call;
 mod friends;
 mod gateway;
 mod mic_test;
 mod moderation;
 mod ptt;
+mod ringtone;
 mod session;
 mod settings;
 mod taskbar;

@@ -125,7 +125,8 @@ pub enum Event {
 
 /// A chamada atual.
 pub struct Call {
-    pub guild: GuildId,
+    /// O servidor do canal de voz; `None` na chamada privada.
+    pub guild: Option<GuildId>,
     pub channel: ChannelId,
     pub status: Status,
     pub participants: Vec<Participant>,
@@ -142,7 +143,7 @@ pub struct Call {
 }
 
 impl Call {
-    pub fn new(guild: GuildId, channel: ChannelId, session: u64) -> Self {
+    pub fn new(guild: Option<GuildId>, channel: ChannelId, session: u64) -> Self {
         Self {
             guild,
             channel,
