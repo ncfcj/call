@@ -48,3 +48,6 @@ Depende de: 02 (conversas privadas).
   (até "9+") e no botão de Amigos (o total das conversas); ponto no ícone do servidor com canal
   não lido; e a aba Avisos nas Configurações, que desliga cada um dos três (`alert_servers`,
   `alert_friends`, `alert_taskbar` no `config.txt`).
+- 03/12/2026 (agente): o número usa a Noto Sans Bold embutida, cortada nos dígitos e no "+"
+  (`desktop/assets/digits.ttf`, 2,9 KB, OFL sem nome reservado, licença em `digits-OFL.txt`),
+  em vez da Segoe UI do Windows.

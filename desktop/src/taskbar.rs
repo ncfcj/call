@@ -58,7 +58,7 @@ fn dot_svg(count: usize) -> String {
     let (label, size) = if count > 9 { ("9+".to_owned(), 8) } else { (count.to_string(), 11) };
     let dot = include_str!("../assets/dot.svg").trim_end().trim_end_matches("</svg>");
     format!(
-        "{dot}<text x=\"8\" y=\"8\" dy=\"0.35em\" text-anchor=\"middle\" font-family=\"Segoe UI\" \
+        "{dot}<text x=\"8\" y=\"8\" dy=\"0.35em\" text-anchor=\"middle\" \
          font-weight=\"bold\" font-size=\"{size}\" fill=\"#fff\">{label}</text></svg>"
     )
 }
@@ -69,9 +69,11 @@ fn dot_svg(count: usize) -> String {
 fn dot_bits(side: u32, count: usize) -> (Vec<u8>, Vec<u8>) {
     use resvg::{tiny_skia, usvg};
     let mut options = usvg::Options::default();
-    // A fonte do número é a do Windows; sem ela (fora do Windows) sai só o círculo.
-    if let Ok(font) = std::fs::read(r"C:\Windows\Fonts\segoeuib.ttf") {
-        options.fontdb_mut().load_font_data(font);
+    // A Noto Sans Bold só com os dígitos e o "+" (licença em `assets/digits-OFL.txt`), dentro do
+    // executável: o número sai igual em qualquer máquina.
+    options.fontdb_mut().load_font_data(include_bytes!("../assets/digits.ttf").to_vec());
+    if let Some(family) = options.fontdb.faces().next().and_then(|f| f.families.first()) {
+        options.font_family = family.0.clone();
     }
     let tree = usvg::Tree::from_str(&dot_svg(count), &options).expect("o SVG do ponto é válido");
     let mut pixmap = tiny_skia::Pixmap::new(side, side).expect("lado maior que zero");
@@ -111,8 +113,7 @@ mod tests {
         assert!(dot_svg(3).starts_with("<svg"));
         assert!(dot_svg(3).ends_with(">3</text></svg>"));
         assert!(dot_svg(12).ends_with(">9+</text></svg>"));
-        // No Windows a fonte existe, e o número sai em branco por cima do vermelho.
-        #[cfg(windows)]
+        // A fonte embutida desenha o número em branco por cima do vermelho.
         assert!(dot_bits(32, 3).1.chunks(4).any(|p| p == [0xFF, 0xFF, 0xFF, 0xFF]));
     }
 }
