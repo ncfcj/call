@@ -181,6 +181,8 @@ pub enum Msg {
     FriendName(String),
     /// O menu do botão direito num amigo ou pedido.
     FriendMenu(UserId),
+    /// Abre a conversa com este amigo (clique na lista de mensagens diretas).
+    OpenDm(UserId),
     /// Pede amizade a este nome de usuário (pela caixa ou pelo menu de um membro).
     AddFriend(String),
     FriendAdded(Res<Relationship>),
@@ -374,6 +376,8 @@ pub struct Chat {
     friends: Vec<Relationship>,
     friends_open: bool,
     friend_menu: Option<(UserId, Point)>,
+    /// A conversa aberta na tela de Amigos; sem ela, o meio mostra os pedidos.
+    dm_open: Option<UserId>,
 }
 
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
@@ -443,6 +447,7 @@ impl Chat {
             friends: Vec::new(),
             friends_open: false,
             friend_menu: None,
+            dm_open: None,
         };
         let guilds = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
         let task = Task::batch([guilds, chat.load_friends()]);
@@ -588,6 +593,7 @@ impl Chat {
             Msg::Friends(Ok(list)) => self.friends = list,
             Msg::OpenFriends => {
                 self.friends_open = true;
+                self.dm_open = None;
                 self.forms.adding = false;
                 self.member_menu = None;
                 self.selected_guild = None;
@@ -601,6 +607,10 @@ impl Chat {
             Msg::FriendName(value) => {
                 self.forms.friend_name = value;
                 self.forms.friend_error = None;
+            }
+            Msg::OpenDm(user) => {
+                self.friend_menu = None;
+                self.dm_open = Some(user);
             }
             Msg::FriendMenu(user) => {
                 self.volume_open = None;
@@ -2904,6 +2914,12 @@ impl Chat {
     /// A tela de Amigos: adicionar pelo nome de usuário, os pedidos e os amigos, os online
     /// primeiro e em destaque.
     fn friends_page(&self) -> Element<'_, Msg> {
+        let dm = self.dm_open.and_then(|user| {
+            self.friends.iter().find(|r| r.user.id == user && r.relation == Relation::Friend)
+        });
+        if let Some(r) = dm {
+            return self.dm_page(r);
+        }
         let lists = friends::groups(&self.friends);
         let mut col = column![text("Pedidos de amizade").size(20).font(bold())].spacing(10);
         if lists.incoming.is_empty() && lists.outgoing.is_empty() {
@@ -2949,6 +2965,30 @@ impl Chat {
             .into()
     }
 
+    /// A conversa com um amigo: o cabeçalho com a pessoa e, por enquanto, o espaço vazio.
+    // shortcut: sem mensagens ainda; a issue 02 (conversas privadas) põe aqui o histórico e a caixa
+    // de texto, com o mesmo painel dos canais.
+    fn dm_page<'a>(&'a self, r: &'a Relationship) -> Element<'a, Msg> {
+        let ring = if r.online { theme::ONLINE } else { iced::Color::TRANSPARENT };
+        let header = row![
+            avatar(&r.user.display_name, ring),
+            text(r.user.display_name.as_str()).size(16).font(bold()),
+            text!("@{}", r.user.username).size(12).color(theme::MUTED),
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+        let empty = column![
+            text!("Este é o começo da sua conversa com {}.", r.user.display_name).size(14),
+            text("As mensagens privadas chegam na próxima versão.").size(13).color(theme::MUTED),
+        ]
+        .spacing(6)
+        .align_x(iced::Alignment::Center);
+        column![container(header).padding([12, 16]).width(Length::Fill), center(empty),]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
     /// A barra lateral com Amigos aberto, como a das mensagens diretas do Discord: o item Amigos
     /// (com os pedidos recebidos), o "+" de adicionar e os amigos.
     fn friends_sidebar(&self) -> Element<'_, Msg> {
@@ -2988,12 +3028,12 @@ impl Chat {
             let line = row![avatar(&r.user.display_name, ring), name]
                 .spacing(10)
                 .align_y(iced::Alignment::Center);
-            // shortcut: sem conversas ainda, o clique abre o menu; com a issue 02 abre a conversa.
+            let open = self.dm_open == Some(r.user.id);
             let line = button(line)
                 .width(Length::Fill)
                 .padding([4, 8])
-                .on_press(Msg::FriendMenu(r.user.id))
-                .style(|t, s| row_button(t, s, false));
+                .on_press(Msg::OpenDm(r.user.id))
+                .style(move |t, s| row_button(t, s, open));
             col = col.push(mouse_area(line).on_right_press(Msg::FriendMenu(r.user.id)));
         }
         col.into()

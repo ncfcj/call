@@ -63,6 +63,9 @@ Write-Host "   Clique em 'Aceitar'."
 Read-Host "Enter quando tiver aceitado" | Out-Null
 Test-Step "para o caio, vocês são amigos" ((Get-Relation "caio$sufixo" $eu) -eq "friend")
 Confirm-Step "o ponto vermelho sumiu, e o caio está em 'MENSAGENS DIRETAS', com o nome apagado"
+Write-Host "   Clique com o botão esquerdo no caio, em 'MENSAGENS DIRETAS'."
+Confirm-Step "nenhum menu abriu: o caio ficou selecionado e o meio mostrou o começo da conversa com ele"
+Write-Host "   Clique no ícone de Amigos, na barra da esquerda, para voltar aos pedidos."
 
 Write-Host ""
 Write-Host "3. O caio vai abrir o app (um WebSocket) e depois fechar." -ForegroundColor Cyan
