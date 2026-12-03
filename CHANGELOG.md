@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.14.1
+
+- O título "Amigos" não muda mais de cor ao passar o mouse nem quando a tela de pedidos está aberta.
+
 ## 0.14.0
 
 - Mensagens não lidas: cada amigo mostra quantas chegaram, e o ícone de Amigos mostra o total, com os pedidos recebidos.
