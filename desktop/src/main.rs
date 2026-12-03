@@ -24,7 +24,10 @@ use api_client::{ApiClient, ApiError};
 use chat::Chat;
 use iced::{
     Element, Length, Size, Subscription, Task,
-    widget::{button, center, column, container, mouse_area, opaque, row, stack, text, text_input},
+    widget::{
+        button, center, column, container, mouse_area, opaque, progress_bar, row, space, stack,
+        text, text_input,
+    },
 };
 use proto::{LoginRequest, RegisterRequest, User};
 
@@ -688,46 +691,105 @@ fn fetch_status(state: &State) -> String {
 }
 
 /// A tela da abertura com versão nova: cobre o app enquanto baixa e instala, com as novidades.
+/// Segue os diálogos do chat: título, seções em maiúsculas e as ações no rodapé, a principal à
+/// direita.
 fn update_screen<'a>(
     state: &'a State,
     found: &'a cargo_packager_updater::Update,
 ) -> Element<'a, Message> {
-    let skip =
-        button("Continuar sem atualizar").on_press(Message::SkipUpdate).style(button::secondary);
-    let retry = button("Tentar de novo").on_press(Message::Install(update::How::Quiet));
-    let status: Element<'a, Message> = match (&state.fetch, &state.failed) {
-        (Fetch::Failed(_), _) => {
-            column![text(fetch_status(state)).color(theme::DANGER), row![retry, skip].spacing(8),]
-                .spacing(8)
-                .into()
-        }
-        // A vez anterior não terminou: em vez de tentar sozinho de novo, a pessoa escolhe.
-        (_, Some(version)) if state.install_when_ready.is_none() => column![
-            text!("A atualização para {version} não terminou.").color(theme::DANGER),
-            row![
-                retry,
-                button("Instalar manualmente")
-                    .on_press(Message::Install(update::How::Manual))
-                    .style(button::secondary),
-                skip,
-            ]
-            .spacing(8),
-        ]
-        .spacing(8)
-        .into(),
-        _ => text(fetch_status(state)).color(theme::MUTED).into(),
-    };
+    let action = |label, message| button(label).padding([6, 14]).on_press(message);
+    let skip = action("Continuar sem atualizar", Message::SkipUpdate).style(button::text);
+    let retry = action("Tentar de novo", Message::Install(update::How::Quiet));
+    let (status, footer): (Element<'a, Message>, Option<Element<'a, Message>>) =
+        match (&state.fetch, &state.failed) {
+            (Fetch::Failed(err), _) => (
+                alert("A atualização falhou.", err.clone()),
+                Some(row![skip, space().width(Length::Fill), retry].spacing(8).into()),
+            ),
+            // A vez anterior não terminou: em vez de tentar sozinho de novo, a pessoa escolhe.
+            (_, Some(version)) if state.install_when_ready.is_none() => (
+                alert(
+                    format!("A atualização para {version} não terminou."),
+                    "O Call fechou para instalar e voltou na versão de antes. Tente de novo ou \
+                     use o instalador com janela, que mostra o erro."
+                        .to_owned(),
+                ),
+                Some(
+                    row![
+                        skip,
+                        space().width(Length::Fill),
+                        action("Instalar manualmente", Message::Install(update::How::Manual))
+                            .style(button::secondary),
+                        retry,
+                    ]
+                    .spacing(8)
+                    .into(),
+                ),
+            ),
+            (Fetch::Downloading(progress), _) => {
+                let percent = progress.percent();
+                let bar = progress_bar(0.0..=100.0, percent.unwrap_or(0) as f32).girth(6).style(
+                    |theme: &iced::Theme| progress_bar::Style {
+                        background: theme::SURFACE_HIGH.into(),
+                        bar: theme.palette().primary.into(),
+                        border: iced::Border { radius: 3.0.into(), ..iced::Border::default() },
+                    },
+                );
+                let label = row![
+                    text("Baixando a versão nova").size(13).color(theme::MUTED).width(Length::Fill),
+                    text(percent.map_or(String::new(), |p| format!("{p}%")))
+                        .size(13)
+                        .color(theme::MUTED),
+                ];
+                (column![label, bar].spacing(6).into(), None)
+            }
+            _ => (
+                text("Instalando; o Call abre de novo sozinho...")
+                    .size(13)
+                    .color(theme::MUTED)
+                    .into(),
+                None,
+            ),
+        };
     let mut body = column![
-        text("Atualizando o Call").size(22).font(chat::bold()),
-        text!("Versão {} → {}", found.current_version, found.version).color(theme::MUTED),
+        column![
+            text("Atualizando o Call").size(20).font(chat::bold()),
+            text!("Versão {} → {}", found.current_version, found.version)
+                .size(13)
+                .color(theme::MUTED),
+        ]
+        .spacing(4),
     ]
-    .spacing(12);
-    if !update::notes(found).is_empty() {
-        body =
-            body.push(text("Novidades").font(chat::bold())).push(notes_list(update::notes(found)));
+    .spacing(20);
+    let notes = update::notes(found);
+    if !notes.is_empty() {
+        let label = text("NOVIDADES").size(12).font(chat::bold()).color(theme::MUTED);
+        body = body.push(column![label, notes_list(notes)].spacing(8));
     }
-    let card = container(body.push(status)).padding(24).width(460).style(|_| chat::card_style());
-    center(card).into()
+    body = body.push(status);
+    if let Some(footer) = footer {
+        body = body.push(footer);
+    }
+    center(container(body).padding(24).width(540).style(|_| chat::card_style())).into()
+}
+
+/// Um aviso de erro em bloco: o que houve, e embaixo, menor, o detalhe ou o que fazer.
+fn alert<'a>(title: impl text::IntoFragment<'a>, detail: String) -> Element<'a, Message> {
+    container(
+        column![
+            text(title).font(chat::bold()),
+            text(detail).size(13).color(iced::color!(0xf0b4b5)),
+        ]
+        .spacing(4),
+    )
+    .padding([10, 12])
+    .width(Length::Fill)
+    .style(|_| container::Style {
+        background: Some(theme::DANGER_BG.into()),
+        border: iced::Border { color: theme::DANGER, width: 1.0, radius: 8.0.into() },
+        ..container::Style::default()
+    })
+    .into()
 }
 
 /// Faixa no topo quando há uma versão nova: o download, depois "Reiniciar para atualizar".
