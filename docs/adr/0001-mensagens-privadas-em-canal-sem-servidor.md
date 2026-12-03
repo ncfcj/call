@@ -36,3 +36,9 @@ paginação, "digitando", tempo real e o expurgo de 30 dias, que os canais de te
   `guild_id` nulo: a lista de canais de um servidor, as restrições e a voz.
 - O web congelado não mostra as conversas, mas a API serve as duas.
 - O expurgo de 30 dias vale igual, porque apaga por id em `messages`.
+
+## Nota (issue 02)
+
+Os participantes ficaram em `dm_channels (channel_id, user_low, user_high)`, com os dois ids
+ordenados, no lugar de `channel_participants`: assim o índice único garante uma conversa por par.
+Uma conversa em grupo, se vier, pede a tabela de participantes.

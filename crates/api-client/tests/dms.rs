@@ -1,0 +1,51 @@
+//! As rotas de conversa privada do `ApiClient` contra uma API falsa local: verbo, caminho e corpo.
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::sync::{Arc, Mutex};
+
+use api_client::ApiClient;
+use axum::{
+    Json, Router,
+    extract::{Request, State},
+    response::{IntoResponse, Response},
+};
+use proto::{ChannelId, Dm, User, UserId};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
+
+const BIA: UserId = UserId(Uuid::from_u128(2));
+
+fn dm() -> Dm {
+    let user = User { id: BIA, username: "bia".into(), display_name: "Bia".into() };
+    Dm { channel_id: ChannelId(Uuid::from_u128(9)), user, last_message_id: None }
+}
+
+async fn any(State(seen): State<Seen>, req: Request) -> Response {
+    let (method, path) = (req.method().to_string(), req.uri().path().to_owned());
+    let bytes = axum::body::to_bytes(req.into_body(), 1 << 16).await.unwrap();
+    let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    seen.lock().unwrap().push((method.clone(), path, body));
+    if method == "GET" { Json(vec![dm()]).into_response() } else { Json(dm()).into_response() }
+}
+
+#[tokio::test]
+async fn dm_routes_send_the_right_requests() {
+    let seen = Seen::default();
+    let app = Router::new().fallback(any).with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, app).into_future());
+    let api = ApiClient::new(format!("http://{addr}"));
+
+    assert_eq!(api.dms().await.unwrap(), [dm()]);
+    assert_eq!(api.open_dm(BIA).await.unwrap(), dm());
+
+    let seen = seen.lock().unwrap().clone();
+    let expected = [
+        ("GET".to_owned(), "/dms".to_owned(), Value::Null),
+        ("POST".to_owned(), "/dms".to_owned(), json!({"user_id": BIA})),
+    ];
+    assert_eq!(seen, expected);
+}

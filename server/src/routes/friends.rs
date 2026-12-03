@@ -232,6 +232,19 @@ fn tell(state: &AppState, me: &User, them: &User, mine: Relation) -> Relationshi
     for_me
 }
 
+/// Se `a` e `b` são amigos agora (pedido aceito).
+pub(crate) async fn are_friends(db: &PgPool, a: UserId, b: UserId) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM friendships WHERE accepted
+             AND ((requester_id = $1 AND addressee_id = $2)
+               OR (requester_id = $2 AND addressee_id = $1)))",
+    )
+    .bind(a.0)
+    .bind(b.0)
+    .fetch_one(db)
+    .await
+}
+
 /// Os amigos de `user`.
 async fn friend_ids(db: &PgPool, user: UserId) -> sqlx::Result<Vec<UserId>> {
     let ids: Vec<(Uuid,)> = sqlx::query_as(
