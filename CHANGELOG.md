@@ -10,7 +10,7 @@ existir.
 - Mensagens não lidas: cada amigo mostra quantas chegaram, e o ícone de Amigos mostra o total.
 - O ícone do Call na barra de tarefas mostra quantas mensagens privadas você não leu.
 - Servidor com canal não lido ganha um ponto no ícone.
-- Em Configurações, aba Avisos, dá para desligar cada um desses avisos.
+- Em Configurações, aba Notificações, dá para desligar cada um desses avisos.
 - As não lidas continuam contadas depois de fechar e abrir o app.
 
 ## 0.13.0

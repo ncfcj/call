@@ -46,7 +46,7 @@ Depende de: 02 (conversas privadas).
     a mensagem do teo não saía. Agora o token fica guardado e o envio é conferido.
 - 03/12/2026 (usuário), a pedido no teste: o número de não lidas no ícone da barra de tarefas
   (até "9+") e no botão de Amigos (o total das conversas); ponto no ícone do servidor com canal
-  não lido; e a aba Avisos nas Configurações, que desliga cada um dos três (`alert_servers`,
+  não lido; e a aba Notificações (antes Avisos) nas Configurações, que desliga cada um dos três (`alert_servers`,
   `alert_friends`, `alert_taskbar` no `config.txt`).
 - 03/12/2026 (agente): o número usa a Noto Sans Bold embutida, cortada nos dígitos e no "+"
   (`desktop/assets/digits.ttf`, 2,9 KB, OFL sem nome reservado, licença em `digits-OFL.txt`),

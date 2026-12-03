@@ -187,7 +187,7 @@ pub enum Msg {
     DmOpened(Res<Dm>),
     /// A janela ganhou (`true`) ou perdeu o foco.
     Focus(bool),
-    /// Liga ou desliga os avisos de mensagem nova (aba Avisos).
+    /// Liga ou desliga os avisos de mensagem não lida (aba Notificações).
     Alerts(Alerts),
     /// Pede amizade a este nome de usuário (pela caixa ou pelo menu de um membro).
     AddFriend(String),
@@ -2340,7 +2340,7 @@ impl Chat {
         };
         let open = self.selected_guild.and_then(|id| self.guilds.iter().find(|g| g.id == id));
         let mut tabs =
-            row![tab("Áudio", Section::Audio), tab("Avisos", Section::Alerts)].spacing(4);
+            row![tab("Áudio", Section::Audio), tab("Notificações", Section::Alerts)].spacing(4);
         if open.is_some() {
             tabs = tabs.push(tab("Servidor", Section::Server));
         }
@@ -2376,7 +2376,7 @@ impl Chat {
         .into()
     }
 
-    /// A aba Avisos: onde aparece o aviso de mensagem nova.
+    /// A aba Notificações: onde aparece o aviso de mensagem não lida.
     fn alerts_settings(&self) -> Element<'_, Msg> {
         let a = self.alerts;
         let switch = |label, on: bool, set: fn(&mut Alerts, bool)| {
@@ -2387,18 +2387,12 @@ impl Chat {
             })
         };
         column![
-            text("Avisos de mensagem nova").size(16).font(bold()),
-            switch("Ponto nos servidores com canal não lido", a.servers, |a, v| a.servers = v),
-            switch(
-                "Número de mensagens não lidas no botão de Amigos (e o ponto de pedido de amizade)",
-                a.friends,
-                |a, v| a.friends = v,
-            ),
-            switch(
-                "Número de mensagens privadas não lidas no ícone do Call na barra de tarefas",
-                a.taskbar,
-                |a, v| a.taskbar = v,
-            ),
+            text("Mensagem não lida").size(16).font(bold()),
+            switch("Mensagens de canais de texto em servidores", a.servers, |a, v| a.servers = v),
+            switch("Mensagens privadas no botão de Amigos", a.friends, |a, v| a.friends = v,),
+            switch("Mensagens privadas no ícone da barra de tarefas", a.taskbar, |a, v| a
+                .taskbar =
+                v,),
         ]
         .spacing(12)
         .into()
