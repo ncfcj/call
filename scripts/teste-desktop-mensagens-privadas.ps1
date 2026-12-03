@@ -118,7 +118,7 @@ Write-Host "   Entre de novo e abra Amigos, sem clicar em ninguém."
 Confirm-Step "o $teo continua com 2 não lidas, e o 2 na barra de tarefas voltou"
 Write-Host "   Clique no $teo."
 Confirm-Step "o 2 do $teo, o de Amigos e o da barra de tarefas sumiram"
-Write-Host "   Clique na $lu: a conversa aberta, com a janela em foco, conta como lida."
+Write-Host "   Clique na ${lu}: a conversa aberta, com a janela em foco, conta como lida."
 Confirm-Step "o histórico da conversa com a $lu continua lá, e a ordem da lista também"
 Write-Host "   Abra as Configurações (a engrenagem), aba Notificações, desmarque as três opções e feche."
 Read-Host "Enter quando tiver desmarcado e fechado, com a conversa da $lu na tela" | Out-Null
