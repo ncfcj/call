@@ -44,7 +44,10 @@ function Start-Servidor([string]$assinatura) {
         $listener.Start()
         $servido = $false
         while ($true) {
-            $ctx = $listener.GetContext()
+            # Espera em fatias: um GetContext() bloqueado não deixa o Stop-Job parar o job.
+            $pedido = $listener.GetContextAsync()
+            while (-not $pedido.Wait(200)) {}
+            $ctx = $pedido.Result
             if ($ctx.Request.Url.AbsolutePath -eq "/latest.json" -and -not $servido) {
                 $servido = $true
                 $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
