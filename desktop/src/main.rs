@@ -11,6 +11,7 @@ mod moderation;
 mod ptt;
 mod session;
 mod settings;
+mod taskbar;
 mod theme;
 mod update;
 mod voice;
@@ -530,6 +531,11 @@ fn subscription(state: &State) -> Subscription<Message> {
         gateway::subscription(&state.api, state.epoch).map(chat::Msg::Gateway),
         chat.voice_subscription(),
         iced::time::every(std::time::Duration::from_secs(1)).map(|_| chat::Msg::Tick),
+        iced::window::events().filter_map(|(_, event)| match event {
+            iced::window::Event::Focused => Some(chat::Msg::Focus(true)),
+            iced::window::Event::Unfocused => Some(chat::Msg::Focus(false)),
+            _ => None,
+        }),
     ])
     .with(state.epoch)
     .map(|(epoch, msg)| Message::Chat(epoch, msg));

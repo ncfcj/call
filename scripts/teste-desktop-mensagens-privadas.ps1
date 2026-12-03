@@ -1,6 +1,7 @@
 ﻿# Teste das conversas privadas no app desktop (conversas 02, ADR 0001): abrir a conversa com um
-# amigo, mandar e receber, o "digitando", a ordem pela última mensagem, o histórico depois de
-# reabrir o app e a caixa desligada depois de desfeita a amizade.
+# amigo, mandar e receber, o "digitando", a ordem pela última mensagem, as não lidas (o contador,
+# o ponto em Amigos e no ícone da barra de tarefas, nao-lidas 03), o histórico depois de reabrir o
+# app e a caixa desligada depois de desfeita a amizade.
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-mensagens-privadas.ps1
@@ -87,24 +88,36 @@ Write-Host ""
 Write-Host "3. A ordem da lista segue a última mensagem." -ForegroundColor Cyan
 Confirm-Step "em 'MENSAGENS DIRETAS', a $lu está acima do $teo (vocês acabaram de conversar)"
 Send-Dm $teo $euId "e aí, sumido" | Out-Null
-Confirm-Step "o $teo mandou uma mensagem e subiu para cima da $lu"
+Confirm-Step "o $teo mandou uma mensagem e subiu para cima da $lu, com um 1 vermelho ao lado do nome"
 Write-Host "   Volte para a conversa com a $lu e mande qualquer mensagem."
 Read-Host "Enter quando tiver mandado" | Out-Null
-Confirm-Step "a $lu voltou para o topo"
+Confirm-Step "a $lu voltou para o topo, e o $teo continua com o 1"
 
 Write-Host ""
-Write-Host "4. Feche o app (o X da janela). O script abre de novo." -ForegroundColor Cyan
+Write-Host "4. Minimize o app (o _ da janela), sem fechar." -ForegroundColor Cyan
+Read-Host "Enter quando tiver minimizado" | Out-Null
+Send-Dm $teo $euId "tá aí?" | Out-Null
+Confirm-Step "o ícone do Call na barra de tarefas ganhou um ponto vermelho"
+Write-Host "   Volte para o app, sem clicar no $teo."
+Confirm-Step "o $teo mostra 2, e o ícone de Amigos (o primeiro da barra da esquerda) tem um ponto vermelho"
+
+Write-Host ""
+Write-Host "5. Feche o app (o X da janela). O script abre de novo." -ForegroundColor Cyan
 Read-Host "Enter quando tiver fechado" | Out-Null
 Start-Process $exe | Out-Null
-Write-Host "   Entre de novo, abra Amigos e clique na $lu."
+Write-Host "   Entre de novo e abra Amigos, sem clicar em ninguém."
+Confirm-Step "o $teo continua com 2 não lidas, e o ponto na barra de tarefas voltou"
+Write-Host "   Clique no $teo."
+Confirm-Step "o 2 do $teo, o ponto de Amigos e o ponto da barra de tarefas sumiram"
+Write-Host "   Clique na $lu."
 Confirm-Step "o histórico da conversa com a $lu continua lá, e a ordem da lista também"
 
 Write-Host ""
-Write-Host "5. A $lu vai desfazer a amizade, com a conversa dela aberta no app." -ForegroundColor Cyan
+Write-Host "6. A $lu vai desfazer a amizade, com a conversa dela aberta no app." -ForegroundColor Cyan
 Invoke-Api DELETE "/friends/$euId" $null (Get-Token $lu) | Out-Null
 Confirm-Step "a $lu sumiu da lista, mas a conversa continua na tela, com a caixa desligada dizendo 'Vocês não são mais amigos'"
 $r = Invoke-Api POST "/channels/$($dm.channel_id)/messages" @{ content = "ainda dá?" } (Get-Token $lu)
 Test-Step "a lu também não manda mais (403)" ($r.Status -eq 403) "(status $($r.Status))"
 
 if ($script:falhas -gt 0) { Write-Host "`n$($script:falhas) falha(s)." -ForegroundColor Red; exit 1 }
-Write-Host "`nConversas privadas no app desktop (conversas 02) OK." -ForegroundColor Green
+Write-Host "`nConversas privadas e não lidas no app desktop (conversas 02, nao-lidas 03) OK." -ForegroundColor Green

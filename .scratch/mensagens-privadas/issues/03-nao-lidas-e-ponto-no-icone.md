@@ -1,6 +1,6 @@
 # Não lidas nas conversas e o ponto no ícone do app
 
-Status: ready-for-agent
+Status: ready-for-human
 Prioridade: alta (4)
 Depende de: 02 (conversas privadas).
 
@@ -28,3 +28,13 @@ Depende de: 02 (conversas privadas).
   - fechando e abrindo o app, o que não foi lido continua contado.
 
 ## Comments
+
+- 03/12/2026 (agente): feito na branch `nao-lidas-03`, v0.14.0.
+  - O iced 0.14 dá o HWND (`window::run`), então o ponto vai pelo `ITaskbarList3::SetOverlayIcon`
+    (`desktop/src/taskbar.rs`), sem o fallback de piscar.
+  - `read.<conversa>=<mensagem>` no `config.txt`. A contagem é `call_core::unread_count`, sobre a
+    página carregada (até 50): com mais que isso sem ler, mostra 50.
+  - A ordem da lista ficou onde já estava, pura e testada: `desktop/src/friends.rs::by_recent`.
+  - Lida = conversa na tela com a janela em foco. Minimizado, a mensagem nova conta como não lida.
+  - Conversa sem registro de leitura (as da 0.13.0) conta todas as mensagens do amigo como não
+    lidas uma vez; abrir a conversa zera.

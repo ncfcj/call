@@ -2,7 +2,7 @@
 //! mesma disposição da `web/src/views/chat.rs`. A voz fica no `voice.rs`.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -36,7 +36,7 @@ use crate::{
     moderation::{self, Item},
     ptt::{self, Ptt},
     settings::{self, Settings},
-    theme,
+    taskbar, theme,
     voice::{self, Call, Device},
 };
 
@@ -185,6 +185,8 @@ pub enum Msg {
     OpenDm(UserId),
     Dms(Res<Vec<Dm>>),
     DmOpened(Res<Dm>),
+    /// A janela ganhou (`true`) ou perdeu o foco.
+    Focus(bool),
     /// Pede amizade a este nome de usuário (pela caixa ou pelo menu de um membro).
     AddFriend(String),
     FriendAdded(Res<Relationship>),
@@ -321,6 +323,12 @@ pub struct Chat {
     /// O texto selecionável de cada mensagem do canal aberto (só dele, para não pesar).
     texts: HashMap<MessageId, text_editor::Content>,
     unread: HashSet<ChannelId>,
+    /// A última mensagem lida de cada conversa privada, guardada no `config.txt`.
+    read: BTreeMap<ChannelId, MessageId>,
+    /// A janela está em foco: só assim a conversa aberta conta como lida.
+    focused: bool,
+    /// O ponto no ícone da barra de tarefas está aceso.
+    dot: bool,
     typing: Typing,
     selected_guild: Option<GuildId>,
     selected_channel: Option<ChannelId>,
@@ -409,6 +417,10 @@ impl Chat {
             logs: HashMap::new(),
             texts: HashMap::new(),
             unread: HashSet::new(),
+            read: saved.read.clone(),
+            focused: true,
+            // Aceso de começo: a primeira conta apaga o ponto que uma sessão anterior deixou.
+            dot: true,
             typing: Typing::default(),
             selected_guild: None,
             selected_channel: None,
@@ -498,6 +510,7 @@ impl Chat {
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
         let task = self.handle(msg);
+        let task = Task::batch([task, self.sync_read()]);
         let messages = self
             .selected_channel
             .and_then(|c| self.logs.get(&c))
@@ -597,7 +610,11 @@ impl Chat {
             | Msg::FriendRemoved(_, Err(err))
             | Msg::Dms(Err(err))
             | Msg::DmOpened(Err(err)) => self.report(&err),
-            Msg::Dms(Ok(list)) => self.dms = list,
+            Msg::Dms(Ok(list)) => {
+                self.dms = list;
+                return self.load_unread();
+            }
+            Msg::Focus(focused) => self.focused = focused,
             Msg::DmOpened(Ok(dm)) => {
                 let (user, channel) = (dm.user.id, dm.channel_id);
                 self.dms.retain(|d| d.channel_id != channel);
@@ -1249,6 +1266,7 @@ impl Chat {
             ptt: self.ptt.as_ref().map(|p| p.label.clone()).or(saved.ptt.clone()),
             input_mode: self.input_mode,
             volumes: self.volumes.clone(),
+            read: self.read.clone(),
             // A versão vista é do `main`; aqui só não pode se perder.
             ..saved
         });
@@ -1369,6 +1387,10 @@ impl Chat {
                 let mine = message.author.as_ref().is_some_and(|a| a.id == self.me.id);
                 if let Some(dm) = self.dms.iter_mut().find(|d| d.channel_id == channel) {
                     dm.last_message_id = dm.last_message_id.max(Some(message.id));
+                    // Sem a conversa carregada, a página traz esta e as outras não lidas.
+                    if !mine && !self.logs.contains_key(&channel) {
+                        task = Task::batch([task, self.load_unread()]);
+                    }
                 } else if self.guild_of(channel).is_none() {
                     // Uma conversa que o amigo acabou de abrir com você.
                     task = Task::batch([task, self.load_dms()]);
@@ -1523,6 +1545,47 @@ impl Chat {
 
     fn load_dms(&self) -> Task<Msg> {
         self.call(|api| async move { api.dms().await }, Msg::Dms)
+    }
+
+    /// Carrega a página mais recente das conversas com mensagem depois da última lida, para
+    /// contar as não lidas.
+    fn load_unread(&self) -> Task<Msg> {
+        let q = MessagesQuery { limit: Some(MESSAGES_PAGE_DEFAULT), ..Default::default() };
+        Task::batch(
+            self.dms
+                .iter()
+                .filter(|d| !self.logs.contains_key(&d.channel_id))
+                .filter(|d| d.last_message_id > self.read.get(&d.channel_id).copied())
+                .map(|d| self.fetch(d.channel_id, Page::Latest, q.clone())),
+        )
+    }
+
+    /// As não lidas da conversa, contadas na página carregada.
+    fn dm_unread(&self, channel: ChannelId) -> usize {
+        self.logs.get(&channel).map_or(0, |log| {
+            call_core::unread_count(log.messages(), self.read.get(&channel).copied(), self.me.id)
+        })
+    }
+
+    /// A conversa na tela, com a janela em foco, fica lida; e o ponto da barra de tarefas
+    /// acompanha se sobrou alguma não lida.
+    fn sync_read(&mut self) -> Task<Msg> {
+        let open = self.selected_channel.filter(|c| {
+            self.focused && self.friends_open && self.dms.iter().any(|d| d.channel_id == *c)
+        });
+        if let Some(channel) = open
+            && let Some(newest) = self.logs.get(&channel).and_then(MessageLog::newest_id)
+            && self.read.get(&channel) < Some(&newest)
+        {
+            self.read.insert(channel, newest);
+            self.save_settings();
+        }
+        let dot = self.dms.iter().any(|d| self.dm_unread(d.channel_id) > 0);
+        if dot == self.dot {
+            return Task::none();
+        }
+        self.dot = dot;
+        taskbar::set_dot(dot)
     }
 
     fn select_guild(&mut self, guild: GuildId) -> Task<Msg> {
@@ -2939,7 +3002,8 @@ impl Chat {
             .height(48)
             .on_press(Msg::OpenFriends)
             .style(if self.friends_open { button::primary } else { button::secondary });
-        if !self.friends.iter().any(|r| r.relation == Relation::Incoming) {
+        let incoming = self.friends.iter().any(|r| r.relation == Relation::Incoming);
+        if !incoming && !self.dot {
             return button.into();
         }
         let dot = container(space()).width(12).height(12).style(|_| container::Style {
@@ -3044,13 +3108,7 @@ impl Chat {
         let mut label =
             row![text("Amigos").font(bold()).width(Length::Fill)].align_y(iced::Alignment::Center);
         if !lists.incoming.is_empty() {
-            let count = text(lists.incoming.len().to_string()).size(11).font(bold());
-            label = label.push(container(count).padding([1, 7]).style(|_| container::Style {
-                background: Some(theme::DANGER.into()),
-                text_color: Some(iced::Color::WHITE),
-                border: Border { radius: 9.0.into(), ..Border::default() },
-                ..container::Style::default()
-            }));
+            label = label.push(count_badge(lists.incoming.len()));
         }
         let top = row![
             container(label).width(Length::Fill).padding([6, 4]),
@@ -3079,9 +3137,17 @@ impl Chat {
             let ring = if r.online { theme::ONLINE } else { iced::Color::TRANSPARENT };
             let name = text(r.user.display_name.as_str());
             let name = if r.online { name } else { name.color(theme::MUTED) };
-            let line = row![avatar(&r.user.display_name, ring), name]
+            let mut line = row![avatar(&r.user.display_name, ring), name.width(Length::Fill)]
                 .spacing(10)
                 .align_y(iced::Alignment::Center);
+            let unread = self
+                .dms
+                .iter()
+                .find(|d| d.user.id == r.user.id)
+                .map_or(0, |d| self.dm_unread(d.channel_id));
+            if unread > 0 {
+                line = line.push(count_badge(unread));
+            }
             let open = self.dm_open == Some(r.user.id);
             let line = button(line)
                 .width(Length::Fill)
@@ -3246,6 +3312,19 @@ struct VoiceRow {
 
 pub fn bold() -> Font {
     Font { weight: Weight::Bold, ..Font::DEFAULT }
+}
+
+/// O número em vermelho: pedidos recebidos ou mensagens não lidas.
+fn count_badge<'a>(count: usize) -> Element<'a, Msg> {
+    container(text(count.to_string()).size(11).font(bold()))
+        .padding([1, 7])
+        .style(|_| container::Style {
+            background: Some(theme::DANGER.into()),
+            text_color: Some(iced::Color::WHITE),
+            border: Border { radius: 9.0.into(), ..Border::default() },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 fn heading<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Msg> {

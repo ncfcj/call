@@ -28,6 +28,13 @@ cpal = "0.18.2"
 # A sessão fica no Cofre de Credenciais do Windows.
 [target.'cfg(windows)'.dependencies]
 keyring = "4"
+# O ponto de mensagem não lida no ícone da barra de tarefas (ITaskbarList3).
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 uuid.workspace = true
