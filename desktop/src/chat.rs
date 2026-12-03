@@ -3156,13 +3156,15 @@ impl Chat {
         if !lists.incoming.is_empty() {
             label = label.push(count_badge(lists.incoming.len()));
         }
-        // "Amigos" abre os pedidos de amizade, saindo da conversa aberta.
-        let requests = self.dm_open.is_none();
-        let label = button(label)
-            .width(Length::Fill)
-            .padding([6, 4])
-            .on_press(Msg::OpenFriends)
-            .style(move |t, s| row_button(t, s, requests));
+        // "Amigos" abre os pedidos de amizade, saindo da conversa aberta. Sem fundo nem borda,
+        // nem no hover: só o ponteiro do mouse mostra que é clicável.
+        let label =
+            button(label).width(Length::Fill).padding([6, 4]).on_press(Msg::OpenFriends).style(
+                |t: &iced::Theme, _| button::Style {
+                    text_color: t.palette().text,
+                    ..button::Style::default()
+                },
+            );
         let top = row![
             label,
             bar_tip(

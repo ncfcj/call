@@ -7,8 +7,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-resolucao.ps1 -Api http://127.0.0.1:3001
 #
 # As trocas de resolução e de escala são suas, em Configurações do Windows > Sistema > Tela. No
-# fim, o script mostra o que o app registrou no log (escala, tamanho e posição da janela, e cada
-# clique) para cruzar com as falhas.
+# fim, o script mostra o que o app registrou no log (a escala e o tamanho da janela) para cruzar
+# com as falhas.
 
 param([string]$Api = "http://127.0.0.1:3000")
 
@@ -97,7 +97,7 @@ if ($doisMonitores) {
 Write-Host ""
 Write-Host "O que o app registrou (cole isto na conversa se algum passo falhou):" -ForegroundColor Cyan
 Get-Content $log -Encoding UTF8 |
-    Where-Object { $_ -match "janela:|clique " } |
+    Where-Object { $_ -match "janela:" } |
     Select-Object -Last 400
 Write-Host "`nSuas respostas, com a hora de cada uma:" -ForegroundColor Cyan
 Get-Content $script:marcas | Where-Object { $_ }

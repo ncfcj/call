@@ -543,11 +543,8 @@ fn subscription(state: &State) -> Subscription<Message> {
     Subscription::batch([check, home])
 }
 
-/// Onde o cursor estava no último movimento, em unidades lógicas.
-static CURSOR: Mutex<iced::Point> = Mutex::new(iced::Point::ORIGIN);
-
-/// Diagnóstico da issue 10 (clique fora do lugar ao trocar a resolução): a escala, o tamanho e a
-/// posição da janela quando mudam, e onde cada clique caiu, vão para o log. Não gera mensagem.
+/// A escala e o tamanho da janela vão para o log quando mudam, para um clique fora do lugar
+/// depois de trocar a resolução ou a escala (issue 10) ter o que cruzar. Não gera mensagem.
 #[allow(
     clippy::needless_pass_by_value,
     reason = "o listen_with do iced entrega o evento por valor"
@@ -557,17 +554,11 @@ fn log_screen_event(
     _: iced::event::Status,
     _: iced::window::Id,
 ) -> Option<Message> {
-    use iced::{Event, mouse, window};
+    use iced::{Event, window};
     match event {
         Event::Window(window::Event::Rescaled(scale)) => log::info!("janela: escala {scale}"),
         Event::Window(window::Event::Resized(size)) => {
             log::info!("janela: tamanho {}x{} (lógico)", size.width, size.height);
-        }
-        Event::Window(window::Event::Moved(at)) => log::info!("janela: posição {}, {}", at.x, at.y),
-        Event::Mouse(mouse::Event::CursorMoved { position }) => *CURSOR.lock().unwrap() = position,
-        Event::Mouse(mouse::Event::ButtonPressed(button)) => {
-            let at = *CURSOR.lock().unwrap();
-            log::info!("clique {button:?} em {}, {} (lógico)", at.x, at.y);
         }
         _ => {}
     }
