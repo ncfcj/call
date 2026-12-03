@@ -401,6 +401,14 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
             // Com o download pronto, instala sem janela e sem reabrir; o processo termina lá.
             if matches!(state.fetch, Fetch::Ready(_)) {
                 let _ = install(state, update::How::OnClose);
+            } else if state.update.is_some() {
+                let fetch = match &state.fetch {
+                    Fetch::Idle => "não começou",
+                    Fetch::Downloading(_) => "ainda baixando",
+                    Fetch::Ready(_) => "pronto",
+                    Fetch::Failed(_) => "falhou",
+                };
+                log::info!("atualização: fechando sem instalar; o download {fetch}");
             }
             return iced::exit();
         }
@@ -476,6 +484,7 @@ fn install(state: &mut State, how: update::How) -> Task<Message> {
             saved.updating = Some(found.version.clone());
             settings::save(&saved);
             let bytes = bytes.as_ref().clone();
+            log::info!("atualização: rodando o instalador da {} ({how:?})", found.version);
             if let Err(err) = update::install(&found, bytes, how) {
                 log::warn!("atualização: o instalador não abriu ({err})");
                 state.fetch = Fetch::Failed(err);
