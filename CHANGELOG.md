@@ -5,6 +5,13 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.10.0
+
+- Nas Configurações, aba Áudio, o "Modo de entrada": sempre aberto, detecção de voz ou apertar para falar.
+- Na detecção de voz, o microfone só transmite acima de uma barra de sensibilidade, com um medidor ao vivo; o teclado e o ruído ficam de fora. Ela pode se ajustar sozinha ao ruído do ambiente.
+- O botão "Testar microfone" deixa você se ouvir, já com a sensibilidade escolhida.
+- Quem já usava o app continua como antes: microfone sempre aberto, ou apertar para falar se tinha tecla.
+
 ## 0.9.1
 
 - O servidor limita quantos avisos por segundo cada conta manda pela conexão em tempo real, para um app com defeito não deixar o serviço lento para todos.

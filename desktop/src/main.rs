@@ -5,6 +5,7 @@
 
 mod chat;
 mod gateway;
+mod mic_test;
 mod moderation;
 mod ptt;
 mod session;
@@ -35,6 +36,12 @@ fn main() -> iced::Result {
     log::set_logger(&LOGGER).ok();
     log::set_max_level(log::LevelFilter::Info);
     log::info!("Call {} abrindo", env!("CARGO_PKG_VERSION"));
+    // O console do pânico fecha com o app; no log ele fica.
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("pânico: {info}\n{}", std::backtrace::Backtrace::force_capture());
+        report(info);
+    }));
     // Sem isso, o rustls entra em pânico ao abrir a primeira conexão TLS do LiveKit.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     iced::application(boot, update, view)

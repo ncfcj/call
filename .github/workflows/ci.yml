@@ -35,7 +35,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Cabeçalhos do glib (o libwebrtc do app desktop compila contra eles)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev libasound2-dev
       - run: cargo fmt --all --check
       - name: Novidades da versão no CHANGELOG.md (a release precisa delas)
         shell: pwsh
@@ -75,7 +75,7 @@ jobs:
         with:
           tool: cargo-llvm-cov
       - name: Cabeçalhos do glib (o libwebrtc do app desktop compila contra eles)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev libasound2-dev
       - name: Testes com cobertura
         run: cargo llvm-cov --workspace --lcov --output-path lcov.info
       - name: Resumo da cobertura
@@ -145,7 +145,7 @@ jobs:
         with:
           tool: cargo-mutants
       - name: Cabeçalhos do glib (o libwebrtc do app desktop compila contra eles)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev libasound2-dev
       - name: Mutação nas linhas alteradas pelo PR
         if: github.event_name == 'pull_request'
         run: |

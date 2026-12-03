@@ -10,7 +10,7 @@ use std::{
 };
 
 use api_client::ApiClient;
-use call_core::ui::device_options;
+use call_core::{InputMode, ui::device_options};
 use iced::{Subscription, futures::stream};
 use livekit::{
     PlatformAudio,
@@ -19,7 +19,7 @@ use livekit::{
         TrackPublishOptions, TrackSource,
     },
     webrtc::{
-        native::set_capture_gated,
+        native::{capture_level_db, set_capture_gated, set_capture_threshold_db},
         stats::{DtlsTransportState, RtcStats},
     },
 };
@@ -291,6 +291,17 @@ impl Hash for Key {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.session.hash(state);
     }
+}
+
+/// Aplica o limiar do modo na porta do microfone (spec `limiar-do-microfone`). Abaixo dele os
+/// quadros são descartados; sempre aberto e no Push-to-Talk, tudo passa.
+pub fn set_input_mode(mode: InputMode) {
+    set_capture_threshold_db(f32::from(mode.gate_db()));
+}
+
+/// O nível do microfone na chamada, em dBFS, medido na porta (antes do mute e do limiar).
+pub fn mic_level_db() -> f32 {
+    capture_level_db()
 }
 
 /// Pede o token, abre o microfone e entra na sala.

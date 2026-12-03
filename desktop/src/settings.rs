@@ -1,8 +1,10 @@
 //! As escolhas do usuário que valem entre aberturas do app: microfone, saída, a tecla do
-//! Push-to-Talk, o volume de cada pessoa e a última versão aberta. Ficam num arquivo de texto em `%APPDATA%\Call\config.txt`, uma `chave=valor`
+//! Push-to-Talk, o modo de entrada, o volume de cada pessoa e a última versão aberta. Ficam num arquivo de texto em `%APPDATA%\Call\config.txt`, uma `chave=valor`
 //! por linha.
 
 use std::path::PathBuf;
+
+use call_core::{InputKind, InputMode};
 
 use crate::voice::{Prefs, VOLUME_MAX, Volumes};
 
@@ -11,6 +13,10 @@ pub struct Settings {
     pub prefs: Prefs,
     /// O nome da tecla, como "F8".
     pub ptt: Option<String>,
+    /// `input_mode=voz,auto,-45`. Sem a linha (de antes do limiar), quem tinha tecla fica no
+    /// Push-to-Talk e os outros com o microfone sempre aberto; sem arquivo (instalação nova),
+    /// detecção de voz com o ajuste automático.
+    pub input_mode: InputMode,
     /// `volume.<id do usuário>=<%>`; só os diferentes de 100%.
     pub volumes: Volumes,
     /// A versão do app na última abertura: as novidades aparecem uma vez quando ela muda.
@@ -26,9 +32,12 @@ fn path() -> Option<PathBuf> {
     dir().map(|dir| dir.join("config.txt"))
 }
 
-/// Sem arquivo (primeira abertura) ou ilegível, volta ao padrão.
+/// Sem arquivo (primeira abertura) ou ilegível, volta ao padrão de uma instalação nova.
 pub fn load() -> Settings {
-    path().and_then(|p| std::fs::read_to_string(p).ok()).map(|s| parse(&s)).unwrap_or_default()
+    path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|s| parse(&s))
+        .unwrap_or_else(|| Settings { input_mode: InputMode::NEW_INSTALL, ..Settings::default() })
 }
 
 pub fn save(settings: &Settings) {
@@ -44,6 +53,7 @@ pub fn save(settings: &Settings) {
 
 fn parse(text: &str) -> Settings {
     let mut settings = Settings::default();
+    let mut input_mode = None;
     for line in text.lines() {
         let Some((key, value)) = line.split_once('=') else { continue };
         let key = key.trim();
@@ -61,9 +71,14 @@ fn parse(text: &str) -> Settings {
             "output" => settings.prefs.output = value,
             "ptt" => settings.ptt = value,
             "seen" => settings.seen = value,
+            "input_mode" => input_mode = value.as_deref().and_then(InputMode::decode),
             _ => {}
         }
     }
+    settings.input_mode = input_mode.unwrap_or(InputMode {
+        kind: if settings.ptt.is_some() { InputKind::PushToTalk } else { InputKind::Open },
+        ..InputMode::default()
+    });
     settings
 }
 
@@ -75,6 +90,7 @@ fn format(settings: &Settings) -> String {
         line("output", &settings.prefs.output),
         line("ptt", &settings.ptt),
         line("seen", &settings.seen),
+        line("input_mode", &Some(settings.input_mode.encode())),
     ]
     .concat();
     for (user, volume) in &settings.volumes {
@@ -92,6 +108,7 @@ mod tests {
         let settings = Settings {
             prefs: Prefs { input: Some("{0.0.1.00000000}.{6a1b-77}".into()), output: None },
             ptt: Some("F8".into()),
+            input_mode: InputMode { kind: InputKind::Voice, auto: false, threshold_db: -45 },
             volumes: [("u1".to_owned(), 0), ("u2".to_owned(), 150)].into(),
             seen: Some("0.1.6".into()),
         };
@@ -109,5 +126,17 @@ mod tests {
         let settings = parse("lixo\nvolume=3\nptt=KeyV\r\ninput=\n");
         assert_eq!(settings.ptt.as_deref(), Some("KeyV"));
         assert_eq!(settings.prefs.input, None);
+    }
+
+    #[test]
+    fn a_config_from_before_the_threshold_keeps_working_as_it_did() {
+        let kind = |text| parse(text).input_mode.kind;
+        assert_eq!(kind("ptt=F8\n"), InputKind::PushToTalk);
+        assert_eq!(kind("input=\n"), InputKind::Open);
+        assert_eq!(kind("ptt=F8\ninput_mode=lixo\n"), InputKind::PushToTalk);
+        assert_eq!(
+            parse("ptt=F8\ninput_mode=voz,manual,-40\n").input_mode,
+            InputMode { kind: InputKind::Voice, auto: false, threshold_db: -40 }
+        );
     }
 }

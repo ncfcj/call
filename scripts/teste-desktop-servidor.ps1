@@ -75,7 +75,7 @@ Write-Host ""
 Write-Host "2. No menu, 'Configurações do servidor' (abre na aba Servidor)." -ForegroundColor Cyan
 Confirm-Step "as Configurações estão maiores, por cima do app, com a lista de membros visível atrás"
 Write-Host "   Olhe as abas Áudio e Sobre, e volte para a aba Servidor."
-Confirm-Step "no Áudio, Microfone, Saída e Apertar para falar estão bem separados, e o Sobre não tem mais o texto 'Chat de texto e voz...'"
+Confirm-Step "no Áudio, Microfone, Saída, Modo de entrada e Teste estão bem separados, e o Sobre não tem mais o texto 'Chat de texto e voz...'"
 Confirm-Step "'Transferir titularidade' e 'Moderação' estão lado a lado, e 'Excluir servidor' fica logo abaixo deles"
 Write-Host "   Clique em 'Moderação' e ligue 'Expulsar membros'."
 Read-Host "Enter depois de ligar" | Out-Null
