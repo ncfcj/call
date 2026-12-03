@@ -7,7 +7,7 @@ existir.
 
 ## 0.14.0
 
-- Mensagens não lidas: cada amigo mostra quantas chegaram, e o ícone de Amigos mostra o total.
+- Mensagens não lidas: cada amigo mostra quantas chegaram, e o ícone de Amigos mostra o total, com os pedidos recebidos.
 - O ícone do Call na barra de tarefas mostra quantas mensagens privadas você não leu.
 - Servidor com canal não lido ganha um ponto no ícone.
 - Em Configurações, aba Notificações, dá para desligar cada um desses avisos.

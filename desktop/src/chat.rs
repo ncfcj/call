@@ -3042,8 +3042,8 @@ impl Chat {
         .into()
     }
 
-    /// O primeiro item da barra: a tela de Amigos, com o número de mensagens não lidas, ou um
-    /// ponto quando há pedido recebido.
+    /// O primeiro item da barra: a tela de Amigos, com o número de mensagens não lidas e de
+    /// pedidos recebidos.
     fn friends_button(&self) -> Element<'_, Msg> {
         let icon = svg(svg::Handle::from_memory(include_bytes!("../assets/friends.svg")))
             .width(24)
@@ -3057,14 +3057,12 @@ impl Chat {
         if !self.alerts.friends {
             return button.into();
         }
-        let unread = self.dm_unread_total();
-        if unread > 0 {
-            return corner(button, count_badge(unread));
+        // Mensagens não lidas mais pedidos recebidos.
+        let incoming = self.friends.iter().filter(|r| r.relation == Relation::Incoming).count();
+        match self.dm_unread_total() + incoming {
+            0 => button.into(),
+            count => corner(button, count_badge(count)),
         }
-        if self.friends.iter().any(|r| r.relation == Relation::Incoming) {
-            return corner(button, red_dot());
-        }
-        button.into()
     }
 
     /// A tela de Amigos: adicionar pelo nome de usuário, os pedidos e os amigos, os online
@@ -3158,8 +3156,15 @@ impl Chat {
         if !lists.incoming.is_empty() {
             label = label.push(count_badge(lists.incoming.len()));
         }
+        // "Amigos" abre os pedidos de amizade, saindo da conversa aberta.
+        let requests = self.dm_open.is_none();
+        let label = button(label)
+            .width(Length::Fill)
+            .padding([6, 4])
+            .on_press(Msg::OpenFriends)
+            .style(move |t, s| row_button(t, s, requests));
         let top = row![
-            container(label).width(Length::Fill).padding([6, 4]),
+            label,
             bar_tip(
                 // Um ícone, não o caractere "+": a fonte deixa o sinal fora do centro.
                 button(center(

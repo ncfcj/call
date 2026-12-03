@@ -51,3 +51,5 @@ Depende de: 02 (conversas privadas).
 - 03/12/2026 (agente): o número usa a Noto Sans Bold embutida, cortada nos dígitos e no "+"
   (`desktop/assets/digits.ttf`, 2,9 KB, OFL sem nome reservado, licença em `digits-OFL.txt`),
   em vez da Segoe UI do Windows.
+- 03/12/2026 (usuário): o número do botão de Amigos soma as não lidas e os pedidos recebidos (no
+  lugar do ponto do pedido), e o "Amigos" no alto da coluna virou botão que abre os pedidos.

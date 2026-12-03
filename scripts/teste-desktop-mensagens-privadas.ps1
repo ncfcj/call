@@ -67,6 +67,7 @@ foreach ($nome in $lu, $teo) {
     $r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token $nome)
     Test-Step "$nome pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
 }
+Confirm-Step "o ícone de Amigos (o primeiro da barra da esquerda) mostra 2, um por pedido"
 Write-Host "   Aceite os pedidos da $lu e do $teo."
 Read-Host "Enter quando tiver aceitado os dois" | Out-Null
 $amigos = @((Invoke-Api GET "/friends" $null (Get-Token $lu)).Body | Where-Object { $_.relation -eq "friend" })
@@ -136,6 +137,8 @@ Invoke-Api DELETE "/friends/$euId" $null (Get-Token $lu) | Out-Null
 Confirm-Step "a $lu sumiu da lista, mas a conversa continua na tela, com a caixa desligada dizendo 'Vocês não são mais amigos'"
 $r = Invoke-Api POST "/channels/$($dm.channel_id)/messages" @{ content = "ainda dá?" } (Get-Token $lu)
 Test-Step "a lu também não manda mais (403)" ($r.Status -eq 403) "(status $($r.Status))"
+Write-Host "   Clique em 'Amigos', no alto da coluna."
+Confirm-Step "a conversa fechou e abriu a tela 'Pedidos de amizade'"
 
 if ($script:falhas -gt 0) { Write-Host "`n$($script:falhas) falha(s)." -ForegroundColor Red; exit 1 }
 Write-Host "`nConversas privadas e não lidas no app desktop (conversas 02, nao-lidas 03) OK." -ForegroundColor Green
