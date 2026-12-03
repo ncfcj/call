@@ -38,3 +38,13 @@ Depende de: 02 (conversas privadas).
   - Lida = conversa na tela com a janela em foco. Minimizado, a mensagem nova conta como não lida.
   - Conversa sem registro de leitura (as da 0.13.0) conta todas as mensagens do amigo como não
     lidas uma vez; abrir a conversa zera.
+- 03/12/2026 (agente), depois do primeiro teste:
+  - o ponto vem do `desktop/assets/dot.svg`, desenhado (resvg) no tamanho do ícone pequeno na
+    escala da tela; antes era um círculo de 16 px sem suavização, que o Windows esticava.
+  - Conversa com ex-amigo não conta para o ponto: ela não aparece na lista, e não tem como ser lida.
+  - O "1 em vez de 2" era o script: um login por chamada estourava o limite de login (10 por IP) e
+    a mensagem do teo não saía. Agora o token fica guardado e o envio é conferido.
+- 03/12/2026 (usuário), a pedido no teste: o número de não lidas no ícone da barra de tarefas
+  (até "9+") e no botão de Amigos (o total das conversas); ponto no ícone do servidor com canal
+  não lido; e a aba Avisos nas Configurações, que desliga cada um dos três (`alert_servers`,
+  `alert_friends`, `alert_taskbar` no `config.txt`).

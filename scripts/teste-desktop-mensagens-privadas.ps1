@@ -20,9 +20,16 @@ function Confirm-Step([string]$Pergunta) {
     Test-Step $Pergunta ($resposta.Trim() -eq "s")
 }
 
-# Token novo do robô `$Nome`: o access token dura 15 minutos, menos que este teste.
+# Token do robô `$Nome`, guardado por 10 minutos: o access token dura 15, e o login tem limite de
+# 10 por IP (depois, um a cada 6 s), que um login por chamada estoura no meio do teste.
+$script:tokens = @{}
 function Get-Token([string]$Nome) {
-    (Invoke-Api POST "/auth/login" @{ username = $Nome; password = "senha-forte-1" }).Body.access_token
+    $guardado = $script:tokens[$Nome]
+    if ($guardado -and $guardado.Ate -gt (Get-Date)) { return $guardado.Token }
+    $r = Invoke-Api POST "/auth/login" @{ username = $Nome; password = "senha-forte-1" }
+    if ($r.Status -ne 200) { throw "login do $Nome falhou (status $($r.Status))" }
+    $script:tokens[$Nome] = @{ Token = $r.Body.access_token; Ate = (Get-Date).AddMinutes(10) }
+    $r.Body.access_token
 }
 
 # A conversa do robô `$Nome` com você (abre se preciso).
@@ -87,7 +94,8 @@ Test-Step "a lu vê a sua resposta na conversa" ($ultima.author.id -eq $euId -an
 Write-Host ""
 Write-Host "3. A ordem da lista segue a última mensagem." -ForegroundColor Cyan
 Confirm-Step "em 'MENSAGENS DIRETAS', a $lu está acima do $teo (vocês acabaram de conversar)"
-Send-Dm $teo $euId "e aí, sumido" | Out-Null
+$r = Send-Dm $teo $euId "e aí, sumido"
+Test-Step "o teo manda uma mensagem (201)" ($r.Status -eq 201) "(status $($r.Status))"
 Confirm-Step "o $teo mandou uma mensagem e subiu para cima da $lu, com um 1 vermelho ao lado do nome"
 Write-Host "   Volte para a conversa com a $lu e mande qualquer mensagem."
 Read-Host "Enter quando tiver mandado" | Out-Null
@@ -96,19 +104,27 @@ Confirm-Step "a $lu voltou para o topo, e o $teo continua com o 1"
 Write-Host ""
 Write-Host "4. Minimize o app (o _ da janela), sem fechar." -ForegroundColor Cyan
 Read-Host "Enter quando tiver minimizado" | Out-Null
-Send-Dm $teo $euId "tá aí?" | Out-Null
-Confirm-Step "o ícone do Call na barra de tarefas ganhou um ponto vermelho"
+$r = Send-Dm $teo $euId "tá aí?"
+Test-Step "o teo manda outra mensagem (201)" ($r.Status -eq 201) "(status $($r.Status))"
+Confirm-Step "o ícone do Call na barra de tarefas mostra um círculo vermelho redondo com o número 2"
 Write-Host "   Volte para o app, sem clicar no $teo."
-Confirm-Step "o $teo mostra 2, e o ícone de Amigos (o primeiro da barra da esquerda) tem um ponto vermelho"
+Confirm-Step "o $teo mostra 2, e o ícone de Amigos (o primeiro da barra da esquerda) também mostra 2"
 
 Write-Host ""
 Write-Host "5. Feche o app (o X da janela). O script abre de novo." -ForegroundColor Cyan
 Read-Host "Enter quando tiver fechado" | Out-Null
 Start-Process $exe | Out-Null
 Write-Host "   Entre de novo e abra Amigos, sem clicar em ninguém."
-Confirm-Step "o $teo continua com 2 não lidas, e o ponto na barra de tarefas voltou"
+Confirm-Step "o $teo continua com 2 não lidas, e o 2 na barra de tarefas voltou"
 Write-Host "   Clique no $teo."
-Confirm-Step "o 2 do $teo, o ponto de Amigos e o ponto da barra de tarefas sumiram"
+Confirm-Step "o 2 do $teo, o de Amigos e o da barra de tarefas sumiram"
+Write-Host "   Abra as Configurações (a engrenagem), aba Avisos, e desligue os três avisos."
+Read-Host "Enter quando tiver desligado" | Out-Null
+$r = Send-Dm $teo $euId "e agora?"
+Test-Step "o teo manda mais uma (201)" ($r.Status -eq 201) "(status $($r.Status))"
+Confirm-Step "o $teo mostra 1 na lista, mas o botão de Amigos e a barra de tarefas ficaram sem número"
+Write-Host "   Ligue os três avisos de novo e clique no $teo."
+Read-Host "Enter quando tiver feito" | Out-Null
 Write-Host "   Clique na $lu."
 Confirm-Step "o histórico da conversa com a $lu continua lá, e a ordem da lista também"
 

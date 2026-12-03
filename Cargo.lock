@@ -760,6 +760,7 @@ dependencies = [
  "livekit",
  "log",
  "proto",
+ "resvg",
  "rustls",
  "tokio",
  "uuid",

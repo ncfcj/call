@@ -35,7 +35,7 @@ use crate::{
     mic_test::MicTest,
     moderation::{self, Item},
     ptt::{self, Ptt},
-    settings::{self, Settings},
+    settings::{self, Alerts, Settings},
     taskbar, theme,
     voice::{self, Call, Device},
 };
@@ -187,6 +187,8 @@ pub enum Msg {
     DmOpened(Res<Dm>),
     /// A janela ganhou (`true`) ou perdeu o foco.
     Focus(bool),
+    /// Liga ou desliga os avisos de mensagem nova (aba Avisos).
+    Alerts(Alerts),
     /// Pede amizade a este nome de usuário (pela caixa ou pelo menu de um membro).
     AddFriend(String),
     FriendAdded(Res<Relationship>),
@@ -202,6 +204,8 @@ pub enum Msg {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Audio,
+    /// Onde aparecem os avisos de mensagem nova.
+    Alerts,
     /// O servidor aberto: sair, excluir, transferir e, para o dono e os moderadores, a moderação.
     Server,
     About,
@@ -327,8 +331,9 @@ pub struct Chat {
     read: BTreeMap<ChannelId, MessageId>,
     /// A janela está em foco: só assim a conversa aberta conta como lida.
     focused: bool,
-    /// O ponto no ícone da barra de tarefas está aceso.
-    dot: bool,
+    /// O número no ícone da barra de tarefas (0 apagado).
+    taskbar: usize,
+    alerts: Alerts,
     typing: Typing,
     selected_guild: Option<GuildId>,
     selected_channel: Option<ChannelId>,
@@ -419,8 +424,9 @@ impl Chat {
             unread: HashSet::new(),
             read: saved.read.clone(),
             focused: true,
-            // Aceso de começo: a primeira conta apaga o ponto que uma sessão anterior deixou.
-            dot: true,
+            // Diferente de tudo: a primeira conta acerta o que uma sessão anterior deixou.
+            taskbar: usize::MAX,
+            alerts: saved.alerts,
             typing: Typing::default(),
             selected_guild: None,
             selected_channel: None,
@@ -615,6 +621,10 @@ impl Chat {
                 return self.load_unread();
             }
             Msg::Focus(focused) => self.focused = focused,
+            Msg::Alerts(alerts) => {
+                self.alerts = alerts;
+                self.save_settings();
+            }
             Msg::DmOpened(Ok(dm)) => {
                 let (user, channel) = (dm.user.id, dm.channel_id);
                 self.dms.retain(|d| d.channel_id != channel);
@@ -1267,6 +1277,7 @@ impl Chat {
             input_mode: self.input_mode,
             volumes: self.volumes.clone(),
             read: self.read.clone(),
+            alerts: self.alerts,
             // A versão vista é do `main`; aqui só não pode se perder.
             ..saved
         });
@@ -1568,7 +1579,7 @@ impl Chat {
     }
 
     /// A conversa na tela, com a janela em foco, fica lida; e o ponto da barra de tarefas
-    /// acompanha se sobrou alguma não lida.
+    /// mostra quantas sobraram.
     fn sync_read(&mut self) -> Task<Msg> {
         let open = self.selected_channel.filter(|c| {
             self.focused && self.friends_open && self.dms.iter().any(|d| d.channel_id == *c)
@@ -1580,12 +1591,22 @@ impl Chat {
             self.read.insert(channel, newest);
             self.save_settings();
         }
-        let dot = self.dms.iter().any(|d| self.dm_unread(d.channel_id) > 0);
-        if dot == self.dot {
+        let shown = if self.alerts.taskbar { self.dm_unread_total() } else { 0 };
+        if shown == self.taskbar {
             return Task::none();
         }
-        self.dot = dot;
-        taskbar::set_dot(dot)
+        self.taskbar = shown;
+        taskbar::set_dot(shown)
+    }
+
+    /// As não lidas de todas as conversas da lista. Só as dos amigos: a de um ex-amigo não
+    /// aparece, e não tem como ser lida.
+    fn dm_unread_total(&self) -> usize {
+        self.dms
+            .iter()
+            .filter(|d| friends::relation_with(&self.friends, d.user.id) == Relation::Friend)
+            .map(|d| self.dm_unread(d.channel_id))
+            .sum()
     }
 
     fn select_guild(&mut self, guild: GuildId) -> Task<Msg> {
@@ -2052,6 +2073,12 @@ impl Chat {
                 .on_press(Msg::SelectGuild(guild.id))
                 .style(if active { button::primary } else { button::secondary });
             let icon = mouse_area(icon).on_right_press(Msg::GuildMenu(guild.id));
+            let unread = self.alerts.servers
+                && self
+                    .channels
+                    .get(&guild.id)
+                    .is_some_and(|list| list.iter().any(|c| self.unread.contains(&c.id)));
+            let icon = if unread { corner(icon, red_dot()) } else { icon.into() };
             bar = bar.push(bar_tip(icon, &guild.name));
         }
         let add = button(text("+").center().width(Length::Fill))
@@ -2312,7 +2339,8 @@ impl Chat {
                 .style(if self.section == section { button::primary } else { button::secondary })
         };
         let open = self.selected_guild.and_then(|id| self.guilds.iter().find(|g| g.id == id));
-        let mut tabs = row![tab("Áudio", Section::Audio)].spacing(4);
+        let mut tabs =
+            row![tab("Áudio", Section::Audio), tab("Avisos", Section::Alerts)].spacing(4);
         if open.is_some() {
             tabs = tabs.push(tab("Servidor", Section::Server));
         }
@@ -2320,6 +2348,7 @@ impl Chat {
         let body = match (self.section, open) {
             (Section::Server, Some(guild)) => self.server_settings(guild),
             (Section::Audio | Section::Server, _) => self.audio_settings(inputs, outputs),
+            (Section::Alerts, _) => self.alerts_settings(),
             (Section::About, _) => column![
                 text("Call").size(18).font(bold()),
                 text!("Versão {}", env!("CARGO_PKG_VERSION")),
@@ -2344,6 +2373,34 @@ impl Chat {
         .height(Length::Fill)
         .max_height(680)
         .style(|_| card_style())
+        .into()
+    }
+
+    /// A aba Avisos: onde aparece o aviso de mensagem nova.
+    fn alerts_settings(&self) -> Element<'_, Msg> {
+        let a = self.alerts;
+        let switch = |label, on: bool, set: fn(&mut Alerts, bool)| {
+            checkbox(on).label(label).size(16).text_size(14).on_toggle(move |value| {
+                let mut alerts = a;
+                set(&mut alerts, value);
+                Msg::Alerts(alerts)
+            })
+        };
+        column![
+            text("Avisos de mensagem nova").size(16).font(bold()),
+            switch("Ponto nos servidores com canal não lido", a.servers, |a, v| a.servers = v),
+            switch(
+                "Número de mensagens não lidas no botão de Amigos (e o ponto de pedido de amizade)",
+                a.friends,
+                |a, v| a.friends = v,
+            ),
+            switch(
+                "Número de mensagens privadas não lidas no ícone do Call na barra de tarefas",
+                a.taskbar,
+                |a, v| a.taskbar = v,
+            ),
+        ]
+        .spacing(12)
         .into()
     }
 
@@ -2991,7 +3048,8 @@ impl Chat {
         .into()
     }
 
-    /// O primeiro item da barra: a tela de Amigos, com um ponto quando há pedido recebido.
+    /// O primeiro item da barra: a tela de Amigos, com o número de mensagens não lidas, ou um
+    /// ponto quando há pedido recebido.
     fn friends_button(&self) -> Element<'_, Msg> {
         let icon = svg(svg::Handle::from_memory(include_bytes!("../assets/friends.svg")))
             .width(24)
@@ -3002,21 +3060,17 @@ impl Chat {
             .height(48)
             .on_press(Msg::OpenFriends)
             .style(if self.friends_open { button::primary } else { button::secondary });
-        let incoming = self.friends.iter().any(|r| r.relation == Relation::Incoming);
-        if !incoming && !self.dot {
+        if !self.alerts.friends {
             return button.into();
         }
-        let dot = container(space()).width(12).height(12).style(|_| container::Style {
-            background: Some(theme::DANGER.into()),
-            border: Border { color: theme::SURFACE_DARK, width: 2.0, radius: 6.0.into() },
-            ..container::Style::default()
-        });
-        let dot = container(dot)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(iced::alignment::Horizontal::Right)
-            .align_y(iced::alignment::Vertical::Top);
-        Stack::with_children([button.into(), dot.into()]).into()
+        let unread = self.dm_unread_total();
+        if unread > 0 {
+            return corner(button, count_badge(unread));
+        }
+        if self.friends.iter().any(|r| r.relation == Relation::Incoming) {
+            return corner(button, red_dot());
+        }
+        button.into()
     }
 
     /// A tela de Amigos: adicionar pelo nome de usuário, os pedidos e os amigos, os online
@@ -3312,6 +3366,28 @@ struct VoiceRow {
 
 pub fn bold() -> Font {
     Font { weight: Weight::Bold, ..Font::DEFAULT }
+}
+
+/// Um aviso (ponto ou número) no canto de cima, à direita, de um botão da barra.
+fn corner<'a>(item: impl Into<Element<'a, Msg>>, mark: Element<'a, Msg>) -> Element<'a, Msg> {
+    let mark = container(mark)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Right)
+        .align_y(iced::alignment::Vertical::Top);
+    Stack::with_children([item.into(), mark.into()]).into()
+}
+
+fn red_dot<'a>() -> Element<'a, Msg> {
+    container(space())
+        .width(12)
+        .height(12)
+        .style(|_| container::Style {
+            background: Some(theme::DANGER.into()),
+            border: Border { color: theme::SURFACE_DARK, width: 2.0, radius: 6.0.into() },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// O número em vermelho: pedidos recebidos ou mensagens não lidas.
