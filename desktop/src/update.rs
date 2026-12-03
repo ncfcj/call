@@ -1,13 +1,18 @@
 //! Atualização automática: o app confere se há uma release nova no GitHub ao abrir e a cada 6 h.
-//! Na abertura (fora de uma chamada) instala sozinho; depois, mostra um aviso com "Atualizar".
-//! Instalar baixa o instalador, confere a assinatura (minisign) com a chave pública abaixo e o
-//! roda em modo passivo, que fecha o app, instala e abre a versão nova.
+//! Achando, baixa o instalador em segundo plano e confere a assinatura (minisign) com a chave
+//! pública abaixo. Na abertura (fora de uma chamada) instala sozinho; com o app em uso, quando a
+//! pessoa pede ou quando fecha o app. O instalador roda sem janela (spec `atualizacao-silenciosa`).
 //!
 //! A release publica um `latest.json` (ver `.github/workflows/release.yml`) com a versão, o link
 //! do instalador e a assinatura dele.
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
 use cargo_packager_updater::{
-    Config, Update, WindowsConfig, WindowsUpdateInstallMode, check_update,
+    Config, Update, WindowsConfig, WindowsUpdateInstallMode, check_update, semver::Version,
 };
 
 /// Chave pública das releases, gerada por `cargo packager signer generate`. A chave privada
@@ -27,10 +32,8 @@ pub async fn check() -> Option<Update> {
         let config = Config {
             endpoints: vec![endpoint.as_deref().unwrap_or(ENDPOINT).parse().ok()?],
             pubkey: PUBKEY.to_owned(),
-            windows: Some(WindowsConfig {
-                installer_args: None,
-                install_mode: Some(WindowsUpdateInstallMode::Passive),
-            }),
+            // O modo do instalador é escolhido na hora de instalar (`install`).
+            windows: None,
         };
         let current = env!("CARGO_PKG_VERSION").parse().ok()?;
         check_update(current, config)
@@ -43,13 +46,78 @@ pub async fn check() -> Option<Update> {
     .flatten()
 }
 
-/// Baixa, confere a assinatura e roda o instalador. Se der certo, o processo termina aqui
-/// dentro e o instalador abre a versão nova.
-pub async fn install(update: Update) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || update.download_and_install())
-        .await
-        .map_err(|err| err.to_string())?
-        .map_err(|err| err.to_string())
+/// Como o instalador roda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    /// Sem janela, e o Call reabre na versão nova (`/S /R`).
+    Quiet,
+    /// Sem janela e sem reabrir: a pessoa fechou o app (`/S`).
+    OnClose,
+}
+
+/// O progresso do download, em bytes; o total fica 0 enquanto o servidor não diz.
+#[derive(Debug, Default)]
+pub struct Progress {
+    done: AtomicU64,
+    total: AtomicU64,
+}
+
+impl Progress {
+    pub fn percent(&self) -> Option<u64> {
+        let total = self.total.load(Ordering::Relaxed);
+        (total > 0).then(|| (self.done.load(Ordering::Relaxed) * 100 / total).min(100))
+    }
+}
+
+/// Baixa o instalador e confere a assinatura, sem instalar.
+pub async fn download(update: Update, progress: Arc<Progress>) -> Result<Arc<Vec<u8>>, String> {
+    tokio::task::spawn_blocking(move || {
+        update.download_extended(
+            |chunk, total| {
+                progress.done.fetch_add(chunk as u64, Ordering::Relaxed);
+                progress.total.store(total.unwrap_or(0), Ordering::Relaxed);
+            },
+            || {},
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())?
+    .map(Arc::new)
+    .map_err(|err| err.to_string())
+}
+
+/// Roda o instalador já baixado. Se ele abrir, o processo termina aqui dentro.
+pub fn install(update: &Update, bytes: Vec<u8>, how: How) -> Result<(), String> {
+    let mut update = update.clone();
+    update.config.windows = Some(WindowsConfig {
+        installer_args: (how == How::OnClose).then(|| vec!["/S".to_owned()]),
+        install_mode: Some(match how {
+            How::Quiet => WindowsUpdateInstallMode::Quiet,
+            // Para o NSIS esse modo não passa argumento nenhum: fica só o `/S`, sem o `/R`
+            // que reabriria o app que a pessoa acabou de fechar.
+            How::OnClose => WindowsUpdateInstallMode::BasicUi,
+        }),
+    });
+    update.install(bytes).map_err(|err| err.to_string())
+}
+
+/// O que a abertura conclui do `updating=` gravado antes de rodar o instalador.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AfterUpdate {
+    /// Não havia atualização em andamento.
+    Nothing,
+    /// A versão em uso já é a nova (ou mais nova): o registro sai.
+    Done,
+    /// O instalador rodou e a versão continua a antiga: avisa.
+    Failed(String),
+}
+
+pub fn after_update(pending: Option<&str>, current: &str) -> AfterUpdate {
+    let Some(pending) = pending else { return AfterUpdate::Nothing };
+    match (pending.trim_start_matches('v').parse::<Version>(), current.parse::<Version>()) {
+        (Ok(wanted), Ok(running)) if running < wanted => AfterUpdate::Failed(pending.to_owned()),
+        _ => AfterUpdate::Done,
+    }
 }
 
 /// As novidades da release, uma por item: o `notes` do `latest.json` é a lista "- item" do
@@ -103,7 +171,7 @@ pub fn news_at_open(seen: Option<&str>, current: &str, used_before: bool) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::{news_at_open, parse_notes, section};
+    use super::{AfterUpdate, Progress, after_update, news_at_open, parse_notes, section};
 
     #[test]
     fn notes_are_the_list_items() {
@@ -139,6 +207,29 @@ Texto.
     #[test]
     fn this_version_has_notes_in_the_changelog() {
         assert!(!super::current_notes().is_empty(), "falta a seção desta versão no CHANGELOG.md");
+    }
+
+    #[test]
+    fn the_open_after_an_install_sees_if_it_worked() {
+        assert_eq!(after_update(None, "0.11.0"), AfterUpdate::Nothing);
+        assert_eq!(after_update(Some("0.11.0"), "0.11.0"), AfterUpdate::Done);
+        assert_eq!(after_update(Some("0.11.0"), "0.12.0"), AfterUpdate::Done);
+        assert_eq!(after_update(Some("0.11.0"), "0.10.0"), AfterUpdate::Failed("0.11.0".into()));
+        assert_eq!(after_update(Some("v9.9.9"), "0.10.0"), AfterUpdate::Failed("v9.9.9".into()));
+        assert_eq!(
+            after_update(Some("lixo"), "0.10.0"),
+            AfterUpdate::Done,
+            "registro ilegível sai"
+        );
+    }
+
+    #[test]
+    fn progress_is_unknown_until_the_size_arrives() {
+        let progress = Progress::default();
+        assert_eq!(progress.percent(), None);
+        progress.total.store(200, std::sync::atomic::Ordering::Relaxed);
+        progress.done.store(50, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(progress.percent(), Some(25));
     }
 
     #[test]

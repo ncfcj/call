@@ -21,6 +21,8 @@ pub struct Settings {
     pub volumes: Volumes,
     /// A versão do app na última abertura: as novidades aparecem uma vez quando ela muda.
     pub seen: Option<String>,
+    /// A versão que o instalador foi rodar; se a abertura seguinte ainda for a antiga, falhou.
+    pub updating: Option<String>,
 }
 
 /// `%APPDATA%\Call`: as configurações e o log.
@@ -71,6 +73,7 @@ fn parse(text: &str) -> Settings {
             "output" => settings.prefs.output = value,
             "ptt" => settings.ptt = value,
             "seen" => settings.seen = value,
+            "updating" => settings.updating = value,
             "input_mode" => input_mode = value.as_deref().and_then(InputMode::decode),
             _ => {}
         }
@@ -90,6 +93,7 @@ fn format(settings: &Settings) -> String {
         line("output", &settings.prefs.output),
         line("ptt", &settings.ptt),
         line("seen", &settings.seen),
+        line("updating", &settings.updating),
         line("input_mode", &Some(settings.input_mode.encode())),
     ]
     .concat();
@@ -111,6 +115,7 @@ mod tests {
             input_mode: InputMode { kind: InputKind::Voice, auto: false, threshold_db: -45 },
             volumes: [("u1".to_owned(), 0), ("u2".to_owned(), 150)].into(),
             seen: Some("0.1.6".into()),
+            updating: Some("0.11.0".into()),
         };
         assert_eq!(parse(&format(&settings)), settings);
     }
