@@ -695,3 +695,37 @@ async fn friend_updates_and_presence_reach_only_friends(db: PgPool) {
     c.assert_silent().await;
     b.assert_silent().await;
 }
+
+#[sqlx::test(migrations = "../migrations")]
+async fn dm_messages_and_typing_reach_only_the_two(db: PgPool) {
+    let server = serve(db).await;
+    let (ana, bia, caio) =
+        (user(&server, "ana").await, user(&server, "bia").await, user(&server, "caio").await);
+    // O caio divide um servidor com a ana, mas não está na conversa.
+    let (guild, _) = guild_with_two_members(&server, &ana, &caio).await;
+    rest(&server, &ana, "POST", "/friends/requests", Some(json!({"username": "bia"}))).await;
+    rest(&server, &bia, "POST", &format!("/friends/requests/{}/accept", ana.id), None).await;
+    let dm = rest(&server, &ana, "POST", "/dms", Some(json!({"user_id": bia.id}))).await;
+    let channel = dm["channel_id"].as_str().unwrap().to_owned();
+    let mut a = Client::connect(&server, &ana).await;
+    let mut b = Client::connect(&server, &bia).await;
+    let mut c = Client::connect(&server, &caio).await;
+    a.subscribe(&guild).await;
+    c.subscribe(&guild).await;
+
+    b.send(json!({"t": "TYPING_START", "d": {"channel_id": channel}})).await;
+    let typing = a.next_of("DM_TYPING").await;
+    assert_eq!(typing["d"], json!({"channel_id": channel, "user_id": bia.id}));
+
+    let uri = format!("/channels/{channel}/messages");
+    rest(&server, &bia, "POST", &uri, Some(json!({"content": "segredo"}))).await;
+    assert_eq!(a.next_of("MESSAGE_CREATE").await["d"]["content"], "segredo");
+    assert_eq!(b.next_of("MESSAGE_CREATE").await["d"]["content"], "segredo");
+    c.assert_silent().await;
+
+    // Desfeita a amizade, o "digitando" não chega mais.
+    rest(&server, &bia, "DELETE", &format!("/friends/{}", ana.id), None).await;
+    a.next_of("FRIEND_UPDATE").await;
+    b.send(json!({"t": "TYPING_START", "d": {"channel_id": channel}})).await;
+    a.assert_silent().await;
+}

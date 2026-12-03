@@ -73,7 +73,8 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-codigo-fixo.ps1` (o código fixo foi aposentado: só um convite gerado dá entrada),
 `scripts\teste-limite-websocket.ps1` (uma rajada de eventos no WebSocket recebe rate_limited, e o heartbeat continua),
 `scripts\teste-desktop-limiar.ps1` (o modo de entrada na aba Áudio: sempre aberto, detecção de voz com a barra e o medidor, e o "Testar microfone"),
-`scripts\teste-desktop-amigos.ps1` (no app, a tela de Amigos: pedir pelo nome e pelo menu de um membro, aceitar, recusar, cancelar, desfazer e a presença dos amigos) e
+`scripts\teste-desktop-amigos.ps1` (no app, a tela de Amigos: pedir pelo nome e pelo menu de um membro, aceitar, recusar, cancelar, desfazer e a presença dos amigos),
+`scripts\teste-desktop-mensagens-privadas.ps1` (no app, conversar com um amigo: mandar, receber, o "digitando", a ordem pela última mensagem e a caixa desligada depois de desfeita a amizade) e
 `scripts\teste-desktop-atualizacao-silenciosa.ps1` (a atualização sem a janela do instalador: na abertura, pelo botão, ao fechar e o aviso de falha).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
@@ -214,10 +215,11 @@ LiveKit avisa o servidor de quem entra e sai pelo webhook `POST /livekit/webhook
 | `POST /invites/{code}` | Bearer | Entra no servidor pelo código de convite |
 | `GET /friends`, `POST /friends/requests` | Bearer | Amigos e pedidos; pede amizade pelo nome de usuário (201, ou 200 se a outra pessoa já tinha pedido) |
 | `POST /friends/requests/{user}/accept`, `DELETE /friends/requests/{user}`, `DELETE /friends/{user}` | Bearer | Aceita, recusa ou cancela um pedido, e desfaz a amizade |
+| `GET /dms`, `POST /dms` | Bearer | Conversas privadas, da última mensagem mais recente para a mais antiga; abre (ou devolve) a conversa com um amigo (403 para quem não é amigo). As mensagens usam `/channels/{id}/messages` |
 | `GET/POST /guilds/{id}/channels`, `PATCH/DELETE /channels/{id}` | Bearer | Canais de texto e voz (mudanças só para o dono) |
 | `GET/POST /channels/{id}/messages` | Bearer | Histórico paginado (`before`, `after`, `limit`) e envio de mensagem |
 | `POST /ws/ticket` | Bearer | Ticket de uso único (30 s) para abrir o WebSocket |
-| `GET /ws?ticket=...` | ticket | WebSocket do chat: `SUBSCRIBE`, `MESSAGE_CREATE`, `TYPING_START`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`, `FRIEND_UPDATE`, `FRIEND_PRESENCE` e heartbeat |
+| `GET /ws?ticket=...` | ticket | WebSocket do chat: `SUBSCRIBE`, `MESSAGE_CREATE`, `TYPING_START`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`, `FRIEND_UPDATE`, `FRIEND_PRESENCE`, `DM_TYPING` e heartbeat |
 | `POST /channels/{id}/voice/token` | Bearer | Token do LiveKit para entrar no canal de voz (membros, 5 min) |
 | `POST /livekit/webhook` | assinatura do LiveKit | Entrou e saiu das salas de voz; vira `VOICE_STATE_UPDATE` no WebSocket |
 

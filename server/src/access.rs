@@ -254,6 +254,40 @@ pub async fn channel_member(
     Ok(ChannelAccess { channel: row.channel.try_into()?, guild })
 }
 
+/// Onde fica um canal de mensagens: num servidor (com o acesso do membro) ou numa conversa
+/// privada (com a outra pessoa).
+#[derive(Debug, Clone)]
+pub enum MessagePlace {
+    Guild(ChannelAccess),
+    Dm { other: UserId },
+}
+
+/// Exige que `user` seja membro do servidor do canal ou participante da conversa privada.
+/// O tipo do canal (texto ou voz) fica com quem chama.
+pub async fn message_place(
+    db: &PgPool,
+    channel: ChannelId,
+    user: UserId,
+) -> AppResult<MessagePlace> {
+    match channel_member(db, channel, user).await {
+        Ok(access) => Ok(MessagePlace::Guild(access)),
+        Err(AppError::NotFound) => {
+            let other: Option<Uuid> = sqlx::query_scalar(
+                "SELECT CASE WHEN user_low = $2 THEN user_high ELSE user_low END
+                 FROM dm_channels WHERE channel_id = $1 AND $2 IN (user_low, user_high)",
+            )
+            .bind(channel.0)
+            .bind(user.0)
+            .fetch_optional(db)
+            .await?;
+            let other = other.ok_or(AppError::NotFound)?;
+            tracing::Span::current().record("channel", tracing::field::display(channel));
+            Ok(MessagePlace::Dm { other: UserId(other) })
+        }
+        Err(err) => Err(err),
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct RestrictionRow {
     channel_id: Uuid,

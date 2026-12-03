@@ -1,5 +1,6 @@
 mod auth;
 mod channels;
+mod dms;
 pub(crate) mod friends;
 mod guilds;
 mod health;
@@ -45,6 +46,7 @@ pub fn router(state: AppState) -> Router {
         .route("/friends/requests/{user}", delete(friends::cancel))
         .route("/friends/requests/{user}/accept", post(friends::accept))
         .route("/friends/{user}", delete(friends::unfriend))
+        .route("/dms", get(dms::list).post(dms::open))
         .route("/guilds", post(guilds::create))
         .route("/guilds/{id}", get(guilds::get).patch(guilds::update).delete(guilds::delete))
         .route("/guilds/{id}/members", get(guilds::members))

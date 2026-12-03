@@ -24,7 +24,7 @@ use iced::{
 };
 use proto::{
     Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
-    CreateInviteRequest, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
+    CreateInviteRequest, Dm, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
     MessageId, MessagesQuery, PresenceStatus, Relation, Relationship, RestrictionTarget, Role,
     ServerEvent, TimeoutDuration, UpdateModerationRequest, User, UserId, VoiceState,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
@@ -183,6 +183,8 @@ pub enum Msg {
     FriendMenu(UserId),
     /// Abre a conversa com este amigo (clique na lista de mensagens diretas).
     OpenDm(UserId),
+    Dms(Res<Vec<Dm>>),
+    DmOpened(Res<Dm>),
     /// Pede amizade a este nome de usuário (pela caixa ou pelo menu de um membro).
     AddFriend(String),
     FriendAdded(Res<Relationship>),
@@ -378,6 +380,8 @@ pub struct Chat {
     friend_menu: Option<(UserId, Point)>,
     /// A conversa aberta na tela de Amigos; sem ela, o meio mostra os pedidos.
     dm_open: Option<UserId>,
+    /// As suas conversas privadas (ADR 0001).
+    dms: Vec<Dm>,
 }
 
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
@@ -448,9 +452,10 @@ impl Chat {
             friends_open: false,
             friend_menu: None,
             dm_open: None,
+            dms: Vec::new(),
         };
         let guilds = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
-        let task = Task::batch([guilds, chat.load_friends()]);
+        let task = Task::batch([guilds, chat.load_friends(), chat.load_dms()]);
         (chat, task)
     }
 
@@ -589,7 +594,18 @@ impl Chat {
             | Msg::Left(_, Err(err))
             | Msg::Friends(Err(err))
             | Msg::FriendAccepted(Err(err))
-            | Msg::FriendRemoved(_, Err(err)) => self.report(&err),
+            | Msg::FriendRemoved(_, Err(err))
+            | Msg::Dms(Err(err))
+            | Msg::DmOpened(Err(err)) => self.report(&err),
+            Msg::Dms(Ok(list)) => self.dms = list,
+            Msg::DmOpened(Ok(dm)) => {
+                let (user, channel) = (dm.user.id, dm.channel_id);
+                self.dms.retain(|d| d.channel_id != channel);
+                self.dms.push(dm);
+                if self.friends_open && self.dm_open == Some(user) {
+                    return self.select_channel(channel);
+                }
+            }
             Msg::Friends(Ok(list)) => self.friends = list,
             Msg::OpenFriends => {
                 self.friends_open = true;
@@ -611,6 +627,12 @@ impl Chat {
             Msg::OpenDm(user) => {
                 self.friend_menu = None;
                 self.dm_open = Some(user);
+                self.draft.clear();
+                if let Some(dm) = self.dms.iter().find(|d| d.user.id == user) {
+                    return self.select_channel(dm.channel_id);
+                }
+                self.selected_channel = None;
+                return self.call(move |api| async move { api.open_dm(user).await }, Msg::DmOpened);
             }
             Msg::FriendMenu(user) => {
                 self.volume_open = None;
@@ -1301,7 +1323,7 @@ impl Chat {
         // Quem entrou nos servidores enquanto a conexão estava caída.
         let members = self.members.keys().map(|&guild| self.load_members(guild));
         // A presença dos amigos e os pedidos que chegaram com a conexão caída.
-        let friends = std::iter::once(self.load_friends());
+        let friends = [self.load_friends(), self.load_dms()].into_iter();
         Task::batch(catch_up.chain(members).chain(friends).collect::<Vec<_>>())
     }
 
@@ -1345,6 +1367,12 @@ impl Chat {
                     }
                 }
                 let mine = message.author.as_ref().is_some_and(|a| a.id == self.me.id);
+                if let Some(dm) = self.dms.iter_mut().find(|d| d.channel_id == channel) {
+                    dm.last_message_id = dm.last_message_id.max(Some(message.id));
+                } else if self.guild_of(channel).is_none() {
+                    // Uma conversa que o amigo acabou de abrir com você.
+                    task = Task::batch([task, self.load_dms()]);
+                }
                 if let Some(log) = self.logs.get_mut(&channel) {
                     log.merge([message]);
                 }
@@ -1353,7 +1381,8 @@ impl Chat {
                 }
                 return task;
             }
-            ServerEvent::TypingStart { channel_id, user_id, .. } => {
+            ServerEvent::TypingStart { channel_id, user_id, .. }
+            | ServerEvent::DmTyping { channel_id, user_id } => {
                 self.typing.start(channel_id, user_id, self.now_ms());
             }
             ServerEvent::GuildMemberUpdate { guild_id, user_id, role, timeout_until } => {
@@ -1490,6 +1519,10 @@ impl Chat {
 
     fn load_friends(&self) -> Task<Msg> {
         self.call(|api| async move { api.friends().await }, Msg::Friends)
+    }
+
+    fn load_dms(&self) -> Task<Msg> {
+        self.call(|api| async move { api.dms().await }, Msg::Dms)
     }
 
     fn select_guild(&mut self, guild: GuildId) -> Task<Msg> {
@@ -2798,6 +2831,24 @@ impl Chat {
         let channel = self.channels.get(&guild).and_then(|l| l.iter().find(|c| c.id == channel_id));
         let name = channel.map(|c| c.name.as_str()).unwrap_or_default();
         let can_send = channel.is_none_or(|c| c.can_send);
+        let blocked = match self.my_timeout(guild) {
+            Some(until) => Some(format!("Você está de timeout até {}", until_label(until))),
+            None if !can_send => Some("Você não pode escrever neste canal".to_owned()),
+            None => None,
+        };
+        let header = text!("# {name}").size(18).font(bold()).into();
+        self.conversation(header, channel_id, |u| self.display_name(guild, u), blocked)
+    }
+
+    /// O histórico, o "digitando" e a caixa de texto de um canal ou de uma conversa privada.
+    /// `blocked` é o aviso na caixa desligada.
+    fn conversation<'a>(
+        &'a self,
+        header: Element<'a, Msg>,
+        channel_id: ChannelId,
+        name_of: impl Fn(UserId) -> String,
+        blocked: Option<String>,
+    ) -> Element<'a, Msg> {
         let log = self.logs.get(&channel_id);
 
         let mut list = Column::new().spacing(2).padding([8, 16]);
@@ -2848,26 +2899,19 @@ impl Chat {
             .active(channel_id, self.now_ms())
             .into_iter()
             .filter(|u| *u != self.me.id)
-            .map(|u| self.display_name(guild, u))
+            .map(name_of)
             .collect();
 
         column![
-            container(text!("# {name}").size(18).font(bold())).padding([12, 16]),
+            container(header).padding([12, 16]),
             // Ancorado embaixo: mensagem nova aparece, e carregar as antigas não pula a leitura.
             scrollable(list).anchor_bottom().height(Length::Fill).width(Length::Fill),
             container(text(typing_label(&typing).unwrap_or_default()).size(12).color(theme::MUTED))
                 .padding([0, 16])
                 .height(18),
-            container(match self.my_timeout(guild) {
+            container(match blocked {
                 // Sem `on_input`, a caixa fica desligada.
-                Some(until) => text_input(
-                    &format!("Você está de timeout até {}", until_label(until)),
-                    &self.draft,
-                )
-                .padding(12),
-                None if !can_send => {
-                    text_input("Você não pode escrever neste canal", &self.draft).padding(12)
-                }
+                Some(hint) => text_input(&hint, &self.draft).padding(12),
                 None => text_input("Mensagem (Enter envia)", &self.draft)
                     .on_input(Msg::Draft)
                     .on_submit(Msg::Send)
@@ -2914,11 +2958,8 @@ impl Chat {
     /// A tela de Amigos: adicionar pelo nome de usuário, os pedidos e os amigos, os online
     /// primeiro e em destaque.
     fn friends_page(&self) -> Element<'_, Msg> {
-        let dm = self.dm_open.and_then(|user| {
-            self.friends.iter().find(|r| r.user.id == user && r.relation == Relation::Friend)
-        });
-        if let Some(r) = dm {
-            return self.dm_page(r);
+        if let Some(page) = self.dm_open.and_then(|user| self.dm_page(user)) {
+            return page;
         }
         let lists = friends::groups(&self.friends);
         let mut col = column![text("Pedidos de amizade").size(20).font(bold())].spacing(10);
@@ -2965,28 +3006,35 @@ impl Chat {
             .into()
     }
 
-    /// A conversa com um amigo: o cabeçalho com a pessoa e, por enquanto, o espaço vazio.
-    // shortcut: sem mensagens ainda; a issue 02 (conversas privadas) põe aqui o histórico e a caixa
-    // de texto, com o mesmo painel dos canais.
-    fn dm_page<'a>(&'a self, r: &'a Relationship) -> Element<'a, Msg> {
-        let ring = if r.online { theme::ONLINE } else { iced::Color::TRANSPARENT };
+    /// A conversa com `user`: o cabeçalho com a pessoa e o mesmo painel dos canais. Desfeita a
+    /// amizade, o histórico fica e a caixa de texto desliga.
+    fn dm_page(&self, user: UserId) -> Option<Element<'_, Msg>> {
+        let dm = self.dms.iter().find(|d| d.user.id == user);
+        let friend = self.friends.iter().find(|r| r.user.id == user);
+        let person = dm.map(|d| &d.user).or(friend.map(|r| &r.user))?;
+        let online = friend.is_some_and(|r| r.relation == Relation::Friend && r.online);
+        let ring = if online { theme::ONLINE } else { iced::Color::TRANSPARENT };
         let header = row![
-            avatar(&r.user.display_name, ring),
-            text(r.user.display_name.as_str()).size(16).font(bold()),
-            text!("@{}", r.user.username).size(12).color(theme::MUTED),
+            avatar(&person.display_name, ring),
+            text(person.display_name.as_str()).size(16).font(bold()),
+            text!("@{}", person.username).size(12).color(theme::MUTED),
         ]
         .spacing(10)
-        .align_y(iced::Alignment::Center);
-        let empty = column![
-            text!("Este é o começo da sua conversa com {}.", r.user.display_name).size(14),
-            text("As mensagens privadas chegam na próxima versão.").size(13).color(theme::MUTED),
-        ]
-        .spacing(6)
-        .align_x(iced::Alignment::Center);
-        column![container(header).padding([12, 16]).width(Length::Fill), center(empty),]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
+        .align_y(iced::Alignment::Center)
+        .into();
+        let Some(dm) = dm else {
+            return Some(
+                column![
+                    container(header).padding([12, 16]),
+                    center(text("Abrindo a conversa...").color(theme::MUTED)),
+                ]
+                .into(),
+            );
+        };
+        let friends = friend.is_some_and(|r| r.relation == Relation::Friend);
+        let blocked = (!friends).then(|| "Vocês não são mais amigos".to_owned());
+        let name = person.display_name.clone();
+        Some(self.conversation(header, dm.channel_id, move |_| name.clone(), blocked))
     }
 
     /// A barra lateral com Amigos aberto, como a das mensagens diretas do Discord: o item Amigos
@@ -3027,7 +3075,7 @@ impl Chat {
         if lists.friends.is_empty() {
             col = col.push(text("Seus amigos aparecem aqui.").size(12).color(theme::MUTED));
         }
-        for r in &lists.friends {
+        for r in friends::by_recent(lists.friends, &self.dms) {
             let ring = if r.online { theme::ONLINE } else { iced::Color::TRANSPARENT };
             let name = text(r.user.display_name.as_str());
             let name = if r.online { name } else { name.color(theme::MUTED) };

@@ -5,6 +5,13 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.13.0
+
+- Mensagens privadas: clique num amigo em Amigos para conversar só com ele.
+- A lista de mensagens diretas fica na ordem da última mensagem, a mais recente em cima.
+- Na conversa, aparece quando o amigo está digitando.
+- Desfeita a amizade, a conversa continua lá para ler, mas ninguém manda mais.
+
 ## 0.12.0
 
 - Amigos: o primeiro ícone da barra da esquerda abre os amigos na coluna dos canais, com quem está online destacado, e os pedidos no meio.
