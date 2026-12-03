@@ -1,7 +1,7 @@
 //! A lista de amigos e de pedidos do desktop (ADR 0001): o que fazer com cada evento e como a tela
 //! a agrupa. Sem UI, para dar para testar.
 
-use proto::{Relation, Relationship, UserId};
+use proto::{Dm, Relation, Relationship, UserId};
 
 /// Põe ou troca a relação com a pessoa; `Relation::None` tira da lista.
 pub fn upsert(list: &mut Vec<Relationship>, rel: Relationship) {
@@ -33,7 +33,6 @@ pub fn can_add(list: &[Relationship], me: UserId, user: UserId) -> bool {
 pub struct Groups<'a> {
     pub incoming: Vec<&'a Relationship>,
     pub outgoing: Vec<&'a Relationship>,
-    // shortcut: os amigos em ordem de nome; com as conversas (issue 02), pela última mensagem.
     pub friends: Vec<&'a Relationship>,
 }
 
@@ -50,6 +49,17 @@ pub fn groups(list: &[Relationship]) -> Groups<'_> {
         }
     }
     groups
+}
+
+/// Os amigos na ordem das mensagens diretas: a última mensagem, enviada ou recebida, mais recente
+/// primeiro (os ids são UUIDv7, ordenados pelo tempo). Quem ainda não tem mensagem vem depois,
+/// na ordem em que chegou.
+pub fn by_recent<'a>(mut friends: Vec<&'a Relationship>, dms: &[Dm]) -> Vec<&'a Relationship> {
+    let last = |r: &Relationship| {
+        dms.iter().find(|d| d.user.id == r.user.id).and_then(|d| d.last_message_id)
+    };
+    friends.sort_by_key(|r| std::cmp::Reverse(last(r)));
+    friends
 }
 
 #[cfg(test)]
@@ -99,6 +109,28 @@ mod tests {
         assert!(can_add(&list, id(1), id(3)));
         assert!(!can_add(&list, id(1), id(1)), "você mesmo");
         assert!(!can_add(&list, id(1), id(2)), "já tem pedido");
+    }
+
+    #[test]
+    fn recent_conversations_come_first() {
+        let list = [
+            rel(1, "Ana", Relation::Friend, false),
+            rel(2, "Bia", Relation::Friend, false),
+            rel(3, "Caio", Relation::Friend, false),
+            rel(4, "Duda", Relation::Friend, false),
+        ];
+        let dm = |n: u128, last: Option<u128>| Dm {
+            channel_id: proto::ChannelId(Uuid::from_u128(100 + n)),
+            user: list[usize::try_from(n).unwrap() - 1].user.clone(),
+            last_message_id: last.map(|m| proto::MessageId(Uuid::from_u128(m))),
+        };
+        // A Duda falou hoje (id maior), a Bia ontem; a Ana tem conversa vazia, o Caio nenhuma.
+        let dms = [dm(2, Some(10)), dm(4, Some(20)), dm(1, None)];
+        let names: Vec<_> = by_recent(list.iter().collect(), &dms)
+            .iter()
+            .map(|r| r.user.display_name.clone())
+            .collect();
+        assert_eq!(names, ["Duda", "Bia", "Ana", "Caio"]);
     }
 
     #[test]

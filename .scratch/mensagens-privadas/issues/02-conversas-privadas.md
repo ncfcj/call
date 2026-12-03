@@ -1,6 +1,6 @@
 # Conversas privadas entre amigos
 
-Status: ready-for-agent
+Status: ready-for-human
 Prioridade: alta (4)
 Depende de: 01 (amizades). ADR `docs/adr/0001`.
 
@@ -44,3 +44,21 @@ Depende de: 01 (amizades). ADR `docs/adr/0001`.
   - desfeita a amizade, não dá mais para mandar.
 
 ## Comments
+
+## Comments
+
+- 03/12/2026: feita no branch `conversas-02` (v0.13.0), sobre o `amizades-01`. Desvios do texto
+  acima:
+  - no lugar de `channel_participants`, a tabela `dm_channels (channel_id, user_low, user_high)`:
+    com os dois ids ordenados, o `UNIQUE (user_low, user_high)` garante uma conversa por par sem
+    gatilho. O `CHECK ((kind = 'dm') = (guild_id IS NULL))` impede canal de servidor sem servidor.
+  - o "digitando" da conversa é um evento novo, `DM_TYPING {channel_id, user_id}`, porque o
+    `TYPING_START` exige o `guild_id`. Um client antigo descarta o evento.
+  - na lista do desktop, a conversa vazia não sobe: só a última mensagem (enviada ou recebida)
+    conta. O `GET /dms` ordena as vazias pela data em que foram abertas.
+
+  As consultas de canal que juntam `guilds` (lista de canais, restrições, voz, acesso) não acham
+  as conversas e devolvem 404, sem mudança. O expurgo apaga as mensagens delas igual.
+
+  Teste: `scripts/teste-desktop-mensagens-privadas.ps1`. Os testes de integração
+  (`server/tests/dms.rs` e o de entrega no `server/tests/ws.rs`) passaram contra o Postgres local.

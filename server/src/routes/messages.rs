@@ -12,9 +12,10 @@ use proto::{
 use uuid::Uuid;
 
 use crate::{
-    access::{ChannelAccess, channel_member, channel_rights},
+    access::{MessagePlace, channel_rights, message_place},
     auth::AuthUser,
     error::{AppError, AppResult},
+    routes::friends::are_friends,
     state::AppState,
 };
 
@@ -77,17 +78,19 @@ const SELECT_MESSAGE: &str = "SELECT m.id, m.channel_id, m.content, m.created_at
         u.id AS author_id, u.username, u.display_name
     FROM messages m LEFT JOIN users u ON u.id = m.author_id";
 
-/// Canal de texto em que o usuário é membro.
+/// Canal de texto em que o usuário é membro, ou conversa privada em que ele participa.
 async fn text_channel(
     state: &AppState,
     channel: ChannelId,
     user: UserId,
-) -> AppResult<ChannelAccess> {
-    let access = channel_member(&state.db, channel, user).await?;
-    if access.channel.kind != ChannelKind::Text {
+) -> AppResult<MessagePlace> {
+    let place = message_place(&state.db, channel, user).await?;
+    if let MessagePlace::Guild(access) = &place
+        && access.channel.kind != ChannelKind::Text
+    {
         return Err(AppError::Validation("canais de voz não têm mensagens"));
     }
-    Ok(access)
+    Ok(place)
 }
 
 /// `GET /channels/{id}/messages?before=<id>|after=<id>&limit=50`
@@ -138,7 +141,7 @@ pub async fn list(
 }
 
 /// `POST /channels/{id}/messages`: grava a mensagem e depois a envia, como `MESSAGE_CREATE`,
-/// a quem está inscrito no servidor pelo WebSocket. Gravar antes garante que um client que
+/// a quem está inscrito no servidor pelo WebSocket (numa conversa privada, aos dois). Gravar antes garante que um client que
 /// reconecta acha no histórico tudo o que já foi difundido.
 pub async fn create(
     State(state): State<AppState>,
@@ -147,10 +150,19 @@ pub async fn create(
     Json(req): Json<CreateMessageRequest>,
 ) -> AppResult<(StatusCode, Json<Message>)> {
     state.limits.message.check(user)?;
-    let access = text_channel(&state, channel, user).await?;
-    access.guild.require_not_timed_out()?;
-    if !channel_rights(&state.db, &access).await?.can_send {
-        return Err(AppError::Forbidden("Você não pode escrever neste canal"));
+    let place = text_channel(&state, channel, user).await?;
+    match &place {
+        MessagePlace::Guild(access) => {
+            access.guild.require_not_timed_out()?;
+            if !channel_rights(&state.db, access).await?.can_send {
+                return Err(AppError::Forbidden("Você não pode escrever neste canal"));
+            }
+        }
+        MessagePlace::Dm { other } => {
+            if !are_friends(&state.db, user, *other).await? {
+                return Err(AppError::Forbidden("Vocês não são mais amigos"));
+            }
+        }
     }
     validate_message_content(&req.content).map_err(AppError::Validation)?;
 
@@ -170,7 +182,11 @@ pub async fn create(
     .fetch_one(&state.db)
     .await?;
     let message = Message::from(row);
-    state.hub.publish(access.guild.guild_id, &ServerEvent::MessageCreate(message.clone()), None);
+    let event = ServerEvent::MessageCreate(message.clone());
+    match place {
+        MessagePlace::Guild(access) => state.hub.publish(access.guild.guild_id, &event, None),
+        MessagePlace::Dm { other } => state.hub.send_to(&[user, other], &event),
+    }
     Ok((StatusCode::CREATED, Json(message)))
 }
 

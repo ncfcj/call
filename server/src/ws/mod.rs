@@ -23,7 +23,7 @@ use tokio::time::Instant;
 
 use crate::voice_state::VoiceFlags;
 use crate::{
-    access::{channel_member, channel_rights, guild_member},
+    access::{MessagePlace, channel_member, channel_rights, guild_member, message_place},
     auth::AuthUser,
     error::{AppError, AppResult},
     routes::{MAX_BODY, friends},
@@ -141,7 +141,17 @@ async fn handle(state: &AppState, conn: ConnId, user: UserId, text: &str) -> Opt
                 Ok(Some(ServerEvent::Subscribed { guild_id, online, voice }))
             }
             ClientEvent::TypingStart { channel_id } => {
-                let access = channel_member(&state.db, channel_id, user).await?;
+                let access = match message_place(&state.db, channel_id, user).await? {
+                    MessagePlace::Guild(access) => access,
+                    // Na conversa privada, o aviso vai só à outra pessoa, se ainda é amiga.
+                    MessagePlace::Dm { other } => {
+                        if friends::are_friends(&state.db, user, other).await? {
+                            let typing = ServerEvent::DmTyping { channel_id, user_id: user };
+                            state.hub.send_to(&[other], &typing);
+                        }
+                        return Ok(None);
+                    }
+                };
                 if access.channel.kind != proto::ChannelKind::Text {
                     return Err(AppError::Validation("só se digita em canais de texto"));
                 }
