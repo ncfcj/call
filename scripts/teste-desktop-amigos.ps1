@@ -51,14 +51,14 @@ $sufixo = Get-Random -Maximum 99999
 foreach ($nome in "caio", "lia", "bia", "dona") { New-User "$nome$sufixo" | Out-Null }
 
 Write-Host "1. No app, entre com a sua conta e clique no primeiro ícone da barra da esquerda (Amigos)." -ForegroundColor Cyan
-Confirm-Step "na coluna dos canais apareceram o botão 'Amigos', um '+' ao lado e 'MENSAGENS DIRETAS'; no meio, 'Pedidos de amizade'"
+Confirm-Step "na coluna dos canais apareceram o título 'Amigos' em negrito, sem contorno, um '+' azul e centralizado ao lado e 'MENSAGENS DIRETAS'; no meio, 'Pedidos de amizade'"
 $eu = (Read-Host "Qual é o seu nome de usuário (o do login)").Trim().ToLower()
 
 Write-Host ""
 Write-Host "2. O caio vai te pedir amizade." -ForegroundColor Cyan
 $r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token "caio$sufixo")
 Test-Step "o caio pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
-Confirm-Step "na hora, o ícone de Amigos ganhou um ponto vermelho, o botão Amigos um 1 vermelho, e o caio$sufixo apareceu em 'RECEBIDOS', com os botões Aceitar e Recusar"
+Confirm-Step "na hora, o ícone de Amigos ganhou um ponto vermelho, o título Amigos um 1 vermelho, e o caio$sufixo apareceu em 'RECEBIDOS', com os botões Aceitar e Recusar"
 Write-Host "   Clique em 'Aceitar'."
 Read-Host "Enter quando tiver aceitado" | Out-Null
 Test-Step "para o caio, vocês são amigos" ((Get-Relation "caio$sufixo" $eu) -eq "friend")
@@ -92,9 +92,13 @@ Write-Host "   $(New-Invite $servidor.id $dona)" -ForegroundColor Yellow
 Write-Host "   Na lista de membros, clique com o botão direito na bia$sufixo e em 'Adicionar amigo'."
 Read-Host "Enter quando tiver clicado" | Out-Null
 Test-Step "a bia recebeu o pedido" ((Get-Relation "bia$sufixo" $eu) -eq "incoming")
-Confirm-Step "com o botão direito de novo na bia, o menu não abre mais (já há pedido), e no seu próprio nome também não"
-Write-Host "   Volte para Amigos, clique com o botão direito no pedido da bia e em 'Cancelar pedido'."
+Write-Host "   Clique com o botão direito na bia de novo."
+Confirm-Step "o menu agora mostra 'Cancelar pedido' no lugar de 'Adicionar amigo', e no seu próprio nome o menu não abre"
+Write-Host "   Clique em 'Cancelar pedido'."
 Read-Host "Enter quando tiver cancelado" | Out-Null
+Test-Step "o pedido pelo menu do membro foi cancelado" ((Get-Relation "bia$sufixo" $eu) -eq "none")
+Write-Host "   Peça amizade à bia de novo pelo botão direito, volte para Amigos e clique em 'Remover', ao lado de 'Aguardando resposta'."
+Read-Host "Enter quando tiver removido" | Out-Null
 Test-Step "o pedido da bia foi cancelado" ((Get-Relation "bia$sufixo" $eu) -eq "none")
 
 Write-Host ""

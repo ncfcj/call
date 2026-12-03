@@ -61,7 +61,9 @@ Depende de: nada. Spec: `.scratch/mensagens-privadas/spec.md`; ADR `docs/adr/000
   - na coluna dos canais, o botão "Amigos" (com o número de pedidos recebidos), um "+" que abre o
     diálogo "Adicionar amigo" e a lista "MENSAGENS DIRETAS" com os amigos, sem separar online e
     offline (o online tem o círculo verde);
-  - no meio, os pedidos: recebidos com Aceitar e Recusar, enviados com "Aguardando resposta";
+  - no meio, os pedidos: recebidos com Aceitar e Recusar, enviados com "Aguardando resposta" e
+    o botão Remover;
+  - no menu do botão direito de um membro, "Cancelar pedido" quando há um pedido seu pendente;
   - desfazer a amizade, cancelar e recusar um pedido ficam no menu do botão direito;
   - os links clicáveis do app viraram botões (regra do projeto: nunca texto clicável).
 

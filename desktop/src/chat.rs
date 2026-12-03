@@ -653,6 +653,7 @@ impl Chat {
             Msg::FriendAccepted(Ok(rel)) => friends::upsert(&mut self.friends, rel),
             Msg::CancelFriend(user) => {
                 self.friend_menu = None;
+                self.member_menu = None;
                 return self.call(
                     move |api| async move { api.cancel_friend_request(user).await },
                     move |res| Msg::FriendRemoved(user, res),
@@ -1780,9 +1781,10 @@ impl Chat {
         let add = friends::can_add(&self.friends, self.me.id, user)
             .then(|| self.member(guild, user).map(|m| m.user.username.clone()))
             .flatten();
+        let cancel = friends::relation_with(&self.friends, user) == Relation::Outgoing;
         let moderate = move |action| Msg::Moderate(guild, user, action);
         let rows = match step {
-            MenuStep::Actions => items.len() + usize::from(add.is_some()),
+            MenuStep::Actions => items.len() + usize::from(add.is_some()) + usize::from(cancel),
             MenuStep::Timeout => TIMEOUTS.len() + 1,
             MenuStep::ConfirmKick => 3,
         };
@@ -1796,6 +1798,9 @@ impl Chat {
                             Msg::AddFriend(username.clone()),
                             false,
                         ));
+                    }
+                    if cancel {
+                        col = col.push(menu_item("Cancelar pedido", Msg::CancelFriend(user), true));
                     }
                     for item in &items {
                         col = col.push(match item {
@@ -2927,10 +2932,15 @@ impl Chat {
         if !lists.outgoing.is_empty() {
             col = col.push(heading(format!("ENVIADOS — {}", lists.outgoing.len())));
             for r in &lists.outgoing {
-                let waiting = text("Aguardando resposta").size(12).color(theme::MUTED);
-                col = col.push(
-                    mouse_area(friend_row(r, waiting)).on_right_press(Msg::FriendMenu(r.user.id)),
-                );
+                let id = r.user.id;
+                let actions = row![
+                    text("Aguardando resposta").size(12).color(theme::MUTED),
+                    small("Remover", Msg::CancelFriend(id), button::secondary),
+                ]
+                .spacing(10)
+                .align_y(iced::Alignment::Center);
+                col = col
+                    .push(mouse_area(friend_row(r, actions)).on_right_press(Msg::FriendMenu(id)));
             }
         }
         container(scrollable(container(col).padding(24).max_width(640)))
@@ -2955,16 +2965,13 @@ impl Chat {
             }));
         }
         let top = row![
-            button(label)
-                .width(Length::Fill)
-                .padding([6, 10])
-                .on_press(Msg::OpenFriends)
-                .style(|t, s| row_button(t, s, true)),
+            container(label).width(Length::Fill).padding([6, 4]),
             bar_tip(
-                button(text("+").size(16).font(bold()))
-                    .padding([4, 12])
-                    .on_press(Msg::FriendDialog(true))
-                    .style(button::secondary),
+                button(center(text("+").size(18).font(bold())))
+                    .width(28)
+                    .height(28)
+                    .padding(0)
+                    .on_press(Msg::FriendDialog(true)),
                 "Adicionar amigo",
             ),
         ]
@@ -3091,6 +3098,7 @@ impl Chat {
             // Só abre menu quem tem o que fazer com essa pessoa.
             if self.menu_items(guild, member.user.id).is_empty()
                 && !friends::can_add(&self.friends, self.me.id, member.user.id)
+                && friends::relation_with(&self.friends, member.user.id) != Relation::Outgoing
             {
                 line
             } else {

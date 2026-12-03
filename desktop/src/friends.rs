@@ -18,6 +18,11 @@ pub fn set_online(list: &mut [Relationship], user: UserId, online: bool) {
     }
 }
 
+/// A sua relação com `user`: `Relation::None` se não há amizade nem pedido.
+pub fn relation_with(list: &[Relationship], user: UserId) -> Relation {
+    list.iter().find(|r| r.user.id == user).map_or(Relation::None, |r| r.relation)
+}
+
 /// Dá para pedir amizade a `user`: não é você, e ainda não há amizade nem pedido entre vocês.
 pub fn can_add(list: &[Relationship], me: UserId, user: UserId) -> bool {
     user != me && !list.iter().any(|r| r.user.id == user)
@@ -94,6 +99,13 @@ mod tests {
         assert!(can_add(&list, id(1), id(3)));
         assert!(!can_add(&list, id(1), id(1)), "você mesmo");
         assert!(!can_add(&list, id(1), id(2)), "já tem pedido");
+    }
+
+    #[test]
+    fn relation_with_defaults_to_none() {
+        let list = vec![rel(2, "Bia", Relation::Outgoing, false)];
+        assert_eq!(relation_with(&list, id(2)), Relation::Outgoing);
+        assert_eq!(relation_with(&list, id(3)), Relation::None);
     }
 
     #[test]
