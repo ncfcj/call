@@ -16,7 +16,8 @@ Tudo o que a spec pede, numa issue só (decisão da triagem):
 - Ao fechar o app com o download pronto, instala sem perguntar e sem reabrir (`/S` só).
 - Antes de instalar, grava `updating=<versão>` no `config.txt`. Na abertura seguinte, com a
   versão ainda antiga, avisa "A atualização para X não terminou", com "Tentar de novo",
-  "Instalar manualmente" (o modo com janela de hoje) e "Continuar sem atualizar".
+  "Instalar manualmente" (o modo com janela de hoje) e "Continuar sem atualizar". (Depois:
+  o "Instalar manualmente" saiu; ver os Comments.)
 
 ## Como conferir
 
@@ -31,3 +32,6 @@ Tudo o que a spec pede, numa issue só (decisão da triagem):
   reabrir o app. Na chamada, nada instala a não ser ao fechar. O teste usa o instalador do último
   release, servido como 9.9.9, e confere pelo `DisplayVersion` do registro do Windows se o
   instalador rodou até o fim.
+- 02/12/2026: ajustes da revisão da tela. O "Instalar manualmente" saiu, junto com o modo
+  `Passive`. "Continuar sem atualizar" virou um botão secundário, ao lado do "Tentar de novo",
+  os dois à direita, e o texto dos botões não quebra mais. O cenário 4 do script saiu.

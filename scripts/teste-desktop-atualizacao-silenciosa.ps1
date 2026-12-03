@@ -114,7 +114,7 @@ try {
         "Na tela, clique 'Continuar sem atualizar' e espere a faixa do topo dizer 'pronta'.",
         "Entre num canal de voz e veja o botão; saia e clique 'Reiniciar para atualizar'."
     ) @(
-        "a tela disse 'A atualização para 9.9.9 não terminou', com 'Tentar de novo', 'Instalar manualmente' e 'Continuar sem atualizar'",
+        "a tela disse 'A atualização para 9.9.9 não terminou', com 'Continuar sem atualizar' e 'Tentar de novo' lado a lado, à direita, sem quebra de texto",
         "a faixa mostrou o download e depois 'A versão 9.9.9 do Call está pronta' com 'Reiniciar para atualizar'",
         "na chamada, o botão virou 'Reiniciar depois da chamada', desligado",
         "fora da chamada, o botão fechou o app sem nenhuma janela do instalador, e o Call abriu de novo sozinho"
@@ -127,16 +127,10 @@ try {
         "fechando, nenhuma janela do instalador apareceu e o Call não abriu de novo"
     ) $true
 
-    Test-Cenario "4. Instalar manualmente" "9.9.9" $assinatura @(
-        "Na tela, clique 'Instalar manualmente'."
-    ) @(
-        "apareceu a janela do instalador com a barra de progresso, e o Call abriu de novo no fim"
-    ) $true
-
-    Test-Cenario "5. Instalador com assinatura errada" "" $quebrada @(
+    Test-Cenario "4. Instalador com assinatura errada" "" $quebrada @(
         "O app abre na tela 'Atualizando o Call' e o download termina com erro."
     ) @(
-        "a tela disse 'A atualização falhou: ...' com 'Tentar de novo' e 'Continuar sem atualizar'"
+        "a tela disse 'A atualização falhou: ...' com 'Continuar sem atualizar' e 'Tentar de novo'"
     ) $false
 } finally {
     if ($null -ne $backup) { [IO.File]::WriteAllText($config, $backup, (New-Object Text.UTF8Encoding $false)) }

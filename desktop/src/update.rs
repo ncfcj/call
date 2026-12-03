@@ -53,8 +53,6 @@ pub enum How {
     Quiet,
     /// Sem janela e sem reabrir: a pessoa fechou o app (`/S`).
     OnClose,
-    /// Com a janela de progresso, para a pessoa ver um erro do instalador (`/P /R`).
-    Manual,
 }
 
 /// O progresso do download, em bytes; o total fica 0 enquanto o servidor não diz.
@@ -95,7 +93,6 @@ pub fn install(update: &Update, bytes: Vec<u8>, how: How) -> Result<(), String> 
         installer_args: (how == How::OnClose).then(|| vec!["/S".to_owned()]),
         install_mode: Some(match how {
             How::Quiet => WindowsUpdateInstallMode::Quiet,
-            How::Manual => WindowsUpdateInstallMode::Passive,
             // Para o NSIS esse modo não passa argumento nenhum: fica só o `/S`, sem o `/R`
             // que reabriria o app que a pessoa acabou de fechar.
             How::OnClose => WindowsUpdateInstallMode::BasicUi,

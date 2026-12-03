@@ -10,7 +10,7 @@ existir.
 - O Call se atualiza sem abrir a janela do instalador: baixa a versão nova enquanto você usa e reabre sozinho já atualizado.
 - Com a versão nova baixada, a faixa do topo oferece "Reiniciar para atualizar", que espera a chamada acabar.
 - Fechando o app com a versão nova baixada, ela é instalada na saída, e a próxima abertura já vem atualizada.
-- Se uma atualização não terminar, o app avisa na abertura seguinte e deixa tentar de novo ou instalar pelo instalador com janela.
+- Se uma atualização não terminar, o app avisa na abertura seguinte e deixa tentar de novo ou continuar sem atualizar.
 
 ## 0.10.0
 

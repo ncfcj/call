@@ -697,34 +697,33 @@ fn update_screen<'a>(
     state: &'a State,
     found: &'a cargo_packager_updater::Update,
 ) -> Element<'a, Message> {
-    let action = |label, message| button(label).padding([6, 14]).on_press(message);
-    let skip = action("Continuar sem atualizar", Message::SkipUpdate).style(button::text);
-    let retry = action("Tentar de novo", Message::Install(update::How::Quiet));
+    // Os dois botões da falha, à direita; o texto nunca quebra dentro do botão.
+    let footer = || -> Option<Element<'a, Message>> {
+        let action = |label| button(text(label).wrapping(text::Wrapping::None)).padding([6, 14]);
+        Some(
+            row![
+                space().width(Length::Fill),
+                action("Continuar sem atualizar")
+                    .on_press(Message::SkipUpdate)
+                    .style(button::secondary),
+                action("Tentar de novo").on_press(Message::Install(update::How::Quiet)),
+            ]
+            .spacing(8)
+            .into(),
+        )
+    };
     let (status, footer): (Element<'a, Message>, Option<Element<'a, Message>>) =
         match (&state.fetch, &state.failed) {
-            (Fetch::Failed(err), _) => (
-                alert("A atualização falhou.", err.clone()),
-                Some(row![skip, space().width(Length::Fill), retry].spacing(8).into()),
-            ),
+            (Fetch::Failed(err), _) => (alert("A atualização falhou.", err.clone()), footer()),
             // A vez anterior não terminou: em vez de tentar sozinho de novo, a pessoa escolhe.
             (_, Some(version)) if state.install_when_ready.is_none() => (
                 alert(
                     format!("A atualização para {version} não terminou."),
                     "O Call fechou para instalar e voltou na versão de antes. Tente de novo ou \
-                     use o instalador com janela, que mostra o erro."
+                     continue sem atualizar."
                         .to_owned(),
                 ),
-                Some(
-                    row![
-                        skip,
-                        space().width(Length::Fill),
-                        action("Instalar manualmente", Message::Install(update::How::Manual))
-                            .style(button::secondary),
-                        retry,
-                    ]
-                    .spacing(8)
-                    .into(),
-                ),
+                footer(),
             ),
             (Fetch::Downloading(progress), _) => {
                 let percent = progress.percent();
