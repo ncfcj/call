@@ -3718,7 +3718,7 @@ impl Chat {
                 )
                 .interaction(iced::mouse::Interaction::ResizingVertically)
                 .on_press(Msg::ResizeCall(height, min, max));
-                column![container(self.call_stage(c)).height(height), grip].into()
+                column![container(self.call_stage(c, height)).height(height), grip].into()
             });
         let top = stage.unwrap_or_else(|| {
             container(
@@ -3757,7 +3757,9 @@ impl Chat {
 
     /// A página da chamada, como a do Discord: os dois avatares (com o anel em quem fala), o
     /// estado e os botões de mudo, som e desligar. Chamando, só o cancelar.
-    fn call_stage(&self, call: &DmCall) -> Element<'_, Msg> {
+    /// A faixa da chamada privada, com `height` de altura: os blocos crescem com ela.
+    fn call_stage(&self, call: &DmCall, height: f32) -> Element<'_, Msg> {
+        let (tile_w, tile_h) = tile_size(height);
         let voice = self.call.as_ref().filter(|c| c.guild.is_none() && c.channel == call.channel);
         let speaking = |id: UserId| voice.is_some_and(|c| c.speaking.contains(&id.to_string()));
         // Um bloco por pessoa, como no Discord: o contorno quase invisível acende em quem fala.
@@ -3767,12 +3769,15 @@ impl Chat {
             let label = text(name.to_owned()).size(13);
             let label = if here { label } else { label.color(theme::MUTED) };
             container(
-                column![avatar_sized(name, iced::Color::TRANSPARENT, 80.0), label]
-                    .spacing(8)
-                    .align_x(iced::Alignment::Center),
+                column![
+                    avatar_sized(name, iced::Color::TRANSPARENT, (tile_h * 0.3).max(64.0)),
+                    label
+                ]
+                .spacing(8)
+                .align_x(iced::Alignment::Center),
             )
-            .center_x(240)
-            .center_y(150)
+            .center_x(tile_w)
+            .center_y(tile_h)
             .style(move |_| container::Style {
                 background: Some(theme::SURFACE_CARD.into()),
                 border: Border {
@@ -3831,9 +3836,10 @@ impl Chat {
         if let Some(status) = status {
             center_col = center_col.push(text(status).size(13).color(theme::MUTED));
         }
-        center_col = center_col.push(controls.spacing(8));
-        container(column![title, container(center_col).center(Length::Fill)].spacing(16))
-            .padding(iced::Padding { top: 16.0, right: 24.0, bottom: 24.0, left: 24.0 })
+        // Os controles ficam colados na borda de baixo da faixa; os blocos, no meio do resto.
+        let controls = container(controls.spacing(8)).center_x(Length::Fill);
+        container(column![title, container(center_col).center(Length::Fill), controls].spacing(16))
+            .padding(iced::Padding { top: 16.0, right: 24.0, bottom: 16.0, left: 24.0 })
             .width(Length::Fill)
             .height(Length::Fill)
             .style(|_| panel(theme::SURFACE_DARK))
@@ -4165,12 +4171,19 @@ const SIDE_LEFT: f32 = 73.0;
 /// A largura de sempre da coluna, o mínimo do arrasto.
 const SIDE_MIN: f32 = 240.0;
 
-/// A faixa da chamada privada: a altura (60% da janela até ser arrastada), a mínima (o que os
+/// A faixa da chamada privada: a altura (65% da janela até ser arrastada), a mínima (o que os
 /// blocos e os controles pedem) e a máxima (sobra lugar para as mensagens e o campo).
 fn call_band(dragged: Option<f32>, window: f32) -> (f32, f32, f32) {
     const MIN: f32 = 320.0;
     let max = (window - 200.0).max(MIN);
-    (dragged.unwrap_or(window * 0.6).clamp(MIN, max), MIN, max)
+    (dragged.unwrap_or(window * 0.65).clamp(MIN, max), MIN, max)
+}
+
+/// O bloco de cada pessoa na faixa da chamada: o que sobra da altura depois do nome, dos
+/// controles e dos espaços, de 150 a 320 px, em 16:10.
+fn tile_size(band: f32) -> (f32, f32) {
+    let height = (band - 170.0).clamp(150.0, 320.0);
+    (height * 1.6, height)
 }
 
 /// Entre `SIDE_MIN` e 35% da janela.
@@ -4845,12 +4858,19 @@ fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_call_band_starts_at_60_percent_and_keeps_room_for_messages() {
-        assert_eq!(super::call_band(None, 1000.0), (600.0, 320.0, 800.0));
+    fn the_call_band_starts_at_65_percent_and_keeps_room_for_messages() {
+        assert_eq!(super::call_band(None, 1000.0), (650.0, 320.0, 800.0));
         assert_eq!(super::call_band(Some(900.0), 1000.0).0, 800.0);
         assert_eq!(super::call_band(Some(100.0), 1000.0).0, 320.0);
         // Janela baixa: o mínimo ganha.
         assert_eq!(super::call_band(None, 400.0), (320.0, 320.0, 320.0));
+    }
+
+    #[test]
+    fn tiles_grow_with_the_band_up_to_a_limit() {
+        assert_eq!(super::tile_size(320.0), (240.0, 150.0));
+        assert_eq!(super::tile_size(400.0), (368.0, 230.0));
+        assert_eq!(super::tile_size(2000.0), (512.0, 320.0));
     }
 
     #[test]

@@ -8,7 +8,7 @@ existir.
 ## 0.17.0
 
 - Na chamada com um amigo, clique com o botão direito na foto dele para ajustar o volume da voz dele, como nos canais de voz.
-- A faixa da chamada começa maior e pode ser arrastada para cima ou para baixo, pela borda de baixo.
+- A área da chamada ocupa dois terços da tela, com blocos maiores e os controles embaixo, e pode ser arrastada para cima ou para baixo pela borda.
 - Em chamada com um amigo, um telefone verde na barra da esquerda leva direto para a chamada; clicar em "Voz conectada" leva à chamada ou ao servidor da voz.
 - Uma linha separa Amigos dos servidores na barra da esquerda.
 
