@@ -34,6 +34,7 @@ prioridade também está na linha `Prioridade:` de cada spec ou issue.
 | 25 | Baixa | Acesso à tela compartilhada | `acesso-a-tela-compartilhada/spec.md` | Depois do 18 |
 | 26 | Baixa | Jogo remoto | `jogo-remoto/spec.md` | Depois do 25 |
 | 27 | Baixa | Métricas, alertas e painel; trocar o `chrono` | Plano de MVP, Fase 3 e "Pendências conhecidas" | |
+| — | A definir | Avaliar um API gateway (ou proxy com WAF) contra ataques | `api-gateway/spec.md` | Avaliação que termina num ADR; needs-triage |
 
 Esperando informação: o amigo sem áudio (issue 06 de `desktop-ajustes`) espera o
 `%APPDATA%\Call\log.txt` dele.
