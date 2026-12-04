@@ -3833,10 +3833,8 @@ impl Chat {
                     pick(X, "Recusar", Msg::CancelFriend(id), theme::danger_button),
                 ]
                 .spacing(6);
-                col = col.push(
-                    mouse_area(friend_row(r, actions, 62.0, self.side_width))
-                        .on_right_press(Msg::FriendMenu(id)),
-                );
+                col = col
+                    .push(mouse_area(friend_row(r, actions)).on_right_press(Msg::FriendMenu(id)));
             }
         }
         if !lists.outgoing.is_empty() {
@@ -3844,10 +3842,8 @@ impl Chat {
             for r in &lists.outgoing {
                 let id = r.user.id;
                 let actions = pick(X, "Remover", Msg::CancelFriend(id), theme::danger_button);
-                col = col.push(
-                    mouse_area(friend_row(r, actions, 28.0, self.side_width))
-                        .on_right_press(Msg::FriendMenu(id)),
-                );
+                col = col
+                    .push(mouse_area(friend_row(r, actions)).on_right_press(Msg::FriendMenu(id)));
             }
         }
         col = col.push(heading("MENSAGENS DIRETAS"));
@@ -3861,14 +3857,9 @@ impl Chat {
                 .iter()
                 .find(|d| d.user.id == r.user.id)
                 .map_or(0, |d| self.dm_unread(d.channel_id));
-            // Avatar, espaço e, com não lidas, o contador.
-            let taken = 38.0 + if unread > 0 { 30.0 } else { 0.0 };
             let full = r.user.display_name.as_str();
-            let (short, cut) = ellipsize(full, fit(name_room(self.side_width, taken), 16.0));
-            let name = text(short).wrapping(text::Wrapping::None);
-            let name = if r.online { name } else { name.color(theme::MUTED) };
-            let name = container(name).width(Length::Fill);
-            let name = if cut { tip(name, full, tooltip::Position::Bottom) } else { name.into() };
+            let color = if r.online { None } else { Some(theme::MUTED) };
+            let name = one_line(full.to_owned(), full, 16.0, Font::DEFAULT, color);
             let mut line =
                 row![avatar(full, ring), name].spacing(10).align_y(iced::Alignment::Center);
             if unread > 0 {
@@ -4034,34 +4025,71 @@ impl Chat {
 
 /// Uma pessoa da tela de Amigos: o círculo (verde se online), o nome em destaque se for um
 /// amigo online, o `@usuário` embaixo e as ações à direita.
-/// Um pedido de amizade na coluna: os botões (`actions_width` de largura) na frente do nome, que é
-/// cortado com "..." para caber na coluna (`side` de largura) e aparece inteiro na dica.
-fn friend_row<'a>(
-    r: &'a Relationship,
-    actions: impl Into<Element<'a, Msg>>,
-    actions_width: f32,
-    side: f32,
-) -> Element<'a, Msg> {
+/// Um pedido de amizade na coluna: os botões na frente do nome.
+fn friend_row<'a>(r: &'a Relationship, actions: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
     let online = r.relation == Relation::Friend && r.online;
     let ring = if online { theme::ONLINE } else { iced::Color::TRANSPARENT };
-    // Avatar e os espaços dos dois lados do nome, mais os botões.
-    let room = name_room(side, 48.0 + actions_width);
-    let (short, cut) = ellipsize(&r.user.display_name, fit(room, 16.0));
-    let name = text(short).wrapping(text::Wrapping::None);
-    let name = if online { name.font(bold()) } else { name.color(theme::MUTED) };
-    let (user, user_cut) = ellipsize(&r.user.username, fit(room, 11.0));
-    let user = text!("@{user}").size(11).color(theme::MUTED).wrapping(text::Wrapping::None);
-    let names = column![name, user].width(Length::Fill);
-    let names: Element<'a, Msg> = if cut || user_cut {
-        let full = if cut { r.user.display_name.as_str() } else { r.user.username.as_str() };
-        tip(names, full, tooltip::Position::Bottom)
+    let name = r.user.display_name.as_str();
+    let name = if online {
+        one_line(name.to_owned(), name, 16.0, bold(), None)
     } else {
-        names.into()
+        one_line(name.to_owned(), name, 16.0, Font::DEFAULT, Some(theme::MUTED))
     };
-    let line = row![avatar(&r.user.display_name, ring), names, actions.into()]
-        .spacing(10)
-        .align_y(iced::Alignment::Center);
+    let user = one_line(
+        format!("@{}", r.user.username),
+        &r.user.username,
+        11.0,
+        Font::DEFAULT,
+        Some(theme::MUTED),
+    );
+    let line = row![
+        avatar(&r.user.display_name, ring),
+        column![name, user].width(Length::Fill),
+        actions.into()
+    ]
+    .spacing(10)
+    .align_y(iced::Alignment::Center);
     container(line).padding([4, 8]).into()
+}
+
+/// Um texto numa linha só, do tamanho do espaço que sobrar: sem espaço, termina em "..." e
+/// mostra `full` na dica do mouse.
+fn one_line<'a>(
+    shown: String,
+    full: &'a str,
+    size: f32,
+    font: Font,
+    color: Option<iced::Color>,
+) -> Element<'a, Msg> {
+    let height = (size * 1.3).ceil();
+    responsive(move |room| {
+        let (label, cut) = ellipsize(&shown, room.width, |s| text_width(s, size, font));
+        let mut label = text(label).size(size).font(font).wrapping(text::Wrapping::None);
+        if let Some(color) = color {
+            label = label.color(color);
+        }
+        if cut { tip(label, full, tooltip::Position::Bottom) } else { label.into() }
+    })
+    .height(height)
+    .into()
+}
+
+/// A largura de verdade de um texto numa linha, como o iced desenha.
+fn text_width(content: &str, size: f32, font: Font) -> f32 {
+    use iced::advanced::text::{self as core_text, Paragraph as _};
+    type Paragraph = <iced::Renderer as core_text::Renderer>::Paragraph;
+    Paragraph::with_text(core_text::Text {
+        content,
+        bounds: iced::Size::INFINITE,
+        size: size.into(),
+        line_height: core_text::LineHeight::default(),
+        font,
+        align_x: core_text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: core_text::Shaping::default(),
+        wrapping: core_text::Wrapping::None,
+    })
+    .min_width()
 }
 
 /// A coluna começa depois da barra de servidores (72) e da linha (1).
@@ -4074,29 +4102,24 @@ fn side_clamp(width: f32, window: f32) -> f32 {
     width.clamp(SIDE_MIN, (window * 0.35).max(SIDE_MIN))
 }
 
-/// O espaço do nome numa linha da coluna: tira o recuo da coluna (12 de cada lado), o da linha
-/// (8 de cada lado) e o que mais a linha tem (`taken`).
-fn name_room(side: f32, taken: f32) -> f32 {
-    side - 24.0 - 16.0 - taken
-}
-
-/// Quantos caracteres cabem em `room` px, num texto de `size`, já com o "...".
-// shortcut: usa a largura média de uma letra, não a medida; letras largas (W, M) podem encostar.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "o max(3.0) deixa positivo, e a coluna tem algumas centenas de px"
-)]
-fn fit(room: f32, size: f32) -> usize {
-    ((room - size * 0.8) / (size * 0.56)).max(3.0) as usize
-}
-
-/// Até `max` caracteres; passando disso, corta e põe "...". Diz se cortou.
-fn ellipsize(name: &str, max: usize) -> (String, bool) {
-    if name.chars().count() <= max {
+/// O maior começo de `name` que, com "...", cabe em `room` (pela medida `width`). Diz se cortou.
+fn ellipsize(name: &str, room: f32, width: impl Fn(&str) -> f32) -> (String, bool) {
+    if width(name) <= room {
         return (name.to_owned(), false);
     }
-    (format!("{}...", name.chars().take(max).collect::<String>()), true)
+    let chars: Vec<char> = name.chars().collect();
+    let cut = |n: usize| format!("{}...", chars[..n].iter().collect::<String>().trim_end());
+    // Busca binária: o maior n que ainda cabe.
+    let (mut low, mut high) = (0, chars.len());
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        if width(&cut(mid)) <= room {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    (cut(low), true)
 }
 
 /// Uma pessoa na lista de um canal de voz.
@@ -4755,20 +4778,22 @@ mod tests {
     }
 
     #[test]
-    fn the_name_room_grows_with_the_column() {
-        let narrow = super::fit(super::name_room(240.0, 110.0), 16.0);
-        let wide = super::fit(super::name_room(385.0, 110.0), 16.0);
-        assert!(narrow < 10 && wide > narrow + 10, "{narrow} {wide}");
+    fn text_width_measures_the_real_letters() {
+        let wide = super::text_width("WWWW", 16.0, iced::Font::DEFAULT);
+        let narrow = super::text_width("iiii", 16.0, iced::Font::DEFAULT);
+        assert!(narrow > 0.0 && wide > narrow * 2.0, "{narrow} {wide}");
     }
 
     #[test]
     fn long_names_end_in_ellipsis() {
-        assert_eq!(
-            super::ellipsize("aaaaaaaabbbbbbbbbbbbbbcccccccccc", 14),
-            ("aaaaaaaabbbbbb...".to_owned(), true)
-        );
-        assert_eq!(super::ellipsize("ana", 14), ("ana".to_owned(), false));
-        assert!(!super::ellipsize("joãozinhoçççç", 13).1);
+        // Cada caractere com 10 px, os "..." inclusive.
+        let width = |s: &str| s.chars().count() as f32 * 10.0;
+        let name = "aaaaaaaabbbbbbbbbbbbbbcccccccccc";
+        assert_eq!(super::ellipsize(name, 170.0, width), ("aaaaaaaabbbbbb...".to_owned(), true));
+        assert_eq!(super::ellipsize("ana", 30.0, width), ("ana".to_owned(), false));
+        // Não sobra espaço antes do "...", e nem um caractere cabe: só os pontos.
+        assert_eq!(super::ellipsize("ana maria", 60.0, width), ("ana...".to_owned(), true));
+        assert_eq!(super::ellipsize("joão", 20.0, width), ("...".to_owned(), true));
     }
 
     use super::*;

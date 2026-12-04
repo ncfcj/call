@@ -83,7 +83,7 @@ Write-Host ""
 Write-Host "2. O nome comprido nos RECEBIDOS." -ForegroundColor Cyan
 $r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token $longo)
 Test-Step "a $longo pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
-Confirm-Step "o nome e o @usuário terminam em '...' antes dos dois botões, sem passar por cima deles"
+Confirm-Step "o nome e o @usuário ocupam o espaço até os dois botões e só aí terminam em '...', sem passar por cima deles nem deixar sobra grande"
 
 Write-Host ""
 Write-Host "3. A coluna arrasta para os lados." -ForegroundColor Cyan
@@ -102,7 +102,7 @@ Write-Host ""
 Write-Host "4. O nome cortado na lista de amigos." -ForegroundColor Cyan
 Write-Host "   Arraste a coluna de volta ao mínimo e aceite o pedido (a pessoa com + verde)."
 Read-Host "Enter quando tiver aceitado" | Out-Null
-Confirm-Step "em 'MENSAGENS DIRETAS', o nome aparece numa linha só, terminando em '...', sem sair da coluna"
+Confirm-Step "em 'MENSAGENS DIRETAS', o nome aparece numa linha só, indo até perto da borda da coluna e terminando em '...', sem sair dela"
 Confirm-Step "passando o mouse no nome, a dica mostra '$longo' inteiro"
 Write-Host "   Arraste a coluna para a direita."
 Confirm-Step "o nome mostra mais letras conforme a coluna cresce"
