@@ -1,6 +1,6 @@
 # Cadastro fechado fora do Render
 
-Status: needs-triage
+Status: ready-for-human
 Tipo: código (`server/src/config.rs`)
 Blocked by: nenhuma
 
@@ -23,3 +23,13 @@ existe: esquecer o `SIGNUP_CODE` no `.env` abre o cadastro para qualquer um na i
 - `cargo test -p call-server config` passa.
 - Subir local com `WEB_ORIGIN=https://exemplo.test` e sem `SIGNUP_CODE` falha com "defina
   SIGNUP_CODE".
+
+## Comments
+
+### Feito
+
+- `Config::from_vars` exige o `SIGNUP_CODE` quando alguma origem do `WEB_ORIGIN` é `https://`. O
+  Render continua coberto, porque a origem dele vem do `RENDER_EXTERNAL_URL`, que é https.
+- Teste em `config.rs` (uma origem https numa lista com `http://localhost`) e o script
+  `scripts\teste-cadastro-fechado.ps1`, que roda o binário sem banco.
+- Versão 0.17.1 (PATCH: reforço de segurança; o Render já define o código).

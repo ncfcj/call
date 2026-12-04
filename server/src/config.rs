@@ -104,8 +104,11 @@ impl Config {
             Some(code) if code.trim().len() < 16 => {
                 bail!("SIGNUP_CODE precisa ter pelo menos 16 caracteres")
             }
-            // Na internet, esquecer a variável não pode abrir o cadastro.
-            None if var("RENDER_EXTERNAL_URL").is_some() => bail!("defina SIGNUP_CODE"),
+            // Na internet (origem https, no Render ou fora dele), esquecer a variável não pode
+            // abrir o cadastro.
+            None if web_origins.iter().any(|o| o.as_bytes().starts_with(b"https://")) => {
+                bail!("defina SIGNUP_CODE")
+            }
             _ => {}
         }
 
@@ -181,6 +184,7 @@ mod tests {
         let mut v = base();
         v.insert("BIND_ADDR", " 0.0.0.0:80 , ,[::]:80 ".into());
         v.insert("WEB_ORIGIN", "https://a.dev, https://b.dev".into());
+        v.insert("SIGNUP_CODE", "codigo-com-16-ab".into());
         let c = load(&v).unwrap();
         assert_eq!(c.bind_addrs.len(), 2);
         let origins: Vec<&str> = c.web_origins.iter().map(|o| o.to_str().unwrap()).collect();
@@ -198,6 +202,12 @@ mod tests {
             ("SIGNUP_CODE", "", "16 caracteres"),
             ("SIGNUP_CODE", "quinze-letras-1", "16 caracteres"),
             ("RENDER_EXTERNAL_URL", "https://x.onrender.com", "defina SIGNUP_CODE"),
+            // Fora do Render (o PC de casa, uma VM), a origem https também exige o código.
+            (
+                "WEB_ORIGIN",
+                "http://localhost:8080, https://call.exemplo.com.br",
+                "defina SIGNUP_CODE",
+            ),
             ("JWT_SECRET", "curto", "32 caracteres"),
             ("COOKIE_SECURE", "sim", "true ou false"),
             ("MESSAGE_TTL_DAYS", "0", "entre 1 e 36500"),
