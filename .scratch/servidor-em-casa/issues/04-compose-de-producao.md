@@ -41,3 +41,16 @@ Blocked by: 02, 03
   `"database":true`.
 - Da rede de casa, nem a 3000 nem a 5432 respondem no IP do PC.
 - O `call.env` tem permissão `600` e não está no repositório.
+
+## Comments
+
+### Em andamento (04/12/2026)
+
+- Escritos: `deploy/wsl/compose.yaml`, `initdb/01-papel-call.sh`, `call.env.example`, `comum.sh`,
+  `instalar.sh`, `atualizar.sh`, a seção 3 do `LEIA.md` e `scripts/teste-compose-producao.sh`.
+- Mudanças em relação ao "O que fazer": as senhas do banco ficam num `db.env` à parte, geradas pelo
+  `instalar.sh` (o call-server não recebe a senha do superusuário); o `TUNNEL_TOKEN` fica para a
+  issue 05; o teste é em bash, para rodar no Ubuntu do próprio PC servidor.
+- **Ainda não testado de ponta a ponta.** Na nuvem, o build da imagem não alcança o apt de dentro do
+  contêiner (rede da sessão). Próximo passo: rodar `bash scripts/teste-compose-producao.sh` no
+  Ubuntu do PC servidor e corrigir o que falhar.

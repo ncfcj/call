@@ -1,0 +1,60 @@
+# O Call em produção no PC servidor: o banco e a API. Rode a partir desta pasta, no Ubuntu do WSL;
+# o instalar.sh e o atualizar.sh fazem isso por você. Guia: deploy/wsl/LEIA.md.
+#
+# Os segredos ficam fora do repositório, em ~/call-env (CALL_ENV_DIR troca a pasta):
+#   db.env   — as senhas do banco (o instalar.sh as gera);
+#   call.env — a configuração do call-server.
+# CALL_PORTA troca a porta do /health no 127.0.0.1 do WSL (3000 por padrão).
+# CALL_IMAGEM troca o nome da imagem (o teste usa outro, para não mexer na de produção).
+name: call
+
+x-logs: &logs
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "10"
+
+services:
+  db:
+    image: postgres:17
+    env_file: ${CALL_ENV_DIR:-${HOME}/call-env}/db.env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Cria o papel "call" sem superusuário, dono do banco "call". Só roda com o volume vazio.
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    # Nenhuma porta publicada: só o call-server, pela rede do compose, fala com o banco.
+    healthcheck:
+      # Por TCP e com o papel call: durante o initdb o Postgres só ouve no socket, e o papel ainda
+      # não existe, então o banco não fica "saudável" antes da hora.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U call -d call"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
+    # Tempo para o Postgres terminar o checkpoint no docker stop.
+    stop_grace_period: 60s
+    restart: unless-stopped
+    <<: *logs
+
+  server:
+    # O atualizar.sh guarda a imagem no ar como :anterior, para voltar a ela.
+    image: ${CALL_IMAGEM:-call-server}:atual
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    env_file: ${CALL_ENV_DIR:-${HOME}/call-env}/call.env
+    environment:
+      # Dentro da rede do compose; para fora, só o 127.0.0.1 do WSL (abaixo).
+      BIND_ADDR: 0.0.0.0:3000
+    ports:
+      - 127.0.0.1:${CALL_PORTA:-3000}:3000
+    depends_on:
+      db:
+        condition: service_healthy
+    stop_grace_period: 30s
+    restart: unless-stopped
+    <<: *logs
+
+volumes:
+  pgdata:
