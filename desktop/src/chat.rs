@@ -3588,45 +3588,13 @@ impl Chat {
         if let Some(page) = self.dm_open.and_then(|user| self.dm_page(user)) {
             return page;
         }
-        let lists = friends::groups(&self.friends);
-        let mut col = column![text("Pedidos de amizade").size(20).font(bold())].spacing(10);
-        if lists.incoming.is_empty() && lists.outgoing.is_empty() {
-            col = col.push(
-                text("Nenhum pedido pendente. Para chamar alguém, use o + ao lado de Amigos.")
-                    .size(13)
-                    .color(theme::MUTED),
-            );
-        }
-        let small = |label, msg, style: fn(&iced::Theme, button::Status) -> button::Style| {
-            button(text(label).size(12)).padding([4, 10]).on_press(msg).style(style)
-        };
-        if !lists.incoming.is_empty() {
-            col = col.push(heading(format!("RECEBIDOS — {}", lists.incoming.len())));
-            for r in &lists.incoming {
-                let id = r.user.id;
-                let actions = row![
-                    small("Aceitar", Msg::AcceptFriend(id), theme::success_button),
-                    small("Recusar", Msg::CancelFriend(id), theme::danger_button),
-                ]
-                .spacing(6);
-                col = col
-                    .push(mouse_area(friend_row(r, actions)).on_right_press(Msg::FriendMenu(id)));
-            }
-        }
-        if !lists.outgoing.is_empty() {
-            col = col.push(heading(format!("ENVIADOS — {}", lists.outgoing.len())));
-            for r in &lists.outgoing {
-                let id = r.user.id;
-                let actions = row![
-                    text("Aguardando resposta").size(12).color(theme::MUTED),
-                    small("Remover", Msg::CancelFriend(id), theme::danger_button),
-                ]
-                .spacing(10)
-                .align_y(iced::Alignment::Center);
-                col = col
-                    .push(mouse_area(friend_row(r, actions)).on_right_press(Msg::FriendMenu(id)));
-            }
-        }
+        let col = column![
+            text("Amigos").size(20).font(bold()),
+            text("Escolha uma conversa em Mensagens diretas, ou use o + ao lado de Amigos.")
+                .size(13)
+                .color(theme::MUTED),
+        ]
+        .spacing(10);
         container(scrollable(container(col).padding(24).max_width(640)))
             .width(Length::Fill)
             .height(Length::Fill)
@@ -3787,7 +3755,7 @@ impl Chat {
         if !lists.incoming.is_empty() {
             label = label.push(count_badge(lists.incoming.len()));
         }
-        // "Amigos" abre os pedidos de amizade, saindo da conversa aberta. Sem fundo nem borda,
+        // "Amigos" sai da conversa aberta. Sem fundo nem borda,
         // nem no hover: só o ponteiro do mouse mostra que é clicável.
         let label =
             button(label).width(Length::Fill).padding([6, 4]).on_press(Msg::OpenFriends).style(
@@ -3815,7 +3783,39 @@ impl Chat {
         ]
         .spacing(6)
         .align_y(iced::Alignment::Center);
-        let mut col = column![top, heading("MENSAGENS DIRETAS")].spacing(4);
+        let mut col = column![top].spacing(4);
+        // Os pedidos de amizade ficam no alto da coluna, antes das mensagens diretas.
+        let small = |label, msg, style: fn(&iced::Theme, button::Status) -> button::Style| {
+            button(text(label).size(12)).padding([3, 8]).on_press(msg).style(style)
+        };
+        if !lists.incoming.is_empty() {
+            col = col.push(heading(format!("RECEBIDOS — {}", lists.incoming.len())));
+            for r in &lists.incoming {
+                let id = r.user.id;
+                let actions = row![
+                    small("Aceitar", Msg::AcceptFriend(id), theme::success_button),
+                    small("Recusar", Msg::CancelFriend(id), theme::danger_button),
+                ]
+                .spacing(6);
+                col = col
+                    .push(mouse_area(friend_row(r, actions)).on_right_press(Msg::FriendMenu(id)));
+            }
+        }
+        if !lists.outgoing.is_empty() {
+            col = col.push(heading(format!("ENVIADOS — {}", lists.outgoing.len())));
+            for r in &lists.outgoing {
+                let id = r.user.id;
+                let actions = row![
+                    text("Aguardando resposta").size(11).color(theme::MUTED).width(Length::Fill),
+                    small("Remover", Msg::CancelFriend(id), theme::danger_button),
+                ]
+                .spacing(6)
+                .align_y(iced::Alignment::Center);
+                col = col
+                    .push(mouse_area(friend_row(r, actions)).on_right_press(Msg::FriendMenu(id)));
+            }
+        }
+        col = col.push(heading("MENSAGENS DIRETAS"));
         if lists.friends.is_empty() {
             col = col.push(text("Seus amigos aparecem aqui.").size(12).color(theme::MUTED));
         }
@@ -3999,15 +3999,18 @@ fn friend_row<'a>(r: &'a Relationship, actions: impl Into<Element<'a, Msg>>) -> 
     let ring = if online { theme::ONLINE } else { iced::Color::TRANSPARENT };
     let name = text(r.user.display_name.as_str());
     let name = if online { name.font(bold()) } else { name.color(theme::MUTED) };
-    row![
+    let who = row![
         avatar(&r.user.display_name, ring),
         column![name, text!("@{}", r.user.username).size(11).color(theme::MUTED)]
             .width(Length::Fill),
-        actions.into(),
     ]
     .spacing(10)
-    .align_y(iced::Alignment::Center)
-    .into()
+    .align_y(iced::Alignment::Center);
+    // A coluna é estreita: os botões vão numa segunda linha, alinhados com o nome.
+    column![who, container(actions).padding(iced::Padding::ZERO.left(38))]
+        .spacing(6)
+        .padding([4, 8])
+        .into()
 }
 
 /// Uma pessoa na lista de um canal de voz.

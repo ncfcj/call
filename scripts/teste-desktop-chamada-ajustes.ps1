@@ -1,5 +1,6 @@
-﻿# Teste dos ajustes da chamada privada no app desktop, só com o que ainda não foi aprovado: as cores
-# dos botões dos pedidos de amizade (Aceitar verde, Recusar e Remover vermelhos). O teste
+﻿# Teste dos ajustes da chamada privada no app desktop, só com o que ainda não foi aprovado: os pedidos
+# de amizade na coluna de Amigos, entre "Amigos" e "MENSAGENS DIRETAS", com Aceitar verde e Recusar e
+# Remover vermelhos. O teste
 # completo da chamada é o scripts\teste-desktop-chamada-privada.ps1.
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
@@ -72,7 +73,8 @@ Write-Host "1. Um pedido recebido." -ForegroundColor Cyan
 $eu = (Read-Host "No app, entre com a sua conta e abra Amigos. Qual é o seu nome de usuário (o do login)").Trim().ToLower()
 $r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token $ana)
 Test-Step "a $ana pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
-Confirm-Step "em 'RECEBIDOS', o pedido da $ana tem 'Aceitar' verde e 'Recusar' vermelho, os dois com texto branco"
+Confirm-Step "na coluna da esquerda, entre 'Amigos' e 'MENSAGENS DIRETAS', apareceu 'RECEBIDOS — 1' com o pedido da $ana e, embaixo do nome, 'Aceitar' verde e 'Recusar' vermelho, os dois com texto branco"
+Confirm-Step "a área do meio não mostra mais os pedidos, só 'Amigos' e a orientação"
 Write-Host "   Clique em 'Recusar'."
 Read-Host "Enter quando tiver recusado" | Out-Null
 
@@ -80,7 +82,7 @@ Write-Host ""
 Write-Host "2. Um pedido enviado." -ForegroundColor Cyan
 Write-Host "   Clique no + ao lado de Amigos e peça amizade para $bia."
 Read-Host "Enter quando tiver pedido" | Out-Null
-Confirm-Step "em 'ENVIADOS', o pedido para $bia tem 'Aguardando resposta' e o botão 'Remover' vermelho, com texto branco"
+Confirm-Step "na coluna, em 'ENVIADOS — 1', o pedido para $bia tem 'Aguardando resposta' e o botão 'Remover' vermelho, com texto branco, sem cortar o texto"
 Write-Host "   Clique em 'Remover'."
 Read-Host "Enter quando tiver removido" | Out-Null
 
