@@ -149,6 +149,8 @@ pub enum Msg {
     Cursor(Point),
     /// Começa o arrasto da borda da coluna.
     ResizeSide,
+    /// Vai para onde está a voz: a conversa da chamada privada ou o servidor do canal de voz.
+    GoToVoice,
     /// Começa o arrasto da borda de baixo da faixa da chamada: a altura dela e os limites.
     ResizeCall(f32, f32, f32),
     /// Soltou o mouse: acaba qualquer arrasto.
@@ -1321,6 +1323,16 @@ impl Chat {
                 }
             }
             Msg::ResizeSide => self.resizing_side = true,
+            Msg::GoToVoice => {
+                if let Some(guild) = self.call.as_ref().and_then(|c| c.guild) {
+                    self.forms.adding = false;
+                    return self.select_guild(guild);
+                }
+                if let Some(peer) = self.dm_call.as_ref().map(|c| c.peer.id) {
+                    let _ = self.update(Msg::OpenFriends);
+                    return self.update(Msg::OpenDm(peer));
+                }
+            }
             Msg::ResizeCall(height, min, max) => {
                 self.call_drag = Some((self.cursor.y, height, min, max));
             }
@@ -2487,6 +2499,20 @@ impl Chat {
     fn guild_bar(&self) -> Element<'_, Msg> {
         let mut bar = Column::new().spacing(8).padding(12).width(72);
         bar = bar.push(bar_tip(self.friends_button(), "Amigos"));
+        // Em chamada privada, um atalho direto para a página dela.
+        if self.dm_call.as_ref().is_some_and(|c| c.active() || c.i_called()) {
+            let go = button(center(icon(PHONE, 22.0, Some(iced::Color::WHITE))))
+                .width(48)
+                .height(48)
+                .on_press(Msg::GoToVoice)
+                .style(theme::success_button);
+            bar = bar.push(bar_tip(go, "Ir para a chamada"));
+        }
+        // Uma linha separa Amigos (e a chamada) dos servidores.
+        bar = bar.push(
+            container(container(space()).width(32).height(2).style(|_| panel(theme::DIVIDER)))
+                .center_x(48),
+        );
         for guild in &self.guilds {
             let active = self.selected_guild == Some(guild.id);
             let icon = button(text(initials(&guild.name)).center().width(Length::Fill))
@@ -2725,13 +2751,18 @@ impl Chat {
         } else {
             ("Desligar", Msg::EndCall)
         };
-        row![
-            column![text(label).size(12).color(color).font(bold()), text(name).size(12)]
-                .width(Length::Fill),
-            hang_up(msg, leave, 32.0),
-        ]
-        .align_y(iced::Alignment::Center)
-        .into()
+        let go =
+            button(column![text(label).size(12).color(color).font(bold()), text(name).size(12)])
+                .width(Length::Fill)
+                .padding([4, 6])
+                .on_press(Msg::GoToVoice)
+                .style(|t, s| row_button(t, s, false));
+        let go = tip(
+            go,
+            if call.guild.is_some() { "Ir para o servidor" } else { "Ir para a chamada" },
+            tooltip::Position::Top,
+        );
+        row![go, hang_up(msg, leave, 32.0)].spacing(6).align_y(iced::Alignment::Center).into()
     }
 
     /// As Configurações: as abas das seções, a seção aberta e o botão de fechar.
