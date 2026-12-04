@@ -1,7 +1,6 @@
-﻿# Teste dos ajustes da chamada privada no app desktop, só com o que ainda não foi aprovado: os pedidos
-# de amizade na coluna de Amigos, entre "Amigos" e "MENSAGENS DIRETAS", com Aceitar verde e Recusar e
-# Remover vermelhos. O teste
-# completo da chamada é o scripts\teste-desktop-chamada-privada.ps1.
+﻿# Teste dos ajustes da chamada privada no app desktop, só com o que ainda não foi aprovado: no pedido
+# de amizade recebido, os botões em ícone na frente do nome, e o nome comprido cortado com "...",
+# inteiro ao passar o mouse. O teste completo da chamada é o scripts\teste-desktop-chamada-privada.ps1.
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-chamada-ajustes.ps1
@@ -65,26 +64,29 @@ Write-Host "O app abriu na janela 'Call' (veja na barra de tarefas se ficou atr�
 
 $sufixo = Get-Random -Maximum 99999
 $ana = "ana$sufixo"
-$bia = "bia$sufixo"
+$longo = "aaaaaaaabbbbbbbbbbbbbb$sufixo"
 New-User $ana | Out-Null
-New-User $bia | Out-Null
+New-User $longo | Out-Null
 
-Write-Host "1. Um pedido recebido." -ForegroundColor Cyan
+Write-Host "1. Os botões em ícone." -ForegroundColor Cyan
 $eu = (Read-Host "No app, entre com a sua conta e abra Amigos. Qual é o seu nome de usuário (o do login)").Trim().ToLower()
 $r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token $ana)
 Test-Step "a $ana pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
-Confirm-Step "na coluna da esquerda, entre 'Amigos' e 'MENSAGENS DIRETAS', apareceu 'RECEBIDOS — 1' com o pedido da $ana e, embaixo do nome, 'Aceitar' verde e 'Recusar' vermelho, os dois com texto branco"
-Confirm-Step "a área do meio não mostra mais os pedidos, só 'Amigos' e a orientação"
-Write-Host "   Clique em 'Recusar'."
-Read-Host "Enter quando tiver recusado" | Out-Null
+Confirm-Step "em 'RECEBIDOS', na mesma linha do nome da $ana, à direita, há dois botões quadrados: a pessoa com + branca no fundo verde e o X branco no fundo vermelho, sem texto"
+Confirm-Step "passando o mouse, o verde diz 'Aceitar' e o vermelho 'Recusar'"
+Write-Host "   Clique no X vermelho."
+Read-Host "Enter quando tiver clicado" | Out-Null
+Confirm-Step "o pedido da $ana sumiu da coluna"
 
 Write-Host ""
-Write-Host "2. Um pedido enviado." -ForegroundColor Cyan
-Write-Host "   Clique no + ao lado de Amigos e peça amizade para $bia."
-Read-Host "Enter quando tiver pedido" | Out-Null
-Confirm-Step "na coluna, em 'ENVIADOS — 1', o pedido para $bia tem 'Aguardando resposta' e o botão 'Remover' vermelho, com texto branco, sem cortar o texto"
-Write-Host "   Clique em 'Remover'."
-Read-Host "Enter quando tiver removido" | Out-Null
+Write-Host "2. O nome comprido." -ForegroundColor Cyan
+$r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token $longo)
+Test-Step "a $longo pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
+Confirm-Step "o nome aparece numa linha só, como 'aaaaaaaabbbbbb...', sem quebrar e sem empurrar os botões para fora"
+Confirm-Step "passando o mouse no nome, a dica mostra '$longo' inteiro"
+Write-Host "   Clique na pessoa com + verde."
+Read-Host "Enter quando tiver clicado" | Out-Null
+Confirm-Step "o pedido sumiu dos RECEBIDOS e '$longo' entrou em MENSAGENS DIRETAS"
 
 Write-Host ""
 if ($script:falhas -gt 0) { Write-Host "`n$($script:falhas) falha(s)." -ForegroundColor Red; exit 1 }

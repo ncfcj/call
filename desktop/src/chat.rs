@@ -3792,13 +3792,31 @@ impl Chat {
             col = col.push(heading(format!("RECEBIDOS — {}", lists.incoming.len())));
             for r in &lists.incoming {
                 let id = r.user.id;
+                // Ícones em vez de texto: cabem na frente do nome, na coluna estreita.
+                let pick =
+                    |bytes,
+                     label,
+                     msg,
+                     style: fn(&iced::Theme, button::Status) -> button::Style| {
+                        tip(
+                            button(center(icon(bytes, 16.0, Some(iced::Color::WHITE))))
+                                .width(28)
+                                .height(28)
+                                .padding(0)
+                                .on_press(msg)
+                                .style(style),
+                            label,
+                            tooltip::Position::Top,
+                        )
+                    };
                 let actions = row![
-                    small("Aceitar", Msg::AcceptFriend(id), theme::success_button),
-                    small("Recusar", Msg::CancelFriend(id), theme::danger_button),
+                    pick(PERSON_PLUS, "Aceitar", Msg::AcceptFriend(id), theme::success_button),
+                    pick(X, "Recusar", Msg::CancelFriend(id), theme::danger_button),
                 ]
                 .spacing(6);
-                col = col
-                    .push(mouse_area(friend_row(r, actions)).on_right_press(Msg::FriendMenu(id)));
+                col = col.push(
+                    mouse_area(friend_row(r, actions, true)).on_right_press(Msg::FriendMenu(id)),
+                );
             }
         }
         if !lists.outgoing.is_empty() {
@@ -3811,8 +3829,9 @@ impl Chat {
                 ]
                 .spacing(6)
                 .align_y(iced::Alignment::Center);
-                col = col
-                    .push(mouse_area(friend_row(r, actions)).on_right_press(Msg::FriendMenu(id)));
+                col = col.push(
+                    mouse_area(friend_row(r, actions, false)).on_right_press(Msg::FriendMenu(id)),
+                );
             }
         }
         col = col.push(heading("MENSAGENS DIRETAS"));
@@ -3994,23 +4013,49 @@ impl Chat {
 
 /// Uma pessoa da tela de Amigos: o círculo (verde se online), o nome em destaque se for um
 /// amigo online, o `@usuário` embaixo e as ações à direita.
-fn friend_row<'a>(r: &'a Relationship, actions: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
+/// Um pedido de amizade na coluna: os botões na frente do nome (`inline`) ou numa segunda linha.
+fn friend_row<'a>(
+    r: &'a Relationship,
+    actions: impl Into<Element<'a, Msg>>,
+    inline: bool,
+) -> Element<'a, Msg> {
     let online = r.relation == Relation::Friend && r.online;
     let ring = if online { theme::ONLINE } else { iced::Color::TRANSPARENT };
-    let name = text(r.user.display_name.as_str());
+    // shortcut: corta por caracteres, não pela largura medida; uma fonte larga ainda pode encostar.
+    let max = if inline { 14 } else { 20 };
+    let (short, cut) = ellipsize(&r.user.display_name, max);
+    let name = text(short).wrapping(text::Wrapping::None);
     let name = if online { name.font(bold()) } else { name.color(theme::MUTED) };
-    let who = row![
-        avatar(&r.user.display_name, ring),
-        column![name, text!("@{}", r.user.username).size(11).color(theme::MUTED)]
-            .width(Length::Fill),
-    ]
-    .spacing(10)
-    .align_y(iced::Alignment::Center);
+    let (user, user_cut) = ellipsize(&r.user.username, max);
+    let names =
+        column![name, text!("@{user}").size(11).color(theme::MUTED).wrapping(text::Wrapping::None)]
+            .width(Length::Fill);
+    // O nome cortado mostra o nome todo ao passar o mouse.
+    let names: Element<'a, Msg> = if cut || user_cut {
+        let full = if cut { r.user.display_name.as_str() } else { r.user.username.as_str() };
+        tip(names, full, tooltip::Position::Bottom)
+    } else {
+        names.into()
+    };
+    let who = row![avatar(&r.user.display_name, ring), names]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
+    if inline {
+        return container(who.push(actions)).padding([4, 8]).into();
+    }
     // A coluna é estreita: os botões vão numa segunda linha, alinhados com o nome.
     column![who, container(actions).padding(iced::Padding::ZERO.left(38))]
         .spacing(6)
         .padding([4, 8])
         .into()
+}
+
+/// Até `max` caracteres; passando disso, corta e põe "...". Diz se cortou.
+fn ellipsize(name: &str, max: usize) -> (String, bool) {
+    if name.chars().count() <= max {
+        return (name.to_owned(), false);
+    }
+    (format!("{}...", name.chars().take(max).collect::<String>()), true)
 }
 
 /// Uma pessoa na lista de um canal de voz.
@@ -4110,6 +4155,7 @@ const CLOCK: &[u8] = include_bytes!("../assets/clock.svg");
 const CROWN: &[u8] = include_bytes!("../assets/crown.svg");
 const BOOT: &[u8] = include_bytes!("../assets/boot.svg");
 const PERSON_PLUS: &[u8] = include_bytes!("../assets/person-plus.svg");
+const X: &[u8] = include_bytes!("../assets/x.svg");
 
 /// Um ícone dos `assets`, tingido de `color`. Os de duas cores (o fundo quadrado) vão sem tinta.
 fn icon<'a>(bytes: &'static [u8], side: f32, color: Option<iced::Color>) -> svg::Svg<'a> {
@@ -4658,6 +4704,16 @@ fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn long_names_end_in_ellipsis() {
+        assert_eq!(
+            super::ellipsize("aaaaaaaabbbbbbbbbbbbbbcccccccccc", 14),
+            ("aaaaaaaabbbbbb...".to_owned(), true)
+        );
+        assert_eq!(super::ellipsize("ana", 14), ("ana".to_owned(), false));
+        assert!(!super::ellipsize("joãozinhoçççç", 13).1);
+    }
+
     use super::*;
     use iced::widget::text_editor::{Action, Edit};
     use proto::ChannelId;
