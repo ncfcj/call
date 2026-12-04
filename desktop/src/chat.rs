@@ -147,6 +147,10 @@ pub enum Msg {
     CallKeyCapture(bool),
     /// Onde está o mouse: é onde os menus do botão direito abrem.
     Cursor(Point),
+    /// Começa (true) ou termina (false) o arrasto da borda da coluna.
+    ResizeSide(bool),
+    /// A largura da janela, para o limite da coluna.
+    WindowWidth(f32),
     /// Botão direito numa pessoa da chamada (pela identidade): abre o menu de volume dela.
     VolumeOpen(String),
     /// Botão direito num membro da lista: abre o menu de moderação dele.
@@ -423,6 +427,10 @@ pub struct Chat {
     invite: Option<InviteDialog>,
     member_filter: String,
     cursor: Point,
+    /// A largura da coluna de canais e amigos, de `SIDE_MIN` a 35% da janela.
+    side_width: f32,
+    window_width: f32,
+    resizing_side: bool,
     /// Amigos e pedidos (ADR 0001), e se a tela de Amigos está aberta.
     friends: Vec<Relationship>,
     friends_open: bool,
@@ -514,6 +522,9 @@ impl Chat {
             member_filter: String::new(),
             section: Section::Audio,
             cursor: Point::ORIGIN,
+            side_width: SIDE_MIN,
+            window_width: 1100.0,
+            resizing_side: false,
             friends: Vec::new(),
             friends_open: false,
             friend_menu: None,
@@ -1290,7 +1301,17 @@ impl Chat {
                     }
                 }
             }
-            Msg::Cursor(at) => self.cursor = at,
+            Msg::Cursor(at) => {
+                self.cursor = at;
+                if self.resizing_side {
+                    self.side_width = side_clamp(at.x - SIDE_LEFT, self.window_width);
+                }
+            }
+            Msg::ResizeSide(on) => self.resizing_side = on,
+            Msg::WindowWidth(width) => {
+                self.window_width = width;
+                self.side_width = side_clamp(self.side_width, width);
+            }
             Msg::VolumeOpen(identity) => {
                 self.member_menu = None;
                 self.volume_open = Some((identity, self.cursor));
@@ -2134,10 +2155,14 @@ impl Chat {
         };
         let line =
             container(space()).width(1).height(Length::Fill).style(|_| panel(theme::DIVIDER));
-        let base =
-            row![self.guild_bar(), line, self.channel_sidebar(), content].height(Length::Fill);
-        // O mouse é seguido para os menus do botão direito abrirem no cursor.
-        let base = mouse_area(base).on_move(Msg::Cursor);
+        // A borda direita da coluna arrasta para os lados.
+        let grip = mouse_area(container(space()).width(4).height(Length::Fill))
+            .interaction(iced::mouse::Interaction::ResizingHorizontally)
+            .on_press(Msg::ResizeSide(true));
+        let base = row![self.guild_bar(), line, self.channel_sidebar(), grip, content]
+            .height(Length::Fill);
+        // O mouse é seguido para os menus do botão direito abrirem no cursor (e para o arrasto).
+        let base = mouse_area(base).on_move(Msg::Cursor).on_release(Msg::ResizeSide(false));
         // Os diálogos ficam por cima do app, um sobre o outro: Configurações, a lista de
         // transferência e o "tem certeza?".
         let mut layers: Vec<Element<'_, Msg>> = vec![base.into()];
@@ -2598,8 +2623,9 @@ impl Chat {
                 .width(Length::Fill)
                 .style(|_| panel(theme::PANEL_USER)),
         );
-        let side =
-            column![scrollable(side).height(Length::Fill), bottom].width(240).height(Length::Fill);
+        let side = column![scrollable(side).height(Length::Fill), bottom]
+            .width(self.side_width)
+            .height(Length::Fill);
         // Um tom abaixo do chat, para a barra de canais se separar dele.
         container(side).style(|_| panel(theme::SURFACE_CARD)).into()
     }
@@ -3784,38 +3810,32 @@ impl Chat {
         .spacing(6)
         .align_y(iced::Alignment::Center);
         let mut col = column![top].spacing(4);
-        // Os pedidos de amizade ficam no alto da coluna, antes das mensagens diretas.
-        let small = |label, msg, style: fn(&iced::Theme, button::Status) -> button::Style| {
-            button(text(label).size(12)).padding([3, 8]).on_press(msg).style(style)
+        // Os pedidos de amizade ficam no alto da coluna, antes das mensagens diretas, com ícones
+        // em vez de texto, na frente do nome.
+        let pick = |bytes, label, msg, style: fn(&iced::Theme, button::Status) -> button::Style| {
+            tip(
+                button(center(icon(bytes, 16.0, Some(iced::Color::WHITE))))
+                    .width(28)
+                    .height(28)
+                    .padding(0)
+                    .on_press(msg)
+                    .style(style),
+                label,
+                tooltip::Position::Top,
+            )
         };
         if !lists.incoming.is_empty() {
             col = col.push(heading(format!("RECEBIDOS — {}", lists.incoming.len())));
             for r in &lists.incoming {
                 let id = r.user.id;
-                // Ícones em vez de texto: cabem na frente do nome, na coluna estreita.
-                let pick =
-                    |bytes,
-                     label,
-                     msg,
-                     style: fn(&iced::Theme, button::Status) -> button::Style| {
-                        tip(
-                            button(center(icon(bytes, 16.0, Some(iced::Color::WHITE))))
-                                .width(28)
-                                .height(28)
-                                .padding(0)
-                                .on_press(msg)
-                                .style(style),
-                            label,
-                            tooltip::Position::Top,
-                        )
-                    };
                 let actions = row![
                     pick(PERSON_PLUS, "Aceitar", Msg::AcceptFriend(id), theme::success_button),
                     pick(X, "Recusar", Msg::CancelFriend(id), theme::danger_button),
                 ]
                 .spacing(6);
                 col = col.push(
-                    mouse_area(friend_row(r, actions, true)).on_right_press(Msg::FriendMenu(id)),
+                    mouse_area(friend_row(r, actions, 62.0, self.side_width))
+                        .on_right_press(Msg::FriendMenu(id)),
                 );
             }
         }
@@ -3823,14 +3843,10 @@ impl Chat {
             col = col.push(heading(format!("ENVIADOS — {}", lists.outgoing.len())));
             for r in &lists.outgoing {
                 let id = r.user.id;
-                let actions = row![
-                    text("Aguardando resposta").size(11).color(theme::MUTED).width(Length::Fill),
-                    small("Remover", Msg::CancelFriend(id), theme::danger_button),
-                ]
-                .spacing(6)
-                .align_y(iced::Alignment::Center);
+                let actions = pick(X, "Remover", Msg::CancelFriend(id), theme::danger_button);
                 col = col.push(
-                    mouse_area(friend_row(r, actions, false)).on_right_press(Msg::FriendMenu(id)),
+                    mouse_area(friend_row(r, actions, 28.0, self.side_width))
+                        .on_right_press(Msg::FriendMenu(id)),
                 );
             }
         }
@@ -3840,16 +3856,21 @@ impl Chat {
         }
         for r in friends::by_recent(lists.friends, &self.dms) {
             let ring = if r.online { theme::ONLINE } else { iced::Color::TRANSPARENT };
-            let name = text(r.user.display_name.as_str());
-            let name = if r.online { name } else { name.color(theme::MUTED) };
-            let mut line = row![avatar(&r.user.display_name, ring), name.width(Length::Fill)]
-                .spacing(10)
-                .align_y(iced::Alignment::Center);
             let unread = self
                 .dms
                 .iter()
                 .find(|d| d.user.id == r.user.id)
                 .map_or(0, |d| self.dm_unread(d.channel_id));
+            // Avatar, espaço e, com não lidas, o contador.
+            let taken = 38.0 + if unread > 0 { 30.0 } else { 0.0 };
+            let full = r.user.display_name.as_str();
+            let (short, cut) = ellipsize(full, fit(name_room(self.side_width, taken), 16.0));
+            let name = text(short).wrapping(text::Wrapping::None);
+            let name = if r.online { name } else { name.color(theme::MUTED) };
+            let name = container(name).width(Length::Fill);
+            let name = if cut { tip(name, full, tooltip::Position::Bottom) } else { name.into() };
+            let mut line =
+                row![avatar(full, ring), name].spacing(10).align_y(iced::Alignment::Center);
             if unread > 0 {
                 line = line.push(count_badge(unread));
             }
@@ -4013,41 +4034,61 @@ impl Chat {
 
 /// Uma pessoa da tela de Amigos: o círculo (verde se online), o nome em destaque se for um
 /// amigo online, o `@usuário` embaixo e as ações à direita.
-/// Um pedido de amizade na coluna: os botões na frente do nome (`inline`) ou numa segunda linha.
+/// Um pedido de amizade na coluna: os botões (`actions_width` de largura) na frente do nome, que é
+/// cortado com "..." para caber na coluna (`side` de largura) e aparece inteiro na dica.
 fn friend_row<'a>(
     r: &'a Relationship,
     actions: impl Into<Element<'a, Msg>>,
-    inline: bool,
+    actions_width: f32,
+    side: f32,
 ) -> Element<'a, Msg> {
     let online = r.relation == Relation::Friend && r.online;
     let ring = if online { theme::ONLINE } else { iced::Color::TRANSPARENT };
-    // shortcut: corta por caracteres, não pela largura medida; uma fonte larga ainda pode encostar.
-    let max = if inline { 14 } else { 20 };
-    let (short, cut) = ellipsize(&r.user.display_name, max);
+    // Avatar e os espaços dos dois lados do nome, mais os botões.
+    let room = name_room(side, 48.0 + actions_width);
+    let (short, cut) = ellipsize(&r.user.display_name, fit(room, 16.0));
     let name = text(short).wrapping(text::Wrapping::None);
     let name = if online { name.font(bold()) } else { name.color(theme::MUTED) };
-    let (user, user_cut) = ellipsize(&r.user.username, max);
-    let names =
-        column![name, text!("@{user}").size(11).color(theme::MUTED).wrapping(text::Wrapping::None)]
-            .width(Length::Fill);
-    // O nome cortado mostra o nome todo ao passar o mouse.
+    let (user, user_cut) = ellipsize(&r.user.username, fit(room, 11.0));
+    let user = text!("@{user}").size(11).color(theme::MUTED).wrapping(text::Wrapping::None);
+    let names = column![name, user].width(Length::Fill);
     let names: Element<'a, Msg> = if cut || user_cut {
         let full = if cut { r.user.display_name.as_str() } else { r.user.username.as_str() };
         tip(names, full, tooltip::Position::Bottom)
     } else {
         names.into()
     };
-    let who = row![avatar(&r.user.display_name, ring), names]
+    let line = row![avatar(&r.user.display_name, ring), names, actions.into()]
         .spacing(10)
         .align_y(iced::Alignment::Center);
-    if inline {
-        return container(who.push(actions)).padding([4, 8]).into();
-    }
-    // A coluna é estreita: os botões vão numa segunda linha, alinhados com o nome.
-    column![who, container(actions).padding(iced::Padding::ZERO.left(38))]
-        .spacing(6)
-        .padding([4, 8])
-        .into()
+    container(line).padding([4, 8]).into()
+}
+
+/// A coluna começa depois da barra de servidores (72) e da linha (1).
+const SIDE_LEFT: f32 = 73.0;
+/// A largura de sempre da coluna, o mínimo do arrasto.
+const SIDE_MIN: f32 = 240.0;
+
+/// Entre `SIDE_MIN` e 35% da janela.
+fn side_clamp(width: f32, window: f32) -> f32 {
+    width.clamp(SIDE_MIN, (window * 0.35).max(SIDE_MIN))
+}
+
+/// O espaço do nome numa linha da coluna: tira o recuo da coluna (12 de cada lado), o da linha
+/// (8 de cada lado) e o que mais a linha tem (`taken`).
+fn name_room(side: f32, taken: f32) -> f32 {
+    side - 24.0 - 16.0 - taken
+}
+
+/// Quantos caracteres cabem em `room` px, num texto de `size`, já com o "...".
+// shortcut: usa a largura média de uma letra, não a medida; letras largas (W, M) podem encostar.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "o max(3.0) deixa positivo, e a coluna tem algumas centenas de px"
+)]
+fn fit(room: f32, size: f32) -> usize {
+    ((room - size * 0.8) / (size * 0.56)).max(3.0) as usize
 }
 
 /// Até `max` caracteres; passando disso, corta e põe "...". Diz se cortou.
@@ -4704,6 +4745,22 @@ fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn side_stays_between_the_minimum_and_35_percent() {
+        assert_eq!(super::side_clamp(100.0, 1100.0), super::SIDE_MIN);
+        assert_eq!(super::side_clamp(300.0, 1100.0), 300.0);
+        assert_eq!(super::side_clamp(900.0, 1000.0), 350.0);
+        // Numa janela estreita, o mínimo ganha dos 35%.
+        assert_eq!(super::side_clamp(300.0, 600.0), super::SIDE_MIN);
+    }
+
+    #[test]
+    fn the_name_room_grows_with_the_column() {
+        let narrow = super::fit(super::name_room(240.0, 110.0), 16.0);
+        let wide = super::fit(super::name_room(385.0, 110.0), 16.0);
+        assert!(narrow < 10 && wide > narrow + 10, "{narrow} {wide}");
+    }
+
     #[test]
     fn long_names_end_in_ellipsis() {
         assert_eq!(
