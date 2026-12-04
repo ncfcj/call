@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.17.1
+
+- O servidor se recusa a subir na internet sem o código de convite para criar conta, também fora do Render.
+
 ## 0.17.0
 
 - Na chamada com um amigo, clique com o botão direito na foto dele para ajustar o volume da voz dele, como nos canais de voz.
