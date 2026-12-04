@@ -588,10 +588,7 @@ impl Chat {
             Msg::Gateway(event) => return self.on_gateway(event),
             Msg::Tick => {
                 self.typing.prune(self.now_ms());
-                // Com a janela fora de foco, o aviso espera a pessoa voltar (ex.: chamada perdida).
-                if self.focused
-                    && self.notice.as_ref().is_some_and(|(_, at)| at.elapsed() >= NOTICE_TTL)
-                {
+                if self.notice.as_ref().is_some_and(|(_, at)| at.elapsed() >= NOTICE_TTL) {
                     self.notice = None;
                 }
                 if self.toast.as_ref().is_some_and(|(_, at)| at.elapsed() >= TOAST_TTL) {
@@ -681,13 +678,6 @@ impl Chat {
                 return self.load_unread();
             }
             Msg::Focus(focused) => {
-                // O aviso que chegou com a janela fora de foco conta o tempo a partir da volta.
-                if focused
-                    && !self.focused
-                    && let Some((_, at)) = &mut self.notice
-                {
-                    *at = Instant::now();
-                }
                 self.focused = focused;
             }
             Msg::Alerts(alerts) => {
@@ -2142,15 +2132,10 @@ impl Chat {
             )
             .into()
         };
-        let mut main = column![];
-        if let Some((notice, _)) = &self.notice {
-            let bar = container(text(notice)).padding(8).width(Length::Fill);
-            main = main.push(bar.style(|_| panel(theme::DANGER_BG)));
-        }
         let line =
             container(space()).width(1).height(Length::Fill).style(|_| panel(theme::DIVIDER));
-        let base = row![self.guild_bar(), line, self.channel_sidebar(), main.push(content)]
-            .height(Length::Fill);
+        let base =
+            row![self.guild_bar(), line, self.channel_sidebar(), content].height(Length::Fill);
         // O mouse é seguido para os menus do botão direito abrirem no cursor.
         let base = mouse_area(base).on_move(Msg::Cursor);
         // Os diálogos ficam por cima do app, um sobre o outro: Configurações, a lista de
@@ -2174,8 +2159,6 @@ impl Chat {
         if let Some(confirm) = self.confirm {
             layers.push(modal(self.confirm_dialog(confirm)));
         }
-        // Com um diálogo aberto, a faixa de aviso fica escondida atrás dele: vira um aviso por cima.
-        let dialog_open = layers.len() > 1;
         // Atendido aqui, o diálogo some enquanto a sala conecta.
         if let Some(call) = self.dm_call.as_ref().filter(|c| c.ringing_me() && !c.mine) {
             layers.push(modal(incoming_call(call)));
@@ -2195,12 +2178,24 @@ impl Chat {
             layers.push(opaque(close));
             layers.push(menu);
         }
+        // Os avisos ficam no canto de cima, à direita, por cima de tudo (até dos diálogos): o erro e,
+        // embaixo dele, o verde.
+        let mut toasts = Column::new().spacing(8).align_x(iced::Alignment::End);
+        if let Some((notice, _)) = &self.notice {
+            toasts = toasts.push(alert_card(notice));
+        }
         if let Some((message, _)) = &self.toast {
-            layers.push(toast(message));
+            toasts = toasts.push(toast_card(message));
         }
-        if dialog_open && let Some((notice, _)) = &self.notice {
-            layers.push(alert_toast(notice));
-        }
+        layers.push(
+            container(toasts)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(16)
+                .align_right(Length::Fill)
+                .align_top(Length::Fill)
+                .into(),
+        );
         Stack::with_children(layers).into()
     }
 
@@ -2238,7 +2233,12 @@ impl Chat {
             ]
             .spacing(4);
             if let Some(msg) = remove.clone() {
-                col = col.push(menu_item("Remover da chamada", msg, true));
+                col = col.push(menu_entry(
+                    icon(HANGUP, 16.0, Some(theme::DANGER)),
+                    "Remover da chamada",
+                    msg,
+                    Some(theme::DANGER),
+                ));
             }
             col.into()
         }))
@@ -2278,35 +2278,52 @@ impl Chat {
                         col = col.push(person_items(user, can_call));
                     }
                     if let Some(username) = &add {
-                        col = col.push(menu_item(
+                        col = col.push(menu_entry(
+                            icon(PERSON_PLUS, 16.0, Some(iced::Color::WHITE)),
                             "Adicionar amigo",
                             Msg::AddFriend(username.clone()),
-                            false,
+                            None,
                         ));
                     }
                     if cancel {
-                        col = col.push(menu_item("Cancelar pedido", Msg::CancelFriend(user), true));
+                        col = col.push(menu_entry(
+                            icon(X_SQUARE, 16.0, None),
+                            "Cancelar pedido",
+                            Msg::CancelFriend(user),
+                            Some(theme::DANGER),
+                        ));
                     }
                     for item in &items {
                         col = col.push(match item {
-                            Item::Kick => {
-                                menu_item("Expulsar", Msg::MenuStep(MenuStep::ConfirmKick), true)
-                            }
-                            Item::Timeout => {
-                                menu_item("Dar timeout", Msg::MenuStep(MenuStep::Timeout), false)
-                            }
-                            Item::ClearTimeout => {
-                                menu_item("Tirar timeout", moderate(Mod::ClearTimeout), false)
-                            }
-                            Item::Promote => menu_item(
+                            Item::Kick => menu_entry(
+                                icon(BOOT, 16.0, Some(theme::DANGER)),
+                                "Expulsar",
+                                Msg::MenuStep(MenuStep::ConfirmKick),
+                                Some(theme::DANGER),
+                            ),
+                            Item::Timeout => menu_entry(
+                                icon(CLOCK, 16.0, Some(iced::Color::WHITE)),
+                                "Dar timeout",
+                                Msg::MenuStep(MenuStep::Timeout),
+                                None,
+                            ),
+                            Item::ClearTimeout => menu_entry(
+                                icon(CLOCK, 16.0, Some(iced::Color::WHITE)),
+                                "Tirar timeout",
+                                moderate(Mod::ClearTimeout),
+                                None,
+                            ),
+                            Item::Promote => menu_entry(
+                                icon(CROWN, 16.0, Some(iced::Color::WHITE)),
                                 "Nomear moderador",
                                 moderate(Mod::SetRole(Role::Moderator)),
-                                false,
+                                None,
                             ),
-                            Item::Demote => menu_item(
+                            Item::Demote => menu_entry(
+                                icon(CROWN, 16.0, Some(iced::Color::WHITE)),
                                 "Destituir moderador",
                                 moderate(Mod::SetRole(Role::Member)),
-                                false,
+                                None,
                             ),
                         });
                     }
@@ -3887,12 +3904,27 @@ impl Chat {
                     ));
                 }
                 Relation::Outgoing => {
-                    col = col.push(menu_item("Cancelar pedido", Msg::CancelFriend(user), true));
+                    col = col.push(menu_entry(
+                        icon(X_SQUARE, 16.0, None),
+                        "Cancelar pedido",
+                        Msg::CancelFriend(user),
+                        Some(theme::DANGER),
+                    ));
                 }
                 Relation::Incoming => {
                     col = col
-                        .push(menu_item("Aceitar pedido", Msg::AcceptFriend(user), false))
-                        .push(menu_item("Recusar pedido", Msg::CancelFriend(user), true));
+                        .push(menu_entry(
+                            icon(PERSON_PLUS, 16.0, Some(iced::Color::WHITE)),
+                            "Aceitar pedido",
+                            Msg::AcceptFriend(user),
+                            None,
+                        ))
+                        .push(menu_entry(
+                            icon(X_SQUARE, 16.0, None),
+                            "Recusar pedido",
+                            Msg::CancelFriend(user),
+                            Some(theme::DANGER),
+                        ));
                 }
                 Relation::None => {}
             }
@@ -4071,6 +4103,10 @@ const DOOR: &[u8] = include_bytes!("../assets/door.svg");
 const GEAR: &[u8] = include_bytes!("../assets/gear.svg");
 const MAIL: &[u8] = include_bytes!("../assets/mail.svg");
 const X_SQUARE: &[u8] = include_bytes!("../assets/x-square.svg");
+const CLOCK: &[u8] = include_bytes!("../assets/clock.svg");
+const CROWN: &[u8] = include_bytes!("../assets/crown.svg");
+const BOOT: &[u8] = include_bytes!("../assets/boot.svg");
+const PERSON_PLUS: &[u8] = include_bytes!("../assets/person-plus.svg");
 
 /// Um ícone dos `assets`, tingido de `color`. Os de duas cores (o fundo quadrado) vão sem tinta.
 fn icon<'a>(bytes: &'static [u8], side: f32, color: Option<iced::Color>) -> svg::Svg<'a> {
@@ -4547,9 +4583,9 @@ fn dialog_card<'a>(
 }
 
 /// O aviso curto no canto de cima à direita, em verde claro. Não pega cliques.
-/// Um erro com um diálogo aberto: no alto, no meio, por cima do diálogo. Some como a faixa.
-fn alert_toast(message: &str) -> Element<'_, Msg> {
-    let card = container(text(message).size(14).color(iced::Color::WHITE))
+/// Um erro: vermelho, no canto de cima. Some sozinho depois de uns segundos.
+fn alert_card(message: &str) -> Element<'_, Msg> {
+    container(text(message).size(14).color(iced::Color::WHITE))
         .padding([10, 16])
         .max_width(560)
         .style(|_| container::Style {
@@ -4557,8 +4593,8 @@ fn alert_toast(message: &str) -> Element<'_, Msg> {
             border: Border { radius: 8.0.into(), width: 1.0, color: theme::DANGER },
             shadow: shadow(12.0),
             ..container::Style::default()
-        });
-    container(card).width(Length::Fill).padding(16).center_x(Length::Fill).into()
+        })
+        .into()
 }
 
 /// A linha de um pixel entre as áreas da tela.
@@ -4566,21 +4602,15 @@ fn divider<'a>() -> Element<'a, Msg> {
     container(space()).width(Length::Fill).height(1).style(|_| panel(theme::DIVIDER)).into()
 }
 
-fn toast(message: &str) -> Element<'_, Msg> {
-    let card = container(text(message).size(14).font(bold()).color(theme::TOAST_TEXT))
+fn toast_card(message: &str) -> Element<'_, Msg> {
+    container(text(message).size(14).font(bold()).color(theme::TOAST_TEXT))
         .padding([10, 16])
         .style(|_| container::Style {
             background: Some(theme::TOAST_BG.into()),
             border: Border { radius: 8.0.into(), ..Border::default() },
             shadow: shadow(12.0),
             ..container::Style::default()
-        });
-    container(card)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .padding(16)
-        .align_right(Length::Fill)
-        .align_top(Length::Fill)
+        })
         .into()
 }
 
