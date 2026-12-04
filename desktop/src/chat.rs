@@ -3759,7 +3759,9 @@ impl Chat {
     /// estado e os botões de mudo, som e desligar. Chamando, só o cancelar.
     /// A faixa da chamada privada, com `height` de altura: os blocos crescem com ela.
     fn call_stage(&self, call: &DmCall, height: f32) -> Element<'_, Msg> {
-        let (tile_w, tile_h) = tile_size(height);
+        // A largura da faixa: a janela menos a barra de servidores, a coluna, a alça e as margens.
+        let width = self.window.width - SIDE_LEFT - self.side_width - 4.0 - 48.0;
+        let (tile_w, tile_h) = tile_size(height, width);
         let voice = self.call.as_ref().filter(|c| c.guild.is_none() && c.channel == call.channel);
         let speaking = |id: UserId| voice.is_some_and(|c| c.speaking.contains(&id.to_string()));
         // Um bloco por pessoa, como no Discord: o contorno quase invisível acende em quem fala.
@@ -4179,10 +4181,12 @@ fn call_band(dragged: Option<f32>, window: f32) -> (f32, f32, f32) {
     (dragged.unwrap_or(window * 0.65).clamp(MIN, max), MIN, max)
 }
 
-/// O bloco de cada pessoa na faixa da chamada: o que sobra da altura depois do nome, dos
-/// controles e dos espaços, de 150 a 320 px, em 16:10.
-fn tile_size(band: f32) -> (f32, f32) {
-    let height = (band - 170.0).clamp(150.0, 320.0);
+/// O bloco de cada pessoa na faixa da chamada, em 16:10: o que sobra da altura (`band`) depois
+/// do nome, dos controles e dos espaços, sem os dois blocos passarem da largura (`width`). Fica
+/// entre 90 e 320 px de altura.
+fn tile_size(band: f32, width: f32) -> (f32, f32) {
+    let by_width = (width - 8.0) / 2.0 / 1.6;
+    let height = (band - 170.0).min(by_width).clamp(90.0, 320.0);
     (height * 1.6, height)
 }
 
@@ -4868,9 +4872,17 @@ mod tests {
 
     #[test]
     fn tiles_grow_with_the_band_up_to_a_limit() {
-        assert_eq!(super::tile_size(320.0), (240.0, 150.0));
-        assert_eq!(super::tile_size(400.0), (368.0, 230.0));
-        assert_eq!(super::tile_size(2000.0), (512.0, 320.0));
+        assert_eq!(super::tile_size(320.0, 2000.0), (240.0, 150.0));
+        assert_eq!(super::tile_size(400.0, 2000.0), (368.0, 230.0));
+        assert_eq!(super::tile_size(2000.0, 2000.0), (512.0, 320.0));
+    }
+
+    #[test]
+    fn two_tiles_always_fit_the_width_and_keep_the_same_size() {
+        // Faixa alta numa janela estreita: a largura manda, e os dois cabem lado a lado.
+        let (w, h) = super::tile_size(700.0, 600.0);
+        assert!(w * 2.0 + 8.0 <= 600.0, "{w}");
+        assert!((w / h - 1.6).abs() < 1e-3);
     }
 
     #[test]
