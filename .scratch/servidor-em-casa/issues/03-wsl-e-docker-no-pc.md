@@ -1,6 +1,6 @@
 # WSL e Docker no PC, subindo sem login
 
-Status: needs-triage
+Status: ready-for-human
 Tipo: documentação no git (`deploy/wsl/LEIA.md`), script de conferência e execução pelo dono no PC
 Blocked by: nenhuma
 
@@ -28,3 +28,15 @@ Blocked by: nenhuma
   login e rodar o script: a distro já estava rodando antes do login (o `uptime` do Ubuntu é
   anterior ao login).
 - `docker run --rm hello-world` funciona no Ubuntu sem `sudo`.
+
+## Comments
+
+### Escrito
+
+- `deploy/wsl/LEIA.md`, seções 1 (o Windows) e 2 (Ubuntu 24.04 no WSL2, systemd, Docker Engine
+  pelo repositório oficial, `.wslconfig` e a tarefa "Call - WSL" do Agendador).
+- `scripts\conferir-wsl-pc.ps1`, que só lê. Testado nesta máquina, contra a distro `Ubuntu`: os
+  passos de distro, systemd e `docker` sem `sudo` passam, e ele acusa o que falta aqui (sem
+  tarefa, Docker Desktop em vez do Engine, sem `.wslconfig`).
+- Falta o dono rodar no servidor, com o reinício sem login.
+- Sem versão nova: nada muda no app nem no servidor.
