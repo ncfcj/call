@@ -517,7 +517,6 @@ fn subscription(state: &State) -> Subscription<Message> {
     let mut check = Subscription::batch([
         iced::time::every(UPDATE_EVERY).map(|_| Message::CheckUpdate),
         iced::window::close_requests().map(|_| Message::CloseRequested),
-        iced::event::listen_with(log_screen_event),
     ]);
     if matches!(state.fetch, Fetch::Downloading(_)) {
         let tick = iced::time::every(std::time::Duration::from_millis(250));
@@ -543,28 +542,6 @@ fn subscription(state: &State) -> Subscription<Message> {
     .with(state.epoch)
     .map(|(epoch, msg)| Message::Chat(epoch, msg));
     Subscription::batch([check, home])
-}
-
-/// A escala e o tamanho da janela vão para o log quando mudam, para um clique fora do lugar
-/// depois de trocar a resolução ou a escala (issue 10) ter o que cruzar. Não gera mensagem.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "o listen_with do iced entrega o evento por valor"
-)]
-fn log_screen_event(
-    event: iced::Event,
-    _: iced::event::Status,
-    _: iced::window::Id,
-) -> Option<Message> {
-    use iced::{Event, window};
-    match event {
-        Event::Window(window::Event::Rescaled(scale)) => log::info!("janela: escala {scale}"),
-        Event::Window(window::Event::Resized(size)) => {
-            log::info!("janela: tamanho {}x{} (lógico)", size.width, size.height);
-        }
-        _ => {}
-    }
-    None
 }
 
 /// Teclas que nenhum campo usou na tela de entrada: Tab e Shift+Tab trocam de campo, e Enter
