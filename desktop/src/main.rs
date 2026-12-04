@@ -537,7 +537,7 @@ fn subscription(state: &State) -> Subscription<Message> {
             iced::window::Event::Focused => Some(chat::Msg::Focus(true)),
             iced::window::Event::Unfocused => Some(chat::Msg::Focus(false)),
             iced::window::Event::Opened { size, .. } | iced::window::Event::Resized(size) => {
-                Some(chat::Msg::WindowWidth(size.width))
+                Some(chat::Msg::WindowSize(size))
             }
             _ => None,
         }),
