@@ -7,7 +7,7 @@ Blocked by: nenhuma
 ## O problema
 
 Hoje o `SIGNUP_CODE` só é obrigatório quando existe `RENDER_EXTERNAL_URL`. No PC essa variável não
-existe: esquecer o `SIGNUP_CODE` no `.env` abre o cadastro para qualquer um na internet.
+existe: esquecer o `SIGNUP_CODE` no `call.env` abre o cadastro para qualquer um na internet.
 
 ## O que fazer
 

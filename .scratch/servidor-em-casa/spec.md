@@ -40,71 +40,94 @@ Fatos do código que a mudança precisa respeitar:
 - O `SIGNUP_CODE` só é obrigatório quando existe `RENDER_EXTERNAL_URL`. No PC, esquecer a variável
   **abre o cadastro**. Precisa mudar antes da virada (issue 02).
 - O `client_ip` (`server/src/limit.rs`) aceita o `X-Forwarded-For` só de uma conexão do loopback, e
-  com `CLIENT_IP_HEADER` aceita esse header de qualquer conexão. Por isso o servidor precisa escutar
-  **só no loopback** (`BIND_ADDR=127.0.0.1:3000`, o padrão), seja qual for o proxy.
-- O servidor lê um `.env` na pasta em que roda (`dotenvy`). Os segredos ficam nesse arquivo, no PC,
-  com permissão só para o administrador e para a conta do serviço. Nunca no git nem no chat.
-- O encerramento limpo é pelo Ctrl+C (`shutdown_signal`). No Windows não há SIGTERM: o serviço
-  precisa parar o processo com Ctrl+C antes de matar.
+  com `CLIENT_IP_HEADER` aceita esse header de qualquer conexão. Por isso **só o proxy pode alcançar
+  o servidor**. No Docker, isso quer dizer: o call-server sem porta aberta para fora da rede do
+  compose, e o `cloudflared` como o único outro contêiner nessa rede, além do banco.
+- O `deploy/Dockerfile` já gera a imagem de produção, a mesma do Render: o call-server e o client
+  web, rodando como `nobody`, com `LOG_FORMAT=json`. No Linux, o servidor encerra com calma no
+  SIGTERM do `docker stop`.
+- Os segredos ficam num `call.env` dentro do WSL, lido pelo compose (`env_file`), com permissão só
+  para o dono (`chmod 600`). Nunca no git nem no chat.
 - O app desktop salva o cookie de refresh e o devolve à URL atual (`restore_refresh_cookie`). Como
   os refresh tokens ficam no banco, quem estava logado continua logado depois da troca de URL,
   desde que a tabela venha junto na migração. Um `JWT_SECRET` novo só invalida os access tokens,
   que duram pouco.
 
-## 1. Como o servidor roda no Windows
+## 1. Como o servidor roda: Docker no WSL
 
-**Recomendação: tudo nativo, sem Docker.** O Docker Desktop no Windows depende do WSL2 e, por
-padrão, só sobe depois do login de alguém; um serviço nativo sobe com a máquina.
+**Decisão do dono: tudo em contêineres, num Ubuntu do WSL2.** Um `compose.yaml` sobe o banco, a
+API e o túnel juntos, com o mesmo comando em qualquer máquina, e a imagem é a mesma do Render.
 
-- **Postgres:** o instalador oficial (EDB) do PostgreSQL 17, que já se instala como serviço
-  automático. Ajustes:
-  - `listen_addresses = 'localhost'` no `postgresql.conf` (o instalador põe `*`);
-  - nenhuma regra de entrada no firewall para a 5432 (apagar a que o instalador criar);
-  - um papel `call` dono do banco `call`, sem superusuário; a senha fica no `.env` do serviço;
-  - a versão do `pg_dump` tem de ser igual ou maior que a do Neon (conferir com
-    `SHOW server_version` antes de instalar).
-- **call-server:** o `call-server.exe` compilado em release no PC de desenvolvimento
-  (`cargo build --release -p call-server`, alvo MSVC). Vira serviço por um invólucro, porque o
-  executável não fala a API de serviços do Windows:
-  - **WinSW** (recomendado): um `.exe` e um XML no git, sem segredos. Sobe com o Windows
-    (`Automatic (Delayed Start)`, depois do Postgres), reinicia se cair, para com Ctrl+C e roda numa
-    conta sem privilégio. Guarda o stdout em arquivo com rotação por tamanho.
-  - Alternativas: o NSSM (sem manutenção desde 2017) e o Shawl (Rust, pequeno, sem rotação de log).
-  - Escrever o serviço no próprio servidor (crate `windows-service`) fica de fora: é código a mais
-    para o que o invólucro já faz.
-- **Pastas:**
-  - `C:\Call\` com o executável, o XML do WinSW e o `.env`, este só para administradores e para a
-    conta do serviço;
-  - `C:\Call\logs\`;
-  - `C:\Call\web\`, se o client web continuar no ar (veja "Decisões");
-  - `D:\` ou outro disco para os backups.
-- **Logs:** o stdout do servidor, em arquivo, com rotação do WinSW (por exemplo, 10 arquivos de
-  10 MB). `RUST_LOG=call_server=info,tower_http=info`, como no Render. O `LOG_FORMAT=json` fica
-  opcional: em arquivo local, o texto é mais fácil de ler.
-- **Atualizações:** um `scripts/deploy-pc.ps1`, no lugar do `deploy.ps1`, que segue o
-  `instalar.sh`:
-  1. compila;
-  2. copia o `.exe` para o PC (compartilhamento de rede ou OpenSSH, decisão do dono);
-  3. guarda o binário atual como `call-server.antes.exe`;
-  4. para o serviço, troca o binário e sobe de novo;
-  5. espera o `/health` com `"database":true` por até 30 s;
-  6. se não subir, volta o binário anterior e mostra o fim do log.
+### O WSL e o Docker
 
-  O mesmo aviso de hoje vale: as migrations não voltam, então só mudanças compatíveis no banco.
-- **O próprio Windows:**
-  - energia sem suspensão e sem hibernação;
-  - na BIOS, "ligar ao voltar a energia";
-  - horário ativo do Windows Update cobrindo o uso, para o reinício cair de madrugada;
-  - os serviços sobem sem ninguém logado, então não é preciso login automático;
-  - um no-break, se houver, segura as quedas curtas.
+- **WSL2 com Ubuntu 24.04** (`wsl --install -d Ubuntu-24.04`), com o **systemd ligado** no
+  `/etc/wsl.conf` (`[boot]` `systemd=true`).
+- **Docker Engine instalado dentro do Ubuntu** (o pacote `docker-ce` do repositório oficial), e
+  **não o Docker Desktop**:
+  - o Docker Desktop só sobe depois que alguém faz login no Windows, e após um reinício do Windows
+    Update o Call ficaria fora do ar até alguém entrar;
+  - o Engine é um serviço do systemd do Ubuntu e sobe junto com o WSL.
+- **O WSL subir sem login:** por padrão, o WSL só liga quando alguém o abre, e desliga a distro
+  quando nada do Windows está usando. Duas peças resolvem:
+  - uma tarefa do Agendador, "Ao iniciar o sistema", com a conta do dono e "Executar estando o
+    usuário conectado ou não", que roda `wsl.exe -d Ubuntu-24.04 --exec sleep infinity`. Ela liga
+    a distro (o systemd sobe o Docker, e o Docker sobe os contêineres) e a mantém ligada. A senha
+    do Windows do dono fica guardada pelo Agendador, digitada por ele;
+  - no `%UserProfile%\.wslconfig`, `vmIdleTimeout=-1` e um teto de memória (`memory=`, por exemplo
+    4 GB sem o Elastic local).
+
+  Isso **precisa ser validado** no PC (reiniciar sem login e ver o `/health` responder). É o ponto
+  mais frágil do plano.
+- **Os dados ficam no disco virtual do WSL** (`ext4.vhdx`). Um `wsl --unregister` ou a reinstalação
+  da distro **apaga o banco**. Por isso o backup vai para um disco do Windows (`/mnt/d/...`).
+
+### O compose (`deploy/wsl/compose.yaml`)
+
+| Serviço | Imagem | Detalhes |
+| --- | --- | --- |
+| `db` | `postgres:17` (a mesma do `docker-compose.yml` de desenvolvimento) | volume `pgdata`; **nenhuma porta publicada**; `healthcheck` com `pg_isready`; um script de `initdb` cria o papel `call` sem superusuário, dono do banco `call` (o `POSTGRES_USER` da imagem seria superusuário) |
+| `server` | construída do `deploy/Dockerfile` (último estágio) | `BIND_ADDR=0.0.0.0:3000` dentro da rede do compose; porta publicada só em `127.0.0.1:3000` do WSL, para o `/health` dos scripts; `depends_on` o `db` saudável; `DATABASE_URL=postgres://call:<senha>@db:5432/call` |
+| `cloudflared` | `cloudflare/cloudflared` | `tunnel run` com o token do túnel (seção 2) |
+
+- **Todos com `restart: unless-stopped`.** O Docker os sobe de novo depois de um reinício.
+- **Logs:** o driver `json-file` do Docker, com rotação (`max-size: 10m`, `max-file: 10`), lidos
+  com `docker compose logs`. O servidor já escreve JSON.
+- **A versão do Postgres** tem de ser igual ou maior que a do Neon, por causa do `pg_dump`
+  (conferir no painel do Neon).
+- **Pastas no Ubuntu:** o repositório em `~/call` (só leitura na prática), o `call.env` em
+  `~/call-env/call.env`, fora do repositório, e os backups em `/mnt/d/call-backups` (ou outro disco
+  do Windows).
+
+### Atualizações
+
+Um `deploy/wsl/atualizar.sh`, rodado no Ubuntu do PC, no lugar do `instalar.sh`:
+
+1. `git pull` na branch `main` do repositório;
+2. guarda a imagem atual como `call-server:anterior`;
+3. `docker compose build server` e `docker compose up -d server`;
+4. espera o `http://127.0.0.1:3000/health` com `"database":true` por até 60 s;
+5. se não subir, volta a `call-server:anterior` e mostra o fim do `docker compose logs server`.
+
+O mesmo aviso de hoje vale: as migrations não voltam, então só mudanças compatíveis no banco. A
+compilação acontece no PC servidor (o `Dockerfile` usa cache do cargo): a primeira demora, as
+seguintes, não. Construir a imagem no GitHub Actions e baixá-la do GHCR fica como alternativa
+(decisão 7).
+
+### O próprio Windows
+
+- energia sem suspensão e sem hibernação;
+- na BIOS, "ligar ao voltar a energia";
+- horário ativo do Windows Update cobrindo o uso, para o reinício cair de madrugada;
+- não é preciso login automático, por causa da tarefa do Agendador;
+- um no-break, se houver, segura as quedas curtas.
 
 ## 2. Acesso pela internet com segurança
 
 Requisitos, iguais para qualquer opção:
 
 - HTTPS com certificado válido, renovado sozinho.
-- O IP real de quem chama, num header que só o proxy escreve: o servidor escuta só no loopback, e
-  nada além do proxy fala com ele.
+- O IP real de quem chama, num header que só o proxy escreve: nada além do proxy alcança o
+  servidor.
 - O WebSocket longo passa. O heartbeat do servidor é de 20 s, abaixo de qualquer limite de
   ociosidade das opções abaixo; uma queda do proxy vira uma reconexão do app (`Backoff`).
 - `WEB_ORIGIN=https://<domínio>`, o CORS e o 403 para outras origens continuam como estão. O app
@@ -122,7 +145,7 @@ Requisitos, iguais para qualquer opção:
 | WebSocket | Sem limite de ociosidade no Caddy | Suportado; o Cloudflare corta após 100 s ociosos, e o heartbeat de 20 s evita |
 | Domínio | Qualquer um, ou um subdomínio grátis do DNS dinâmico (DuckDNS) | Um domínio próprio com o DNS no Cloudflare (cerca de R$ 40 a 70 por ano) |
 | Quando o IP muda | Fica fora do ar até o DNS dinâmico atualizar (minutos) | Nada muda |
-| Configuração no git | O Caddyfile de hoje, com ajustes | O `config.yml` do túnel, sem a credencial |
+| Configuração no git | O Caddyfile de hoje, com ajustes | O serviço no `compose.yaml`; o token fica no `call.env` |
 
 **Recomendação: B, o Cloudflare Tunnel**, com o domínio próprio no Cloudflare. Ele resolve o CGNAT,
 não abre porta e não expõe o IP de casa. Também dá, de graça, parte da proteção que a spec
@@ -131,15 +154,16 @@ pelo Render.
 
 Detalhes da opção B:
 
-- O `cloudflared` como serviço do Windows (`cloudflared service install`), com um túnel nomeado. A
-  credencial do túnel fica no PC, fora do git.
-- A regra de entrada `call.<domínio>` vai para `http://127.0.0.1:3000`. Uma regra final
-  `http_status:404` recusa outros nomes.
-- **O header só o proxy escreve:** com o servidor escutando só no loopback, só processos do próprio
-  PC chegam a ele, e o único que deve fazê-lo é o `cloudflared`.
-- **Firewall do Windows:** nenhuma regra de entrada nova. Conferir que não há regra liberando 3000
-  ou 5432. O perfil de rede "Pública" é o mais fechado e basta; "Privada" só se o deploy for pelo
-  compartilhamento de rede (decisão 7).
+- O `cloudflared` como contêiner do compose, num túnel gerenciado pelo painel do Cloudflare (Zero
+  Trust → Networks → Tunnels). O túnel é identificado por um token, que fica no `call.env` como
+  `TUNNEL_TOKEN`, fora do git.
+- No painel, o nome público `call.<domínio>` aponta para `http://server:3000`, o nome do serviço na
+  rede do compose. Outros nomes recebem 404.
+- **O header só o proxy escreve:** o call-server não tem porta aberta para a rede de casa (só
+  `127.0.0.1` do WSL), e na rede do compose só o `cloudflared` fala HTTP com ele.
+- **Firewall do Windows:** nenhuma regra de entrada nova. O WSL2, no modo de rede padrão (NAT), não
+  expõe para a rede de casa o que escuta no `127.0.0.1` dele. Não ligar o modo de rede "mirrored"
+  nem um `netsh portproxy` para o Call. O perfil de rede "Pública" é o mais fechado e basta.
 - **Sem domínio próprio:** o Tailscale Funnel dá HTTPS num nome `*.ts.net`, sem porta aberta. Mas o
   nome fica preso ao Tailscale, e trocar depois exige uma release do app. Fica como plano C.
 - **Administração remota do PC:** o Tailscale ou a Área de Trabalho Remota só pela rede local.
@@ -157,19 +181,19 @@ Detalhes da opção B:
 
 A voz já está fora do caminho da API. Mudá-la não ajuda a sair do Render e do Neon, e traz o
 problema de rede mais difícil. **Fica onde está**: `LIVEKIT_URL` e as chaves vão iguais para o
-`.env` do PC. Reabrir se o plano grátis do LiveKit acabar ou se o uso passar dele.
+`call.env` do PC. Reabrir se o plano grátis do LiveKit acabar ou se o uso passar dele.
 
 ## 4. O que fica no lugar do Sentry
 
 O servidor já roda sem `SENTRY_DSN`, sem mudar código. Opções:
 
-- **Manter o Sentry** (grátis): é só copiar o DSN para o `.env` do PC. Perde-se apenas o commit na
+- **Manter o Sentry** (grátis): é só copiar o DSN para o `call.env` do PC. Perde-se apenas o commit na
   versão, que vinha do `RENDER_GIT_COMMIT` e cai no nome do pacote.
 - **Sair do Sentry:** os erros ficam no log em arquivo, e falta um aviso. Duas formas:
   - um monitor externo grátis no `/health` (UptimeRobot ou Healthchecks.io), que avisa por e-mail quando o PC cai;
   - uma olhada no log quando alguém reclamar.
-- **GlitchTip no PC** (compatível com o SDK do Sentry): fica de fora. Precisa de Docker e de outro
-  banco, para um grupo de amigos.
+- **GlitchTip no PC** (compatível com o SDK do Sentry): fica de fora. São mais contêineres, outro banco e
+  um Redis, para um grupo de amigos.
 
 **Recomendação:** o monitor externo no `/health` vale nas duas opções, porque é o único aviso de
 que o PC caiu (o Sentry roda dentro do processo que caiu). Manter o Sentry ou não é do dono.
@@ -179,12 +203,13 @@ que o PC caiu (o Sentry roda dentro do processo que caiu). Manter o Sentry ou n�
 O dono quer o Elastic para logs, métricas, monitoramento e alertas. Ele entra depois da virada, sem
 bloqueá-la, e sem mudar o código do servidor:
 
-- **Logs:** `LOG_FORMAT=json` no `.env`. O servidor já escreve um JSON por linha (`tracing`),
-  com nível, alvo e campos, e o WinSW guarda isso em `C:\Call\logs`. O Elastic Agent, como serviço
-  do Windows, lê esses arquivos e os do Postgres e manda tudo para o Elasticsearch.
+- **Logs:** a imagem já usa `LOG_FORMAT=json`, e o servidor escreve um JSON por linha (`tracing`),
+  com nível, alvo e campos. O Elastic Agent, como mais um contêiner do compose, lê os logs dos
+  contêineres (os do call-server, do Postgres e do `cloudflared`) e manda tudo para o
+  Elasticsearch.
 - **Métricas:** pelas integrações prontas do Agent:
-  - *System:* CPU, memória, disco e rede do PC;
-  - *Windows:* os serviços do Call, do Postgres e do `cloudflared`;
+  - *Docker:* o estado, a CPU e a memória de cada contêiner;
+  - *System:* CPU, memória e disco da VM do WSL (não do Windows inteiro);
   - *PostgreSQL:* conexões, tamanho do banco e consultas lentas, com um papel `pg_monitor` só de
     leitura.
 - **Monitoramento de fora:** o Synthetics (Uptime) do Elastic Cloud testa
@@ -196,8 +221,8 @@ bloqueá-la, e sem mudar o código do servidor:
   - o `/health` fora do ar por mais de 5 minutos;
   - erros acima de um limiar;
   - disco acima de 85%;
-  - backup sem sucesso há mais de 26 h (o `backup-banco.ps1` escreve uma linha de log ao terminar);
-  - um serviço do Windows parado.
+  - backup sem sucesso há mais de 26 h (o `backup.sh` escreve uma linha de log ao terminar);
+  - um contêiner parado ou reiniciando em laço.
 - **Traces (APM):** ficam de fora. Pediriam o OpenTelemetry no servidor (camada OTLP no `tracing`),
   ou seja, código e uma dependência nova. Reabrir se os logs não bastarem para achar lentidão.
 
@@ -206,7 +231,7 @@ Onde o Elastic roda é decisão do dono:
 | | Elastic Cloud (recomendado) | Elasticsearch e Kibana no próprio PC |
 | --- | --- | --- |
 | Quando o PC cai | O Synthetics e os alertas continuam e avisam | Cai junto: ninguém é avisado |
-| Recursos do PC | Só o Elastic Agent | Elasticsearch pede vários GB de RAM, além do Postgres e do Call |
+| Recursos do PC | Só o contêiner do Elastic Agent | Elasticsearch e Kibana em contêineres pedem vários GB de RAM a mais no teto do WSL |
 | Custo | Pago depois do período de teste (conferir o preço na página do Elastic) | Zero em dinheiro; mais dois serviços para manter, atualizar e guardar |
 | Rede | Saída HTTPS do Agent; nada aberto | O Kibana só pelo Tailscale ou pela rede local, nunca na internet |
 
@@ -219,9 +244,10 @@ e de canal: a retenção no Elastic segue a das mensagens (30 dias, proposta).
 
 ## 5. Backups e o que acontece quando o PC cai
 
-- **Backup diário:** um `scripts/backup-banco.ps1` roda pelo Agendador de Tarefas, de madrugada,
-  com uma conta de serviço. Ele faz:
-  - `pg_dump --format=custom` para outro disco, com o nome da data;
+- **Backup diário:** um `deploy/wsl/backup.sh` roda por um timer do systemd no Ubuntu, de
+  madrugada. Ele faz:
+  - `docker compose exec -T db pg_dump --format=custom` para um disco do Windows
+    (`/mnt/d/call-backups`), fora do disco virtual do WSL, com o nome da data;
   - mantém 7 diários e 4 semanais;
   - grava o resultado no log, e uma falha aparece no monitor (por exemplo, o ping de sucesso do
     Healthchecks.io).
@@ -234,9 +260,10 @@ e de canal: a retenção no Elastic segue a das mensagens (30 dias, proposta).
 - **PC desligado, sem energia ou sem internet:** o Call fica fora do ar inteiro, sem failover. O
   app mostra a reconexão e volta sozinho. A voz em andamento continua no LiveKit, mas ninguém novo
   consegue entrar, porque o token vem da API. O monitor avisa o dono.
-- **Disco ou PC perdido de vez:** reinstalar seguindo `deploy/windows/LEIA.md`, restaurar o último
-  dump e reabrir o túnel. O mesmo túnel pode rodar em outra máquina com a credencial guardada pelo
-  dono. Medir esse tempo uma vez, no ensaio.
+- **Disco ou PC perdido de vez:** em qualquer máquina com Docker, clonar o repositório, pôr o
+  `call.env` (guardado pelo dono), restaurar o último dump e `docker compose up -d`. O túnel vai
+  junto, porque é só o token. Medir esse tempo uma vez, no ensaio.
+- **A distro do WSL perdida** (reinstalação, `wsl --unregister`): o mesmo caminho, no mesmo PC.
 
 ## 6. A virada
 
@@ -263,13 +290,17 @@ congelado, e o rollback exige outra release. Por isso, em duas fases:
    - pela conexão **direta**, não pelo pooler, com `sslmode=require`;
    - `--format=custom --no-owner --no-privileges`, porque os papéis do Neon não existem no PC;
    - a URL vem de uma variável de ambiente do terminal do dono, nunca do chat nem do git.
-3. **`pg_restore`** no banco `call`, vazio, com `--no-owner --no-privileges --role=call`. A tabela
-   `_sqlx_migrations` vem junto, e o servidor não reaplica nada.
+   O `pg_dump` roda num contêiner `postgres:17` descartável, então não precisa de nada instalado
+   no Ubuntu.
+3. **`pg_restore`** no banco `call` do contêiner `db`, vazio, com o call-server parado e
+   `--no-owner --no-privileges --role=call`. A tabela `_sqlx_migrations` vem junto, e o servidor não
+   reaplica nada.
 4. **Conferir as contagens:** `count(*)` de cada tabela de `public`, nos dois bancos, e a última
    versão em `_sqlx_migrations`. Qualquer diferença para a virada.
-5. **Subir o call-server no PC**, conferir o `/health` pelo túnel e fazer um login de teste.
-6. **Trocar a URL:** apontar `call.<domínio>` para o túnel (`cloudflared tunnel route dns`, que
-   troca o CNAME para `<id>.cfargotunnel.com`, com proxy). Sai o domínio próprio do Render.
+5. **Subir o call-server** (`docker compose up -d`), conferir o `/health` pelo túnel e fazer um
+   login de teste.
+6. **Trocar a URL:** no painel do túnel, o nome público `call.<domínio>` (o Cloudflare troca o
+   CNAME para o túnel, com proxy). Sai o domínio próprio do Render.
 7. **O app desktop:** nada a fazer, já aponta para o domínio. Quem estava logado continua logado,
    porque os refresh tokens vieram no dump.
 8. **Os apps velhos** (sem a release da fase 1) ainda apontam para `call-70hr.onrender.com`, que
@@ -302,13 +333,17 @@ congelado, e o rollback exige outra release. Por isso, em duas fases:
 3. **LiveKit:** recomendado ficar no LiveKit Cloud.
 4. **Sentry:** manter (grátis) ou sair. O monitor externo no `/health` entra nos dois casos. Com
    o Elastic (issue 11), os erros vão para o Kibana, e o Sentry pode sair.
-5. **O client web:** continuar servindo no PC (precisa do `trunk` no Windows para compilar) ou
+5. **O client web:** continuar servindo no PC (a imagem do `Dockerfile` já o inclui) ou
    aposentar. Ele está congelado, e aposentar diminui o que fica exposto.
 6. **Backups fora de casa:** para onde, e quem guarda a senha da cifra.
-7. **Como o deploy chega ao PC:** compartilhamento de rede ou OpenSSH do Windows.
+7. **Como a versão nova chega ao PC:** compilar no próprio PC com `git pull` (recomendado, sem
+   nada novo) ou uma imagem pronta no GHCR, gerada pelo GitHub Actions (um workflow a mais, deploy
+   mais rápido).
 8. **Prazo** até apagar o Render e o Neon (proposta: 14 dias) e a **data da janela**.
 9. **Elastic:** no Elastic Cloud (recomendado, pago depois do teste) ou no próprio PC; e a
    retenção dos logs.
+10. **Docker no WSL** (decidido): o Docker Engine dentro do Ubuntu, e não o Docker Desktop, para
+    subir sem login.
 
 ## Fora do escopo
 
@@ -320,8 +355,13 @@ congelado, e o rollback exige outra release. Por isso, em duas fases:
 ## Riscos
 
 - **Energia e internet de casa:** o Call fica fora do ar com elas. O monitor avisa, mas não resolve.
-- **Windows Update:** reinicia o PC. Com os serviços automáticos ele volta, mas fica alguns minutos
+- **Windows Update:** reinicia o PC. Com a tarefa do Agendador ele volta, mas fica alguns minutos
   fora do ar.
+- **O WSL sem login:** a tarefa que liga e segura a distro é o ponto mais frágil. Se ela falhar
+  depois de uma atualização do WSL, o Call só volta quando alguém abrir o WSL. O monitor externo
+  avisa.
+- **O banco dentro do disco virtual do WSL:** reinstalar a distro apaga os dados. O backup fora
+  dele é obrigatório desde o primeiro dia.
 - **Dependência do Cloudflare:** a mesma de hoje, trocada de lugar.
 - **Disco único:** sem o backup fora de casa, um disco perdido leva os dados.
 - **Migrations:** continuam só para frente; o rollback do binário não desfaz o banco.
