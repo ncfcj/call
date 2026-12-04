@@ -1,0 +1,19 @@
+# Monitor do /health e destino dos erros
+
+Status: needs-triage
+Tipo: configuração (painéis externos) e documentação
+Blocked by: 05
+
+## O que fazer
+
+- Um monitor externo grátis em `https://call.<domínio>/health` (a escolha do serviço é do dono),
+  com alerta por e-mail quando ficar fora por mais de 5 minutos.
+- O ping de sucesso do backup (issue 06), se o serviço escolhido tiver.
+- Sentry, conforme a decisão 4:
+  - manter: o dono copia o DSN para o `.env` do PC;
+  - sair: nada no código; documentar no `LEIA.md` onde estão os logs.
+
+## Como conferir
+
+- Parar o serviço do call-server gera o alerta; subir de novo o encerra.
+- Com o Sentry mantido, um erro forçado em ambiente de teste aparece no projeto.
