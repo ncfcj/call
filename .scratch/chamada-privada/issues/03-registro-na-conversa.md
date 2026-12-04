@@ -30,3 +30,12 @@ Depende de: 01 (a chamada no servidor) e 02 (a chamada no desktop).
   desligar, a linha certa aparece na conversa, e a perdida conta como não lida.
 
 ## Comments
+
+- 0.16.0 (PR da 02): feita a parte da chamada perdida. O servidor grava `kind = call_missed`
+  (sem resposta, recusada ou cancelada), com quem ligou como autor e o `content` "Chamada perdida
+  de Fulano", e manda o `MESSAGE_CREATE` aos dois; o proto tem `MessageKind` com
+  `#[serde(default)]`; o desktop mostra a linha centralizada com o telefone vermelho e tirou o
+  aviso do alto para quem recebeu. Falta: a atendida (`call_ended`) com a duração.
+- 0.16.0, depois: a atendida também (`call_ended`, migration `20261208000000`), sem a duração; o
+  desktop mostra "Chamada finalizada com Fulano" com o telefone deitado verde, ela não conta
+  como não lida, e o aviso "A chamada terminou" saiu. Falta só a duração.

@@ -7,7 +7,9 @@ Depende de: 05
 
 - **Menu do ícone do servidor:** o botão direito no ícone abre as opções.
   - "Configurações do servidor" abre a aba Servidor.
-  - O dono vê "Excluir servidor"; os outros, "Sair do servidor".
+  - O dono vê "Excluir servidor"; os outros, "Sair do servidor". (0.16.0: o dono também vê
+    "Sair do servidor", que pede para escolher o novo dono antes; o botão da coluna de canais
+    saiu.)
 - **Aba Servidor** nas Configurações (no lugar da aba Moderação):
   - sair do servidor, ou excluir, só para o dono;
   - transferir a titularidade, só para o dono: um botão abre a lista de membros, você escolhe

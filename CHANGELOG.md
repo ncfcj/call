@@ -5,6 +5,14 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.16.0
+
+- Ligue para um amigo pelo telefone da conversa ou pelo "Ligar" do menu do botão direito, e atenda ou recuse quando ele ligar, também por teclas que você escolhe.
+- Em chamada, a conversa mostra vocês dois em blocos e os controles em ícones, com as mensagens embaixo; a chamada perdida e a finalizada ficam registradas na conversa.
+- A chamada recebida toca um som, que você pode trocar por um áudio seu (o .ogg do Discord também serve), e traz o Call para cima dos outros apps (dá para desligar).
+- Uma voz por vez: atender ou ligar sai do canal de voz, e entrar num canal de voz desliga a chamada.
+- "Sair do servidor" fica no menu do ícone e nas Configurações; o dono escolhe quem fica com o servidor antes de sair.
+
 ## 0.15.0
 
 - O servidor já faz chamadas de voz privadas entre amigos. O botão de ligar chega ao app na próxima versão.

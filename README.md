@@ -75,8 +75,10 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-desktop-limiar.ps1` (o modo de entrada na aba Áudio: sempre aberto, detecção de voz com a barra e o medidor, e o "Testar microfone"),
 `scripts\teste-desktop-amigos.ps1` (no app, a tela de Amigos: pedir pelo nome e pelo menu de um membro, aceitar, recusar, cancelar, desfazer e a presença dos amigos),
 `scripts\teste-desktop-mensagens-privadas.ps1` (no app, conversar com um amigo: mandar, receber, o "digitando", a ordem pela última mensagem, as não lidas com o ponto no ícone da barra de tarefas e a caixa desligada depois de desfeita a amizade),
-`scripts\teste-desktop-atualizacao-silenciosa.ps1` (a atualização sem a janela do instalador: na abertura, pelo botão, ao fechar e o aviso de falha) e
-`scripts\teste-desktop-resolucao.ps1` (o clique no lugar certo depois de trocar a resolução, a escala, o monitor e o tamanho da janela).
+`scripts\teste-desktop-atualizacao-silenciosa.ps1` (a atualização sem a janela do instalador: na abertura, pelo botão, ao fechar e o aviso de falha),
+`scripts\teste-desktop-resolucao.ps1` (o clique no lugar certo depois de trocar a resolução, a escala, o monitor e o tamanho da janela) e
+`scripts\teste-desktop-chamada-privada.ps1` (no app, a chamada com um amigo: o diálogo e o toque, recusar, deixar desistir com a barra piscando, a janela por cima dos outros apps, a chamada perdida na conversa, atender, a página da chamada e os controles em ícones, ligar e cancelar, uma voz por vez, ligar para quem está offline, Ligar e Enviar mensagem no menu de uma pessoa, o toque personalizado, sair do servidor pelo menu, com o dono passando o servidor antes, e as teclas de atender e recusar).
+`scripts\teste-desktop-chamada-ajustes.ps1` (só os ajustes da chamada que ainda não foram aprovados: o X do pedido enviado, a coluna que se arrasta para os lados e os nomes compridos com "...").
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):

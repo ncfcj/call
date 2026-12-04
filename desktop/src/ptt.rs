@@ -27,6 +27,11 @@ impl Ptt {
             .map_err(|_| format!("a tecla {code} já é usada por outro programa"))?;
         Ok(Self { manager, hotkey, label: code.to_string(), held: false })
     }
+
+    /// O id que volta em [`events`].
+    pub fn id(&self) -> u32 {
+        self.hotkey.id()
+    }
 }
 
 impl Drop for Ptt {
@@ -46,15 +51,15 @@ pub fn code_of(event: &keyboard::Event) -> Option<Code> {
     }
 }
 
-/// Apertou (`true`) e soltou (`false`) a tecla registrada.
-pub fn events() -> Subscription<bool> {
+/// Apertou (`true`) e soltou (`false`) uma das teclas registradas, pelo [`Ptt::id`].
+pub fn events() -> Subscription<(u32, bool)> {
     Subscription::run(|| {
         iced::stream::channel(8, async |mut out| {
             // shortcut: confere a fila a cada 20 ms (o iced não acorda sozinho com ela); só roda
-            // com o Push-to-Talk ligado.
+            // com o Push-to-Talk ligado ou com uma chamada tocando.
             loop {
                 while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
-                    if out.send(event.state == HotKeyState::Pressed).await.is_err() {
+                    if out.send((event.id, event.state == HotKeyState::Pressed)).await.is_err() {
                         return;
                     }
                 }

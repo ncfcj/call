@@ -4,11 +4,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod chat;
+mod dm_call;
 mod friends;
 mod gateway;
 mod mic_test;
 mod moderation;
 mod ptt;
+mod ringtone;
 mod session;
 mod settings;
 mod taskbar;
@@ -515,7 +517,6 @@ fn subscription(state: &State) -> Subscription<Message> {
     let mut check = Subscription::batch([
         iced::time::every(UPDATE_EVERY).map(|_| Message::CheckUpdate),
         iced::window::close_requests().map(|_| Message::CloseRequested),
-        iced::event::listen_with(log_screen_event),
     ]);
     if matches!(state.fetch, Fetch::Downloading(_)) {
         let tick = iced::time::every(std::time::Duration::from_millis(250));
@@ -535,34 +536,15 @@ fn subscription(state: &State) -> Subscription<Message> {
         iced::window::events().filter_map(|(_, event)| match event {
             iced::window::Event::Focused => Some(chat::Msg::Focus(true)),
             iced::window::Event::Unfocused => Some(chat::Msg::Focus(false)),
+            iced::window::Event::Opened { size, .. } | iced::window::Event::Resized(size) => {
+                Some(chat::Msg::WindowWidth(size.width))
+            }
             _ => None,
         }),
     ])
     .with(state.epoch)
     .map(|(epoch, msg)| Message::Chat(epoch, msg));
     Subscription::batch([check, home])
-}
-
-/// A escala e o tamanho da janela vão para o log quando mudam, para um clique fora do lugar
-/// depois de trocar a resolução ou a escala (issue 10) ter o que cruzar. Não gera mensagem.
-#[allow(
-    clippy::needless_pass_by_value,
-    reason = "o listen_with do iced entrega o evento por valor"
-)]
-fn log_screen_event(
-    event: iced::Event,
-    _: iced::event::Status,
-    _: iced::window::Id,
-) -> Option<Message> {
-    use iced::{Event, window};
-    match event {
-        Event::Window(window::Event::Rescaled(scale)) => log::info!("janela: escala {scale}"),
-        Event::Window(window::Event::Resized(size)) => {
-            log::info!("janela: tamanho {}x{} (lógico)", size.width, size.height);
-        }
-        _ => {}
-    }
-    None
 }
 
 /// Teclas que nenhum campo usou na tela de entrada: Tab e Shift+Tab trocam de campo, e Enter
@@ -682,7 +664,7 @@ fn view(state: &State) -> Element<'_, Message> {
                 button("Ok").on_press(Message::Notes(None)),
                 button("Changelog completo")
                     .on_press(Message::Changelog(version))
-                    .style(button::secondary),
+                    .style(theme::secondary_button),
             ]
             .spacing(8),
         ]
@@ -744,7 +726,7 @@ fn update_screen<'a>(
                 space().width(Length::Fill),
                 action("Continuar sem atualizar")
                     .on_press(Message::SkipUpdate)
-                    .style(button::secondary),
+                    .style(theme::secondary_button),
                 action("Tentar de novo").on_press(Message::Install(update::How::Quiet)),
             ]
             .spacing(8)
@@ -837,7 +819,7 @@ fn update_bar<'a>(
 ) -> Element<'a, Message> {
     let news = button("Ver novidades")
         .on_press(Message::Notes(Some(Notes::Update)))
-        .style(button::secondary);
+        .style(theme::secondary_button);
     let in_call = matches!(&state.screen, Screen::Home(chat) if chat.in_call());
     let (label, action): (String, Element<'a, Message>) = match &state.fetch {
         Fetch::Ready(_) if state.install_when_ready.is_none() => (
@@ -878,7 +860,7 @@ fn update_bar<'a>(
 
 fn auth_view(auth: &Auth) -> Element<'_, Message> {
     let tab = |label, mode: Mode| {
-        let style = if auth.mode == mode { button::primary } else { button::secondary };
+        let style = if auth.mode == mode { button::primary } else { theme::secondary_button };
         button(label).on_press(Message::Mode(mode)).style(style)
     };
     let field = |placeholder, value, on_input: fn(String) -> Message| {

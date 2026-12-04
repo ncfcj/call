@@ -30,6 +30,19 @@ pub struct Settings {
     pub read: BTreeMap<ChannelId, MessageId>,
     /// `alert_servers`, `alert_friends` e `alert_taskbar` (`1` ou `0`).
     pub alerts: Alerts,
+    /// O nome do arquivo escolhido como toque da chamada; a cópia fica em [`ringtone_path`].
+    /// Sem ela, o toque padrão.
+    pub ringtone: Option<String>,
+    /// `call_accept` e `call_decline`: as teclas de atender e recusar a chamada recebida.
+    pub call_keys: CallKeys,
+}
+
+/// As teclas globais que atendem e recusam enquanto uma chamada toca para você, como "F9".
+/// Sem tecla, sem atalho.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CallKeys {
+    pub accept: Option<String>,
+    pub decline: Option<String>,
 }
 
 /// Onde aparecem os avisos de mensagem nova. Tudo ligado numa instalação nova.
@@ -41,17 +54,31 @@ pub struct Alerts {
     pub friends: bool,
     /// O número de não lidas no ícone do Call na barra de tarefas.
     pub taskbar: bool,
+    /// `alert_call_on_top`: a chamada recebida traz o Call para cima dos outros apps.
+    pub call_on_top: bool,
 }
 
 impl Default for Alerts {
     fn default() -> Self {
-        Self { servers: true, friends: true, taskbar: true }
+        Self { servers: true, friends: true, taskbar: true, call_on_top: true }
     }
 }
 
 /// `%APPDATA%\Call`: as configurações e o log.
 pub fn dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("Call"))
+}
+
+/// A cópia do toque escolhido, `%APPDATA%\Call\toque.<extensão do original>`: o original pode
+/// sumir ou mudar sem o app saber.
+pub fn ringtone_path(name: &str) -> Option<PathBuf> {
+    dir().zip(ringtone_file(name)).map(|(dir, file)| dir.join(file))
+}
+
+/// Só uma extensão aceita vira o nome da cópia: nada de caminho vindo do nome do arquivo.
+fn ringtone_file(name: &str) -> Option<String> {
+    let ext = std::path::Path::new(name).extension()?.to_str()?.to_lowercase();
+    crate::ringtone::EXTENSIONS.contains(&ext.as_str()).then(|| format!("toque.{ext}"))
 }
 
 fn path() -> Option<PathBuf> {
@@ -104,10 +131,14 @@ fn parse(text: &str) -> Settings {
             "ptt" => settings.ptt = value,
             "seen" => settings.seen = value,
             "updating" => settings.updating = value,
+            "ringtone" => settings.ringtone = value,
             "input_mode" => input_mode = value.as_deref().and_then(InputMode::decode),
             "alert_servers" => settings.alerts.servers = value.as_deref() != Some("0"),
             "alert_friends" => settings.alerts.friends = value.as_deref() != Some("0"),
             "alert_taskbar" => settings.alerts.taskbar = value.as_deref() != Some("0"),
+            "alert_call_on_top" => settings.alerts.call_on_top = value.as_deref() != Some("0"),
+            "call_accept" => settings.call_keys.accept = value,
+            "call_decline" => settings.call_keys.decline = value,
             _ => {}
         }
     }
@@ -127,10 +158,14 @@ fn format(settings: &Settings) -> String {
         line("ptt", &settings.ptt),
         line("seen", &settings.seen),
         line("updating", &settings.updating),
+        line("ringtone", &settings.ringtone),
         line("input_mode", &Some(settings.input_mode.encode())),
         line("alert_servers", &Some(u8::from(settings.alerts.servers).to_string())),
         line("alert_friends", &Some(u8::from(settings.alerts.friends).to_string())),
         line("alert_taskbar", &Some(u8::from(settings.alerts.taskbar).to_string())),
+        line("alert_call_on_top", &Some(u8::from(settings.alerts.call_on_top).to_string())),
+        line("call_accept", &settings.call_keys.accept),
+        line("call_decline", &settings.call_keys.decline),
     ]
     .concat();
     for (user, volume) in &settings.volumes {
@@ -157,10 +192,17 @@ mod tests {
             updating: Some("0.11.0".into()),
             read: [(ChannelId(uuid::Uuid::from_u128(1)), MessageId(uuid::Uuid::from_u128(2)))]
                 .into(),
-            alerts: Alerts { servers: false, friends: true, taskbar: false },
+            alerts: Alerts { servers: false, friends: true, taskbar: false, call_on_top: false },
+            ringtone: Some("minha música.mp3".into()),
+            call_keys: CallKeys { accept: Some("F9".into()), decline: None },
         };
         assert_eq!(parse(&format(&settings)), settings);
         assert_eq!(parse("").alerts, Alerts::default(), "sem a linha, o aviso fica ligado");
+        assert_eq!(parse("").ringtone, None, "sem a linha, o toque padrão");
+        assert_eq!(ringtone_file("Minha.Música.MP3").as_deref(), Some("toque.mp3"));
+        assert_eq!(ringtone_file("sem-extensao"), None);
+        assert_eq!(ringtone_file("x.exe"), None);
+        assert_eq!(ringtone_file("voz.OPUS").as_deref(), Some("toque.opus"));
     }
 
     #[test]

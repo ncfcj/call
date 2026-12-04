@@ -18,7 +18,8 @@ cargo-packager-updater = "0.2"
 # O livekit liga o `ring` e o reqwest o `aws-lc-rs`; com os dois, o main escolhe um.
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
 tokio = { version = "1", features = ["macros", "rt", "time"] }
-iced = { version = "0.14", features = ["tokio", "svg"] }
+# "advanced": medir o texto, para cortar nomes compridos com "..." no lugar certo.
+iced = { version = "0.14", features = ["tokio", "svg", "advanced"] }
 # Voz: o libwebrtc nativo, com o microfone e a saída pelo WASAPI e o processamento de áudio dele.
 livekit = { version = "0.12", features = ["rustls-tls-webpki-roots"] }
 # Push-to-Talk: tecla global, que funciona com o app em segundo plano.
@@ -26,6 +27,12 @@ global-hotkey = "0.10"
 cpal = "0.18.2"
 # Desenha o assets/dot.svg do ponto da barra de tarefas (o iced já traz o resvg).
 resvg = { version = "0.45", default-features = false, features = ["text"] }
+# O toque personalizado da chamada: decodifica mp3, wav, ogg e flac.
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis", "flac"] }
+# A janela do Windows de escolher o arquivo do toque.
+rfd = "0.17.2"
+# Opus (o .ogg das mensagens de voz do Discord), que o symphonia 0.5 não decodifica. Rust puro.
+ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
 
 # A sessão fica no Cofre de Credenciais do Windows.
 [target.'cfg(windows)'.dependencies]

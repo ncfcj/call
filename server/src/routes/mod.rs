@@ -5,7 +5,7 @@ mod dms;
 pub(crate) mod friends;
 mod guilds;
 mod health;
-mod messages;
+pub(crate) mod messages;
 pub(crate) mod users;
 pub(crate) mod voice;
 mod web;

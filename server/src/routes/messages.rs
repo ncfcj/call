@@ -5,8 +5,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use proto::{
-    ChannelId, ChannelKind, CreateMessageRequest, Message, MessageId, MessagesQuery, ServerEvent,
-    User, UserId,
+    ChannelId, ChannelKind, CreateMessageRequest, Message, MessageId, MessageKind, MessagesQuery,
+    ServerEvent, User, UserId,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 use uuid::Uuid;
@@ -26,6 +26,7 @@ struct MessageRow {
     content: String,
     created_at: DateTime<Utc>,
     edited_at: Option<DateTime<Utc>>,
+    kind: String,
     // LEFT JOIN users: tudo nulo quando o autor foi apagado.
     author_id: Option<Uuid>,
     username: Option<String>,
@@ -47,6 +48,11 @@ impl From<MessageRow> for Message {
             content: row.content,
             created_at: row.created_at,
             edited_at: row.edited_at,
+            kind: match row.kind.as_str() {
+                "call_missed" => MessageKind::CallMissed,
+                "call_ended" => MessageKind::CallEnded,
+                _ => MessageKind::Text,
+            },
         }
     }
 }
@@ -75,7 +81,7 @@ fn page(q: &MessagesQuery) -> AppResult<(u32, Cursor)> {
 }
 
 const SELECT_MESSAGE: &str = "SELECT m.id, m.channel_id, m.content, m.created_at, m.edited_at,
-        u.id AS author_id, u.username, u.display_name
+        m.kind, u.id AS author_id, u.username, u.display_name
     FROM messages m LEFT JOIN users u ON u.id = m.author_id";
 
 /// Canal de texto em que o usuário é membro, ou conversa privada em que ele participa.
@@ -166,28 +172,63 @@ pub async fn create(
     }
     validate_message_content(&req.content).map_err(AppError::Validation)?;
 
-    let row: MessageRow = sqlx::query_as(
-        "WITH m AS (
-            INSERT INTO messages (id, channel_id, author_id, content) VALUES ($1, $2, $3, $4)
-            RETURNING id, channel_id, author_id, content, created_at, edited_at
-        )
-        SELECT m.id, m.channel_id, m.content, m.created_at, m.edited_at,
-            u.id AS author_id, u.username, u.display_name
-        FROM m LEFT JOIN users u ON u.id = m.author_id",
-    )
-    .bind(Uuid::now_v7())
-    .bind(channel.0)
-    .bind(user.0)
-    .bind(&req.content)
-    .fetch_one(&state.db)
-    .await?;
-    let message = Message::from(row);
+    let message = insert(&state, channel, user, &req.content, "text").await?;
     let event = ServerEvent::MessageCreate(message.clone());
     match place {
         MessagePlace::Guild(access) => state.hub.publish(access.guild.guild_id, &event, None),
         MessagePlace::Dm { other } => state.hub.send_to(&[user, other], &event),
     }
     Ok((StatusCode::CREATED, Json(message)))
+}
+
+async fn insert(
+    state: &AppState,
+    channel: ChannelId,
+    author: UserId,
+    content: &str,
+    kind: &str,
+) -> AppResult<Message> {
+    let row: MessageRow = sqlx::query_as(
+        "WITH m AS (
+            INSERT INTO messages (id, channel_id, author_id, content, kind)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING id, channel_id, author_id, content, created_at, edited_at, kind
+        )
+        SELECT m.id, m.channel_id, m.content, m.created_at, m.edited_at, m.kind,
+            u.id AS author_id, u.username, u.display_name
+        FROM m LEFT JOIN users u ON u.id = m.author_id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(channel.0)
+    .bind(author.0)
+    .bind(content)
+    .bind(kind)
+    .fetch_one(&state.db)
+    .await?;
+    Ok(Message::from(row))
+}
+
+/// Grava na conversa privada o fim da chamada de `caller` (perdida ou finalizada) e o manda aos
+/// dois, como uma mensagem comum. O `content` é a frase para quem não conhece o tipo.
+pub async fn record_call(
+    state: &AppState,
+    channel: ChannelId,
+    caller: UserId,
+    callee: UserId,
+    answered: bool,
+) -> AppResult<()> {
+    let name = sqlx::query_scalar::<_, String>("SELECT display_name FROM users WHERE id = $1")
+        .bind(caller.0)
+        .fetch_one(&state.db)
+        .await?;
+    let (content, kind) = if answered {
+        (format!("Chamada de {name} finalizada"), "call_ended")
+    } else {
+        (format!("Chamada perdida de {name}"), "call_missed")
+    };
+    let message = insert(state, channel, caller, &content, kind).await?;
+    state.hub.send_to(&[caller, callee], &ServerEvent::MessageCreate(message));
+    Ok(())
 }
 
 #[cfg(test)]
@@ -230,6 +271,7 @@ mod tests {
             content: "oi".into(),
             created_at: Utc.timestamp_opt(1_800_000_000, 0).unwrap(),
             edited_at: None,
+            kind: "text".into(),
             author_id: author.0.map(Uuid::from_u128),
             username: author.1.map(Into::into),
             display_name: author.2.map(Into::into),

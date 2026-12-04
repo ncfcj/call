@@ -60,6 +60,8 @@ pub fn unread_count(messages: &[Message], last_read: Option<MessageId>, me: User
     messages
         .iter()
         .filter(|m| Some(m.id) > last_read && m.author.as_ref().is_none_or(|a| a.id != me))
+        // A chamada atendida não é novidade para quem estava nela.
+        .filter(|m| m.kind != proto::MessageKind::CallEnded)
         .count()
 }
 
@@ -70,6 +72,13 @@ mod tests {
     use proto::ChannelId;
     use uuid::Uuid;
 
+    #[test]
+    fn a_finished_call_is_not_unread() {
+        let ended = Message { kind: proto::MessageKind::CallEnded, ..msg(1) };
+        let missed = Message { kind: proto::MessageKind::CallMissed, ..msg(2) };
+        assert_eq!(unread_count(&[ended, missed], None, UserId(Uuid::from_u128(9))), 1);
+    }
+
     fn msg(n: u128) -> Message {
         Message {
             id: MessageId(Uuid::from_u128(n)),
@@ -78,6 +87,7 @@ mod tests {
             content: format!("msg {n}"),
             created_at: Utc::now(),
             edited_at: None,
+            kind: Default::default(),
         }
     }
 
