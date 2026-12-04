@@ -33,6 +33,16 @@ pub struct Settings {
     /// O nome do arquivo escolhido como toque da chamada; a cópia fica em [`ringtone_path`].
     /// Sem ela, o toque padrão.
     pub ringtone: Option<String>,
+    /// `call_accept` e `call_decline`: as teclas de atender e recusar a chamada recebida.
+    pub call_keys: CallKeys,
+}
+
+/// As teclas globais que atendem e recusam enquanto uma chamada toca para você, como "F9".
+/// Sem tecla, sem atalho.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CallKeys {
+    pub accept: Option<String>,
+    pub decline: Option<String>,
 }
 
 /// Onde aparecem os avisos de mensagem nova. Tudo ligado numa instalação nova.
@@ -44,11 +54,13 @@ pub struct Alerts {
     pub friends: bool,
     /// O número de não lidas no ícone do Call na barra de tarefas.
     pub taskbar: bool,
+    /// `alert_call_on_top`: a chamada recebida traz o Call para cima dos outros apps.
+    pub call_on_top: bool,
 }
 
 impl Default for Alerts {
     fn default() -> Self {
-        Self { servers: true, friends: true, taskbar: true }
+        Self { servers: true, friends: true, taskbar: true, call_on_top: true }
     }
 }
 
@@ -123,6 +135,9 @@ fn parse(text: &str) -> Settings {
             "alert_servers" => settings.alerts.servers = value.as_deref() != Some("0"),
             "alert_friends" => settings.alerts.friends = value.as_deref() != Some("0"),
             "alert_taskbar" => settings.alerts.taskbar = value.as_deref() != Some("0"),
+            "alert_call_on_top" => settings.alerts.call_on_top = value.as_deref() != Some("0"),
+            "call_accept" => settings.call_keys.accept = value,
+            "call_decline" => settings.call_keys.decline = value,
             _ => {}
         }
     }
@@ -147,6 +162,9 @@ fn format(settings: &Settings) -> String {
         line("alert_servers", &Some(u8::from(settings.alerts.servers).to_string())),
         line("alert_friends", &Some(u8::from(settings.alerts.friends).to_string())),
         line("alert_taskbar", &Some(u8::from(settings.alerts.taskbar).to_string())),
+        line("alert_call_on_top", &Some(u8::from(settings.alerts.call_on_top).to_string())),
+        line("call_accept", &settings.call_keys.accept),
+        line("call_decline", &settings.call_keys.decline),
     ]
     .concat();
     for (user, volume) in &settings.volumes {
@@ -173,8 +191,9 @@ mod tests {
             updating: Some("0.11.0".into()),
             read: [(ChannelId(uuid::Uuid::from_u128(1)), MessageId(uuid::Uuid::from_u128(2)))]
                 .into(),
-            alerts: Alerts { servers: false, friends: true, taskbar: false },
+            alerts: Alerts { servers: false, friends: true, taskbar: false, call_on_top: false },
             ringtone: Some("minha música.mp3".into()),
+            call_keys: CallKeys { accept: Some("F9".into()), decline: None },
         };
         assert_eq!(parse(&format(&settings)), settings);
         assert_eq!(parse("").alerts, Alerts::default(), "sem a linha, o aviso fica ligado");

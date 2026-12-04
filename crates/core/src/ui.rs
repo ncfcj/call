@@ -79,6 +79,7 @@ mod tests {
             content: "oi".into(),
             created_at: Utc.timestamp_opt(1_800_000_000, 0).unwrap() + Duration::minutes(minute),
             edited_at: None,
+            kind: Default::default(),
         }
     }
 

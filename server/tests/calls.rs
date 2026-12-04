@@ -119,6 +119,16 @@ impl Client {
         }
     }
 
+    /// Próximo evento `t`, pulando os outros.
+    async fn next_of(&mut self, t: &str) -> Value {
+        loop {
+            let event = self.next().await;
+            if event["t"] == t {
+                return event;
+            }
+        }
+    }
+
     /// Nenhum evento de chamada chega num intervalo curto.
     async fn assert_no_call(&mut self) {
         while let Ok(Some(Ok(Message::Text(text)))) =
@@ -185,6 +195,10 @@ async fn ring_accept_and_both_get_the_room_token(db: PgPool) {
     want.sort();
     assert_eq!(removed, want);
     assert_eq!(post(&server, &ana, &token).await, StatusCode::FORBIDDEN, "acabou");
+    let r =
+        call(&server.app, "GET", &format!("/channels/{dm}/messages"), None, Some(&ana.token), None)
+            .await;
+    assert_eq!(r.body, json!([]), "atendida não vira chamada perdida");
 }
 
 #[sqlx::test(migrations = "../migrations")]
@@ -232,6 +246,7 @@ async fn decline_and_cancel_end_it_for_both(db: PgPool) {
     );
     assert_eq!(a.next_call().await, ended(&dm, "declined"));
     assert_eq!(b.next_call().await, ended(&dm, "declined"));
+    assert_eq!(b.next_of("MESSAGE_CREATE").await["d"]["kind"], "call_missed", "recusada");
 
     post(&server, &ana, &place).await;
     a.next_call().await;
@@ -279,6 +294,19 @@ async fn unanswered_ends_as_missed(db: PgPool) {
     assert_eq!(a.next_call().await, ended(&dm, "missed"));
     assert_eq!(b.next_call().await, ended(&dm, "missed"));
     assert_eq!(post(&server, &bia, &format!("/dms/{dm}/call/accept")).await, StatusCode::NOT_FOUND);
+
+    // A chamada perdida fica na conversa, com quem ligou como autor, e chega aos dois.
+    for c in [&mut a, &mut b] {
+        let m = c.next_of("MESSAGE_CREATE").await;
+        assert_eq!(m["d"]["kind"], "call_missed");
+        assert_eq!(m["d"]["author"]["id"], ana.id.as_str());
+        assert!(m["d"]["content"].as_str().unwrap().starts_with("Chamada perdida de "));
+    }
+    let r =
+        call(&server.app, "GET", &format!("/channels/{dm}/messages"), None, Some(&bia.token), None)
+            .await;
+    assert_eq!(r.body.as_array().unwrap().len(), 1);
+    assert_eq!(r.body[0]["kind"], "call_missed");
 }
 
 #[sqlx::test(migrations = "../migrations")]

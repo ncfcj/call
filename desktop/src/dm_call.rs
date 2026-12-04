@@ -4,7 +4,7 @@
 use call_core::{CallPhase, CallState};
 use proto::{CallEndReason, ChannelId, User, UserId};
 
-use crate::ringtone::Ringer;
+use crate::{ptt::Ptt, ringtone::Ringer};
 
 pub struct DmCall {
     pub channel: ChannelId,
@@ -15,19 +15,27 @@ pub struct DmCall {
     pub mine: bool,
     /// O toque, enquanto chega uma ligação.
     pub ringer: Option<Ringer>,
+    /// As teclas de atender (`true`) e recusar, registradas só enquanto toca para você.
+    pub keys: Vec<(Ptt, bool)>,
 }
 
 impl DmCall {
     /// Você liga para `peer`.
     pub fn outgoing(me: UserId, channel: ChannelId, peer: User) -> Self {
         let state = CallState::ring(me, peer.id, 0);
-        Self { channel, peer, state, mine: true, ringer: None }
+        Self { channel, peer, state, mine: true, ringer: None, keys: Vec::new() }
     }
 
     /// `peer` liga para você.
     pub fn incoming(me: UserId, channel: ChannelId, peer: User) -> Self {
         let state = CallState::ring(peer.id, me, 0);
-        Self { channel, peer, state, mine: false, ringer: None }
+        Self { channel, peer, state, mine: false, ringer: None, keys: Vec::new() }
+    }
+
+    /// Parou de tocar aqui: o toque cala e as teclas de atender e recusar voltam aos outros apps.
+    pub fn stop_ringing(&mut self) {
+        self.ringer = None;
+        self.keys.clear();
     }
 
     pub fn i_called(&self) -> bool {
@@ -45,18 +53,17 @@ impl DmCall {
 }
 
 /// O aviso quando a chamada acaba. Quando é você quem acaba, o app já esqueceu a chamada e não
-/// avisa; os casos "Você ..." vêm de outra janela sua.
-pub fn ended_notice(reason: CallEndReason, i_called: bool, peer: &str) -> String {
-    match (reason, i_called) {
+/// avisa; os casos "Você ..." vêm de outra janela sua. A chamada perdida não tem aviso: ela fica
+/// na conversa, como mensagem.
+pub fn ended_notice(reason: CallEndReason, i_called: bool, peer: &str) -> Option<String> {
+    Some(match (reason, i_called) {
         (CallEndReason::Declined, true) => format!("{peer} recusou a chamada."),
         (CallEndReason::Declined, false) => "Você recusou a chamada.".to_owned(),
         (CallEndReason::Missed, true) => format!("{peer} não atendeu."),
-        (CallEndReason::Missed | CallEndReason::Cancelled, false) => {
-            format!("Chamada perdida de {peer}.")
-        }
+        (CallEndReason::Missed | CallEndReason::Cancelled, false) => return None,
         (CallEndReason::Cancelled, true) => "Você cancelou a chamada.".to_owned(),
         (CallEndReason::HungUp, _) => format!("A chamada com {peer} terminou."),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -82,13 +89,14 @@ mod tests {
     #[test]
     fn each_end_has_its_notice() {
         use CallEndReason::*;
-        assert_eq!(ended_notice(Declined, true, "Bia"), "Bia recusou a chamada.");
-        assert_eq!(ended_notice(Missed, true, "Bia"), "Bia não atendeu.");
-        assert_eq!(ended_notice(Missed, false, "Bia"), "Chamada perdida de Bia.");
-        assert_eq!(ended_notice(Cancelled, false, "Bia"), "Chamada perdida de Bia.");
-        assert_eq!(ended_notice(HungUp, false, "Bia"), "A chamada com Bia terminou.");
-        assert_eq!(ended_notice(HungUp, true, "Bia"), "A chamada com Bia terminou.");
-        assert_eq!(ended_notice(Declined, false, "Bia"), "Você recusou a chamada.");
-        assert_eq!(ended_notice(Cancelled, true, "Bia"), "Você cancelou a chamada.");
+        let notice = |r, i| ended_notice(r, i, "Bia");
+        assert_eq!(notice(Declined, true).unwrap(), "Bia recusou a chamada.");
+        assert_eq!(notice(Missed, true).unwrap(), "Bia não atendeu.");
+        assert_eq!(notice(Missed, false), None, "a perdida fica na conversa");
+        assert_eq!(notice(Cancelled, false), None, "a perdida fica na conversa");
+        assert_eq!(notice(HungUp, false).unwrap(), "A chamada com Bia terminou.");
+        assert_eq!(notice(HungUp, true).unwrap(), "A chamada com Bia terminou.");
+        assert_eq!(notice(Declined, false).unwrap(), "Você recusou a chamada.");
+        assert_eq!(notice(Cancelled, true).unwrap(), "Você cancelou a chamada.");
     }
 }

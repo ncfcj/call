@@ -18,7 +18,7 @@ use proto::{CallEndReason, ChannelId, ServerEvent, UserId};
 
 use crate::{
     error::{AppError, AppResult},
-    routes::{users::find_user, voice::remove_from_room},
+    routes::{messages::record_missed_call, users::find_user, voice::remove_from_room},
     state::AppState,
 };
 
@@ -181,13 +181,25 @@ pub fn spawn_timeout(state: &AppState, channel: ChannelId, id: u64) {
     });
 }
 
-/// Avisa os dois que a chamada acabou e, se estava atendida, tira os dois da sala.
+/// Avisa os dois que a chamada acabou e, se estava atendida, tira os dois da sala. Sem ser
+/// atendida, ela fica registrada na conversa como chamada perdida.
 pub fn finish(state: &AppState, channel: ChannelId, call: &CallState, reason: CallEndReason) {
     let both = [call.caller, call.callee];
     state.hub.send_to(&both, &ServerEvent::CallEnded { channel_id: channel, reason });
-    if call.phase == CallPhase::Active {
-        for user in both {
-            remove_from_room(state, channel, user);
+    match call.phase {
+        CallPhase::Active => {
+            for user in both {
+                remove_from_room(state, channel, user);
+            }
+        }
+        CallPhase::Ringing => {
+            let (state, call) = (state.clone(), call.clone());
+            tokio::spawn(async move {
+                if let Err(e) = record_missed_call(&state, channel, call.caller, call.callee).await
+                {
+                    tracing::warn!("chamada perdida sem registro na conversa: {e}");
+                }
+            });
         }
     }
 }

@@ -100,7 +100,43 @@ function Receive-WsOf($Client, [string]$Type, [int]$TimeoutMs = 3000) {
     }
 }
 
-# Fecha do lado do client sem esperar a resposta.
+# O servidor derruba a conexão que passa 60 s sem mensagem do client. Quem fica conectado
+# enquanto a pessoa responde às perguntas do teste manda HEARTBEAT a cada 20 s, numa thread do
+# .NET. As respostas (HEARTBEAT_ACK) chegam no Receive-Ws: use quem pula os outros eventos.
+if (-not ("WsKeepAlive" -as [type])) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+public static class WsKeepAlive {
+    public static Timer Start(ClientWebSocket ws, int ms) {
+        return new Timer(_ => {
+            try {
+                lock (ws) {
+                    if (ws.State != WebSocketState.Open) return;
+                    var bytes = Encoding.UTF8.GetBytes("{\"t\":\"HEARTBEAT\"}");
+                    ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true,
+                        CancellationToken.None).Wait();
+                }
+            } catch { }
+        }, null, ms, ms);
+    }
+}
+"@
+}
+
+function Start-KeepAlive($Client) {
+    $Client.KeepAlive = [WsKeepAlive]::Start($Client.Socket, 20000)
+}
+
+# Fecha do lado do client sem esperar a resposta. Se o servidor já fechou, não há o que fechar.
 function Close-Ws($Client) {
-    $Client.Socket.CloseOutputAsync("NormalClosure", "tchau", [Threading.CancellationToken]::None).Wait()
+    if ($Client.KeepAlive) { $Client.KeepAlive.Dispose() }
+    if ($Client.Socket.State -ne "Open") { return }
+    try {
+        $Client.Socket.CloseOutputAsync("NormalClosure", "tchau", [Threading.CancellationToken]::None).Wait()
+    } catch {
+        # Fechou entre a checagem e o pedido: o resultado é o mesmo.
+    }
 }

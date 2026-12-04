@@ -78,6 +78,7 @@ mod tests {
             content: format!("msg {n}"),
             created_at: Utc::now(),
             edited_at: None,
+            kind: Default::default(),
         }
     }
 

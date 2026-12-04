@@ -38,6 +38,8 @@ function Get-Token([string]$Nome) {
 function Connect-Robo {
     $ws = Connect-Ws (Get-Token $lu)
     [void](Receive-WsOf $ws "HELLO")
+    # A robô fica conectada enquanto você responde: sem heartbeat, o servidor a derruba em 60 s.
+    Start-KeepAlive $ws
     $ws
 }
 
@@ -93,20 +95,37 @@ $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe CALL_ENDED declined" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "declined") "($($ev | ConvertTo-Json -Compress -Depth 4))"
 Close-Ws $ws
 Confirm-Step "o diálogo fechou e o toque parou"
+Confirm-Step "a conversa ganhou, centralizada, a linha 'Chamada perdida de $lu' com um telefone vermelho e a hora"
 
 Write-Host ""
-Write-Host "3. Minimize o app (o _ da janela). A $lu liga e você não atende." -ForegroundColor Cyan
+Write-Host "3. Sem trazer a janela para cima: minimize o app, a $lu liga e você não atende." -ForegroundColor Cyan
+Write-Host "   Abra Configurações > Notificações."
+Confirm-Step "a seção 'Chamadas' tem 'Mostrar a chamada recebida por cima dos outros apps' marcado, e 'Atender: sem atalho' e 'Recusar: sem atalho', cada um com 'Escolher tecla'"
+Write-Host "   Desmarque 'Mostrar a chamada recebida por cima dos outros apps', feche as Configurações e minimize o app (o _ da janela)."
 Read-Host "Enter quando tiver minimizado" | Out-Null
 $ws = Connect-Robo
 Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
 [void](Receive-Call $ws)
-Confirm-Step "o botão do Call na barra de tarefas pisca, e o toque soa"
+Confirm-Step "o app continua minimizado, o botão do Call na barra de tarefas pisca, e o toque soa"
 Write-Host "   Não atenda: a chamada desiste em 30 s."
 $ev = Receive-Call $ws 40000
 Test-Step "a lu recebe CALL_ENDED missed" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "missed") "($($ev | ConvertTo-Json -Compress -Depth 4))"
 Close-Ws $ws
 Write-Host "   Volte para o app."
-Confirm-Step "o toque parou, a barra parou de piscar e o aviso no alto diz 'Chamada perdida de $lu.'"
+Confirm-Step "o toque parou, a barra parou de piscar, não há aviso no alto, e a conversa tem a segunda linha 'Chamada perdida de $lu'"
+
+Write-Host ""
+Write-Host "3b. Com a janela por cima: a $lu liga com outro app na frente do Call." -ForegroundColor Cyan
+Write-Host "   Marque de volta a opção em Configurações > Notificações, feche as Configurações e minimize o app."
+Read-Host "Enter quando tiver minimizado" | Out-Null
+$ws = Connect-Robo
+Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
+[void](Receive-Call $ws)
+Confirm-Step "o Call voltou sozinho para a frente, por cima dos outros apps, com o diálogo '$lu está ligando'"
+Write-Host "   Clique em Recusar e depois clique em outro app (o Call não fica mais por cima)."
+[void](Receive-Call $ws 50000)
+Close-Ws $ws
+Confirm-Step "depois de recusar, o outro app passa para a frente do Call normalmente"
 
 Write-Host ""
 Write-Host "4. A $lu liga. Atenda, e ela desliga." -ForegroundColor Cyan
@@ -116,8 +135,18 @@ Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
 Write-Host "   Clique em Atender."
 $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe CALL_ACCEPTED" ($ev.t -eq "CALL_ACCEPTED") "($($ev | ConvertTo-Json -Compress -Depth 4))"
-Confirm-Step "o diálogo fechou e a conversa virou a página da chamada: os avatares grandes de vocês dois, 'Voz conectada', os botões Microfone, Som e Desligar, e as mensagens embaixo"
-Confirm-Step "o painel embaixo da coluna mostra 'Voz conectada', 'Em chamada com $lu' e o botão Desligar"
+Confirm-Step "o diálogo fechou e a conversa virou a página da chamada: sem o cabeçalho com o nome e o telefone, a faixa escura de ponta a ponta com os avatares grandes de vocês dois e 'Voz conectada', e as mensagens embaixo"
+Confirm-Step "a faixa tem três botões de ícone: um microfone e um headset no cinza, e um telefone deitado no vermelho"
+Write-Host "   Clique no microfone da faixa."
+Confirm-Step "o botão do microfone ficou vermelho com o microfone cortado (o de baixo, na coluna, também)"
+Write-Host "   Clique no headset da faixa."
+Confirm-Step "o headset ficou vermelho e cortado, e o microfone continua vermelho e cortado"
+Write-Host "   Clique no headset e, se o microfone continuar cortado, nele também."
+Confirm-Step "os dois voltaram ao cinza, sem o corte"
+Confirm-Step "o painel embaixo da coluna mostra 'Voz conectada', 'Em chamada com $lu' e o telefone deitado vermelho; o 'Sair' da conta virou uma porta entreaberta"
+Write-Host "   Clique com o botão direito na $lu, em 'MENSAGENS DIRETAS'."
+Confirm-Step "o menu não tem 'Ligar' (vocês já estão em chamada), só 'Enviar mensagem' e 'Desfazer amizade'"
+Write-Host "   Feche o menu (Esc ou clique fora)."
 Write-Host "   Fale alguma coisa: o seu avatar grande ganha um anel verde enquanto você fala."
 Confirm-Step "o anel verde aparece no seu avatar quando você fala"
 Test-Step "a lu desliga (204)" ((Call-Api "/end") -eq 204)
@@ -154,7 +183,7 @@ Write-Host "   Entre no canal de voz 'Geral' do servidor 'Voz da $lu'."
 $ev = Receive-Call $ws 50000
 Test-Step "a chamada privada acabou: a lu recebe CALL_ENDED hung_up" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "hung_up") "($($ev | ConvertTo-Json -Compress -Depth 4))"
 Close-Ws $ws
-Confirm-Step "o painel mostra 'Voz conectada' e o nome do canal 'Geral', com 'Sair da voz'"
+Confirm-Step "o painel mostra 'Voz conectada' e o nome do canal 'Geral', com o telefone deitado vermelho (passe o mouse: 'Sair da voz')"
 Write-Host "   Ainda no canal de voz, a $lu liga."
 Write-Host "   Volte para Amigos e a conversa com a $lu (o diálogo aparece em qualquer tela)."
 $ws = Connect-Robo
@@ -164,7 +193,7 @@ Write-Host "   Clique em Atender."
 $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe CALL_ACCEPTED" ($ev.t -eq "CALL_ACCEPTED")
 Confirm-Step "você saiu do canal 'Geral', e o painel mostra 'Em chamada com $lu'"
-Write-Host "   Clique em Desligar, no painel."
+Write-Host "   Clique no telefone deitado vermelho, no painel."
 $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe CALL_ENDED hung_up" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "hung_up") "($($ev | ConvertTo-Json -Compress -Depth 4))"
 Close-Ws $ws
@@ -184,7 +213,7 @@ Close-Ws $ws
 Write-Host ""
 Write-Host "8. Ligar e Enviar mensagem no menu do botão direito." -ForegroundColor Cyan
 Write-Host "   Abra o servidor 'Voz da $lu' e clique com o botão direito na $lu, na lista de membros."
-Confirm-Step "o menu tem 'Ligar' em verde claro e 'Enviar mensagem'"
+Confirm-Step "o menu tem 'Ligar' em verde claro com um telefone branco num quadrado verde, e 'Enviar mensagem' com uma carta branca"
 Write-Host "   Clique em 'Enviar mensagem'."
 Confirm-Step "abriu a tela de Amigos com a conversa da $lu"
 $ws = Connect-Robo
@@ -193,7 +222,7 @@ $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe o CALL_RING de você" ($ev.t -eq "CALL_RING" -and $ev.d.caller.id -eq $euId) "($($ev | ConvertTo-Json -Compress -Depth 4))"
 Test-Step "a lu recusa (204)" ((Call-Api "/decline") -eq 204)
 Close-Ws $ws
-Confirm-Step "o aviso diz '$lu recusou a chamada.'"
+Confirm-Step "o aviso diz '$lu recusou a chamada.', e a conversa ganhou a linha 'Chamada perdida de' com o seu nome"
 
 Write-Host ""
 Write-Host "9. O toque personalizado." -ForegroundColor Cyan
@@ -228,7 +257,7 @@ Confirm-Step "a coluna de canais não tem mais o botão 'Sair do servidor'"
 $r = Invoke-Api PUT "/guilds/$($guild.id)/owner" @{ user_id = $euId } (Get-Token $lu)
 Test-Step "a lu passa o servidor para você (200)" ($r.Status -eq 200) "(status $($r.Status): $($r.Body.message))"
 Write-Host "   Clique com o botão direito no ícone do servidor 'Voz da $lu'."
-Confirm-Step "o menu tem 'Configurações do servidor', 'Sair do servidor' e 'Excluir servidor'"
+Confirm-Step "o menu tem uma engrenagem em 'Configurações do servidor', uma porta vermelha em 'Sair do servidor' e um X branco num quadrado vermelho em 'Excluir servidor'"
 Write-Host "   Clique em 'Sair do servidor'."
 Confirm-Step "abriu 'Sair do servidor', pedindo para escolher quem fica com ele antes de sair"
 Write-Host "   Escolha a $lu, clique em 'Transferir e sair' e confirme."
@@ -239,6 +268,30 @@ Test-Step "a lu voltou a ser a dona" ($g.owner_id -eq $luId) "(dono: $($g.owner_
 $membros = @((Invoke-Api GET "/guilds/$($guild.id)/members" $null (Get-Token $lu)).Body)
 Test-Step "você saiu do servidor" (-not ($membros | Where-Object { $_.user.id -eq $euId }))
 Confirm-Step "o servidor 'Voz da $lu' sumiu da barra da esquerda"
+
+Write-Host ""
+Write-Host "11. Atalhos de atender e recusar, com o Call atrás de outro app." -ForegroundColor Cyan
+Write-Host "   Abra Configurações > Notificações. Em 'Atender', clique em 'Escolher tecla' e aperte F9; em 'Recusar', F10."
+Confirm-Step "a seção mostra 'Atender: F9' e 'Recusar: F10'"
+Write-Host "   Desmarque 'Mostrar a chamada recebida por cima dos outros apps', feche as Configurações e clique em outro app (o Bloco de Notas, por exemplo)."
+Read-Host "Enter com o outro app na frente" | Out-Null
+$ws = Connect-Robo
+Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
+[void](Receive-Call $ws)
+Write-Host "   Sem trocar de app, aperte F10."
+$ev = Receive-Call $ws 50000
+Test-Step "F10 recusou (CALL_ENDED declined)" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "declined") "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Test-Step "a lu liga de novo (204)" ((Call-Api "") -eq 204)
+[void](Receive-Call $ws)
+Write-Host "   Sem trocar de app, aperte F9."
+$ev = Receive-Call $ws 50000
+Test-Step "F9 atendeu (CALL_ACCEPTED)" ($ev.t -eq "CALL_ACCEPTED") "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Test-Step "a lu desliga (204)" ((Call-Api "/end") -eq 204)
+Close-Ws $ws
+Write-Host "   Fora de chamada, aperte F9 no outro app."
+Confirm-Step "o F9 chegou ao outro app normalmente (os atalhos só valem enquanto toca)"
+Write-Host "   No Call, volte a marcar a opção de ficar por cima e, nos dois atalhos, clique em 'Escolher tecla' e aperte Esc."
+Confirm-Step "os dois voltaram a 'sem atalho'"
 
 Write-Host ""
 Write-Host "Regressão: rode também scripts\teste-desktop-voz.ps1 e scripts\teste-desktop-ptt.ps1."

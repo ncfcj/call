@@ -7,9 +7,9 @@ existir.
 
 ## 0.16.0
 
-- Ligue para um amigo pelo telefone da conversa ou pelo "Ligar" do menu do botão direito, e atenda ou recuse quando ele ligar.
-- Em chamada, a conversa mostra vocês dois e os controles, com as mensagens embaixo.
-- A chamada recebida toca um som, que você pode trocar por um áudio seu, e faz o Call piscar na barra de tarefas.
+- Ligue para um amigo pelo telefone da conversa ou pelo "Ligar" do menu do botão direito, e atenda ou recuse quando ele ligar, também por teclas que você escolhe.
+- Em chamada, a conversa mostra vocês dois e os controles em ícones, com as mensagens embaixo; a chamada perdida fica registrada na conversa.
+- A chamada recebida toca um som, que você pode trocar por um áudio seu, e traz o Call para cima dos outros apps (dá para desligar).
 - Uma voz por vez: atender ou ligar sai do canal de voz, e entrar num canal de voz desliga a chamada.
 - "Sair do servidor" fica no menu do ícone e nas Configurações; o dono escolhe quem fica com o servidor antes de sair.
 

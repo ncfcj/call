@@ -14,6 +14,20 @@ pub struct Message {
     pub content: String,
     pub created_at: DateTime<Utc>,
     pub edited_at: Option<DateTime<Utc>>,
+    /// Sem o campo (servidor antigo), é texto. Um client que não conhece o tipo mostra o
+    /// `content`, que traz a frase pronta.
+    #[serde(default)]
+    pub kind: MessageKind,
+}
+
+/// O que a mensagem é.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageKind {
+    #[default]
+    Text,
+    /// Chamada privada que acabou sem ser atendida; o autor é quem ligou.
+    CallMissed,
 }
 
 /// `POST /channels/{id}/messages`
@@ -58,6 +72,17 @@ pub fn validate_message_content(content: &str) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_without_kind_is_text() {
+        let json = r#"{"id":"00000000-0000-0000-0000-000000000001",
+            "channel_id":"00000000-0000-0000-0000-000000000002","author":null,"content":"oi",
+            "created_at":"2026-01-01T00:00:00Z","edited_at":null}"#;
+        let m: Message = serde_json::from_str(json).unwrap();
+        assert_eq!(m.kind, MessageKind::Text);
+        let missed = Message { kind: MessageKind::CallMissed, ..m };
+        assert!(serde_json::to_string(&missed).unwrap().contains(r#""kind":"call_missed""#));
+    }
 
     #[test]
     fn content_rules() {
