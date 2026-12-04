@@ -12,8 +12,8 @@ Blocked by: 01, 04
 - `deploy/windows/cloudflared.yml` com o modelo:
   - `teste.<domínio>` (ensaio) e, na virada, `call.<domínio>` → `http://127.0.0.1:3000`;
   - regra final `http_status:404`.
-- Registrar no `LEIA.md` o firewall do Windows: nenhuma regra de entrada nova; a rede de casa como
-  "Privada"; nenhuma regra para 3000 e 5432.
+- Registrar no `LEIA.md` o firewall do Windows: nenhuma regra de entrada nova; o perfil de rede
+  como na seção 1 do `LEIA.md`; nenhuma regra para 3000 e 5432.
 - Rodar o `scripts/teste-origem.ps1` e o `scripts/teste-rate-limit.ps1` contra `teste.<domínio>`.
 
 ## Como conferir

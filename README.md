@@ -73,6 +73,7 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-codigo-fixo.ps1` (o código fixo foi aposentado: só um convite gerado dá entrada),
 `scripts\teste-limite-websocket.ps1` (uma rajada de eventos no WebSocket recebe rate_limited, e o heartbeat continua),
 `scripts\teste-desktop-limiar.ps1` (o modo de entrada na aba Áudio: sempre aberto, detecção de voz com a barra e o medidor, e o "Testar microfone"),
+`scripts\conferir-postgres-pc.ps1` (no PC servidor, como administrador: o Postgres instalado como manda o `deploy\windows\LEIA.md`),
 `scripts\teste-desktop-amigos.ps1` (no app, a tela de Amigos: pedir pelo nome e pelo menu de um membro, aceitar, recusar, cancelar, desfazer e a presença dos amigos),
 `scripts\teste-desktop-mensagens-privadas.ps1` (no app, conversar com um amigo: mandar, receber, o "digitando", a ordem pela última mensagem, as não lidas com o ponto no ícone da barra de tarefas e a caixa desligada depois de desfeita a amizade),
 `scripts\teste-desktop-atualizacao-silenciosa.ps1` (a atualização sem a janela do instalador: na abertura, pelo botão, ao fechar e o aviso de falha),

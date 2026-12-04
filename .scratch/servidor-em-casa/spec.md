@@ -138,7 +138,8 @@ Detalhes da opção B:
 - **O header só o proxy escreve:** com o servidor escutando só no loopback, só processos do próprio
   PC chegam a ele, e o único que deve fazê-lo é o `cloudflared`.
 - **Firewall do Windows:** nenhuma regra de entrada nova. Conferir que não há regra liberando 3000
-  ou 5432 e que o perfil da rede de casa é "Privada".
+  ou 5432. O perfil de rede "Pública" é o mais fechado e basta; "Privada" só se o deploy for pelo
+  compartilhamento de rede (decisão 7).
 - **Sem domínio próprio:** o Tailscale Funnel dá HTTPS num nome `*.ts.net`, sem porta aberta. Mas o
   nome fica preso ao Tailscale, e trocar depois exige uma release do app. Fica como plano C.
 - **Administração remota do PC:** o Tailscale ou a Área de Trabalho Remota só pela rede local.
