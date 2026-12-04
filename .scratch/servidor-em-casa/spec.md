@@ -173,6 +173,49 @@ O servidor já roda sem `SENTRY_DSN`, sem mudar código. Opções:
 **Recomendação:** o monitor externo no `/health` vale nas duas opções, porque é o único aviso de
 que o PC caiu (o Sentry roda dentro do processo que caiu). Manter o Sentry ou não é do dono.
 
+### Observabilidade com o Elastic (issue 11)
+
+O dono quer o Elastic para logs, métricas, monitoramento e alertas. Ele entra depois da virada, sem
+bloqueá-la, e sem mudar o código do servidor:
+
+- **Logs:** `LOG_FORMAT=json` no `.env`. O servidor já escreve um JSON por linha (`tracing`),
+  com nível, alvo e campos, e o WinSW guarda isso em `C:\Call\logs`. O Elastic Agent, como serviço
+  do Windows, lê esses arquivos e os do Postgres e manda tudo para o Elasticsearch.
+- **Métricas:** pelas integrações prontas do Agent:
+  - *System:* CPU, memória, disco e rede do PC;
+  - *Windows:* os serviços do Call, do Postgres e do `cloudflared`;
+  - *PostgreSQL:* conexões, tamanho do banco e consultas lentas, com um papel `pg_monitor` só de
+    leitura.
+- **Monitoramento de fora:** o Synthetics (Uptime) do Elastic Cloud testa
+  `https://call.<domínio>/health` de fora da casa. Precisa rodar fora do PC: um monitor no próprio
+  PC não avisa quando o PC cai.
+- **Erros:** as linhas `ERROR` no Kibana, com uma regra de alerta (por e-mail). Cobrem o principal
+  do Sentry, sem o agrupamento por erro nem a pilha. Com isso o Sentry pode sair (decisão 4).
+- **Alertas:** regras do Kibana para:
+  - o `/health` fora do ar por mais de 5 minutos;
+  - erros acima de um limiar;
+  - disco acima de 85%;
+  - backup sem sucesso há mais de 26 h (o `backup-banco.ps1` escreve uma linha de log ao terminar);
+  - um serviço do Windows parado.
+- **Traces (APM):** ficam de fora. Pediriam o OpenTelemetry no servidor (camada OTLP no `tracing`),
+  ou seja, código e uma dependência nova. Reabrir se os logs não bastarem para achar lentidão.
+
+Onde o Elastic roda é decisão do dono:
+
+| | Elastic Cloud (recomendado) | Elasticsearch e Kibana no próprio PC |
+| --- | --- | --- |
+| Quando o PC cai | O Synthetics e os alertas continuam e avisam | Cai junto: ninguém é avisado |
+| Recursos do PC | Só o Elastic Agent | Elasticsearch pede vários GB de RAM, além do Postgres e do Call |
+| Custo | Pago depois do período de teste (conferir o preço na página do Elastic) | Zero em dinheiro; mais dois serviços para manter, atualizar e guardar |
+| Rede | Saída HTTPS do Agent; nada aberto | O Kibana só pelo Tailscale ou pela rede local, nunca na internet |
+
+No PC, o Elastic só serve com um monitor de fora (UptimeRobot ou Healthchecks.io) para cobrir a
+queda. Os segredos do Elastic (o token de inscrição do Agent e as chaves de API) ficam no PC e com o
+dono, fora do git e do chat. O log de requisição já registra só o padrão da rota, e não a URL,
+justamente porque ela traz o ticket do WebSocket e o código do convite (`server/src/trace.rs`).
+Mesmo assim, conferir uma amostra antes de ligar o envio. Os logs levam ids de usuário, de servidor
+e de canal: a retenção no Elastic segue a das mensagens (30 dias, proposta).
+
 ## 5. Backups e o que acontece quando o PC cai
 
 - **Backup diário:** um `scripts/backup-banco.ps1` roda pelo Agendador de Tarefas, de madrugada,
@@ -256,12 +299,15 @@ congelado, e o rollback exige outra release. Por isso, em duas fases:
 2. **Túnel ou porta aberta:** recomendado o Cloudflare Tunnel. Conferir antes se o roteador tem
    IPv4 público, caso a escolha seja a porta aberta.
 3. **LiveKit:** recomendado ficar no LiveKit Cloud.
-4. **Sentry:** manter (grátis) ou sair. O monitor externo no `/health` entra nos dois casos.
+4. **Sentry:** manter (grátis) ou sair. O monitor externo no `/health` entra nos dois casos. Com
+   o Elastic (issue 11), os erros vão para o Kibana, e o Sentry pode sair.
 5. **O client web:** continuar servindo no PC (precisa do `trunk` no Windows para compilar) ou
    aposentar. Ele está congelado, e aposentar diminui o que fica exposto.
 6. **Backups fora de casa:** para onde, e quem guarda a senha da cifra.
 7. **Como o deploy chega ao PC:** compartilhamento de rede ou OpenSSH do Windows.
 8. **Prazo** até apagar o Render e o Neon (proposta: 14 dias) e a **data da janela**.
+9. **Elastic:** no Elastic Cloud (recomendado, pago depois do teste) ou no próprio PC; e a
+   retenção dos logs.
 
 ## Fora do escopo
 
