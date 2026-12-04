@@ -5,6 +5,13 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.17.0
+
+- Na chamada com um amigo, clique com o botão direito na foto dele para ajustar o volume da voz dele, como nos canais de voz.
+- A faixa da chamada começa maior e pode ser arrastada para cima ou para baixo, pela borda de baixo.
+- Em chamada com um amigo, um telefone verde na barra da esquerda leva direto para a chamada; clicar em "Voz conectada" leva à chamada ou ao servidor da voz.
+- Uma linha separa Amigos dos servidores na barra da esquerda.
+
 ## 0.16.0
 
 - Ligue para um amigo pelo telefone da conversa ou pelo "Ligar" do menu do botão direito, e atenda ou recuse quando ele ligar, também por teclas que você escolhe.
