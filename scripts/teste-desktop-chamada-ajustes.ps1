@@ -1,7 +1,10 @@
 ﻿# Teste dos ajustes da chamada privada no app desktop, só com o que ainda não foi aprovado: o pedido
-# enviado com o X no lugar de "Remover", o nome comprido que não passa por cima dos botões, a coluna
-# que se arrasta para os lados (de 240 px a 35% da janela) e o nome cortado também na lista de amigos.
-# O teste completo da chamada é o scripts\teste-desktop-chamada-privada.ps1.
+# enviado com o X, o nome comprido medido, a coluna que se arrasta para os lados, a faixa da chamada
+# que se arrasta para cima e para baixo (60% da janela de início) e o volume da outra pessoa no
+# botão direito. O teste completo da chamada é o scripts\teste-desktop-chamada-privada.ps1.
+#
+# O volume precisa de alguém de verdade na chamada (a robô não entra na sala de voz): no passo 6,
+# ligue para um amigo em outro computador. Sem ninguém, responda "n" e anote.
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-chamada-ajustes.ps1
@@ -66,8 +69,10 @@ Write-Host "O app abriu na janela 'Call' (veja na barra de tarefas se ficou atr�
 $sufixo = Get-Random -Maximum 99999
 $longo = "aaaaaaaabbbbbbbbbbbbbb$sufixo"
 $bia = "bia$sufixo"
+$lu = "lu$sufixo"
 New-User $longo | Out-Null
 New-User $bia | Out-Null
+New-User $lu | Out-Null
 
 Write-Host "1. O pedido enviado." -ForegroundColor Cyan
 $eu = (Read-Host "No app, entre com a sua conta e abra Amigos. Qual é o seu nome de usuário (o do login)").Trim().ToLower()
@@ -106,6 +111,46 @@ Confirm-Step "em 'MENSAGENS DIRETAS', o nome aparece numa linha só, indo até p
 Confirm-Step "passando o mouse no nome, a dica mostra '$longo' inteiro"
 Write-Host "   Arraste a coluna para a direita."
 Confirm-Step "o nome mostra mais letras conforme a coluna cresce"
+
+Write-Host ""
+Write-Host "5. A faixa da chamada arrasta para cima e para baixo." -ForegroundColor Cyan
+$r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token $lu)
+Test-Step "a $lu pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
+Write-Host "   Aceite o pedido da $lu e abra a conversa com ela, em 'MENSAGENS DIRETAS'."
+Read-Host "Enter quando a conversa com a $lu estiver aberta" | Out-Null
+$amigos = @((Invoke-Api GET "/friends" $null (Get-Token $lu)).Body | Where-Object { $_.relation -eq "friend" })
+$euId = ($amigos | Where-Object { $_.user.username -eq $eu }).user.id
+$dm = (Invoke-Api POST "/dms" @{ user_id = $euId } (Get-Token $lu)).Body.channel_id
+$ws = Connect-Robo
+Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
+[void](Receive-Call $ws)
+Write-Host "   Clique em Atender."
+$ev = Receive-Call $ws 50000
+Test-Step "a lu recebe CALL_ACCEPTED" ($ev.t -eq "CALL_ACCEPTED") "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Confirm-Step "a faixa escura da chamada ocupa mais ou menos 60% da altura, com os blocos e os botões no meio dela"
+Write-Host "   Ponha o mouse na borda de baixo da faixa, logo acima das mensagens."
+Confirm-Step "o cursor virou a seta dupla para cima e para baixo"
+Write-Host "   Arraste a borda para cima o máximo que der."
+Confirm-Step "a faixa parou num tamanho em que os blocos e os botões ainda cabem inteiros"
+Write-Host "   Arraste a borda para baixo o máximo que der."
+Confirm-Step "a faixa parou deixando lugar para as mensagens e o campo de mensagem"
+Write-Host "   Abra outra conversa ou Amigos e volte para a da $lu."
+Confirm-Step "a faixa manteve a altura que você deixou"
+Write-Host "   Clique com o botão direito no bloco da $lu."
+Confirm-Step "nada abriu (a $lu é uma robô e não está na sala de voz, então não há volume para mudar)"
+Test-Step "a lu desliga (204)" ((Call-Api "/end") -eq 204)
+Close-Ws $ws
+
+Write-Host ""
+Write-Host "6. O volume da outra pessoa, com um amigo de verdade." -ForegroundColor Cyan
+Write-Host "   Ligue para um amigo em outro computador e espere ele atender e conectar a voz."
+Write-Host "   Clique com o botão direito na foto (no bloco) dele, na faixa da chamada."
+Confirm-Step "abriu o menu com o nome dele, 'VOLUME DO USUÁRIO' e o slider em 100%, como na voz dos servidores"
+Write-Host "   Peça para ele falar e arraste o slider para 30%."
+Confirm-Step "a voz dele ficou mais baixa, e o número mudou para 30%"
+Write-Host "   Feche o menu, desligue e ligue de novo; abra o menu dele outra vez."
+Confirm-Step "o volume continua em 30%"
+Write-Host "   Volte o slider para 100% e desligue."
 
 Write-Host ""
 if ($script:falhas -gt 0) { Write-Host "`n$($script:falhas) falha(s)." -ForegroundColor Red; exit 1 }
