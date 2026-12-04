@@ -1,19 +1,21 @@
-# Cloudflare Tunnel até o call-server
+# Cloudflare Tunnel como contêiner do compose
 
 Status: needs-triage
-Tipo: configuração no git (`deploy/windows/cloudflared.yml`, sem credencial); execução pelo dono
+Tipo: configuração no git (o serviço `cloudflared` no `deploy/wsl/compose.yaml`); painel e token
+pelo dono
 Blocked by: 01, 04
 
 ## O que fazer
 
-- No PC: instalar o `cloudflared`, `cloudflared tunnel login`, criar um túnel nomeado e instalar
-  como serviço. A credencial (`<id>.json`) fica no PC, fora do git; o dono guarda uma cópia com os
-  backups.
-- `deploy/windows/cloudflared.yml` com o modelo:
-  - `teste.<domínio>` (ensaio) e, na virada, `call.<domínio>` → `http://127.0.0.1:3000`;
-  - regra final `http_status:404`.
-- Registrar no `LEIA.md` o firewall do Windows: nenhuma regra de entrada nova; a rede de casa como
-  "Privada"; nenhuma regra para 3000 e 5432.
+- No painel do Cloudflare (Zero Trust → Networks → Tunnels), o dono cria um túnel do tipo
+  `cloudflared` e copia o token para o `call.env` (`TUNNEL_TOKEN`). O token não vai para o git nem
+  para o chat.
+- No compose, o serviço `cloudflared`: imagem `cloudflare/cloudflared` com a versão fixada,
+  `command: tunnel --no-autoupdate run`, `TUNNEL_TOKEN` do `call.env`, `restart: unless-stopped`.
+- No painel, o nome público `teste.<domínio>` (ensaio) e, na virada, `call.<domínio>` para
+  `http://server:3000`.
+- No `LEIA.md`: o firewall do Windows sem regra nova, o WSL fora do modo "mirrored" e nenhum
+  `netsh portproxy`.
 - Rodar o `scripts/teste-origem.ps1` e o `scripts/teste-rate-limit.ps1` contra `teste.<domínio>`.
 
 ## Como conferir
@@ -21,5 +23,5 @@ Blocked by: 01, 04
 - `https://teste.<domínio>/health` responde com certificado válido.
 - Um `Origin` de fora leva 403, no HTTP e no WebSocket.
 - O WebSocket fica aberto mais de 10 minutos parado (só o heartbeat).
-- O log do servidor mostra o IP público de quem chamou, e não `127.0.0.1`.
+- O log do servidor mostra o IP público de quem chamou, e não o IP do contêiner do `cloudflared`.
 - Um `cf-connecting-ip` falso mandado pelo cliente é sobrescrito pelo Cloudflare.

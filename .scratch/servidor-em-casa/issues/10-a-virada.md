@@ -13,9 +13,11 @@ Blocked by: 04, 05, 06, 07, 08, 09
 ## Roteiro
 
 1. Suspender o serviço no Render (escrita congelada).
-2. `scripts/migrar-banco.ps1` do Neon para o banco `call` do PC; as contagens precisam bater.
-3. Subir o serviço do call-server no PC e conferir o `/health` por `teste.<domínio>`.
-4. `cloudflared tunnel route dns <túnel> call.<domínio>`: troca o CNAME do Render para o túnel.
+2. `docker compose stop server` no PC e `deploy/wsl/migrar-banco.sh` do Neon para o banco `call`;
+   as contagens precisam bater.
+3. `docker compose up -d` e conferir o `/health` por `teste.<domínio>`.
+4. No painel do túnel, o nome público `call.<domínio>` para `http://server:3000`: o Cloudflare
+   troca o CNAME do Render para o túnel.
 5. Login, mensagem e voz pelo app.
 6. **Ponto de decisão:** fica ou volta? Antes de liberar o uso, voltar é só DNS.
 7. Avisar os amigos.
@@ -23,7 +25,7 @@ Blocked by: 04, 05, 06, 07, 08, 09
 ## Rollback
 
 - Sem escritas no PC: CNAME de volta para `call-70hr.onrender.com` (sem proxy) e reativar o Render.
-- Com escritas no PC: parar o serviço no PC, `migrar-banco.ps1` do PC para um branch novo do Neon,
+- Com escritas no PC: `docker compose stop server`, `migrar-banco.sh` do PC para um branch novo do Neon,
   apontar o Render para ele e voltar o CNAME.
 
 ## Depois (14 dias, ou o prazo do dono)
