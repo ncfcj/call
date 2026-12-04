@@ -1,7 +1,8 @@
 ﻿# Teste dos ajustes da chamada privada no app desktop, só com o que ainda não foi aprovado: o pedido
 # enviado com o X, o nome comprido medido, a coluna que se arrasta para os lados, a faixa da chamada
 # que se arrasta para cima e para baixo (60% da janela de início) e o volume da outra pessoa no
-# botão direito. O teste completo da chamada é o scripts\teste-desktop-chamada-privada.ps1.
+# botão direito, e os atalhos para a voz (o telefone verde da barra e o painel de voz). O teste
+# completo da chamada é o scripts\teste-desktop-chamada-privada.ps1.
 #
 # O volume precisa de alguém de verdade na chamada (a robô não entra na sala de voz): no passo 6,
 # ligue para um amigo em outro computador. Sem ninguém, responda "n" e anote.
@@ -151,6 +152,30 @@ Confirm-Step "a voz dele ficou mais baixa, e o número mudou para 30%"
 Write-Host "   Feche o menu, desligue e ligue de novo; abra o menu dele outra vez."
 Confirm-Step "o volume continua em 30%"
 Write-Host "   Volte o slider para 100% e desligue."
+
+Write-Host ""
+Write-Host "7. Os atalhos para a voz." -ForegroundColor Cyan
+Confirm-Step "na barra da esquerda, há uma linha separando o botão de Amigos dos servidores"
+$ws = Connect-Robo
+Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
+[void](Receive-Call $ws)
+Write-Host "   Clique em Atender e, depois, num servidor da barra da esquerda."
+$ev = Receive-Call $ws 50000
+Test-Step "a lu recebe CALL_ACCEPTED" ($ev.t -eq "CALL_ACCEPTED") "($($ev | ConvertTo-Json -Compress -Depth 4))"
+Confirm-Step "embaixo do botão de Amigos, antes da linha, apareceu um botão verde com o telefone (passe o mouse: 'Ir para a chamada')"
+Write-Host "   Clique no telefone verde."
+Confirm-Step "abriu direto a página da chamada com a $lu"
+Write-Host "   Clique num servidor de novo e, depois, em 'Voz conectada' / 'Em chamada com $lu', no painel de baixo da coluna."
+Confirm-Step "o painel acende ao passar o mouse (dica 'Ir para a chamada') e o clique abriu a página da chamada"
+Test-Step "a lu desliga (204)" ((Call-Api "/end") -eq 204)
+Close-Ws $ws
+Confirm-Step "o telefone verde sumiu da barra"
+Write-Host "   Entre num canal de voz de um dos seus servidores e abra Amigos."
+Read-Host "Enter quando estiver em Amigos, com a voz conectada" | Out-Null
+Write-Host "   Clique em 'Voz conectada', no painel de baixo da coluna."
+Confirm-Step "voltou para o servidor do canal de voz (dica 'Ir para o servidor')"
+Confirm-Step "não apareceu o telefone verde na barra (ele é só da chamada privada)"
+Write-Host "   Saia da voz."
 
 Write-Host ""
 if ($script:falhas -gt 0) { Write-Host "`n$($script:falhas) falha(s)." -ForegroundColor Red; exit 1 }
