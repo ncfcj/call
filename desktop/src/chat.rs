@@ -3605,8 +3605,8 @@ impl Chat {
             for r in &lists.incoming {
                 let id = r.user.id;
                 let actions = row![
-                    small("Aceitar", Msg::AcceptFriend(id), button::primary),
-                    small("Recusar", Msg::CancelFriend(id), theme::secondary_button),
+                    small("Aceitar", Msg::AcceptFriend(id), theme::success_button),
+                    small("Recusar", Msg::CancelFriend(id), theme::danger_button),
                 ]
                 .spacing(6);
                 col = col
@@ -3619,7 +3619,7 @@ impl Chat {
                 let id = r.user.id;
                 let actions = row![
                     text("Aguardando resposta").size(12).color(theme::MUTED),
-                    small("Remover", Msg::CancelFriend(id), theme::secondary_button),
+                    small("Remover", Msg::CancelFriend(id), theme::danger_button),
                 ]
                 .spacing(10)
                 .align_y(iced::Alignment::Center);

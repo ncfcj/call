@@ -78,7 +78,7 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-desktop-atualizacao-silenciosa.ps1` (a atualização sem a janela do instalador: na abertura, pelo botão, ao fechar e o aviso de falha),
 `scripts\teste-desktop-resolucao.ps1` (o clique no lugar certo depois de trocar a resolução, a escala, o monitor e o tamanho da janela) e
 `scripts\teste-desktop-chamada-privada.ps1` (no app, a chamada com um amigo: o diálogo e o toque, recusar, deixar desistir com a barra piscando, a janela por cima dos outros apps, a chamada perdida na conversa, atender, a página da chamada e os controles em ícones, ligar e cancelar, uma voz por vez, ligar para quem está offline, Ligar e Enviar mensagem no menu de uma pessoa, o toque personalizado, sair do servidor pelo menu, com o dono passando o servidor antes, e as teclas de atender e recusar).
-`scripts\teste-desktop-chamada-ajustes.ps1` (só os ajustes da chamada que ainda não foram aprovados: o aviso de erro no canto de cima, sumindo sozinho, e os ícones do resto dos menus de uma pessoa).
+`scripts\teste-desktop-chamada-ajustes.ps1` (só os ajustes da chamada que ainda não foram aprovados: as cores dos botões dos pedidos de amizade).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):
