@@ -147,10 +147,16 @@ pub enum Msg {
     CallKeyCapture(bool),
     /// Onde está o mouse: é onde os menus do botão direito abrem.
     Cursor(Point),
-    /// Começa (true) ou termina (false) o arrasto da borda da coluna.
-    ResizeSide(bool),
-    /// A largura da janela, para o limite da coluna.
-    WindowWidth(f32),
+    /// Começa o arrasto da borda da coluna.
+    ResizeSide,
+    /// Vai para onde está a voz: a conversa da chamada privada ou o servidor do canal de voz.
+    GoToVoice,
+    /// Começa o arrasto da borda de baixo da faixa da chamada: a altura dela e os limites.
+    ResizeCall(f32, f32, f32),
+    /// Soltou o mouse: acaba qualquer arrasto.
+    DragEnd,
+    /// O tamanho da janela, para os limites da coluna e da faixa da chamada.
+    WindowSize(iced::Size),
     /// Botão direito numa pessoa da chamada (pela identidade): abre o menu de volume dela.
     VolumeOpen(String),
     /// Botão direito num membro da lista: abre o menu de moderação dele.
@@ -429,8 +435,12 @@ pub struct Chat {
     cursor: Point,
     /// A largura da coluna de canais e amigos, de `SIDE_MIN` a 35% da janela.
     side_width: f32,
-    window_width: f32,
+    window: iced::Size,
     resizing_side: bool,
+    /// A altura da faixa da chamada privada, depois de arrastada; antes, 60% da janela.
+    call_height: Option<f32>,
+    /// O arrasto da faixa: onde o mouse começou, a altura de então e os limites.
+    call_drag: Option<(f32, f32, f32, f32)>,
     /// Amigos e pedidos (ADR 0001), e se a tela de Amigos está aberta.
     friends: Vec<Relationship>,
     friends_open: bool,
@@ -523,8 +533,10 @@ impl Chat {
             section: Section::Audio,
             cursor: Point::ORIGIN,
             side_width: SIDE_MIN,
-            window_width: 1100.0,
+            window: iced::Size::new(1100.0, 720.0),
             resizing_side: false,
+            call_height: None,
+            call_drag: None,
             friends: Vec::new(),
             friends_open: false,
             friend_menu: None,
@@ -1304,13 +1316,33 @@ impl Chat {
             Msg::Cursor(at) => {
                 self.cursor = at;
                 if self.resizing_side {
-                    self.side_width = side_clamp(at.x - SIDE_LEFT, self.window_width);
+                    self.side_width = side_clamp(at.x - SIDE_LEFT, self.window.width);
+                }
+                if let Some((from, height, min, max)) = self.call_drag {
+                    self.call_height = Some((height + at.y - from).clamp(min, max));
                 }
             }
-            Msg::ResizeSide(on) => self.resizing_side = on,
-            Msg::WindowWidth(width) => {
-                self.window_width = width;
-                self.side_width = side_clamp(self.side_width, width);
+            Msg::ResizeSide => self.resizing_side = true,
+            Msg::GoToVoice => {
+                if let Some(guild) = self.call.as_ref().and_then(|c| c.guild) {
+                    self.forms.adding = false;
+                    return self.select_guild(guild);
+                }
+                if let Some(peer) = self.dm_call.as_ref().map(|c| c.peer.id) {
+                    let _ = self.update(Msg::OpenFriends);
+                    return self.update(Msg::OpenDm(peer));
+                }
+            }
+            Msg::ResizeCall(height, min, max) => {
+                self.call_drag = Some((self.cursor.y, height, min, max));
+            }
+            Msg::DragEnd => {
+                self.resizing_side = false;
+                self.call_drag = None;
+            }
+            Msg::WindowSize(size) => {
+                self.window = size;
+                self.side_width = side_clamp(self.side_width, size.width);
             }
             Msg::VolumeOpen(identity) => {
                 self.member_menu = None;
@@ -2158,11 +2190,11 @@ impl Chat {
         // A borda direita da coluna arrasta para os lados.
         let grip = mouse_area(container(space()).width(4).height(Length::Fill))
             .interaction(iced::mouse::Interaction::ResizingHorizontally)
-            .on_press(Msg::ResizeSide(true));
+            .on_press(Msg::ResizeSide);
         let base = row![self.guild_bar(), line, self.channel_sidebar(), grip, content]
             .height(Length::Fill);
         // O mouse é seguido para os menus do botão direito abrirem no cursor (e para o arrasto).
-        let base = mouse_area(base).on_move(Msg::Cursor).on_release(Msg::ResizeSide(false));
+        let base = mouse_area(base).on_move(Msg::Cursor).on_release(Msg::DragEnd);
         // Os diálogos ficam por cima do app, um sobre o outro: Configurações, a lista de
         // transferência e o "tem certeza?".
         let mut layers: Vec<Element<'_, Msg>> = vec![base.into()];
@@ -2467,6 +2499,20 @@ impl Chat {
     fn guild_bar(&self) -> Element<'_, Msg> {
         let mut bar = Column::new().spacing(8).padding(12).width(72);
         bar = bar.push(bar_tip(self.friends_button(), "Amigos"));
+        // Em chamada privada, um atalho direto para a página dela.
+        if self.dm_call.as_ref().is_some_and(|c| c.active() || c.i_called()) {
+            let go = button(center(icon(PHONE, 22.0, Some(iced::Color::WHITE))))
+                .width(48)
+                .height(48)
+                .on_press(Msg::GoToVoice)
+                .style(theme::success_button);
+            bar = bar.push(bar_tip(go, "Ir para a chamada"));
+        }
+        // Uma linha separa Amigos (e a chamada) dos servidores.
+        bar = bar.push(
+            container(container(space()).width(32).height(2).style(|_| panel(theme::DIVIDER)))
+                .center_x(48),
+        );
         for guild in &self.guilds {
             let active = self.selected_guild == Some(guild.id);
             let icon = button(text(initials(&guild.name)).center().width(Length::Fill))
@@ -2705,13 +2751,18 @@ impl Chat {
         } else {
             ("Desligar", Msg::EndCall)
         };
-        row![
-            column![text(label).size(12).color(color).font(bold()), text(name).size(12)]
-                .width(Length::Fill),
-            hang_up(msg, leave, 32.0),
-        ]
-        .align_y(iced::Alignment::Center)
-        .into()
+        let go =
+            button(column![text(label).size(12).color(color).font(bold()), text(name).size(12)])
+                .width(Length::Fill)
+                .padding([4, 6])
+                .on_press(Msg::GoToVoice)
+                .style(|t, s| row_button(t, s, false));
+        let go = tip(
+            go,
+            if call.guild.is_some() { "Ir para o servidor" } else { "Ir para a chamada" },
+            tooltip::Position::Top,
+        );
+        row![go, hang_up(msg, leave, 32.0)].spacing(6).align_y(iced::Alignment::Center).into()
     }
 
     /// As Configurações: as abas das seções, a seção aberta e o botão de fechar.
@@ -3657,7 +3708,18 @@ impl Chat {
             .dm_call
             .as_ref()
             .filter(|c| c.channel == dm.channel_id && (c.active() || c.i_called()))
-            .map(|c| self.call_stage(c));
+            .map(|c| {
+                let (height, min, max) = call_band(self.call_height, self.window.height);
+                let grip = mouse_area(
+                    container(space())
+                        .width(Length::Fill)
+                        .height(4)
+                        .style(|_| panel(theme::SURFACE_DARK)),
+                )
+                .interaction(iced::mouse::Interaction::ResizingVertically)
+                .on_press(Msg::ResizeCall(height, min, max));
+                column![container(self.call_stage(c, height)).height(height), grip].into()
+            });
         let top = stage.unwrap_or_else(|| {
             container(
                 row![header, space().width(Length::Fill), self.call_button(dm, friends)]
@@ -3695,7 +3757,11 @@ impl Chat {
 
     /// A página da chamada, como a do Discord: os dois avatares (com o anel em quem fala), o
     /// estado e os botões de mudo, som e desligar. Chamando, só o cancelar.
-    fn call_stage(&self, call: &DmCall) -> Element<'_, Msg> {
+    /// A faixa da chamada privada, com `height` de altura: os blocos crescem com ela.
+    fn call_stage(&self, call: &DmCall, height: f32) -> Element<'_, Msg> {
+        // A largura da faixa: a janela menos a barra de servidores, a coluna, a alça e as margens.
+        let width = self.window.width - SIDE_LEFT - self.side_width - 4.0 - 48.0;
+        let (tile_w, tile_h) = tile_size(height, width);
         let voice = self.call.as_ref().filter(|c| c.guild.is_none() && c.channel == call.channel);
         let speaking = |id: UserId| voice.is_some_and(|c| c.speaking.contains(&id.to_string()));
         // Um bloco por pessoa, como no Discord: o contorno quase invisível acende em quem fala.
@@ -3705,12 +3771,15 @@ impl Chat {
             let label = text(name.to_owned()).size(13);
             let label = if here { label } else { label.color(theme::MUTED) };
             container(
-                column![avatar_sized(name, iced::Color::TRANSPARENT, 80.0), label]
-                    .spacing(8)
-                    .align_x(iced::Alignment::Center),
+                column![
+                    avatar_sized(name, iced::Color::TRANSPARENT, (tile_h * 0.3).max(64.0)),
+                    label
+                ]
+                .spacing(8)
+                .align_x(iced::Alignment::Center),
             )
-            .center_x(240)
-            .center_y(150)
+            .center_x(tile_w)
+            .center_y(tile_h)
             .style(move |_| container::Style {
                 background: Some(theme::SURFACE_CARD.into()),
                 border: Border {
@@ -3755,19 +3824,26 @@ impl Chat {
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center);
-        let tiles = row![
-            tile(&self.me.display_name, self.me.id, true),
-            tile(&call.peer.display_name, call.peer.id, call.active()),
-        ]
-        .spacing(8);
+        // Botão direito no bloco da outra pessoa: o volume dela, como na voz dos servidores.
+        let peer = call.peer.id.to_string();
+        let in_room = voice.is_some_and(|c| c.participants.iter().any(|p| p.identity == peer));
+        let peer_tile = tile(&call.peer.display_name, call.peer.id, call.active());
+        let peer_tile = if in_room {
+            mouse_area(peer_tile).on_right_press(Msg::VolumeOpen(peer)).into()
+        } else {
+            peer_tile
+        };
+        let tiles = row![tile(&self.me.display_name, self.me.id, true), peer_tile].spacing(8);
         let mut center_col = column![tiles].spacing(16).align_x(iced::Alignment::Center);
         if let Some(status) = status {
             center_col = center_col.push(text(status).size(13).color(theme::MUTED));
         }
-        center_col = center_col.push(controls.spacing(8));
-        container(column![title, container(center_col).center_x(Length::Fill)].spacing(32))
-            .padding(iced::Padding { top: 16.0, right: 24.0, bottom: 24.0, left: 24.0 })
+        // Os controles ficam colados na borda de baixo da faixa; os blocos, no meio do resto.
+        let controls = container(controls.spacing(8)).center_x(Length::Fill);
+        container(column![title, container(center_col).center(Length::Fill), controls].spacing(16))
+            .padding(iced::Padding { top: 16.0, right: 24.0, bottom: 16.0, left: 24.0 })
             .width(Length::Fill)
+            .height(Length::Fill)
             .style(|_| panel(theme::SURFACE_DARK))
             .into()
     }
@@ -4096,6 +4172,23 @@ fn text_width(content: &str, size: f32, font: Font) -> f32 {
 const SIDE_LEFT: f32 = 73.0;
 /// A largura de sempre da coluna, o mínimo do arrasto.
 const SIDE_MIN: f32 = 240.0;
+
+/// A faixa da chamada privada: a altura (65% da janela até ser arrastada), a mínima (o que os
+/// blocos e os controles pedem) e a máxima (sobra lugar para as mensagens e o campo).
+fn call_band(dragged: Option<f32>, window: f32) -> (f32, f32, f32) {
+    const MIN: f32 = 320.0;
+    let max = (window - 200.0).max(MIN);
+    (dragged.unwrap_or(window * 0.65).clamp(MIN, max), MIN, max)
+}
+
+/// O bloco de cada pessoa na faixa da chamada, em 16:10: o que sobra da altura (`band`) depois
+/// do nome, dos controles e dos espaços, sem os dois blocos passarem da largura (`width`). Fica
+/// entre 90 e 320 px de altura.
+fn tile_size(band: f32, width: f32) -> (f32, f32) {
+    let by_width = (width - 8.0) / 2.0 / 1.6;
+    let height = (band - 170.0).min(by_width).clamp(90.0, 320.0);
+    (height * 1.6, height)
+}
 
 /// Entre `SIDE_MIN` e 35% da janela.
 fn side_clamp(width: f32, window: f32) -> f32 {
@@ -4768,6 +4861,30 @@ fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_call_band_starts_at_65_percent_and_keeps_room_for_messages() {
+        assert_eq!(super::call_band(None, 1000.0), (650.0, 320.0, 800.0));
+        assert_eq!(super::call_band(Some(900.0), 1000.0).0, 800.0);
+        assert_eq!(super::call_band(Some(100.0), 1000.0).0, 320.0);
+        // Janela baixa: o mínimo ganha.
+        assert_eq!(super::call_band(None, 400.0), (320.0, 320.0, 320.0));
+    }
+
+    #[test]
+    fn tiles_grow_with_the_band_up_to_a_limit() {
+        assert_eq!(super::tile_size(320.0, 2000.0), (240.0, 150.0));
+        assert_eq!(super::tile_size(400.0, 2000.0), (368.0, 230.0));
+        assert_eq!(super::tile_size(2000.0, 2000.0), (512.0, 320.0));
+    }
+
+    #[test]
+    fn two_tiles_always_fit_the_width_and_keep_the_same_size() {
+        // Faixa alta numa janela estreita: a largura manda, e os dois cabem lado a lado.
+        let (w, h) = super::tile_size(700.0, 600.0);
+        assert!(w * 2.0 + 8.0 <= 600.0, "{w}");
+        assert!((w / h - 1.6).abs() < 1e-3);
+    }
+
     #[test]
     fn side_stays_between_the_minimum_and_35_percent() {
         assert_eq!(super::side_clamp(100.0, 1100.0), super::SIDE_MIN);
