@@ -1,6 +1,6 @@
 //! O toque da chamada privada recebida, em loop até atender, recusar ou a chamada desistir. O
 //! padrão é gerado aqui (dois tons juntos, 1 s tocando e 2 s em silêncio); a pessoa pode trocar
-//! por um áudio dela (mp3, wav, ogg ou flac) de até [`MAX_SECS`]. Sai pela saída escolhida nas
+//! por um áudio dela (mp3, wav, ogg, opus ou flac) de até [`MAX_SECS`]. Sai pela saída escolhida nas
 //! Configurações pelo `cpal`, como o teste do microfone.
 
 use std::{fs::File, path::Path, sync::Arc, sync::mpsc};
@@ -10,15 +10,30 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use symphonia::core::{
-    audio::SampleBuffer, codecs::DecoderOptions, errors::Error as DecodeError,
-    formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint,
+    audio::SampleBuffer,
+    codecs::{CODEC_TYPE_OPUS, Decoder, DecoderOptions},
+    errors::Error as DecodeError,
+    formats::{FormatOptions, Packet},
+    io::MediaSourceStream,
+    meta::MetadataOptions,
+    probe::Hint,
 };
 
 /// O áudio mais longo aceito como toque. A chamada toca 30 s; o resto fica para o futuro (o
 /// toque de quem liga, por exemplo).
 pub const MAX_SECS: u32 = 60;
-/// Os formatos que a janela de escolher arquivo mostra.
-pub const EXTENSIONS: [&str; 4] = ["mp3", "wav", "ogg", "flac"];
+/// Os formatos aceitos (e os que a janela de escolher arquivo mostra). O conteúdo é conferido de
+/// novo ao decodificar: a extensão sozinha não basta.
+pub const EXTENSIONS: [&str; 5] = ["mp3", "wav", "ogg", "opus", "flac"];
+/// O maior arquivo lido. Um minuto de WAV estéreo em 96 kHz e 24 bits cabe; mais que isso não é
+/// um toque, e não vale ler para a memória.
+pub const MAX_BYTES: u64 = 40 * 1024 * 1024;
+/// As taxas e os canais que fazem sentido. Um cabeçalho fora disso é arquivo estragado (ou feito
+/// para estourar a memória ao calcular o limite).
+const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
+const MAX_CHANNELS: usize = 8;
+/// O Opus sempre decodifica em 48 kHz.
+const OPUS_RATE: u32 = 48_000;
 
 /// Os dois tons e o volume do padrão (baixo, para não assustar).
 const TONES: [f32; 2] = [440.0, 480.0];
@@ -66,10 +81,48 @@ impl Drop for Ringer {
     }
 }
 
-/// Decodifica o arquivo inteiro para mono. Recusa o que passar de [`MAX_SECS`] ou não tiver
-/// áudio.
+/// Quem decodifica os pacotes: o symphonia, ou o `ruopus` no Opus (o symphonia só separa os
+/// pacotes do Ogg).
+enum Codec {
+    Symphonia(Box<dyn Decoder>),
+    Opus { decoder: Box<ruopus::OpusDecoder>, channels: usize },
+}
+
+impl Codec {
+    /// As amostras do pacote, intercaladas, e quantos canais; `None` num pedaço estragado, que é
+    /// pulado como faz um player.
+    fn decode(&mut self, packet: &Packet) -> Result<Option<(Vec<f32>, usize)>, String> {
+        match self {
+            Self::Symphonia(decoder) => {
+                let decoded = match decoder.decode(packet) {
+                    Ok(decoded) => decoded,
+                    Err(DecodeError::DecodeError(_)) => return Ok(None),
+                    Err(e) => return Err(format!("o áudio não decodificou ({e})")),
+                };
+                let spec = *decoded.spec();
+                let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+                buf.copy_interleaved_ref(decoded);
+                Ok(Some((buf.samples().to_vec(), spec.channels.count())))
+            }
+            Self::Opus { decoder, channels } => {
+                Ok(decoder.decode_packet(&packet.data).ok().map(|pcm| (pcm, *channels)))
+            }
+        }
+    }
+}
+
+/// Decodifica o arquivo inteiro para mono. Recusa o que não for um dos [`EXTENSIONS`], passar de
+/// [`MAX_BYTES`] ou de [`MAX_SECS`], tiver um cabeçalho absurdo ou não tiver áudio.
 pub fn decode(path: &Path) -> Result<Clip, String> {
+    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_lowercase);
+    if !ext.as_deref().is_some_and(|e| EXTENSIONS.contains(&e)) {
+        return Err(format!("só {} são aceitos", EXTENSIONS.join(", ")));
+    }
     let file = File::open(path).map_err(|e| format!("não abriu o arquivo ({e})"))?;
+    let size = file.metadata().map_err(|e| format!("não leu o arquivo ({e})"))?.len();
+    if size > MAX_BYTES {
+        return Err(format!("o arquivo passa de {} MB", MAX_BYTES / 1024 / 1024));
+    }
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
@@ -81,10 +134,26 @@ pub fn decode(path: &Path) -> Result<Clip, String> {
     let mut format = probed.format;
     let track = format.default_track().ok_or("o arquivo não tem áudio")?;
     let (track_id, params) = (track.id, track.codec_params.clone());
-    let rate = params.sample_rate.ok_or("o arquivo não diz a taxa do áudio")?;
-    let mut decoder = symphonia::default::get_codecs()
-        .make(&params, &DecoderOptions::default())
-        .map_err(|_| "o codec do arquivo não é suportado".to_owned())?;
+    let channels = params.channels.map_or(1, |c| c.count());
+    if channels == 0 || channels > MAX_CHANNELS {
+        return Err("o arquivo diz ter um número de canais estranho".to_owned());
+    }
+    let (mut codec, rate) = if params.codec == CODEC_TYPE_OPUS {
+        if channels > 2 {
+            return Err("Opus com mais de dois canais não é aceito".to_owned());
+        }
+        let decoder = Box::new(ruopus::OpusDecoder::new(channels));
+        (Codec::Opus { decoder, channels }, OPUS_RATE)
+    } else {
+        let rate = params.sample_rate.ok_or("o arquivo não diz a taxa do áudio")?;
+        let decoder = symphonia::default::get_codecs()
+            .make(&params, &DecoderOptions::default())
+            .map_err(|_| "o codec do arquivo não é suportado".to_owned())?;
+        (Codec::Symphonia(decoder), rate)
+    };
+    if !RATES.contains(&rate) {
+        return Err(format!("a taxa do áudio ({rate} Hz) não é aceita"));
+    }
     let max = MAX_SECS as usize * rate as usize;
     let mut samples = Vec::new();
     loop {
@@ -96,20 +165,11 @@ pub fn decode(path: &Path) -> Result<Clip, String> {
         if packet.track_id() != track_id {
             continue;
         }
-        let decoded = match decoder.decode(&packet) {
-            Ok(decoded) => decoded,
-            // Um pedaço estragado é pulado, como faz um player.
-            Err(DecodeError::DecodeError(_)) => continue,
-            Err(e) => return Err(format!("o áudio não decodificou ({e})")),
-        };
-        let spec = *decoded.spec();
-        let channels = spec.channels.count().max(1);
-        let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
-        buf.copy_interleaved_ref(decoded);
+        let Some((interleaved, channels)) = codec.decode(&packet)? else { continue };
+        let channels = channels.max(1);
         #[allow(clippy::cast_precision_loss)] // poucos canais
-        samples.extend(
-            buf.samples().chunks(channels).map(|c| c.iter().sum::<f32>() / channels as f32),
-        );
+        samples
+            .extend(interleaved.chunks(channels).map(|c| c.iter().sum::<f32>() / channels as f32));
         if samples.len() > max {
             return Err(format!("o áudio passa de {MAX_SECS} s"));
         }
@@ -289,15 +349,32 @@ mod tests {
         assert_eq!(clip.samples.len(), 4);
         assert!((clip.samples[1] - 0.5).abs() < 0.01);
 
-        let rate = 100;
+        let rate = 8000;
         let long = vec![0i16; (MAX_SECS * rate + 1) as usize];
         let long = write_temp("longo.wav", &wav(rate, &long));
         assert!(decode(&long).unwrap_err().contains("passa de"));
 
         let junk = write_temp("lixo.mp3", b"isto nao e audio");
         assert!(decode(&junk).is_err());
-        for p in [short, long, junk] {
+        // Um WAV de verdade com outra extensão também é recusado.
+        let renamed = write_temp("curto.exe", &wav(8000, &[0, 1]));
+        assert!(decode(&renamed).unwrap_err().contains("aceitos"));
+        // Um cabeçalho com taxa absurda não chega a calcular o limite.
+        let absurd = write_temp("absurdo.wav", &wav(1, &[0, 1]));
+        assert!(decode(&absurd).unwrap_err().contains("taxa"));
+        for p in [short, long, junk, renamed, absurd] {
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    #[test]
+    fn decodes_ogg_opus_like_discord_voice_messages() {
+        // 0,5 s de 440 Hz, mono, gerado com `ffmpeg -c:a libopus`.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/toque.ogg");
+        let clip = decode(&path).unwrap();
+        assert_eq!(clip.rate, OPUS_RATE);
+        let secs = clip.samples.len() as f32 / OPUS_RATE as f32;
+        assert!((0.45..0.6).contains(&secs), "{secs} s");
+        assert!(clip.samples.iter().any(|s| s.abs() > 0.1), "tem som, não só silêncio");
     }
 }

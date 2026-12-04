@@ -135,7 +135,7 @@ Test-Step "a lu liga (204)" ((Call-Api "") -eq 204)
 Write-Host "   Clique em Atender."
 $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe CALL_ACCEPTED" ($ev.t -eq "CALL_ACCEPTED") "($($ev | ConvertTo-Json -Compress -Depth 4))"
-Confirm-Step "o diálogo fechou e a conversa virou a página da chamada: sem o cabeçalho com o nome e o telefone, a faixa escura de ponta a ponta com os avatares grandes de vocês dois e 'Voz conectada', e as mensagens embaixo"
+Confirm-Step "o diálogo fechou e a conversa virou a página da chamada: no lugar do cabeçalho, a faixa escura de ponta a ponta com o nome da $lu no alto e vocês dois em blocos, e as mensagens embaixo"
 Confirm-Step "a faixa tem três botões de ícone: um microfone e um headset no cinza, e um telefone deitado no vermelho"
 Write-Host "   Clique no microfone da faixa."
 Confirm-Step "o botão do microfone ficou vermelho com o microfone cortado (o de baixo, na coluna, também)"
@@ -143,15 +143,15 @@ Write-Host "   Clique no headset da faixa."
 Confirm-Step "o headset ficou vermelho e cortado, e o microfone continua vermelho e cortado"
 Write-Host "   Clique no headset e, se o microfone continuar cortado, nele também."
 Confirm-Step "os dois voltaram ao cinza, sem o corte"
-Confirm-Step "o painel embaixo da coluna mostra 'Voz conectada', 'Em chamada com $lu' e o telefone deitado vermelho; o 'Sair' da conta virou uma porta entreaberta"
+Confirm-Step "o painel embaixo da coluna mostra 'Voz conectada', 'Em chamada com $lu' e o telefone deitado vermelho"
 Write-Host "   Clique com o botão direito na $lu, em 'MENSAGENS DIRETAS'."
 Confirm-Step "o menu não tem 'Ligar' (vocês já estão em chamada), só 'Enviar mensagem' e 'Desfazer amizade'"
 Write-Host "   Feche o menu (Esc ou clique fora)."
-Write-Host "   Fale alguma coisa: o seu avatar grande ganha um anel verde enquanto você fala."
-Confirm-Step "o anel verde aparece no seu avatar quando você fala"
+Write-Host "   Fale alguma coisa: o contorno do seu bloco acende em verde enquanto você fala."
+Confirm-Step "o contorno do seu bloco acende em verde quando você fala"
 Test-Step "a lu desliga (204)" ((Call-Api "/end") -eq 204)
 Close-Ws $ws
-Confirm-Step "a página da chamada e o painel de voz sumiram, o aviso diz 'A chamada com $lu terminou.' e o telefone voltou ao cabeçalho"
+Confirm-Step "a página da chamada e o painel de voz sumiram, o telefone voltou ao cabeçalho e a conversa ganhou a linha 'Chamada finalizada com $lu'"
 
 Write-Host ""
 Write-Host "5. Você liga e cancela." -ForegroundColor Cyan
@@ -159,8 +159,8 @@ $ws = Connect-Robo
 Write-Host "   Clique no telefone do cabeçalho."
 $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe o CALL_RING de você" ($ev.t -eq "CALL_RING" -and $ev.d.caller.id -eq $euId) "($($ev | ConvertTo-Json -Compress -Depth 4))"
-Confirm-Step "a página da chamada mostra os dois avatares (o da $lu apagado), 'Chamando $lu...' e o botão Cancelar"
-Write-Host "   Clique em Cancelar."
+Confirm-Step "a página da chamada mostra os dois avatares (o da $lu apagado), 'Chamando $lu...' e o botão Desligar"
+Write-Host "   Clique em Desligar."
 $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe CALL_ENDED cancelled" ($ev.t -eq "CALL_ENDED" -and $ev.d.reason -eq "cancelled") "($($ev | ConvertTo-Json -Compress -Depth 4))"
 Close-Ws $ws

@@ -684,7 +684,7 @@ fn view(state: &State) -> Element<'_, Message> {
                 button("Ok").on_press(Message::Notes(None)),
                 button("Changelog completo")
                     .on_press(Message::Changelog(version))
-                    .style(button::secondary),
+                    .style(theme::secondary_button),
             ]
             .spacing(8),
         ]
@@ -746,7 +746,7 @@ fn update_screen<'a>(
                 space().width(Length::Fill),
                 action("Continuar sem atualizar")
                     .on_press(Message::SkipUpdate)
-                    .style(button::secondary),
+                    .style(theme::secondary_button),
                 action("Tentar de novo").on_press(Message::Install(update::How::Quiet)),
             ]
             .spacing(8)
@@ -839,7 +839,7 @@ fn update_bar<'a>(
 ) -> Element<'a, Message> {
     let news = button("Ver novidades")
         .on_press(Message::Notes(Some(Notes::Update)))
-        .style(button::secondary);
+        .style(theme::secondary_button);
     let in_call = matches!(&state.screen, Screen::Home(chat) if chat.in_call());
     let (label, action): (String, Element<'a, Message>) = match &state.fetch {
         Fetch::Ready(_) if state.install_when_ready.is_none() => (
@@ -880,7 +880,7 @@ fn update_bar<'a>(
 
 fn auth_view(auth: &Auth) -> Element<'_, Message> {
     let tab = |label, mode: Mode| {
-        let style = if auth.mode == mode { button::primary } else { button::secondary };
+        let style = if auth.mode == mode { button::primary } else { theme::secondary_button };
         button(label).on_press(Message::Mode(mode)).style(style)
     };
     let field = |placeholder, value, on_input: fn(String) -> Message| {

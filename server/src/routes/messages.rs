@@ -50,6 +50,7 @@ impl From<MessageRow> for Message {
             edited_at: row.edited_at,
             kind: match row.kind.as_str() {
                 "call_missed" => MessageKind::CallMissed,
+                "call_ended" => MessageKind::CallEnded,
                 _ => MessageKind::Text,
             },
         }
@@ -207,20 +208,25 @@ async fn insert(
     Ok(Message::from(row))
 }
 
-/// Grava na conversa privada a chamada de `caller` que acabou sem ser atendida e a manda aos
-/// dois, como uma mensagem comum.
-pub async fn record_missed_call(
+/// Grava na conversa privada o fim da chamada de `caller` (perdida ou finalizada) e o manda aos
+/// dois, como uma mensagem comum. O `content` é a frase para quem não conhece o tipo.
+pub async fn record_call(
     state: &AppState,
     channel: ChannelId,
     caller: UserId,
     callee: UserId,
+    answered: bool,
 ) -> AppResult<()> {
     let name = sqlx::query_scalar::<_, String>("SELECT display_name FROM users WHERE id = $1")
         .bind(caller.0)
         .fetch_one(&state.db)
         .await?;
-    let content = format!("Chamada perdida de {name}");
-    let message = insert(state, channel, caller, &content, "call_missed").await?;
+    let (content, kind) = if answered {
+        (format!("Chamada de {name} finalizada"), "call_ended")
+    } else {
+        (format!("Chamada perdida de {name}"), "call_missed")
+    };
+    let message = insert(state, channel, caller, &content, kind).await?;
     state.hub.send_to(&[caller, callee], &ServerEvent::MessageCreate(message));
     Ok(())
 }

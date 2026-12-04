@@ -198,7 +198,8 @@ async fn ring_accept_and_both_get_the_room_token(db: PgPool) {
     let r =
         call(&server.app, "GET", &format!("/channels/{dm}/messages"), None, Some(&ana.token), None)
             .await;
-    assert_eq!(r.body, json!([]), "atendida não vira chamada perdida");
+    let kinds: Vec<_> = r.body.as_array().unwrap().iter().map(|m| m["kind"].clone()).collect();
+    assert_eq!(kinds, [json!("call_ended")], "a atendida fica como finalizada, não perdida");
 }
 
 #[sqlx::test(migrations = "../migrations")]

@@ -238,6 +238,8 @@ pub enum Section {
     /// O servidor aberto: sair, excluir, transferir e, para o dono e os moderadores, a moderação.
     Server,
     About,
+    /// Quem está conectado e sair da conta.
+    Account,
 }
 
 /// O que espera o "tem certeza?".
@@ -2145,8 +2147,10 @@ impl Chat {
             let bar = container(text(notice)).padding(8).width(Length::Fill);
             main = main.push(bar.style(|_| panel(theme::DANGER_BG)));
         }
-        let base =
-            row![self.guild_bar(), self.channel_sidebar(), main.push(content)].height(Length::Fill);
+        let line =
+            container(space()).width(1).height(Length::Fill).style(|_| panel(theme::DIVIDER));
+        let base = row![self.guild_bar(), line, self.channel_sidebar(), main.push(content)]
+            .height(Length::Fill);
         // O mouse é seguido para os menus do botão direito abrirem no cursor.
         let base = mouse_area(base).on_move(Msg::Cursor);
         // Os diálogos ficam por cima do app, um sobre o outro: Configurações, a lista de
@@ -2170,6 +2174,8 @@ impl Chat {
         if let Some(confirm) = self.confirm {
             layers.push(modal(self.confirm_dialog(confirm)));
         }
+        // Com um diálogo aberto, a faixa de aviso fica escondida atrás dele: vira um aviso por cima.
+        let dialog_open = layers.len() > 1;
         // Atendido aqui, o diálogo some enquanto a sala conecta.
         if let Some(call) = self.dm_call.as_ref().filter(|c| c.ringing_me() && !c.mine) {
             layers.push(modal(incoming_call(call)));
@@ -2191,6 +2197,9 @@ impl Chat {
         }
         if let Some((message, _)) = &self.toast {
             layers.push(toast(message));
+        }
+        if dialog_open && let Some((notice, _)) = &self.notice {
+            layers.push(alert_toast(notice));
         }
         Stack::with_children(layers).into()
     }
@@ -2319,10 +2328,10 @@ impl Chat {
                             row![
                                 button(text("Expulsar").size(13))
                                     .on_press(moderate(Mod::Kick))
-                                    .style(button::danger),
+                                    .style(theme::danger_button),
                                 button(text("Cancelar").size(13))
                                     .on_press(Msg::CloseMenu)
-                                    .style(button::secondary),
+                                    .style(theme::secondary_button),
                             ]
                             .spacing(8),
                         );
@@ -2398,7 +2407,9 @@ impl Chat {
                 row![
                     button("Salvar")
                         .on_press_maybe((!dialog.busy).then_some(Msg::SaveRestrictions)),
-                    button("Cancelar").on_press(Msg::CloseRestrictions).style(button::secondary),
+                    button("Cancelar")
+                        .on_press(Msg::CloseRestrictions)
+                        .style(theme::secondary_button),
                 ]
                 .spacing(8),
             ]
@@ -2420,7 +2431,7 @@ impl Chat {
                 .width(48)
                 .height(48)
                 .on_press(Msg::SelectGuild(guild.id))
-                .style(if active { button::primary } else { button::secondary });
+                .style(if active { button::primary } else { theme::secondary_button });
             let icon = mouse_area(icon).on_right_press(Msg::GuildMenu(guild.id));
             let unread = self.alerts.servers
                 && self
@@ -2434,7 +2445,7 @@ impl Chat {
             .width(48)
             .height(48)
             .on_press(Msg::Dialog(true))
-            .style(button::secondary);
+            .style(theme::secondary_button);
         bar = bar.push(bar_tip(add, "Criar ou entrar num servidor"));
         let gear = svg(svg::Handle::from_memory(include_bytes!("../assets/gear.svg")))
             .width(24)
@@ -2444,7 +2455,7 @@ impl Chat {
             .width(48)
             .height(48)
             .on_press(Msg::Settings(Some(Section::Audio)))
-            .style(button::secondary);
+            .style(theme::secondary_button);
         let settings = bar_tip(settings, "Configurações");
         // A engrenagem fica presa embaixo, mesmo com muitos servidores rolando acima.
         let body = column![scrollable(bar).height(Length::Fill), container(settings).padding(12)];
@@ -2464,7 +2475,7 @@ impl Chat {
                     button(text("Convite").size(12))
                         .padding([4, 10])
                         .on_press(Msg::OpenInvite(guild.id))
-                        .style(button::secondary),
+                        .style(theme::secondary_button),
                 );
             }
             side = side.push(title);
@@ -2481,7 +2492,7 @@ impl Chat {
                 let line = button(label)
                     .width(Length::Fill)
                     .on_press(Msg::SelectChannel(channel.id))
-                    .style(if active { button::secondary } else { button::text });
+                    .style(if active { theme::secondary_button } else { button::text });
                 // O menu do canal só tem "Restrições": abre para quem restringe membros.
                 side = side.push(if restricts {
                     Element::from(mouse_area(line).on_right_press(Msg::ChannelMenu(channel.id)))
@@ -2507,7 +2518,7 @@ impl Chat {
                             .on_press_maybe(
                                 timeout.is_none().then_some(Msg::JoinVoice(guild.id, channel.id)),
                             )
-                            .style(if here { button::secondary } else { button::text }),
+                            .style(if here { theme::secondary_button } else { button::text }),
                         text(tip).size(12),
                         tooltip::Position::Right,
                     )
@@ -2549,33 +2560,29 @@ impl Chat {
                 (format!("Sem conexão. Tentando em {in_secs} s"), theme::DANGER)
             }
         };
-        let user = row![
-            column![text(&self.me.display_name).font(bold()), text(status).size(12).color(color)]
-                .width(Length::Fill),
-            bar_tip(
-                button(center(icon(DOOR, 16.0, Some(iced::Color::WHITE))))
-                    .width(32)
-                    .height(32)
-                    .padding(0)
-                    .on_press(Msg::Logout)
-                    .style(button::secondary),
-                "Sair da conta",
-            ),
-        ]
-        .align_y(iced::Alignment::Center);
+        let user =
+            column![text(&self.me.display_name).font(bold()), text(status).size(12).color(color)];
         let [mic, sound] = voice_toggles(self.controls, 32.0);
         let buttons = row![mic, sound].spacing(6);
-        let mut bottom = Column::new().spacing(8);
+        let mut bottom = Column::new();
         if let Some(call) = &self.call {
-            bottom = bottom.push(self.voice_panel(call));
+            bottom = bottom
+                .push(
+                    container(self.voice_panel(call))
+                        .padding(12)
+                        .width(Length::Fill)
+                        .style(|_| panel(theme::PANEL_VOICE)),
+                )
+                .push(divider());
         }
-        bottom = bottom.push(user).push(buttons);
-        let side = column![
-            scrollable(side).height(Length::Fill),
-            container(bottom).padding(12).style(|_| panel(theme::SURFACE_DARK)),
-        ]
-        .width(240)
-        .height(Length::Fill);
+        bottom = bottom.push(
+            container(column![user, buttons].spacing(8))
+                .padding(12)
+                .width(Length::Fill)
+                .style(|_| panel(theme::PANEL_USER)),
+        );
+        let side =
+            column![scrollable(side).height(Length::Fill), bottom].width(240).height(Length::Fill);
         // Um tom abaixo do chat, para a barra de canais se separar dele.
         container(side).style(|_| panel(theme::SURFACE_CARD)).into()
     }
@@ -2674,11 +2681,19 @@ impl Chat {
             button(text(label).size(12))
                 .padding([4, 10])
                 .on_press(Msg::Settings(Some(section)))
-                .style(if self.section == section { button::primary } else { button::secondary })
+                .style(if self.section == section {
+                    button::primary
+                } else {
+                    theme::secondary_button
+                })
         };
         let open = self.selected_guild.and_then(|id| self.guilds.iter().find(|g| g.id == id));
-        let mut tabs =
-            row![tab("Áudio", Section::Audio), tab("Notificações", Section::Alerts)].spacing(4);
+        let mut tabs = row![
+            tab("Conta", Section::Account),
+            tab("Áudio", Section::Audio),
+            tab("Notificações", Section::Alerts),
+        ]
+        .spacing(4);
         if open.is_some() {
             tabs = tabs.push(tab("Servidor", Section::Server));
         }
@@ -2687,10 +2702,27 @@ impl Chat {
             (Section::Server, Some(guild)) => self.server_settings(guild),
             (Section::Audio | Section::Server, _) => self.audio_settings(inputs, outputs),
             (Section::Alerts, _) => self.alerts_settings(),
+            (Section::Account, _) => column![
+                text(&self.me.display_name).size(18).font(bold()),
+                text!("@{}", self.me.username).size(13).color(theme::MUTED),
+                button(
+                    row![
+                        icon(DOOR, 16.0, Some(iced::Color::WHITE)),
+                        text("Sair da conta").size(13)
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Alignment::Center),
+                )
+                .padding([6, 12])
+                .on_press(Msg::Logout)
+                .style(theme::danger_button),
+            ]
+            .spacing(8)
+            .into(),
             (Section::About, _) => column![
                 text("Call").size(18).font(bold()),
                 text!("Versão {}", env!("CARGO_PKG_VERSION")),
-                button("Novidades desta versão").on_press(Msg::News).style(button::secondary),
+                button("Novidades desta versão").on_press(Msg::News).style(theme::secondary_button),
             ]
             .spacing(8)
             .into(),
@@ -2730,7 +2762,7 @@ impl Chat {
             button(text(if self.preview.is_some() { "Parar" } else { "Ouvir" }).size(13))
                 .padding([6, 12])
                 .on_press(Msg::PreviewRingtone)
-                .style(button::secondary),
+                .style(theme::secondary_button),
         ]
         .spacing(8);
         if self.ringtone.is_some() {
@@ -2738,7 +2770,7 @@ impl Chat {
                 button(text("Usar o padrão").size(13))
                     .padding([6, 12])
                     .on_press(Msg::DefaultRingtone)
-                    .style(button::secondary),
+                    .style(theme::secondary_button),
             );
         }
         let key_row = |label: &'static str, key: &Option<String>, accept: bool| {
@@ -2751,7 +2783,7 @@ impl Chat {
                 )
                 .padding([6, 12])
                 .on_press(Msg::CallKeyCapture(accept))
-                .style(button::secondary),
+                .style(theme::secondary_button),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center)
@@ -2768,8 +2800,8 @@ impl Chat {
             key_row("Recusar", &self.call_keys.decline, false),
             space().height(8),
             text("Toque da chamada").size(16).font(bold()),
-            text!("Toca em loop quando um amigo liga. Atual: {current}").size(13),
-            text!("Um áudio seu, em mp3, wav, ogg ou flac, de até {} s.", ringtone::MAX_SECS)
+            text!("Atual: {current}").size(13),
+            text!("Um áudio seu, em mp3, wav, ogg, opus ou flac, de até {} s.", ringtone::MAX_SECS)
                 .size(12)
                 .color(theme::MUTED),
             ring,
@@ -2806,7 +2838,7 @@ impl Chat {
                 button(text("Transferir titularidade").size(13))
                     .padding([6, 12])
                     .on_press(Msg::OpenTransfer(id))
-                    .style(button::secondary),
+                    .style(theme::secondary_button),
             );
         }
         if owner || self.my_role(id) == Role::Moderator {
@@ -2814,7 +2846,7 @@ impl Chat {
                 button(text("Moderação").size(13))
                     .padding([6, 12])
                     .on_press(Msg::OpenModeration(id))
-                    .style(button::secondary),
+                    .style(theme::secondary_button),
             );
         }
         let mut col = column![header].spacing(8);
@@ -2828,14 +2860,14 @@ impl Chat {
                 button(text("Sair do servidor").size(13))
                     .padding([6, 12])
                     .on_press(Msg::LeaveAsOwner(id))
-                    .style(button::danger),
+                    .style(theme::danger_button),
             );
         }
         danger = danger.push(
             button(text(label).size(13))
                 .padding([6, 12])
                 .on_press(Msg::Ask(ask))
-                .style(button::danger),
+                .style(theme::danger_button),
         );
         col.push(space().height(8)).push(danger).into()
     }
@@ -2902,7 +2934,7 @@ impl Chat {
                 button(text(label).size(12))
                     .padding([4, 10])
                     .on_press(Msg::Moderate(guild, user, Mod::SetRole(role)))
-                    .style(button::secondary)
+                    .style(theme::secondary_button)
                     .into()
             });
             let badge = (member.role == Role::Moderator).then_some("moderador");
@@ -3038,7 +3070,7 @@ impl Chat {
                             button(text("Copiar").size(13))
                                 .padding([6, 14])
                                 .on_press(Msg::CopyInvite(invite.code.clone()))
-                                .style(button::secondary),
+                                .style(theme::secondary_button),
                         ]
                         .align_y(iced::Alignment::Center),
                         text(invite_summary(invite)).size(12).color(theme::MUTED),
@@ -3102,7 +3134,7 @@ impl Chat {
                     button("Cancelar")
                         .padding([6, 14])
                         .on_press(Msg::CloseTransfer)
-                        .style(button::secondary),
+                        .style(theme::secondary_button),
                     button(action)
                         .padding([6, 14])
                         .on_press_maybe(chosen.map(|u| {
@@ -3112,7 +3144,7 @@ impl Chat {
                                 Confirm::Transfer(guild, u)
                             })
                         }))
-                        .style(button::danger),
+                        .style(theme::danger_button),
                 ]
                 .spacing(8),
             ]
@@ -3176,10 +3208,12 @@ impl Chat {
                 text(title).size(18).font(bold()),
                 text(body).size(13).color(theme::MUTED),
                 row![
-                    button(text(action).size(13)).on_press(Msg::Confirmed).style(button::danger),
+                    button(text(action).size(13))
+                        .on_press(Msg::Confirmed)
+                        .style(theme::danger_button),
                     button(text("Cancelar").size(13))
                         .on_press(Msg::CancelConfirm)
-                        .style(button::secondary),
+                        .style(theme::secondary_button),
                 ]
                 .spacing(8),
             ]
@@ -3364,7 +3398,7 @@ impl Chat {
                     button("Cancelar")
                         .padding([6, 14])
                         .on_press(Msg::Dialog(false))
-                        .style(button::secondary),
+                        .style(theme::secondary_button),
                 ],
             ]
             .spacing(14),
@@ -3409,7 +3443,7 @@ impl Chat {
             list = list.push(
                 button(text("Carregar mensagens antigas").size(13))
                     .on_press_maybe((!self.loading_older).then_some(Msg::LoadOlder))
-                    .style(button::secondary),
+                    .style(theme::secondary_button),
             );
         } else if let Some(days) = self.message_ttl_days.filter(|_| log.is_some()) {
             // Só no começo do histórico: antes disso, ainda há o que carregar.
@@ -3423,12 +3457,21 @@ impl Chat {
         let messages = log.map(MessageLog::messages).unwrap_or_default();
         for (i, message) in messages.iter().enumerate() {
             let time = message.created_at.with_timezone(&chrono::Local).format("%H:%M");
-            if message.kind == MessageKind::CallMissed {
+            if message.kind != MessageKind::Text {
+                // Na conversa privada, `name_of` dá sempre o nome da outra pessoa.
+                let (glyph, color, line) = match message.kind {
+                    MessageKind::CallEnded => (
+                        HANGUP,
+                        theme::ONLINE,
+                        format!("Chamada finalizada com {}", name_of(self.me.id)),
+                    ),
+                    _ => (PHONE, theme::DANGER, message.content.clone()),
+                };
                 list = list.push(
                     container(
                         row![
-                            icon(PHONE, 14.0, Some(theme::DANGER)),
-                            text(&message.content).size(13).color(theme::MUTED),
+                            icon(glyph, 14.0, Some(color)),
+                            text(line).size(13).color(theme::MUTED),
                             text(time.to_string()).size(12).color(theme::MUTED),
                         ]
                         .spacing(8)
@@ -3470,7 +3513,7 @@ impl Chat {
             .active(channel_id, self.now_ms())
             .into_iter()
             .filter(|u| *u != self.me.id)
-            .map(name_of)
+            .map(&name_of)
             .collect();
 
         column![
@@ -3510,7 +3553,7 @@ impl Chat {
             .width(48)
             .height(48)
             .on_press(Msg::OpenFriends)
-            .style(if self.friends_open { button::primary } else { button::secondary });
+            .style(if self.friends_open { button::primary } else { theme::secondary_button });
         if !self.alerts.friends {
             return button.into();
         }
@@ -3546,7 +3589,7 @@ impl Chat {
                 let id = r.user.id;
                 let actions = row![
                     small("Aceitar", Msg::AcceptFriend(id), button::primary),
-                    small("Recusar", Msg::CancelFriend(id), button::secondary),
+                    small("Recusar", Msg::CancelFriend(id), theme::secondary_button),
                 ]
                 .spacing(6);
                 col = col
@@ -3559,7 +3602,7 @@ impl Chat {
                 let id = r.user.id;
                 let actions = row![
                     text("Aguardando resposta").size(12).color(theme::MUTED),
-                    small("Remover", Msg::CancelFriend(id), button::secondary),
+                    small("Remover", Msg::CancelFriend(id), theme::secondary_button),
                 ]
                 .spacing(10)
                 .align_y(iced::Alignment::Center);
@@ -3627,14 +3670,15 @@ impl Chat {
     fn call_button(&self, dm: &Dm, friends: bool) -> Element<'_, Msg> {
         let free =
             self.dm_call.as_ref().is_none_or(|c| c.channel == dm.channel_id && c.ringing_me());
-        bar_tip(
+        tip(
             button(center(icon(PHONE, 18.0, Some(iced::Color::WHITE))))
                 .width(36)
                 .height(32)
                 .padding(0)
                 .on_press_maybe((friends && free).then_some(Msg::PlaceCall(dm.channel_id)))
-                .style(button::success),
+                .style(theme::success_button),
             "Ligar",
+            tooltip::Position::Bottom,
         )
     }
 
@@ -3643,48 +3687,78 @@ impl Chat {
     fn call_stage(&self, call: &DmCall) -> Element<'_, Msg> {
         let voice = self.call.as_ref().filter(|c| c.guild.is_none() && c.channel == call.channel);
         let speaking = |id: UserId| voice.is_some_and(|c| c.speaking.contains(&id.to_string()));
-        let person = |name: &str, id: UserId, here: bool| -> Element<'_, Msg> {
-            let ring = if speaking(id) { theme::ONLINE } else { iced::Color::TRANSPARENT };
+        // Um bloco por pessoa, como no Discord: o contorno quase invisível acende em quem fala.
+        // É onde a câmera e a tela compartilhada vão aparecer.
+        let tile = |name: &str, id: UserId, here: bool| -> Element<'_, Msg> {
+            let lit = speaking(id);
             let label = text(name.to_owned()).size(13);
             let label = if here { label } else { label.color(theme::MUTED) };
-            column![avatar_sized(name, ring, 80.0), label]
-                .spacing(8)
-                .align_x(iced::Alignment::Center)
-                .into()
+            container(
+                column![avatar_sized(name, iced::Color::TRANSPARENT, 80.0), label]
+                    .spacing(8)
+                    .align_x(iced::Alignment::Center),
+            )
+            .center_x(240)
+            .center_y(150)
+            .style(move |_| container::Style {
+                background: Some(theme::SURFACE_CARD.into()),
+                border: Border {
+                    color: if lit {
+                        theme::ONLINE
+                    } else {
+                        iced::Color { a: 0.06, ..iced::Color::WHITE }
+                    },
+                    width: if lit { 2.0 } else { 1.0 },
+                    radius: 8.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
         };
+        // Conectada, a voz não precisa de aviso: só o que ainda não está certo aparece.
         let status = match (call.active(), voice.map(|c| c.status)) {
-            (false, _) => format!("Chamando {}...", call.peer.display_name),
-            (true, Some(voice::Status::Connected)) => "Voz conectada".to_owned(),
-            (true, Some(voice::Status::Reconnecting)) => "Voz reconectando...".to_owned(),
-            (true, Some(voice::Status::NoUplink)) => "Seu áudio não sai".to_owned(),
-            (true, _) => "Conectando à voz...".to_owned(),
+            (false, _) => Some(format!("Chamando {}...", call.peer.display_name)),
+            (true, Some(voice::Status::Connected)) => None,
+            (true, Some(voice::Status::Reconnecting)) => Some("Voz reconectando...".to_owned()),
+            (true, Some(voice::Status::NoUplink)) => Some("Seu áudio não sai".to_owned()),
+            (true, _) => Some("Conectando à voz...".to_owned()),
         };
         let controls = if call.active() {
             let [mic, sound] = voice_toggles(self.controls, 44.0);
             row![mic, sound, hang_up(Msg::EndCall, "Desligar", 44.0)]
         } else {
             row![
-                button(text("Cancelar").size(13))
-                    .padding([6, 12])
-                    .on_press(Msg::EndCall)
-                    .style(button::danger)
+                button(
+                    row![icon(HANGUP, 18.0, Some(iced::Color::WHITE)), text("Desligar").size(13),]
+                        .spacing(8)
+                        .align_y(iced::Alignment::Center),
+                )
+                .padding([8, 14])
+                .on_press(Msg::EndCall)
+                .style(theme::danger_button)
             ]
         };
-        let people = row![
-            person(&self.me.display_name, self.me.id, true),
-            person(&call.peer.display_name, call.peer.id, call.active()),
+        let title = row![
+            avatar_sized(&call.peer.display_name, iced::Color::TRANSPARENT, 24.0),
+            text(call.peer.display_name.clone()).size(16).font(bold()),
         ]
-        .spacing(48);
-        container(
-            column![people, text(status).size(13).color(theme::MUTED), controls.spacing(8)]
-                .spacing(16)
-                .width(Length::Fill)
-                .align_x(iced::Alignment::Center),
-        )
-        .padding(24)
-        .width(Length::Fill)
-        .style(|_| panel(theme::SURFACE_DARK))
-        .into()
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+        let tiles = row![
+            tile(&self.me.display_name, self.me.id, true),
+            tile(&call.peer.display_name, call.peer.id, call.active()),
+        ]
+        .spacing(8);
+        let mut center_col = column![tiles].spacing(16).align_x(iced::Alignment::Center);
+        if let Some(status) = status {
+            center_col = center_col.push(text(status).size(13).color(theme::MUTED));
+        }
+        center_col = center_col.push(controls.spacing(8));
+        container(column![title, container(center_col).center_x(Length::Fill)].spacing(32))
+            .padding(iced::Padding { top: 16.0, right: 24.0, bottom: 24.0, left: 24.0 })
+            .width(Length::Fill)
+            .style(|_| panel(theme::SURFACE_DARK))
+            .into()
     }
 
     /// A barra lateral com Amigos aberto, como a das mensagens diretas do Discord: o item Amigos
@@ -3779,7 +3853,7 @@ impl Chat {
                 button("Cancelar")
                     .padding([6, 14])
                     .on_press(Msg::FriendDialog(false))
-                    .style(button::secondary),
+                    .style(theme::secondary_button),
                 button("Enviar pedido").padding([6, 14]).on_press_maybe(send),
             ]
             .spacing(8),
@@ -3859,9 +3933,10 @@ impl Chat {
                 None => line.align_y(iced::Alignment::Center).into(),
             };
             // Só abre menu quem tem o que fazer com essa pessoa.
+            let relation = friends::relation_with(&self.friends, member.user.id);
             if self.menu_items(guild, member.user.id).is_empty()
                 && !friends::can_add(&self.friends, self.me.id, member.user.id)
-                && friends::relation_with(&self.friends, member.user.id) != Relation::Outgoing
+                && !matches!(relation, Relation::Outgoing | Relation::Friend)
             {
                 line
             } else {
@@ -4015,7 +4090,7 @@ fn voice_toggles<'a>(c: VoiceControls, side: f32) -> [Element<'a, Msg>; 2] {
                 .height(side)
                 .padding(0)
                 .on_press(msg)
-                .style(if off { button::danger } else { button::secondary }),
+                .style(if off { theme::danger_button } else { theme::secondary_button }),
             tip,
         )
     };
@@ -4044,7 +4119,7 @@ fn hang_up<'a>(msg: Msg, tip: &'a str, side: f32) -> Element<'a, Msg> {
             .height(side)
             .padding(0)
             .on_press(msg)
-            .style(button::danger),
+            .style(theme::danger_button),
         tip,
     )
 }
@@ -4144,13 +4219,42 @@ fn restriction_table<'a>(title: &'a str, rows: Vec<Element<'a, Msg>>) -> Element
 
 /// O nome de um botão da barra de servidores: numa caixa da cor da barra, em branco e negrito.
 fn bar_tip<'a>(content: impl Into<Element<'a, Msg>>, label: &'a str) -> Element<'a, Msg> {
-    let label = text(label).font(bold()).color(iced::Color::WHITE);
-    tooltip(content, container(label).padding([6, 10]), tooltip::Position::Right)
+    tip(content, label, tooltip::Position::Right)
+}
+
+/// A dica do mouse: pequena, num fundo próprio com borda, a uns pixels do botão.
+fn tip<'a>(
+    content: impl Into<Element<'a, Msg>>,
+    label: &'a str,
+    position: tooltip::Position,
+) -> Element<'a, Msg> {
+    let label = text(label).size(13).font(bold()).color(iced::Color::WHITE);
+    tooltip(content, container(label).padding([4, 8]), position)
+        .gap(6)
         .style(|_| container::Style {
-            border: Border::default().rounded(4),
-            ..panel(theme::SURFACE_DARK)
+            border: Border { radius: 4.0.into(), width: 1.0, color: theme::DIVIDER },
+            shadow: shadow(8.0),
+            ..panel(theme::TOOLTIP)
         })
         .into()
+}
+
+/// Botão com ícone e texto branco, como os do diálogo da chamada.
+fn labeled<'a>(
+    glyph: &'static [u8],
+    label: &'a str,
+    msg: Msg,
+    style: fn(&iced::Theme, button::Status) -> button::Style,
+) -> Element<'a, Msg> {
+    button(
+        row![icon(glyph, 16.0, Some(iced::Color::WHITE)), text(label).size(13)]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+    )
+    .padding([6, 14])
+    .on_press(msg)
+    .style(style)
+    .into()
 }
 
 /// Uma pessoa no canal de voz, como na web (`.voice-members`): a bolinha no lugar da foto, com o
@@ -4368,8 +4472,8 @@ fn incoming_call(call: &DmCall) -> Element<'_, Msg> {
             text!("{name} está ligando").size(18).font(bold()),
             text!("@{}", call.peer.username).size(13).color(theme::MUTED),
             row![
-                button(text("Atender").size(13)).on_press(Msg::AcceptCall).style(button::success),
-                button(text("Recusar").size(13)).on_press(Msg::DeclineCall).style(button::danger),
+                labeled(PHONE, "Atender", Msg::AcceptCall, theme::success_button),
+                labeled(HANGUP, "Recusar", Msg::DeclineCall, theme::danger_button),
             ]
             .spacing(8),
         ]
@@ -4389,7 +4493,7 @@ fn load_ringtone(name: String, source: Option<std::path::PathBuf>) -> Task<Msg> 
     let job = {
         let name = name.clone();
         move || -> Result<Arc<Clip>, String> {
-            let saved = settings::ringtone_path(&name).ok_or("arquivo sem extensão")?;
+            let saved = settings::ringtone_path(&name).ok_or("formato de arquivo não aceito")?;
             let path = source.as_deref().unwrap_or(&saved);
             let clip = ringtone::decode(path)?;
             if source.is_some() {
@@ -4443,6 +4547,25 @@ fn dialog_card<'a>(
 }
 
 /// O aviso curto no canto de cima à direita, em verde claro. Não pega cliques.
+/// Um erro com um diálogo aberto: no alto, no meio, por cima do diálogo. Some como a faixa.
+fn alert_toast(message: &str) -> Element<'_, Msg> {
+    let card = container(text(message).size(14).color(iced::Color::WHITE))
+        .padding([10, 16])
+        .max_width(560)
+        .style(|_| container::Style {
+            background: Some(theme::DANGER_BG.into()),
+            border: Border { radius: 8.0.into(), width: 1.0, color: theme::DANGER },
+            shadow: shadow(12.0),
+            ..container::Style::default()
+        });
+    container(card).width(Length::Fill).padding(16).center_x(Length::Fill).into()
+}
+
+/// A linha de um pixel entre as áreas da tela.
+fn divider<'a>() -> Element<'a, Msg> {
+    container(space()).width(Length::Fill).height(1).style(|_| panel(theme::DIVIDER)).into()
+}
+
 fn toast(message: &str) -> Element<'_, Msg> {
     let card = container(text(message).size(14).font(bold()).color(theme::TOAST_TEXT))
         .padding([10, 16])

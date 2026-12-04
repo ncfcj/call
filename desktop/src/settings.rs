@@ -75,9 +75,10 @@ pub fn ringtone_path(name: &str) -> Option<PathBuf> {
     dir().zip(ringtone_file(name)).map(|(dir, file)| dir.join(file))
 }
 
+/// Só uma extensão aceita vira o nome da cópia: nada de caminho vindo do nome do arquivo.
 fn ringtone_file(name: &str) -> Option<String> {
     let ext = std::path::Path::new(name).extension()?.to_str()?.to_lowercase();
-    Some(format!("toque.{ext}"))
+    crate::ringtone::EXTENSIONS.contains(&ext.as_str()).then(|| format!("toque.{ext}"))
 }
 
 fn path() -> Option<PathBuf> {
@@ -200,6 +201,8 @@ mod tests {
         assert_eq!(parse("").ringtone, None, "sem a linha, o toque padrão");
         assert_eq!(ringtone_file("Minha.Música.MP3").as_deref(), Some("toque.mp3"));
         assert_eq!(ringtone_file("sem-extensao"), None);
+        assert_eq!(ringtone_file("x.exe"), None);
+        assert_eq!(ringtone_file("voz.OPUS").as_deref(), Some("toque.opus"));
     }
 
     #[test]

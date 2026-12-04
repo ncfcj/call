@@ -53,8 +53,8 @@ impl DmCall {
 }
 
 /// O aviso quando a chamada acaba. Quando é você quem acaba, o app já esqueceu a chamada e não
-/// avisa; os casos "Você ..." vêm de outra janela sua. A chamada perdida não tem aviso: ela fica
-/// na conversa, como mensagem.
+/// avisa; os casos "Você ..." vêm de outra janela sua. A perdida e a finalizada não têm aviso:
+/// elas ficam na conversa, como mensagem.
 pub fn ended_notice(reason: CallEndReason, i_called: bool, peer: &str) -> Option<String> {
     Some(match (reason, i_called) {
         (CallEndReason::Declined, true) => format!("{peer} recusou a chamada."),
@@ -62,7 +62,7 @@ pub fn ended_notice(reason: CallEndReason, i_called: bool, peer: &str) -> Option
         (CallEndReason::Missed, true) => format!("{peer} não atendeu."),
         (CallEndReason::Missed | CallEndReason::Cancelled, false) => return None,
         (CallEndReason::Cancelled, true) => "Você cancelou a chamada.".to_owned(),
-        (CallEndReason::HungUp, _) => format!("A chamada com {peer} terminou."),
+        (CallEndReason::HungUp, _) => return None,
     })
 }
 
@@ -94,8 +94,8 @@ mod tests {
         assert_eq!(notice(Missed, true).unwrap(), "Bia não atendeu.");
         assert_eq!(notice(Missed, false), None, "a perdida fica na conversa");
         assert_eq!(notice(Cancelled, false), None, "a perdida fica na conversa");
-        assert_eq!(notice(HungUp, false).unwrap(), "A chamada com Bia terminou.");
-        assert_eq!(notice(HungUp, true).unwrap(), "A chamada com Bia terminou.");
+        assert_eq!(notice(HungUp, false), None, "a finalizada fica na conversa");
+        assert_eq!(notice(HungUp, true), None, "a finalizada fica na conversa");
         assert_eq!(notice(Declined, false).unwrap(), "Você recusou a chamada.");
         assert_eq!(notice(Cancelled, true).unwrap(), "Você cancelou a chamada.");
     }

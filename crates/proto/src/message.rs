@@ -28,6 +28,8 @@ pub enum MessageKind {
     Text,
     /// Chamada privada que acabou sem ser atendida; o autor é quem ligou.
     CallMissed,
+    /// Chamada privada atendida que acabou; o autor é quem ligou.
+    CallEnded,
 }
 
 /// `POST /channels/{id}/messages`
