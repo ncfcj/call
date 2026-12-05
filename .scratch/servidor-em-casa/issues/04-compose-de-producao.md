@@ -1,6 +1,6 @@
 # O compose de produção: banco e call-server, com atualização e rollback
 
-Status: needs-triage
+Status: ready-for-human
 Tipo: código e scripts (`deploy/wsl/`); execução pelo dono no PC
 Blocked by: 02, 03
 
@@ -41,3 +41,26 @@ Blocked by: 02, 03
   `"database":true`.
 - Da rede de casa, nem a 3000 nem a 5432 respondem no IP do PC.
 - O `call.env` tem permissão `600` e não está no repositório.
+
+## Comments
+
+### Em andamento (04/12/2026)
+
+- Escritos: `deploy/wsl/compose.yaml`, `initdb/01-papel-call.sh`, `call.env.example`, `comum.sh`,
+  `instalar.sh`, `atualizar.sh`, a seção 3 do `LEIA.md` e `scripts/teste-compose-producao.sh`.
+- Mudanças em relação ao "O que fazer": as senhas do banco ficam num `db.env` à parte, geradas pelo
+  `instalar.sh` (o call-server não recebe a senha do superusuário); o `TUNNEL_TOKEN` fica para a
+  issue 05; o teste é em bash, para rodar no Ubuntu do próprio PC servidor.
+- **Ainda não testado de ponta a ponta.** Na nuvem, o build da imagem não alcança o apt de dentro do
+  contêiner (rede da sessão). Próximo passo: rodar `bash scripts/teste-compose-producao.sh` no
+  Ubuntu do PC servidor e corrigir o que falhar.
+
+### Testado no PC (04/12/2026)
+
+- `bash scripts/teste-compose-producao.sh` no Ubuntu 24.04 do WSL (Docker 29.10, Compose 5.8):
+  "Tudo certo", as 21 conferências, e a cópia de teste apagada no fim.
+- A primeira rodada falhou no build: os estágios `server` e `web` do `deploy/Dockerfile` compilam
+  ao mesmo tempo e descompactavam o mesmo crate no cache do registry ("File exists"). Corrigido com
+  `sharing=locked` no registry e um cache de `target` para cada estágio.
+- Falta, com o dono: o `instalar.sh` de verdade com os segredos reais, o reinício sem login e a
+  conferência da 3000 e da 5432 a partir da rede de casa.

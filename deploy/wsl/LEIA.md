@@ -152,3 +152,113 @@ Ele só lê e confere:
 3. Faça login e rode no Ubuntu `uptime -s`.
 
 A hora mostrada precisa ser **anterior** ao seu login: o WSL subiu sozinho. Rode o script de novo.
+
+## 3. O Call no ar: o banco e a API (issue 04)
+
+O `deploy/wsl/compose.yaml` sobe dois contêineres:
+
+- `db`: o Postgres 17, sem nenhuma porta aberta. Os dados ficam no volume `call_pgdata`, dentro do
+  disco virtual do WSL;
+- `server`: o call-server, compilado aqui mesmo a partir do `deploy/Dockerfile`. Ele responde só no
+  `127.0.0.1:3000` do Ubuntu, que a rede de casa não alcança. O túnel (issue 05) é que vai levá-lo à
+  internet.
+
+Os dois voltam sozinhos depois de um reinício (`restart: unless-stopped`), e os logs giram em 10
+arquivos de 10 MB.
+
+### 3.1 Baixar o repositório no Ubuntu
+
+No Ubuntu:
+
+```bash
+git clone https://github.com/ncfcj/call.git ~/call
+```
+
+Enquanto o PR da issue 04 não entrar na `main`, use o branch dele:
+`git -C ~/call checkout servidor-em-casa-04`.
+
+### 3.2 Testar antes de instalar (opcional, recomendado)
+
+```bash
+bash ~/call/scripts/teste-compose-producao.sh
+```
+
+Ele sobe uma cópia de teste, com outro nome, outra porta e segredos falsos, confere tudo e apaga a
+cópia no fim. A primeira vez compila a imagem inteira e demora (de 10 a 30 minutos, conforme o
+PC); a instalação de verdade aproveita o cache. No fim precisa aparecer "Tudo certo".
+
+### 3.3 Instalar
+
+```bash
+~/call/deploy/wsl/instalar.sh call.SEU-DOMINIO
+```
+
+Troque `call.SEU-DOMINIO` pelo nome que o Call vai ter (por exemplo `call.exemplo.com.br`). Sem o
+domínio comprado ainda, use o nome planejado: ele vai para o `WEB_ORIGIN` e pode ser corrigido
+depois no `call.env`.
+
+Na primeira vez, ele cria a pasta `~/call-env`, só sua, com dois arquivos:
+
+- `db.env`: as senhas do banco, geradas na hora. Ninguém precisa digitá-las, mas **copie o arquivo
+  para o gerenciador de senhas**: sem ele, um backup do banco não volta;
+- `call.env`: a configuração do Call, com o `JWT_SECRET` gerado e a senha do banco já na
+  `DATABASE_URL`.
+
+Ele para e pede para preencher o `call.env`:
+
+```bash
+nano ~/call-env/call.env
+```
+
+Troque cada `PREENCHA`:
+
+- `LIVEKIT_URL`, `LIVEKIT_API_KEY` e `LIVEKIT_API_SECRET`: os mesmos do Render (painel do Render →
+  o serviço → Environment), ou novos do painel do LiveKit Cloud;
+- `SIGNUP_CODE`: o código de cadastro, com 16 caracteres ou mais (`openssl rand -hex 16` gera um).
+  Pode ser o mesmo do Render;
+- `SENTRY_DSN`, opcional: tire o `#` e cole o DSN para manter o Sentry.
+
+Salve (`Ctrl+O`, `Enter`, `Ctrl+X`) e rode o mesmo comando de novo. Ele compila a imagem, sobe os
+dois contêineres e espera o `/health`. No fim precisa aparecer "No ar".
+
+### 3.4 Conferir
+
+No Ubuntu:
+
+```bash
+curl http://127.0.0.1:3000/health
+cd ~/call/deploy/wsl && docker compose ps
+```
+
+O `/health` responde `"database":true`, e os dois contêineres aparecem como `running` (o `db` com
+`healthy`). Depois, **o teste que importa**: reinicie o PC sem fazer login, espere 5 minutos, entre
+e rode o `curl` de novo.
+
+Da rede de casa (de outro computador ou do celular), `http://IP-DO-PC:3000` **não pode** abrir.
+
+### 3.5 Atualizar
+
+Quando sair uma versão nova na `main`:
+
+```bash
+~/call/deploy/wsl/atualizar.sh
+```
+
+Ele baixa a `main`, compila, troca o `server` e espera o `/health` por 60 s. Se a versão nova não
+subir, ele volta sozinho para a anterior e mostra o fim do log. O banco não volta: as migrations da
+versão nova já rodaram. Por isso as versões só mudam o banco de forma compatível.
+
+### 3.6 Comandos do dia a dia
+
+Na pasta `~/call/deploy/wsl`:
+
+| Para | Comando |
+| --- | --- |
+| Ver o estado | `docker compose ps` |
+| Ver o log da API | `docker compose logs --tail 100 -f server` |
+| Reiniciar a API | `docker compose restart server` |
+| Parar tudo | `docker compose stop` |
+| Subir tudo | `docker compose up -d` |
+
+**Nunca rode `docker compose down -v`** nem `docker volume rm call_pgdata`: o `-v` apaga o volume do
+banco. O `down` sem `-v` não apaga dados.
