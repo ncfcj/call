@@ -41,7 +41,7 @@ impl LiveKit {
         Self { url: url.into(), api_key: api_key.into(), api_secret: api_secret.into() }
     }
 
-    /// Token para `user` entrar no canal de voz `channel`: só áudio do microfone, sem dados.
+    /// Token para `user` entrar no canal de voz `channel`: o microfone e a tela, sem dados.
     pub fn join_token(&self, user: &User, channel: ChannelId) -> anyhow::Result<String> {
         let grants = VideoGrants {
             room_join: true,
@@ -49,7 +49,7 @@ impl LiveKit {
             can_publish: Some(true),
             can_subscribe: Some(true),
             can_publish_data: Some(false),
-            can_publish_sources: vec!["microphone".to_owned()],
+            can_publish_sources: vec!["microphone".to_owned(), "screen_share".to_owned()],
             // can_update_own_metadata fica no padrão do LiveKit, que é não poder.
             ..Default::default()
         };
@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn join_token_allows_only_the_microphone_in_that_room() {
+    fn join_token_allows_only_the_microphone_and_the_screen_in_that_room() {
         let channel = ChannelId(Uuid::from_u128(42));
         let jwt = livekit().join_token(&user(), channel).unwrap();
         let claims =
@@ -152,7 +152,7 @@ mod tests {
         assert_eq!(claims.video.can_subscribe, Some(true));
         assert_eq!(claims.video.can_publish_data, Some(false));
         assert!(!claims.video.can_publish_data() && !claims.video.can_update_own_metadata());
-        assert_eq!(claims.video.can_publish_sources, ["microphone"]);
+        assert_eq!(claims.video.can_publish_sources, ["microphone", "screen_share"]);
         assert!(!claims.video.room_admin && !claims.video.room_create && !claims.video.room_list);
         assert_eq!(claims.exp - claims.nbf, usize::try_from(VOICE_TOKEN_TTL.as_secs()).unwrap());
         assert_eq!(claims.room_config.unwrap().max_participants, VOICE_MAX_PARTICIPANTS);

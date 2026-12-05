@@ -1,0 +1,21 @@
+# Perfis de qualidade, miniaturas no seletor e atalho para parar
+
+Status: needs-triage
+Prioridade: baixa (18)
+Depende de: 01.
+
+## O que fazer
+
+- Dois perfis: **texto** (resolução alta, 5 a 15 quadros) e **movimento** (720p a 1080p, 30
+  quadros), escolhidos no diálogo e guardados no `config.txt`.
+- Miniaturas das telas e janelas no diálogo de compartilhar.
+- Um atalho global para parar de compartilhar, na aba de atalhos da voz.
+- Cenário de medição no `scripts/medir.ps1`: quem manda e quem assiste.
+- Teste próprio: HDR, dois monitores com escalas diferentes e janela minimizada.
+
+## Como conferir
+
+- Testes de unidade: o perfil virando resolução e taxa.
+- No `teste-compartilhamento-de-tela.ps1`: os dois perfis, as miniaturas e o atalho.
+
+## Comments

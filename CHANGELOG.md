@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.18.0
+
+- Compartilhe a sua tela inteira ou uma janela numa chamada, pelo botão com o monitor ao lado do desligar.
+- Quem está compartilhando ganha o selo AO VIVO; clique nele para assistir à tela da pessoa no meio do app.
+
 ## 0.17.1
 
 - O servidor se recusa a subir na internet sem o código de convite para criar conta, também fora do Render.

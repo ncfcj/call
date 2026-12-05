@@ -11,6 +11,7 @@ mod mic_test;
 mod moderation;
 mod ptt;
 mod ringtone;
+mod screen;
 mod session;
 mod settings;
 mod taskbar;

@@ -38,6 +38,7 @@ use crate::{
     moderation::{self, Item},
     ptt::{self, Ptt},
     ringtone::{self, Clip, Ringer},
+    screen,
     settings::{self, Alerts, Settings},
     taskbar, theme,
     voice::{self, Call, Device},
@@ -237,6 +238,18 @@ pub enum Msg {
     PreviewRingtone,
     /// Volta ao toque padrão.
     DefaultRingtone,
+    /// Abre o diálogo de compartilhar a tela (e busca as telas e janelas) ou fecha.
+    SharePicker(bool),
+    ShareSources(Vec<screen::Source>),
+    /// Compartilha esta tela ou janela.
+    Share(screen::Source),
+    /// Resposta de compartilhar, na chamada `session`.
+    Shared(u64, Result<screen::Share, String>),
+    StopShare,
+    /// Assiste à tela de alguém (pela identidade) ou para (`None`).
+    Watch(Option<String>),
+    /// Um quadro da tela assistida.
+    ScreenFrame(iced::widget::image::Handle),
 }
 
 /// As seções das Configurações.
@@ -459,6 +472,10 @@ pub struct Chat {
     ringtone: Option<(String, Arc<Clip>)>,
     /// O toque tocando nas Configurações.
     preview: Option<Ringer>,
+    /// O diálogo de compartilhar aberto, com as telas e janelas (vazio enquanto busca).
+    share_picker: Option<Vec<screen::Source>>,
+    /// O último quadro da tela assistida.
+    screen_frame: Option<iced::widget::image::Handle>,
 }
 
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
@@ -547,6 +564,8 @@ impl Chat {
             transfer_to_leave: false,
             ringtone: None,
             preview: None,
+            share_picker: None,
+            screen_frame: None,
         };
         let guilds = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
         let ringtone = match saved.ringtone {
@@ -1056,6 +1075,60 @@ impl Chat {
                 }
             }
             Msg::LeaveVoice => return self.leave_voice(),
+            Msg::SharePicker(true) => {
+                self.share_picker = Some(Vec::new());
+                return Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(screen::sources).await.unwrap_or_default()
+                    },
+                    Msg::ShareSources,
+                );
+            }
+            Msg::SharePicker(false) => self.share_picker = None,
+            Msg::ShareSources(list) => {
+                if let Some(picker) = &mut self.share_picker {
+                    *picker = list;
+                }
+            }
+            Msg::Share(source) => {
+                self.share_picker = None;
+                let Some((room, session)) =
+                    self.call.as_ref().and_then(|c| Some((c.room()?, c.session)))
+                else {
+                    return Task::none();
+                };
+                return Task::perform(screen::start(room, source), move |res| {
+                    Msg::Shared(session, res)
+                });
+            }
+            Msg::Shared(session, res) => {
+                match (self.call.as_mut().filter(|c| c.session == session), res) {
+                    (Some(call), Ok(share)) => {
+                        call.set_share(Some(share));
+                        call.refresh(self.controls.deafened, &self.volumes);
+                    }
+                    // Saiu da voz enquanto começava.
+                    (None, Ok(share)) => share.stop(),
+                    (_, Err(err)) => {
+                        log::error!("tela: não começou ({err})");
+                        self.notify(format!("Não consegui compartilhar a tela: {err}"));
+                    }
+                }
+            }
+            Msg::StopShare => {
+                if let Some(call) = &mut self.call {
+                    call.set_share(None);
+                    call.refresh(self.controls.deafened, &self.volumes);
+                }
+            }
+            Msg::Watch(who) => {
+                self.screen_frame = None;
+                if let Some(call) = &mut self.call {
+                    call.watching = who;
+                    call.refresh(self.controls.deafened, &self.volumes);
+                }
+            }
+            Msg::ScreenFrame(frame) => self.screen_frame = Some(frame),
             Msg::PlaceCall(channel) => return self.place_call(channel),
             Msg::AcceptCall => {
                 let Some(call) = self.dm_call.as_mut().filter(|c| c.ringing_me()) else {
@@ -1644,7 +1717,11 @@ impl Chat {
             true => iced::time::every(Duration::from_millis(100)).map(|_| Msg::Meter),
             false => iced::Subscription::none(),
         };
-        iced::Subscription::batch([call, held, capture, meter])
+        let screen = match self.call.as_ref().and_then(Call::watched_track) {
+            Some((sid, track)) => screen::subscription(sid, track).map(Msg::ScreenFrame),
+            None => iced::Subscription::none(),
+        };
+        iced::Subscription::batch([call, held, capture, meter, screen])
     }
 
     // --- WebSocket --------------------------------------------------------------------------
@@ -2172,6 +2249,13 @@ impl Chat {
             center(self.restrictions_dialog(dialog)).into()
         } else if self.friends_open {
             self.friends_page()
+        } else if let Some(screen) = self
+            .call
+            .as_ref()
+            .filter(|c| c.guild.is_some() && c.guild == self.selected_guild)
+            .and_then(|_| self.screen_view())
+        {
+            screen
         } else if self.selected_guild.is_some() {
             row![self.message_pane(), self.member_list()].into()
         } else {
@@ -2215,6 +2299,9 @@ impl Chat {
         }
         if let Some(confirm) = self.confirm {
             layers.push(modal(self.confirm_dialog(confirm)));
+        }
+        if let Some(sources) = &self.share_picker {
+            layers.push(modal(share_dialog(sources)));
         }
         // Atendido aqui, o diálogo some enquanto a sala conecta.
         if let Some(call) = self.dm_call.as_ref().filter(|c| c.ringing_me() && !c.mine) {
@@ -2700,6 +2787,7 @@ impl Chat {
                         muted,
                         deafened,
                         remote: (!p.local).then(|| p.identity.clone()),
+                        screen: p.screen,
                     }
                 })
                 .collect();
@@ -2717,6 +2805,7 @@ impl Chat {
                         muted: s.muted,
                         deafened: s.deafened,
                         remote: None,
+                        screen: false,
                     })
                     .collect()
             })
@@ -2726,6 +2815,38 @@ impl Chat {
     }
 
     /// Acima do usuário, durante uma chamada: o estado da conexão e o botão de sair.
+    /// A tela que você assiste, com quem é e o botão de parar de assistir.
+    fn screen_view(&self) -> Option<Element<'_, Msg>> {
+        let call = self.call.as_ref()?;
+        let who = call.watching.as_deref()?;
+        let name = call.participants.iter().find(|p| p.identity == who).map_or("", |p| &p.name);
+        let body: Element<'_, Msg> = match &self.screen_frame {
+            Some(frame) => iced::widget::image(frame.clone())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .content_fit(iced::ContentFit::Contain)
+                .into(),
+            None => center(text("Carregando a tela...").color(theme::MUTED)).into(),
+        };
+        let top = row![
+            text!("Tela de {name}").size(16).font(bold()),
+            space().width(Length::Fill),
+            button(text("Parar de assistir").size(13))
+                .padding([6, 14])
+                .on_press(Msg::Watch(None))
+                .style(theme::secondary_button),
+        ]
+        .align_y(iced::Alignment::Center);
+        Some(
+            container(column![top, body].spacing(12))
+                .padding(16)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(|_| panel(theme::SURFACE_DARK))
+                .into(),
+        )
+    }
+
     fn voice_panel(&self, call: &Call) -> Element<'_, Msg> {
         let (label, color) = match call.status {
             voice::Status::Connecting => ("Conectando à voz...", theme::MUTED),
@@ -2751,18 +2872,25 @@ impl Chat {
         } else {
             ("Desligar", Msg::EndCall)
         };
-        let go =
-            button(column![text(label).size(12).color(color).font(bold()), text(name).size(12)])
-                .width(Length::Fill)
-                .padding([4, 6])
-                .on_press(Msg::GoToVoice)
-                .style(|t, s| row_button(t, s, false));
+        let mut info = column![text(label).size(12).color(color).font(bold()), text(name).size(12)];
+        if call.sharing() {
+            info = info.push(text("Compartilhando a tela").size(12).color(theme::ONLINE));
+        }
+        let go = button(info)
+            .width(Length::Fill)
+            .padding([4, 6])
+            .on_press(Msg::GoToVoice)
+            .style(|t, s| row_button(t, s, false));
         let go = tip(
             go,
             if call.guild.is_some() { "Ir para o servidor" } else { "Ir para a chamada" },
             tooltip::Position::Top,
         );
-        row![go, hang_up(msg, leave, 32.0)].spacing(6).align_y(iced::Alignment::Center).into()
+        let share = share_button(call.sharing(), call.room().is_some(), 32.0);
+        row![go, share, hang_up(msg, leave, 32.0)]
+            .spacing(6)
+            .align_y(iced::Alignment::Center)
+            .into()
     }
 
     /// As Configurações: as abas das seções, a seção aberta e o botão de fechar.
@@ -3770,30 +3898,36 @@ impl Chat {
             let lit = speaking(id);
             let label = text(name.to_owned()).size(13);
             let label = if here { label } else { label.color(theme::MUTED) };
-            container(
-                column![
-                    avatar_sized(name, iced::Color::TRANSPARENT, (tile_h * 0.3).max(64.0)),
-                    label
-                ]
-                .spacing(8)
-                .align_x(iced::Alignment::Center),
-            )
-            .center_x(tile_w)
-            .center_y(tile_h)
-            .style(move |_| container::Style {
-                background: Some(theme::SURFACE_CARD.into()),
-                border: Border {
-                    color: if lit {
-                        theme::ONLINE
-                    } else {
-                        iced::Color { a: 0.06, ..iced::Color::WHITE }
+            let mut inner = column![
+                avatar_sized(name, iced::Color::TRANSPARENT, (tile_h * 0.3).max(64.0)),
+                label
+            ]
+            .spacing(8)
+            .align_x(iced::Alignment::Center);
+            let me = id == self.me.id;
+            if let Some(p) = voice
+                .and_then(|c| c.participants.iter().find(|p| p.identity == id.to_string()))
+                .filter(|p| p.screen)
+            {
+                inner = inner.push(live((!me).then(|| p.identity.clone())));
+            }
+            container(inner)
+                .center_x(tile_w)
+                .center_y(tile_h)
+                .style(move |_| container::Style {
+                    background: Some(theme::SURFACE_CARD.into()),
+                    border: Border {
+                        color: if lit {
+                            theme::ONLINE
+                        } else {
+                            iced::Color { a: 0.06, ..iced::Color::WHITE }
+                        },
+                        width: if lit { 2.0 } else { 1.0 },
+                        radius: 8.0.into(),
                     },
-                    width: if lit { 2.0 } else { 1.0 },
-                    radius: 8.0.into(),
-                },
-                ..container::Style::default()
-            })
-            .into()
+                    ..container::Style::default()
+                })
+                .into()
         };
         // Conectada, a voz não precisa de aviso: só o que ainda não está certo aparece.
         let status = match (call.active(), voice.map(|c| c.status)) {
@@ -3805,7 +3939,9 @@ impl Chat {
         };
         let controls = if call.active() {
             let [mic, sound] = voice_toggles(self.controls, 44.0);
-            row![mic, sound, hang_up(Msg::EndCall, "Desligar", 44.0)]
+            let sharing = voice.is_some_and(Call::sharing);
+            let share = share_button(sharing, voice.is_some_and(|c| c.room().is_some()), 44.0);
+            row![mic, sound, share, hang_up(Msg::EndCall, "Desligar", 44.0)]
         } else {
             row![
                 button(
@@ -3833,7 +3969,12 @@ impl Chat {
         } else {
             peer_tile
         };
-        let tiles = row![tile(&self.me.display_name, self.me.id, true), peer_tile].spacing(8);
+        let tiles: Element<'_, Msg> = match self.screen_view() {
+            Some(screen) => screen,
+            None => {
+                row![tile(&self.me.display_name, self.me.id, true), peer_tile].spacing(8).into()
+            }
+        };
         let mut center_col = column![tiles].spacing(16).align_x(iced::Alignment::Center);
         if let Some(status) = status {
             center_col = center_col.push(text(status).size(13).color(theme::MUTED));
@@ -4223,6 +4364,8 @@ struct VoiceRow {
     deafened: bool,
     /// Outra pessoa na sua chamada, pela identidade: dá para mudar o volume dela.
     remote: Option<String>,
+    /// Está compartilhando a tela (só se sabe estando na chamada).
+    screen: bool,
 }
 
 pub fn bold() -> Font {
@@ -4301,6 +4444,7 @@ const PHONE: &[u8] = include_bytes!("../assets/phone.svg");
 const PHONE_BADGE: &[u8] = include_bytes!("../assets/phone-badge.svg");
 const HANGUP: &[u8] = include_bytes!("../assets/hangup.svg");
 const MIC: &[u8] = include_bytes!("../assets/mic.svg");
+const SCREEN: &[u8] = include_bytes!("../assets/screen.svg");
 const MIC_OFF: &[u8] = include_bytes!("../assets/mic-off.svg");
 const HEADSET: &[u8] = include_bytes!("../assets/headset.svg");
 const HEADSET_OFF: &[u8] = include_bytes!("../assets/headset-off.svg");
@@ -4363,6 +4507,91 @@ fn hang_up<'a>(msg: Msg, tip: &'a str, side: f32) -> Element<'a, Msg> {
             .on_press(msg)
             .style(theme::danger_button),
         tip,
+    )
+}
+
+/// Compartilhar a tela, ou parar (verde enquanto compartilha). Desligado até a voz conectar.
+fn share_button<'a>(sharing: bool, enabled: bool, side: f32) -> Element<'a, Msg> {
+    let msg = if sharing { Msg::StopShare } else { Msg::SharePicker(true) };
+    bar_tip(
+        button(center(icon(SCREEN, side * 0.5, Some(iced::Color::WHITE))))
+            .width(side)
+            .height(side)
+            .padding(0)
+            .on_press_maybe(enabled.then_some(msg))
+            .style(if sharing { theme::success_button } else { theme::secondary_button }),
+        if sharing { "Parar de compartilhar" } else { "Compartilhar a tela" },
+    )
+}
+
+/// O selo "AO VIVO" de quem compartilha a tela. Dos outros (`watch` com a identidade), é o
+/// botão de assistir; o seu é só o aviso.
+fn live<'a>(watch: Option<String>) -> Element<'a, Msg> {
+    let label = text("AO VIVO").size(10).font(bold()).color(iced::Color::WHITE);
+    match watch {
+        Some(identity) => tip(
+            button(label)
+                .padding([1, 6])
+                .on_press(Msg::Watch(Some(identity)))
+                .style(theme::danger_button),
+            "Assistir à tela",
+            tooltip::Position::Top,
+        ),
+        None => container(label)
+            .padding([1, 6])
+            .style(|_| container::Style {
+                background: Some(theme::DANGER.into()),
+                border: Border { radius: 4.0.into(), ..Border::default() },
+                ..container::Style::default()
+            })
+            .into(),
+    }
+}
+
+/// O diálogo de compartilhar: as telas e as janelas abertas. Clicar numa já compartilha.
+fn share_dialog(sources: &[screen::Source]) -> Element<'_, Msg> {
+    let rows: Vec<Element<'_, Msg>> = sources
+        .iter()
+        .map(|s| {
+            let line = row![
+                pill(if s.window { "janela" } else { "tela" }),
+                text(s.title.clone()).size(14)
+            ]
+            .spacing(10)
+            .align_y(iced::Alignment::Center);
+            button(line)
+                .width(Length::Fill)
+                .padding([6, 10])
+                .on_press(Msg::Share(s.clone()))
+                .style(|t, st| row_button(t, st, false))
+                .into()
+        })
+        .collect();
+    let body: Element<'_, Msg> = if rows.is_empty() {
+        container(text("Procurando telas e janelas...").size(13).color(theme::MUTED))
+            .padding(14)
+            .into()
+    } else {
+        scrollable(Column::with_children(rows).spacing(2).padding(6)).into()
+    };
+    dialog_card(
+        480,
+        520,
+        column![
+            text("Compartilhar a tela").size(20).font(bold()),
+            text("Escolha uma tela inteira ou uma janela. Quem está na chamada pode assistir.")
+                .size(13)
+                .color(theme::MUTED),
+            container(body).width(Length::Fill).height(Length::Fill).style(|_| section_style()),
+            row![
+                space().width(Length::Fill),
+                button("Cancelar")
+                    .padding([6, 14])
+                    .on_press(Msg::SharePicker(false))
+                    .style(theme::secondary_button),
+            ],
+        ]
+        .spacing(12),
     )
 }
 
@@ -4526,6 +4755,9 @@ fn voice_member<'a>(row: &VoiceRow) -> Element<'a, Msg> {
     };
     if let Some(flag) = flag {
         line = line.push(text(flag).size(12).color(theme::MUTED));
+    }
+    if row.screen {
+        line = line.push(live(row.remote.clone()));
     }
     container(line).padding(iced::Padding::ZERO.left(24).top(2).bottom(2)).into()
 }

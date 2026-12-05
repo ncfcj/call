@@ -4,7 +4,8 @@ Status: needs-triage
 Prioridade: baixa (17) — trabalho grande; destrava o compartilhamento de tela
 Depende de: nada para o vídeo nos canais de voz de servidor; `chamada-privada` para o vídeo na
 chamada privada
-Bloqueia: `compartilhamento-de-tela` (reaproveita a publicação e a exibição de vídeo)
+Bloqueia: nada. A publicação e a exibição de vídeo já existem no `desktop/src/screen.rs`
+(compartilhamento-de-tela 01): a câmera reusa as duas.
 
 ## Objetivo
 

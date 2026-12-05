@@ -1,8 +1,8 @@
 # Compartilhamento de tela
 
-Status: needs-triage
-Prioridade: baixa (18) — depende da chamada de vídeo
-Depende de: `chamada-de-video` (publicação e exibição de vídeo no app)
+Status: ready-for-agent
+Prioridade: baixa (18)
+Depende de: nada (triado em 05/12: vem antes da `chamada-de-video`, que reusa o vídeo daqui)
 Bloqueia: `acesso-a-tela-compartilhada`, `jogo-remoto`
 
 ## Objetivo
