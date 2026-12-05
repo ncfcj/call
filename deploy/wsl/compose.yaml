@@ -112,5 +112,22 @@ services:
     restart: unless-stopped
     <<: *logs
 
+  # O Portainer: painel web dos contêineres, para ver de outro PC da rede de casa. Fica de fora até
+  # o portainer.sh ligar (ele cria ~/call-env/portainer.ligado; o comum.sh liga o perfil).
+  # Atenção: com o socket do Docker, quem entra no Portainer manda no PC. Só na rede de casa, com o
+  # firewall do Windows restrito a ela, e nunca no túnel aberto. Guia: LEIA.md, seção 3.9.
+  portainer:
+    image: portainer/portainer-ce:2.45.4
+    profiles: [portainer]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer:/data
+    # HTTPS com certificado próprio do Portainer; o navegador avisa na primeira vez.
+    ports:
+      - ${CALL_PORTAINER_PORTA:-9443}:9443
+    restart: unless-stopped
+    <<: *logs
+
 volumes:
   pgdata:
+  portainer:
