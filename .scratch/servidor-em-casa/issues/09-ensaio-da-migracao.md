@@ -46,3 +46,8 @@ Blocked by: 04
   papel do Neon (senha com `@` na URL, que não aparece na saída).
 - Falta, com o dono: o ensaio com o Neon de verdade (o `pg_dump` pela internet e o tamanho real) e
   o login pelo `teste.<domínio>`, que depende do túnel (issue 05). Os tempos vão para a issue 10.
+### Decisões do dono (05/12/2026)
+
+- Sem ensaio (decisão 8): o `migrar-banco.sh` roda direto na virada (issue 10), com
+  `--substituir`. O teste com o app atual e a `CALL_API_URL`, no passo 4 da virada, faz o papel do
+  login no ensaio. A seção 5.2 do `LEIA.md` fica como opção, se um dia valer medir o tempo antes.
