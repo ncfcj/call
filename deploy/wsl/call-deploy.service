@@ -1,0 +1,13 @@
+# Os deploys pedidos no GitHub (deploy-github.sh). Instalado em /etc/systemd/system pelo
+# instalar-deploy.sh, que troca __USUARIO__ e __REPO__. Disparado pelo call-deploy.timer a cada
+# minuto; o log: journalctl -u call-deploy
+[Unit]
+Description=Deploy do Call pedido no GitHub (deploy/wsl/deploy-github.sh)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=__USUARIO__
+ExecStart=__REPO__/deploy/wsl/deploy-github.sh

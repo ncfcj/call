@@ -251,7 +251,8 @@ Quando sair uma versão nova na `main`:
 
 Ele baixa a `main`, compila, troca o `server` e espera o `/health` por 60 s. Se a versão nova não
 subir, ele volta sozinho para a anterior e mostra o fim do log. O banco não volta: as migrations da
-versão nova já rodaram. Por isso as versões só mudam o banco de forma compatível.
+versão nova já rodaram. Por isso as versões só mudam o banco de forma compatível. Com
+`--ref <commit>`, ele publica um commit da `main` (o deploy pelo GitHub, seção 3.8, usa este).
 
 ### 3.6 Comandos do dia a dia
 
@@ -299,6 +300,38 @@ O firewall do Windows não precisa de regra nova, e nada de `netsh portproxy`.
 
 Para trocar o token (por exemplo, se ele vazar: no painel, o túnel → **Refresh token**), repita o
 passo 2 e rode `COMPOSE_PROFILES=tunel docker compose up -d --force-recreate cloudflared`.
+
+### 3.8 Deploy pelo GitHub
+
+Depois de ligado, uma versão nova do servidor vai ao ar por um botão no GitHub, sem entrar no PC.
+
+**Ligar, uma vez:**
+
+1. No GitHub: **foto do perfil → Settings → Developer settings → Personal access tokens →
+   Fine-grained tokens → Generate new token**.
+   - **Repository access:** "Only select repositories" → `ncfcj/call`.
+   - **Permissions → Repository permissions → Deployments:** "Read and write". Nenhuma outra.
+   - Validade: a maior que aceitar (anote para trocar antes de vencer).
+2. No Ubuntu (ele pede o token, sem eco, e a senha do sudo):
+
+   ```bash
+   ~/call/deploy/wsl/instalar-deploy.sh
+   ```
+
+**Publicar uma versão:**
+
+1. Com o PR na `main` e a CI verde: **Actions → Deploy do servidor → Run workflow**. O campo
+   aceita um commit da `main` (o padrão é o último).
+2. Em até 1 minuto, o PC pega o pedido e roda o `atualizar.sh` naquele commit. Se a versão nova
+   não subir, ele volta para a anterior, como na seção 3.5.
+3. O resultado aparece em **Deployments → producao**, na página do repositório: "success" ou
+   "failure". O log fica no PC: `journalctl -u call-deploy -n 100`.
+
+O workflow só cria o pedido; quem publica é o PC, que busca no GitHub (nada entra no PC, e nenhum
+pull request de fora roda aqui). O `atualizar.sh` recusa um commit que não esteja na `main`.
+
+Para trocar o token (vencido, ou se vazar: revogue no GitHub), rode o `instalar-deploy.sh` de novo.
+Para desligar: `sudo systemctl disable --now call-deploy.timer`.
 
 ## 4. O backup do banco (issue 06)
 

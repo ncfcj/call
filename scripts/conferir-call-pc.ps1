@@ -95,6 +95,14 @@ $ultimo = Invoke-Wsl "journalctl -u call-backup --no-pager -o cat | grep 'backup
 if ($proximo) { Write-Host "  próximo backup: $proximo" }
 if ($ultimo) { Write-Host "  último: $ultimo" }
 
+Write-Host "`n=== O túnel e o deploy"
+$tunel = Invoke-Wsl "docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' $Projeto-cloudflared-1"
+Test-Step "cloudflared rodando e saudável" ($tunel -eq "running healthy") "($tunel; veja a seção 3.7 do LEIA.md)"
+$deploy = Invoke-Wsl "systemctl is-active call-deploy.timer"
+Test-Step "o timer call-deploy ativo" ($deploy -eq "active") "($deploy; veja a seção 3.8 do LEIA.md)"
+$ultimoDeploy = Invoke-Wsl "journalctl -u call-deploy --no-pager -o cat | grep -E 'no ar|falhou' | tail -1"
+if ($ultimoDeploy) { Write-Host "  último deploy: $ultimoDeploy" }
+
 Write-Host ""
 $total = $script:falhas + $falhasWsl
 if ($total -eq 0) {
