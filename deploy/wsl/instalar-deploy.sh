@@ -26,7 +26,9 @@ fi
 # O token precisa ler os deployments do repositório.
 resposta=$(curl -sS --max-time 20 -w '\n%{http_code}' -H "Authorization: Bearer $token" \
     -H "Accept: application/vnd.github+json" "$api/repos/$repo/deployments?environment=producao&per_page=1")
+# A última linha é o código HTTP (do -w); o resto, o JSON.
 codigo=${resposta##*$'\n'}
+corpo=${resposta%$'\n'*}
 if [[ $codigo != 200 ]]; then
     echo "O GitHub recusou o token (HTTP $codigo). Confira o repositório e a permissão." >&2
     exit 1
@@ -42,8 +44,8 @@ echo "Gravei $CALL_ENV_DIR/github.env."
 mkdir -p "$estado"
 python3 -c '
 import json, sys
-d = json.loads(sys.stdin.read().rsplit("\n", 1)[0])
-print(d[0]["id"] if d else 0)' <<<"$resposta" >"$estado/deploy-ultimo"
+d = json.load(sys.stdin)
+print(d[0]["id"] if d else 0)' <<<"$corpo" >"$estado/deploy-ultimo"
 
 repo_dir=$(cd ../.. && pwd)
 servico=$(mktemp)
