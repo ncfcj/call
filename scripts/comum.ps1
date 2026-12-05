@@ -39,8 +39,11 @@ function Test-Step([string]$Name, [bool]$Ok, [string]$Detail = "") {
     }
 }
 
+# Com o cadastro fechado (SIGNUP_CODE no servidor), o código vem de $env:CALL_INVITE_CODE.
 function New-User([string]$Name) {
-    $r = Invoke-Api POST "/auth/register" @{ username = $Name; display_name = $Name; password = "senha-forte-1" }
+    $body = @{ username = $Name; display_name = $Name; password = "senha-forte-1" }
+    if ($env:CALL_INVITE_CODE) { $body.invite_code = $env:CALL_INVITE_CODE }
+    $r = Invoke-Api POST "/auth/register" $body
     Test-Step "cadastra $Name" ($r.Status -eq 201) "(status $($r.Status))"
     return $r.Body.access_token
 }
