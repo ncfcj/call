@@ -74,6 +74,7 @@ Blocked by: 01, 04, 05, 06, 07, 08, 09
 - Atualizar o `README.md`, o `Plano de MVP.md` e a spec `api-gateway`, e o padrão do `-Api` dos
   `scripts\teste-desktop-*.ps1`, que ainda apontam para o Render.
 - Apagar da pasta dos backups os `migracao-*.dump`, quando o prazo terminar.
+- O LiveKit no PC (issue 12), com o Call já estável no PC.
 
 ## Comments
 

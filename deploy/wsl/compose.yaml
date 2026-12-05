@@ -1,9 +1,10 @@
-# O Call em produção no PC servidor: o banco e a API. Rode a partir desta pasta, no Ubuntu do WSL;
-# o instalar.sh e o atualizar.sh fazem isso por você. Guia: deploy/wsl/LEIA.md.
+# O Call em produção no PC servidor: o banco, a API e, se ligado, o LiveKit. Rode a partir desta
+# pasta, no Ubuntu do WSL; o instalar.sh e o atualizar.sh fazem isso por você. Guia: deploy/wsl/LEIA.md.
 #
 # Os segredos ficam fora do repositório, em ~/call-env (CALL_ENV_DIR troca a pasta):
 #   db.env   — as senhas do banco (o instalar.sh as gera);
-#   call.env — a configuração do call-server.
+#   call.env — a configuração do call-server;
+#   livekit.env — as chaves do LiveKit, só com ele ligado (livekit.sh).
 # CALL_PORTA troca a porta do /health no 127.0.0.1 do WSL (3000 por padrão).
 # CALL_IMAGEM troca o nome da imagem (o teste usa outro, para não mexer na de produção).
 name: call
@@ -52,6 +53,61 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    stop_grace_period: 30s
+    restart: unless-stopped
+    <<: *logs
+
+  # O Cloudflare Tunnel (issue 05): a única entrada da internet, sem porta aberta no roteador. Os
+  # nomes públicos ficam no painel do Cloudflare e apontam para nomes desta rede (http://server:3000).
+  # Fica de fora até existir o ~/call-env/tunnel.env, com o TUNNEL_TOKEN; o comum.sh liga o perfil.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    profiles: [tunel]
+    # Só o token, não o call.env inteiro.
+    env_file: ${CALL_ENV_DIR:-${HOME}/call-env}/tunnel.env
+    environment:
+      # As métricas só dentro do contêiner, para o healthcheck.
+      TUNNEL_METRICS: 127.0.0.1:20241
+    command: tunnel --no-autoupdate run
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+    restart: unless-stopped
+    <<: *logs
+
+  # A voz no próprio PC, em vez do LiveKit Cloud (issue 12). Fica de fora até o livekit.sh ligar:
+  # ele cria o ~/call-env/livekit.env, e o comum.sh liga o perfil quando o arquivo existe.
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    profiles: [livekit]
+    # Só as chaves do LiveKit, não o call.env inteiro.
+    env_file: ${CALL_ENV_DIR:-${HOME}/call-env}/livekit.env
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    # As chaves e o webhook vêm do livekit.env; o webhook vai direto ao server pela rede do compose,
+    # assinado com a mesma chave que o server confere.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        export LIVEKIT_KEYS="$$LIVEKIT_API_KEY: $$LIVEKIT_API_SECRET"
+        export LIVEKIT_CONFIG="$$(cat /etc/livekit.yaml; printf 'webhook:\n  api_key: %s\n  urls:\n    - http://server:3000/livekit/webhook\n' "$$LIVEKIT_API_KEY")"
+        exec /livekit-server
+    # A sinalização (7880) não sai daqui: o túnel a alcança como livekit:7880. A mídia precisa vir
+    # da internet, então estas duas ficam em todas as interfaces. O teste troca as portas de fora
+    # (CALL_LIVEKIT_TCP e CALL_LIVEKIT_UDP); em produção ficam iguais às de dentro, que são anunciadas.
+    ports:
+      - ${CALL_LIVEKIT_TCP:-7881}:7881/tcp
+      - ${CALL_LIVEKIT_UDP:-7882}:7882/udp
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:7880/ | grep -q OK"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 20s
     stop_grace_period: 30s
     restart: unless-stopped
     <<: *logs

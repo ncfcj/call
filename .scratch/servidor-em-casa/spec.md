@@ -183,6 +183,10 @@ A voz já está fora do caminho da API. Mudá-la não ajuda a sair do Render e d
 problema de rede mais difícil. **Fica onde está**: `LIVEKIT_URL` e as chaves vão iguais para o
 `call.env` do PC. Reabrir se o plano grátis do LiveKit acabar ou se o uso passar dele.
 
+> **Mudou em 05/12/2026 (decisão 3):** o dono quer o LiveKit no PC, como parte do compose. A
+> virada acontece com o LiveKit Cloud, como acima; a troca vem depois, na issue 12, com os custos
+> de rede da tabela (porta UDP no roteador, IP público, IP de casa visível).
+
 ## 4. O que fica no lugar do Sentry
 
 O servidor já roda sem `SENTRY_DSN`, sem mudar código. Opções:
@@ -345,6 +349,8 @@ Respostas do dono em 05/12/2026 marcadas com **Decidido**.
    IPv4 público, caso a escolha seja a porta aberta.
    **Decidido:** o Cloudflare Tunnel, quando houver a conta do Cloudflare.
 3. **LiveKit:** recomendado ficar no LiveKit Cloud.
+   **Decidido:** o LiveKit no PC, como parte do compose, mas depois da virada (issue 12). A virada
+   acontece com o LiveKit Cloud; trocar depois é só o `call.env`, sem release.
 4. **Sentry:** manter (grátis) ou sair. O monitor externo no `/health` entra nos dois casos. Com
    o Elastic (issue 11), os erros vão para o Kibana, e o Sentry pode sair.
    **Decidido:** sair do Sentry. Os erros e os logs vão para o Elastic no PC (issue 11); até lá,
