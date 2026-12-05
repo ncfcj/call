@@ -343,3 +343,98 @@ docker compose start server
 
 O `DROP DATABASE` apaga o banco atual: antes, faça um backup dele também
 (`sudo systemctl start call-backup`), mesmo estragado.
+
+## 5. A migração do Neon (issue 09)
+
+O `deploy/wsl/migrar-banco.sh` copia o banco do Neon para o banco do PC e confere a cópia:
+
+- faz o `pg_dump` do Neon num contêiner `postgres:17` descartável (nada a instalar), para a pasta
+  dos backups (`migracao-ida-<data>.dump`);
+- restaura no banco do PC com o papel `call` como dono;
+- compara a contagem de cada tabela e a migration mais recente nos dois lados, e sai com erro se
+  algo diferir;
+- mostra o tempo de cada passo, que dimensiona a janela da virada (issue 10).
+
+A URL do Neon tem a senha do banco. Ela nunca vai num argumento nem num arquivo: o script a lê de
+uma variável que você digita sem aparecer na tela.
+
+### 5.1 Antes
+
+- **A mesma versão nos dois lados.** O Call do PC precisa estar na mesma versão do Render: rode o
+  `~/call/deploy/wsl/atualizar.sh` depois do último deploy do Render. Com versões diferentes, a
+  migration mais recente difere e o script acusa.
+- **O Postgres do PC não pode ser mais velho que o do Neon.** No painel do Neon, o projeto mostra
+  a versão. O PC usa a 17.
+- **A URL direta do Neon:** painel do Neon → o projeto → **Connect** → desligue **Connection
+  pooling** e copie a URL. O endereço sem `-pooler` é o certo para o `pg_dump`.
+- **A pasta dos backups existe** (seção 4). Sem o backup ligado, crie uma: `mkdir -p /mnt/d/call-backups`.
+
+### 5.2 O ensaio, com o Render no ar
+
+O ensaio copia o Neon para um banco à parte, `call_ensaio`, sem parar nada. No Ubuntu:
+
+```bash
+read -rs ORIGEM_URL && export ORIGEM_URL
+~/call/deploy/wsl/migrar-banco.sh --banco call_ensaio
+```
+
+Cole a URL e aperte `Enter` (ela não aparece). No fim precisa aparecer "Migração concluída". Anote
+na issue 10 o tempo de cada passo. Escritas no Render durante a cópia podem gerar diferença de
+poucas linhas nas mensagens; para conferir de novo, sem copiar, acrescente `--so-comparar`.
+
+Para entrar no Call com a sua conta sobre a cópia, suba um call-server de ensaio ao lado do de
+verdade, ligado ao `call_ensaio`:
+
+```bash
+cd ~/call/deploy/wsl
+export DATABASE_URL=$(sed -n 's|^DATABASE_URL=\(.*\)/call$|\1/call_ensaio|p' ~/call-env/call.env)
+docker run -d --name call-ensaio --network call_default --env-file ~/call-env/call.env \
+    -e DATABASE_URL -e BIND_ADDR=0.0.0.0:3000 -p 127.0.0.1:3001:3000 call-server:atual
+unset DATABASE_URL
+curl http://127.0.0.1:3001/health
+```
+
+O `/health` responde `"database":true`. Com o túnel (issue 05), um hostname `teste.<domínio>`
+apontado para `http://call-ensaio:3000` leva o app até ele: faça login com a sua conta e confira
+servidores, canais e mensagens. Sem o túnel ainda, o `/health` já mostra que a cópia sobe.
+
+Quando terminar:
+
+```bash
+docker rm -f call-ensaio
+cd ~/call/deploy/wsl && docker compose exec -T db psql -U postgres -c 'DROP DATABASE call_ensaio'
+unset ORIGEM_URL
+```
+
+### 5.3 Na virada
+
+O roteiro completo é o da issue 10. A parte do banco é: com o Render congelado, parar o `server`,
+copiar por cima do banco `call` (que o call-server criou vazio na instalação) e subir de novo:
+
+```bash
+cd ~/call/deploy/wsl
+docker compose stop server
+read -rs ORIGEM_URL && export ORIGEM_URL
+./migrar-banco.sh --substituir
+docker compose start server
+```
+
+Sem o `--substituir`, o script recusa um banco que já tenha tabelas. Com o `server` no ar, recusa
+mexer no banco `call`.
+
+### 5.4 A volta para o Neon (o rollback)
+
+Se o PC não der certo depois de já ter recebido escritas: congele o PC
+(`docker compose stop server`), crie um **branch novo** no Neon (painel → Branches → New branch), e
+copie o PC para ele:
+
+```bash
+read -rs DESTINO_URL && export DESTINO_URL
+~/call/deploy/wsl/migrar-banco.sh --volta
+```
+
+O destino precisa estar vazio: o script recusa um banco com tabelas e não aceita `--substituir` na
+volta. Depois, aponte o Render para o branch novo.
+
+Os arquivos `migracao-*.dump` ficam na pasta dos backups, e o `backup.sh` não os apaga. Eles têm
+tudo do banco: apague-os quando o prazo da virada terminar.
