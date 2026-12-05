@@ -188,7 +188,11 @@ async fn ring_accept_and_both_get_the_room_token(db: PgPool) {
     assert_eq!(post(&server, &bia, &format!("/dms/{dm}/call/end")).await, StatusCode::NO_CONTENT);
     assert_eq!(a.next_call().await, ended(&dm, "hung_up"));
     assert_eq!(b.next_call().await, ended(&dm, "hung_up"));
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    // O registro na conversa é gravado numa tarefa à parte: esperar o MESSAGE_CREATE dele, e não
+    // um tempo fixo, que não basta num runner da CI carregado.
+    for c in [&mut a, &mut b] {
+        assert_eq!(c.next_of("MESSAGE_CREATE").await["d"]["kind"], "call_ended");
+    }
     let mut removed = server.rooms.removed();
     removed.sort();
     let mut want = vec![(dm.clone(), ana.id.clone()), (dm.clone(), bia.id.clone())];
