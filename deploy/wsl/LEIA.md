@@ -171,7 +171,7 @@ arquivos de 10 MB.
 Um comando no Ubuntu baixa o repositório e instala (troque o endereço pelo do Call):
 
 ```bash
-git clone https://github.com/ncfcj/call.git ~/call && ~/call/deploy/wsl/instalar.sh call.seudominio.com.br
+git clone https://github.com/ncfcj/call.git ~/call && ~/call/deploy/wsl/instalar.sh callserver.com.br
 ```
 
 Sem o domínio comprado ainda, use o nome planejado: ele vai para o `WEB_ORIGIN` e pode ser corrigido
@@ -394,7 +394,7 @@ unset DATABASE_URL
 curl http://127.0.0.1:3001/health
 ```
 
-O `/health` responde `"database":true`. Com o túnel (issue 05), um hostname `teste.<domínio>`
+O `/health` responde `"database":true`. Com o túnel (issue 05), um hostname `teste.callserver.com.br`
 apontado para `http://call-ensaio:3000` leva o app até ele: faça login com a sua conta e confira
 servidores, canais e mensagens. Sem o túnel ainda, o `/health` já mostra que a cópia sobe.
 

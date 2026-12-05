@@ -130,7 +130,7 @@ Requisitos, iguais para qualquer opção:
   servidor.
 - O WebSocket longo passa. O heartbeat do servidor é de 20 s, abaixo de qualquer limite de
   ociosidade das opções abaixo; uma queda do proxy vira uma reconexão do app (`Backoff`).
-- `WEB_ORIGIN=https://<domínio>`, o CORS e o 403 para outras origens continuam como estão. O app
+- `WEB_ORIGIN=https://callserver.com.br`, o CORS e o 403 para outras origens continuam como estão. O app
   desktop não manda `Origin`; o client web, se servido, fica na mesma origem.
 - Nenhuma porta do PC aberta além do necessário.
 
@@ -157,7 +157,7 @@ Detalhes da opção B:
 - O `cloudflared` como contêiner do compose, num túnel gerenciado pelo painel do Cloudflare (Zero
   Trust → Networks → Tunnels). O túnel é identificado por um token, que fica no `call.env` como
   `TUNNEL_TOKEN`, fora do git.
-- No painel, o nome público `call.<domínio>` aponta para `http://server:3000`, o nome do serviço na
+- No painel, o nome público `callserver.com.br` aponta para `http://server:3000`, o nome do serviço na
   rede do compose. Outros nomes recebem 404.
 - **O header só o proxy escreve:** o call-server não tem porta aberta para a rede de casa (só
   `127.0.0.1` do WSL), e na rede do compose só o `cloudflared` fala HTTP com ele.
@@ -213,7 +213,7 @@ bloqueá-la, e sem mudar o código do servidor:
   - *PostgreSQL:* conexões, tamanho do banco e consultas lentas, com um papel `pg_monitor` só de
     leitura.
 - **Monitoramento de fora:** o Synthetics (Uptime) do Elastic Cloud testa
-  `https://call.<domínio>/health` de fora da casa. Precisa rodar fora do PC: um monitor no próprio
+  `https://callserver.com.br/health` de fora da casa. Precisa rodar fora do PC: um monitor no próprio
   PC não avisa quando o PC cai.
 - **Erros:** as linhas `ERROR` no Kibana, com uma regra de alerta (por e-mail). Cobrem o principal
   do Sentry, sem o agrupamento por erro nem a pilha. Com isso o Sentry pode sair (decisão 4).
@@ -283,13 +283,13 @@ congelado, e o rollback exige outra release. Por isso, em duas fases:
 **Fase 1, dias antes, sem risco:**
 
 1. O domínio no Cloudflare (issue 01).
-2. `call.<domínio>` como domínio próprio do serviço no Render, com um CNAME **sem proxy** (nuvem
+2. `callserver.com.br` como domínio próprio do serviço no Render, com um CNAME **sem proxy** (nuvem
    cinza: o Cloudflare na frente do Cloudflare do Render dá problema) e TTL de 60 s.
 3. No Render, `WEB_ORIGIN` com as duas origens, a do Render e a nova.
-4. Uma release do app com `DEFAULT_API_URL = "https://call.<domínio>"` (issue 08). Os apps se
+4. Uma release do app com `DEFAULT_API_URL = "https://callserver.com.br"` (issue 08). Os apps se
    atualizam ao abrir, ao longo dos dias, ainda falando com o Render.
 5. O PC pronto em paralelo (issues 03 a 07), com o túnel testado num nome de ensaio
-   (`teste.<domínio>`) e um banco vindo de um dump de ensaio (issue 09).
+   (`teste.callserver.com.br`) e um banco vindo de um dump de ensaio (issue 09).
 
 **Fase 2, a virada, numa janela avisada aos amigos:**
 
@@ -308,7 +308,7 @@ congelado, e o rollback exige outra release. Por isso, em duas fases:
    versão em `_sqlx_migrations`. Qualquer diferença para a virada.
 5. **Subir o call-server** (`docker compose up -d`), conferir o `/health` pelo túnel e fazer um
    login de teste.
-6. **Trocar a URL:** no painel do túnel, o nome público `call.<domínio>` (o Cloudflare troca o
+6. **Trocar a URL:** no painel do túnel, o nome público `callserver.com.br` (o Cloudflare troca o
    CNAME para o túnel, com proxy). Sai o domínio próprio do Render.
 7. **O app desktop:** nada a fazer, já aponta para o domínio. Quem estava logado continua logado,
    porque os refresh tokens vieram no dump.
@@ -339,7 +339,8 @@ Respostas do dono em 05/12/2026 marcadas com **Decidido**.
 
 1. **Domínio:** comprar um (e qual), ou ficar sem domínio com o Tailscale Funnel ou o DuckDNS.
    A recomendação, um domínio no Cloudflare, é a base do resto.
-   **Decidido:** um `.com.br` no registro.br, com o DNS no Cloudflare.
+   **Decidido:** `callserver.com.br`, comprado no registro.br, com o DNS no Cloudflare. O Call
+   usa o próprio domínio (sem subdomínio `call.`): `https://callserver.com.br`.
 2. **Túnel ou porta aberta:** recomendado o Cloudflare Tunnel. Conferir antes se o roteador tem
    IPv4 público, caso a escolha seja a porta aberta.
    **Decidido:** o Cloudflare Tunnel, quando houver a conta do Cloudflare.

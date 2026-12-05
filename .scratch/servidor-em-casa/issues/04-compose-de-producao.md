@@ -19,7 +19,7 @@ Blocked by: 02, 03
 - `deploy/wsl/call.env.example`, no modelo do `deploy/call.env.example`:
   - `PREENCHA` nos segredos: senhas do banco, chaves do LiveKit, `SIGNUP_CODE`, `TUNNEL_TOKEN`;
   - `DATABASE_URL=postgres://call:<senha>@db:5432/call`;
-  - `WEB_ORIGIN=https://call.<domínio>` e `CLIENT_IP_HEADER=cf-connecting-ip`.
+  - `WEB_ORIGIN=https://callserver.com.br` e `CLIENT_IP_HEADER=cf-connecting-ip`.
 - `deploy/wsl/instalar.sh`, rodado uma vez no Ubuntu:
   - cria `~/call-env/call.env` a partir do exemplo, com `chmod 600` e um `JWT_SECRET` gerado;
   - recusa seguir se ainda houver `PREENCHA`;

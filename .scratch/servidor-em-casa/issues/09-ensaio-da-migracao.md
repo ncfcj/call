@@ -19,7 +19,7 @@ Blocked by: 04
   - mostra o tempo de cada passo, para dimensionar a janela.
 - O mesmo script serve ao rollback (origem: o banco do PC; destino: um branch novo do Neon).
 - O ensaio: com o Render no ar, o dono restaura num banco `call_ensaio`, sobe um call-server de
-  teste apontado para ele, pelo `teste.<domínio>`, e faz login com a própria conta.
+  teste apontado para ele, pelo `teste.callserver.com.br`, e faz login com a própria conta.
 
 ## Como conferir
 
@@ -45,7 +45,7 @@ Blocked by: 04
 - `scripts/teste-migracao.sh`, no Ubuntu do WSL: "Tudo certo", 24 conferências, com um Postgres no
   papel do Neon (senha com `@` na URL, que não aparece na saída).
 - Falta, com o dono: o ensaio com o Neon de verdade (o `pg_dump` pela internet e o tamanho real) e
-  o login pelo `teste.<domínio>`, que depende do túnel (issue 05). Os tempos vão para a issue 10.
+  o login pelo `teste.callserver.com.br`, que depende do túnel (issue 05). Os tempos vão para a issue 10.
 
 ### Decisões do dono (05/12/2026)
 

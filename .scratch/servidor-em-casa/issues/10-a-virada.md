@@ -29,16 +29,24 @@ Blocked by: 01, 04, 05, 06, 07, 08, 09
 
    Ele termina com "Migração concluída": as contagens e a migration mais recente batem. Anote os
    tempos.
-3. **O endereço:** no painel do túnel, o nome público `call.<domínio>` para `http://server:3000`.
-   Conferir `https://call.<domínio>/health`.
+3. **O endereço:** no painel do túnel, o nome público `callserver.com.br` para `http://server:3000`.
+   Conferir `https://callserver.com.br/health`.
+
+   **O webhook do LiveKit:** no painel do LiveKit Cloud (Settings → Webhooks), trocar a URL de
+   `https://call-70hr.onrender.com/livekit/webhook` para `https://callserver.com.br/livekit/webhook`.
+   Sem isso, o servidor no PC não fica sabendo quem entrou ou saiu da voz, nem de sala encerrada.
+   A assinatura não muda: o PC confere com a mesma `LIVEKIT_API_KEY` e o mesmo
+   `LIVEKIT_API_SECRET` do Render, que o `instalar.sh` já pôs no `call.env`.
 4. **Testar com o app atual, antes da release.** Feche o Call (inclusive na bandeja) e abra-o
    apontado para o domínio:
 
    ```powershell
-   $env:CALL_API_URL = "https://call.<domínio>"; & "$env:LOCALAPPDATA\Call\call-desktop.exe"
+   $env:CALL_API_URL = "https://callserver.com.br"; & "$env:LOCALAPPDATA\Call\call-desktop.exe"
    ```
 
    Se o executável não estiver aí: botão direito no atalho do Call → "Abrir local do arquivo".
+
+   Com a `CALL_API_URL`, o app pede login: a sessão salva é a do endereço do Render.
 
    Confira o login com a sua conta, servidores, canais e mensagens antigas, uma mensagem nova e a
    voz.
@@ -50,7 +58,8 @@ Blocked by: 01, 04, 05, 06, 07, 08, 09
 
 ## A volta
 
-- **Antes da release (passo 5):** reativar o Render. O Neon não mudou desde o congelamento.
+- **Antes da release (passo 5):** reativar o Render e voltar o webhook do LiveKit para o
+  endereço do Render. O Neon não mudou desde o congelamento.
 - **Depois da release, com escritas no PC:**
   1. `docker compose stop server`;
   2. `DESTINO_URL` de um branch novo do Neon e `migrar-banco.sh --volta`;
@@ -62,7 +71,8 @@ Blocked by: 01, 04, 05, 06, 07, 08, 09
 - Apagar o serviço do Render, pelo dono. Apagar o Neon depois do prazo (proposta: 14 dias, como
   rede para a volta).
 - Remover ou marcar como antigos o `render.yaml`, o `deploy/` da VM e o `scripts/deploy.ps1`.
-- Atualizar o `README.md`, o `Plano de MVP.md` e a spec `api-gateway`.
+- Atualizar o `README.md`, o `Plano de MVP.md` e a spec `api-gateway`, e o padrão do `-Api` dos
+  `scripts\teste-desktop-*.ps1`, que ainda apontam para o Render.
 - Apagar da pasta dos backups os `migracao-*.dump`, quando o prazo terminar.
 
 ## Comments

@@ -6,7 +6,7 @@ Blocked by: 05
 
 ## O que fazer
 
-- Um monitor externo grátis em `https://call.<domínio>/health` (a escolha do serviço é do dono),
+- Um monitor externo grátis em `https://callserver.com.br/health` (a escolha do serviço é do dono),
   com alerta por e-mail quando ficar fora por mais de 5 minutos.
 - O ping de sucesso do backup (issue 06), se o serviço escolhido tiver.
 - Sentry, conforme a decisão 4:

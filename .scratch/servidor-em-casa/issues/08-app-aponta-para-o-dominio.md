@@ -17,18 +17,19 @@ Render, e nenhum amigo viu nada). Depois da release, voltar pede outra release o
 ## O que fazer
 
 - No código:
-  - `DEFAULT_API_URL = "https://call.<domínio>"`;
+  - `DEFAULT_API_URL = "https://callserver.com.br"`;
   - o comentário dizendo que o domínio é do dono e que mudar o servidor não exige release.
 - Versão: PATCH.
 - O PR pode entrar antes da virada. A release só sai no passo da issue 10, com o pedido do dono.
 
 ## Como conferir
 
-- Antes da release, o app instalado, aberto com `CALL_API_URL=https://call.<domínio>`, entra,
+- Antes da release, o app instalado, aberto com `CALL_API_URL=https://callserver.com.br`, entra,
   conversa e liga no PC.
 - Depois da release, o app atualizado entra sem a variável.
-- Um app já logado na versão anterior continua logado depois de atualizar: o cookie salvo é
-  devolvido à URL nova, e os refresh tokens vieram do Neon no dump.
+- Um app já logado na versão anterior continua logado depois de atualizar: na primeira abertura, a
+  sessão salva no Cofre de Credenciais para o endereço do Render passa para o novo
+  (`session::load_or_move`), e os refresh tokens vieram do Neon no dump.
 
 ## Comments
 
