@@ -1,0 +1,16 @@
+# O LiveKit no PC servidor (issue 12): a voz sem o LiveKit Cloud. Sem segredos aqui: as chaves vêm
+# de ~/call-env/livekit.env, e o webhook é montado na hora no compose.yaml. Guia: LEIA.md, seção 6.
+#
+# A sinalização (WebSocket, 7880) chega pelo túnel do Cloudflare, em livekit.<domínio>. O áudio não
+# passa pelo túnel: vai direto ao PC em 7882/UDP, com 7881/TCP de reserva para quem não sai por UDP.
+# As duas portas precisam estar abertas no roteador para o PC.
+port: 7880
+rtc:
+  tcp_port: 7881
+  # Uma porta só para todo o UDP (multiplexada), em vez de uma faixa: uma regra no roteador basta.
+  udp_port: 7882
+  # Descobre o IP público por STUN ao subir e o anuncia aos apps. Só ao subir: se o IP da casa
+  # mudar, a voz para até reiniciar o LiveKit (a issue 12 automatiza isso).
+  use_external_ip: true
+logging:
+  level: info

@@ -102,8 +102,9 @@ memory=4GB
 vmIdleTimeout=-1
 ```
 
-Não acrescente `networkingMode=mirrored`: no modo padrão, o que escuta no `127.0.0.1` do WSL não
-aparece na rede de casa. Aplique com `wsl --shutdown`.
+Não acrescente `networkingMode=mirrored` agora: ele só entra com o LiveKit no PC (seção 6). No
+modo padrão, o que escuta no `127.0.0.1` do WSL não aparece na rede de casa. Aplique com
+`wsl --shutdown`.
 
 ### 2.5 Ligar o WSL ao iniciar o Windows, sem login
 
@@ -438,3 +439,72 @@ volta. Depois, aponte o Render para o branch novo.
 
 Os arquivos `migracao-*.dump` ficam na pasta dos backups, e o `backup.sh` não os apaga. Eles têm
 tudo do banco: apague-os quando o prazo da virada terminar.
+
+## 6. O LiveKit no PC (issue 12, depois da virada)
+
+A voz começa no LiveKit Cloud, como no Render. Esta seção a traz para o PC, quando o Call já estiver
+no PC há alguns dias. Trocar de LiveKit não mexe no banco e não pede release: o server entrega o
+endereço do LiveKit aos apps quando alguém entra na voz. Voltar à nuvem é um comando.
+
+O túnel do Cloudflare só leva a sinalização (o WebSocket). O áudio vai direto ao PC, em UDP, então
+esta parte depende da rede de casa e expõe o IP de casa a quem entra na voz.
+
+### 6.1 Antes: a rede de casa
+
+1. **IP público de verdade.** No roteador (`192.168.15.1`), veja o IP da WAN/Internet. Ele precisa
+   ser igual ao que `https://1.1.1.1/cdn-cgi/trace` mostra em `ip=`. Se começar com `100.64` a
+   `100.127`, ou for diferente, é CGNAT: peça IP público à operadora, ou fique no LiveKit Cloud.
+2. **IP fixo do PC na rede de casa:** reserve no DHCP do roteador o IP do PC, para o
+   encaminhamento não se perder.
+3. **Encaminhar no roteador** para o IP do PC: **7882/UDP** (o áudio) e **7881/TCP** (a reserva
+   para quem não sai por UDP). Nenhuma outra porta.
+4. **O WSL na rede do Windows.** No modo padrão, o Windows não repassa UDP para dentro do WSL. No
+   `%UserProfile%\.wslconfig`, na seção `[wsl2]`, acrescente `networkingMode=mirrored` e aplique
+   com `wsl --shutdown`. O que escuta no `127.0.0.1` continua fora da rede de casa (o
+   `conferir-call-pc.ps1` confere as portas 3000 e 5432). Libere as duas portas no Windows, no
+   **PowerShell (Admin)**:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Call LiveKit UDP" -Direction Inbound -Protocol UDP -LocalPort 7882 -Action Allow
+   New-NetFirewallRule -DisplayName "Call LiveKit TCP" -Direction Inbound -Protocol TCP -LocalPort 7881 -Action Allow
+   ```
+
+5. **Cabo de rede**, se der: o PC serve o áudio de todos, e o Wi-Fi oscila mais.
+
+### 6.2 O nome no túnel
+
+No painel do túnel, um nome público `livekit.callserver.com.br` para `http://livekit:7880`.
+
+### 6.3 Ligar
+
+```bash
+~/call/deploy/wsl/livekit.sh ligar
+```
+
+Ele gera as chaves do LiveKit na primeira vez (`~/call-env/livekit.env`), guarda as do LiveKit
+Cloud em `~/call-env/livekit-cloud.env`, aponta o `call.env` para `wss://livekit.callserver.com.br`,
+sobe o LiveKit e recria o server. Quem estiver na voz naquela hora cai e entra de novo.
+
+O webhook vai direto do LiveKit ao server, pela rede do compose: nada a configurar em painel.
+
+Confira com alguém **de fora de casa** (outra rede, ou o celular no 4G com o client web): entrar
+na voz, falar e ouvir. De dentro de casa, a voz depende de o roteador aceitar o próprio IP público
+(NAT loopback); se só quem está fora funcionar, veja a issue 12.
+
+### 6.4 Desligar (voltar ao LiveKit Cloud)
+
+```bash
+~/call/deploy/wsl/livekit.sh desligar
+```
+
+Volta o `call.env` para o LiveKit Cloud guardado, recria o server e para o LiveKit. As chaves ficam
+guardadas para ligar de novo. `livekit.sh estado` mostra qual LiveKit está em uso.
+
+### 6.5 Testar antes (opcional)
+
+```bash
+bash ~/call/scripts/teste-livekit.sh
+```
+
+Sobe um Call de teste à parte, liga e desliga o LiveKit e confere o webhook chegando ao server. Não
+testa o áudio vindo da internet: isso é o roteador.

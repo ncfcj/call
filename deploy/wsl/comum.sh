@@ -26,3 +26,8 @@ precisa_docker() {
         exit 1
     fi
 }
+
+# Com o LiveKit ligado (livekit.sh), o docker compose daqui também cuida dele.
+if [[ -f $CALL_ENV_DIR/livekit.env ]]; then
+    export COMPOSE_PROFILES=livekit
+fi
