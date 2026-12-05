@@ -130,7 +130,7 @@ Requisitos, iguais para qualquer opção:
   servidor.
 - O WebSocket longo passa. O heartbeat do servidor é de 20 s, abaixo de qualquer limite de
   ociosidade das opções abaixo; uma queda do proxy vira uma reconexão do app (`Backoff`).
-- `WEB_ORIGIN=https://<domínio>`, o CORS e o 403 para outras origens continuam como estão. O app
+- `WEB_ORIGIN=https://callserver.com.br`, o CORS e o 403 para outras origens continuam como estão. O app
   desktop não manda `Origin`; o client web, se servido, fica na mesma origem.
 - Nenhuma porta do PC aberta além do necessário.
 
@@ -157,7 +157,7 @@ Detalhes da opção B:
 - O `cloudflared` como contêiner do compose, num túnel gerenciado pelo painel do Cloudflare (Zero
   Trust → Networks → Tunnels). O túnel é identificado por um token, que fica no `call.env` como
   `TUNNEL_TOKEN`, fora do git.
-- No painel, o nome público `call.<domínio>` aponta para `http://server:3000`, o nome do serviço na
+- No painel, o nome público `callserver.com.br` aponta para `http://server:3000`, o nome do serviço na
   rede do compose. Outros nomes recebem 404.
 - **O header só o proxy escreve:** o call-server não tem porta aberta para a rede de casa (só
   `127.0.0.1` do WSL), e na rede do compose só o `cloudflared` fala HTTP com ele.
@@ -213,7 +213,7 @@ bloqueá-la, e sem mudar o código do servidor:
   - *PostgreSQL:* conexões, tamanho do banco e consultas lentas, com um papel `pg_monitor` só de
     leitura.
 - **Monitoramento de fora:** o Synthetics (Uptime) do Elastic Cloud testa
-  `https://call.<domínio>/health` de fora da casa. Precisa rodar fora do PC: um monitor no próprio
+  `https://callserver.com.br/health` de fora da casa. Precisa rodar fora do PC: um monitor no próprio
   PC não avisa quando o PC cai.
 - **Erros:** as linhas `ERROR` no Kibana, com uma regra de alerta (por e-mail). Cobrem o principal
   do Sentry, sem o agrupamento por erro nem a pilha. Com isso o Sentry pode sair (decisão 4).
@@ -267,6 +267,15 @@ e de canal: a retenção no Elastic segue a das mensagens (30 dias, proposta).
 
 ## 6. A virada
 
+> **Mudou em 05/12/2026 (decisão 8):** o dono escolheu virar de uma vez, sem a fase 1 e sem o
+> ensaio. O roteiro em vigor é o da issue 10. Em resumo:
+> - a release com o domínio sai **durante** a virada, depois de o dono testar o PC com o app atual
+>   apontado para o domínio (`CALL_API_URL`);
+> - até a release, voltar é só reativar o Render;
+> - os apps velhos se atualizam ao abrir, porque a atualização vem do GitHub.
+>
+> O texto abaixo fica como o plano original.
+
 **A ideia principal: trocar o endereço do app antes de trocar o servidor.** Se a release que muda o
 `DEFAULT_API_URL` sair junto com a virada, os apps que ainda não se atualizaram batem no Render
 congelado, e o rollback exige outra release. Por isso, em duas fases:
@@ -274,13 +283,13 @@ congelado, e o rollback exige outra release. Por isso, em duas fases:
 **Fase 1, dias antes, sem risco:**
 
 1. O domínio no Cloudflare (issue 01).
-2. `call.<domínio>` como domínio próprio do serviço no Render, com um CNAME **sem proxy** (nuvem
+2. `callserver.com.br` como domínio próprio do serviço no Render, com um CNAME **sem proxy** (nuvem
    cinza: o Cloudflare na frente do Cloudflare do Render dá problema) e TTL de 60 s.
 3. No Render, `WEB_ORIGIN` com as duas origens, a do Render e a nova.
-4. Uma release do app com `DEFAULT_API_URL = "https://call.<domínio>"` (issue 08). Os apps se
+4. Uma release do app com `DEFAULT_API_URL = "https://callserver.com.br"` (issue 08). Os apps se
    atualizam ao abrir, ao longo dos dias, ainda falando com o Render.
 5. O PC pronto em paralelo (issues 03 a 07), com o túnel testado num nome de ensaio
-   (`teste.<domínio>`) e um banco vindo de um dump de ensaio (issue 09).
+   (`teste.callserver.com.br`) e um banco vindo de um dump de ensaio (issue 09).
 
 **Fase 2, a virada, numa janela avisada aos amigos:**
 
@@ -299,7 +308,7 @@ congelado, e o rollback exige outra release. Por isso, em duas fases:
    versão em `_sqlx_migrations`. Qualquer diferença para a virada.
 5. **Subir o call-server** (`docker compose up -d`), conferir o `/health` pelo túnel e fazer um
    login de teste.
-6. **Trocar a URL:** no painel do túnel, o nome público `call.<domínio>` (o Cloudflare troca o
+6. **Trocar a URL:** no painel do túnel, o nome público `callserver.com.br` (o Cloudflare troca o
    CNAME para o túnel, com proxy). Sai o domínio próprio do Render.
 7. **O app desktop:** nada a fazer, já aponta para o domínio. Quem estava logado continua logado,
    porque os refresh tokens vieram no dump.
@@ -326,22 +335,36 @@ congelado, e o rollback exige outra release. Por isso, em duas fases:
 
 ## Decisões do dono
 
+Respostas do dono em 05/12/2026 marcadas com **Decidido**.
+
 1. **Domínio:** comprar um (e qual), ou ficar sem domínio com o Tailscale Funnel ou o DuckDNS.
    A recomendação, um domínio no Cloudflare, é a base do resto.
+   **Decidido:** `callserver.com.br`, comprado no registro.br, com o DNS no Cloudflare. O Call
+   usa o próprio domínio (sem subdomínio `call.`): `https://callserver.com.br`.
 2. **Túnel ou porta aberta:** recomendado o Cloudflare Tunnel. Conferir antes se o roteador tem
    IPv4 público, caso a escolha seja a porta aberta.
+   **Decidido:** o Cloudflare Tunnel, quando houver a conta do Cloudflare.
 3. **LiveKit:** recomendado ficar no LiveKit Cloud.
 4. **Sentry:** manter (grátis) ou sair. O monitor externo no `/health` entra nos dois casos. Com
    o Elastic (issue 11), os erros vão para o Kibana, e o Sentry pode sair.
+   **Decidido:** sair do Sentry. Os erros e os logs vão para o Elastic no PC (issue 11); até lá,
+   ficam no `docker compose logs`.
 5. **O client web:** continuar servindo no PC (a imagem do `Dockerfile` já o inclui) ou
    aposentar. Ele está congelado, e aposentar diminui o que fica exposto.
+   **Decidido:** continua servido no PC por ora; a decisão fica para depois.
 6. **Backups fora de casa:** para onde, e quem guarda a senha da cifra.
+   **Decidido:** os backups ficam no PC, e o dono tira cópias à mão de tempo em tempo. Para onde
+   vão as cópias ainda está aberto.
 7. **Como a versão nova chega ao PC:** compilar no próprio PC com `git pull` (recomendado, sem
    nada novo) ou uma imagem pronta no GHCR, gerada pelo GitHub Actions (um workflow a mais, deploy
    mais rápido).
 8. **Prazo** até apagar o Render e o Neon (proposta: 14 dias) e a **data da janela**.
+   **Decidido:** virar o quanto antes, de uma vez (big bang), sem o ensaio da issue 09 nem a
+   release antecipada da issue 08. O Render é abandonado na virada. O prazo para apagar o Neon
+   segue aberto (proposta: 14 dias, como rede para a volta).
 9. **Elastic:** no Elastic Cloud (recomendado, pago depois do teste) ou no próprio PC; e a
    retenção dos logs.
+   **Decidido:** no próprio PC, depois da virada. A retenção segue aberta.
 10. **Docker no WSL** (decidido): o Docker Engine dentro do Ubuntu, e não o Docker Desktop, para
     subir sem login.
 

@@ -166,62 +166,72 @@ O `deploy/wsl/compose.yaml` sobe dois contêineres:
 Os dois voltam sozinhos depois de um reinício (`restart: unless-stopped`), e os logs giram em 10
 arquivos de 10 MB.
 
-### 3.1 Baixar o repositório no Ubuntu
+### 3.1 Instalar
 
-No Ubuntu:
+Um comando no Ubuntu baixa o repositório e instala (troque o endereço pelo do Call):
 
 ```bash
-git clone https://github.com/ncfcj/call.git ~/call
+git clone https://github.com/ncfcj/call.git ~/call && ~/call/deploy/wsl/instalar.sh callserver.com.br
 ```
 
-Enquanto o PR da issue 04 não entrar na `main`, use o branch dele:
-`git -C ~/call checkout servidor-em-casa-04`.
+Sem o domínio comprado ainda, use o nome planejado: ele vai para o `WEB_ORIGIN` e pode ser corrigido
+depois no `~/call-env/call.env`. Sem o endereço no comando, o script pergunta.
 
-### 3.2 Testar antes de instalar (opcional, recomendado)
+Na primeira vez, ele cria a pasta `~/call-env`, só sua, com dois arquivos:
+
+- `db.env`: as senhas do banco, geradas na hora;
+- `call.env`: a configuração do Call, com o `JWT_SECRET` gerado e a senha do banco já na
+  `DATABASE_URL`.
+
+Depois ele pergunta o que falta. Os valores secretos não aparecem enquanto você digita:
+
+- a URL, a chave e o segredo do LiveKit: os mesmos do Render (painel do Render → o serviço →
+  Environment) ou novos do painel do LiveKit Cloud (Settings → Keys);
+- o `SIGNUP_CODE`, o código para criar conta: digite o do Render, ou só aperte `Enter` para gerar
+  um novo, que aparece uma vez na tela.
+
+Então ele compila a imagem (a primeira vez leva de 10 a 30 minutos), sobe os dois contêineres e
+espera o `/health`. No fim precisa aparecer "No ar".
+
+**Guarde no gerenciador de senhas** o conteúdo do `~/call-env/db.env` e do `~/call-env/call.env`
+(`cat ~/call-env/db.env ~/call-env/call.env` mostra os dois). Sem eles, um backup do banco não volta
+a ser um Call.
+
+Se parar no meio, rode o mesmo comando de novo: o que já existe fica como está.
+
+### 3.2 Testar antes (opcional)
 
 ```bash
 bash ~/call/scripts/teste-compose-producao.sh
 ```
 
 Ele sobe uma cópia de teste, com outro nome, outra porta e segredos falsos, confere tudo e apaga a
-cópia no fim. A primeira vez compila a imagem inteira e demora (de 10 a 30 minutos, conforme o
-PC); a instalação de verdade aproveita o cache. No fim precisa aparecer "Tudo certo".
+cópia no fim. No fim precisa aparecer "Tudo certo". A instalação de verdade aproveita o cache da
+compilação.
 
-### 3.3 Instalar
+### 3.3 Conferir depois de reiniciar sem login
 
-```bash
-~/call/deploy/wsl/instalar.sh call.SEU-DOMINIO
+O teste que importa: reinicie o PC **sem fazer login**, espere 5 minutos, entre e rode no
+**PowerShell** (não precisa ser Admin), com a cópia do repositório no Windows da seção 2.6
+(atualize-a antes: `git -C C:\Call-repo pull`, ou baixe o ZIP de novo):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\Call-repo\scripts\conferir-call-pc.ps1
 ```
 
-Troque `call.SEU-DOMINIO` pelo nome que o Call vai ter (por exemplo `call.exemplo.com.br`). Sem o
-domínio comprado ainda, use o nome planejado: ele vai para o `WEB_ORIGIN` e pode ser corrigido
-depois no `call.env`.
+Ele só lê e confere:
 
-Na primeira vez, ele cria a pasta `~/call-env`, só sua, com dois arquivos:
+- o WSL e o Docker (o `conferir-wsl-pc.ps1` da seção 2.6);
+- os dois contêineres no ar, o `/health` com o banco ligado e o `restart: unless-stopped`;
+- que o Call subiu **antes** do seu login;
+- que as portas 3000 e 5432 estão fechadas no IP do PC na rede de casa;
+- a pasta `~/call-env` com permissão 700 e os arquivos com 600, sem `PREENCHA`;
+- o timer do backup (seção 4).
 
-- `db.env`: as senhas do banco, geradas na hora. Ninguém precisa digitá-las, mas **copie o arquivo
-  para o gerenciador de senhas**: sem ele, um backup do banco não volta;
-- `call.env`: a configuração do Call, com o `JWT_SECRET` gerado e a senha do banco já na
-  `DATABASE_URL`.
+No fim precisa aparecer "Tudo certo". Confira também de outro aparelho da rede (o celular):
+`http://IP-DO-PC:3000` **não pode** abrir. O script mostra o IP.
 
-Ele para e pede para preencher o `call.env`:
-
-```bash
-nano ~/call-env/call.env
-```
-
-Troque cada `PREENCHA`:
-
-- `LIVEKIT_URL`, `LIVEKIT_API_KEY` e `LIVEKIT_API_SECRET`: os mesmos do Render (painel do Render →
-  o serviço → Environment), ou novos do painel do LiveKit Cloud;
-- `SIGNUP_CODE`: o código de cadastro, com 16 caracteres ou mais (`openssl rand -hex 16` gera um).
-  Pode ser o mesmo do Render;
-- `SENTRY_DSN`, opcional: tire o `#` e cole o DSN para manter o Sentry.
-
-Salve (`Ctrl+O`, `Enter`, `Ctrl+X`) e rode o mesmo comando de novo. Ele compila a imagem, sobe os
-dois contêineres e espera o `/health`. No fim precisa aparecer "No ar".
-
-### 3.4 Conferir
+### 3.4 Ver na hora
 
 No Ubuntu:
 
@@ -229,12 +239,6 @@ No Ubuntu:
 curl http://127.0.0.1:3000/health
 cd ~/call/deploy/wsl && docker compose ps
 ```
-
-O `/health` responde `"database":true`, e os dois contêineres aparecem como `running` (o `db` com
-`healthy`). Depois, **o teste que importa**: reinicie o PC sem fazer login, espere 5 minutos, entre
-e rode o `curl` de novo.
-
-Da rede de casa (de outro computador ou do celular), `http://IP-DO-PC:3000` **não pode** abrir.
 
 ### 3.5 Atualizar
 
@@ -390,7 +394,7 @@ unset DATABASE_URL
 curl http://127.0.0.1:3001/health
 ```
 
-O `/health` responde `"database":true`. Com o túnel (issue 05), um hostname `teste.<domínio>`
+O `/health` responde `"database":true`. Com o túnel (issue 05), um hostname `teste.callserver.com.br`
 apontado para `http://call-ensaio:3000` leva o app até ele: faça login com a sua conta e confira
 servidores, canais e mensagens. Sem o túnel ainda, o `/health` já mostra que a cópia sobe.
 

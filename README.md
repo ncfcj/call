@@ -75,6 +75,8 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-limite-websocket.ps1` (uma rajada de eventos no WebSocket recebe rate_limited, e o heartbeat continua),
 `scripts\teste-desktop-limiar.ps1` (o modo de entrada na aba Áudio: sempre aberto, detecção de voz com a barra e o medidor, e o "Testar microfone"),
 `scripts\conferir-wsl-pc.ps1` (no PC servidor: o WSL e o Docker como manda o `deploy\wsl\LEIA.md`, subindo sem login),
+`scripts\conferir-call-pc.ps1` (no PC servidor, depois de reiniciar sem login: o WSL, os contêineres, o /health, o Call de pé antes do login, as portas 3000 e 5432 fechadas na rede de casa, os segredos e o timer do backup),
+`scripts/teste-instalar.sh` (no Ubuntu: as perguntas do instalar.sh, com os segredos sem eco, o SIGNUP_CODE gerado no Enter e o call.env sem PREENCHA),
 `scripts/teste-compose-producao.sh` (no Ubuntu do PC servidor: o compose de produção numa cópia de teste, com o banco fechado, o papel sem superusuário, o restart e a volta do atualizar.sh para a versão anterior),
 `scripts/teste-backup.sh` (no Ubuntu do PC servidor: o backup do banco numa cópia de teste, com a restauração e as contagens, a retenção de 7 diários e 4 semanais, a falha com o banco parado, o ping do monitor e o timer do systemd),
 `scripts/teste-migracao.sh` (no Ubuntu do PC servidor: o migrar-banco.sh com um Postgres no papel do Neon, a ida, a recusa de um banco com tabelas, o --substituir, o --so-comparar, a volta e a senha fora da saída),

@@ -1,6 +1,6 @@
 # WSL e Docker no PC, subindo sem login
 
-Status: ready-for-human
+Status: resolved
 Tipo: documentação no git (`deploy/wsl/LEIA.md`), script de conferência e execução pelo dono no PC
 Blocked by: nenhuma
 
@@ -40,3 +40,7 @@ Blocked by: nenhuma
   tarefa, Docker Desktop em vez do Engine, sem `.wslconfig`).
 - Falta o dono rodar no servidor, com o reinício sem login.
 - Sem versão nova: nada muda no app nem no servidor.
+
+### Decisões do dono (05/12/2026)
+
+- O dono confirmou que o WSL e o Docker estão prontos no PC servidor.

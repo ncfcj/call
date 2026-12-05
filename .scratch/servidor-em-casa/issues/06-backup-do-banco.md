@@ -45,3 +45,8 @@ Blocked by: 04
   simulados para a retenção e os comandos da seção 4.6.
 - Falta, com o dono: escolher o disco (este PC só tem o `C:`), rodar o `instalar-backup.sh` (pede
   o `sudo`) e decidir a cópia fora de casa (decisão 6 da spec).
+
+### Decisões do dono (05/12/2026)
+
+- Os backups ficam no PC, e o dono tira cópias à mão de tempo em tempo (decisão 6). Para onde vão
+  essas cópias segue aberto.

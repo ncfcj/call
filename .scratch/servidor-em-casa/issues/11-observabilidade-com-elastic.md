@@ -26,7 +26,7 @@ Não bloqueia a virada (issue 10): pode entrar depois, com o monitor da issue 07
     memória de cada um;
   - *PostgreSQL:* os logs e as métricas;
   - *System:* CPU, memória, disco e rede da VM do WSL.
-- **Synthetics (Uptime):** um monitor HTTP em `https://call.<domínio>/health`, a cada minuto, de um
+- **Synthetics (Uptime):** um monitor HTTP em `https://callserver.com.br/health`, a cada minuto, de um
   local do Elastic. Espera o status 200 e `"database":true`.
 - **Regras de alerta no Kibana**, por e-mail para o dono:
   - o `/health` fora do ar por 5 minutos;
@@ -69,3 +69,11 @@ Não bloqueia a virada (issue 10): pode entrar depois, com o monitor da issue 07
   encurtado no teste).
 - O painel mostra CPU, memória, disco, os contêineres e o tamanho do banco.
 - Nenhum segredo nos arquivos de `deploy/wsl/elastic/` (conferir antes do commit).
+
+## Comments
+
+### Decisões do dono (05/12/2026)
+
+- No próprio PC, depois da virada (decisão 9). Ele passa a receber também os erros que iam para o
+  Sentry. Conta para o teto de memória do `.wslconfig` (seção 2.4 do `LEIA.md`).
+- A retenção dos logs segue aberta.
