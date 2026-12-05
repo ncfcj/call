@@ -1,0 +1,11 @@
+# O backup diário do banco do Call. Instalado em /etc/systemd/system pelo instalar-backup.sh, que
+# troca __USUARIO__ e __REPO__. Disparado pelo call-backup.timer; à mão: sudo systemctl start call-backup
+[Unit]
+Description=Backup do banco do Call (deploy/wsl/backup.sh)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=__USUARIO__
+ExecStart=__REPO__/deploy/wsl/backup.sh

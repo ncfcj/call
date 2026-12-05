@@ -262,3 +262,80 @@ Na pasta `~/call/deploy/wsl`:
 
 **Nunca rode `docker compose down -v`** nem `docker volume rm call_pgdata`: o `-v` apaga o volume do
 banco. O `down` sem `-v` não apaga dados.
+
+## 4. O backup do banco (issue 06)
+
+O banco mora no disco virtual do WSL: reinstalar a distro o apaga. Por isso, todo dia de madrugada,
+o `deploy/wsl/backup.sh` faz um `pg_dump` para uma pasta num disco do Windows. Ele guarda os 7
+backups mais novos e, antes deles, um por semana de mais 4 semanas: cerca de um mês de história.
+
+### 4.1 Escolher a pasta
+
+A pasta fica num disco do Windows, que no Ubuntu aparece como `/mnt/<letra>`: `D:\call-backups` é
+`/mnt/d/call-backups`. Um segundo disco é o melhor. Com só o `C:`, use `/mnt/c/call-backups`: ele
+protege de uma reinstalação do WSL, mas não de o disco morrer (para isso, a cópia fora de casa, em
+4.5).
+
+O dump tem as mensagens e os hashes das senhas. Não use uma pasta compartilhada na rede nem uma
+pasta que o OneDrive sincroniza sem cifra.
+
+### 4.2 Ligar
+
+No Ubuntu (troque a pasta, se for outra):
+
+```bash
+~/call/deploy/wsl/instalar-backup.sh /mnt/d/call-backups
+```
+
+Ele pede a senha do `sudo`, cria a pasta, o `~/call-env/backup.env` e o timer `call-backup`, e faz o
+primeiro backup na hora. No fim precisa aparecer "Backup ligado" e a hora do próximo.
+
+O timer usa o fuso do Ubuntu, que o WSL copia do Windows. Confira com `timedatectl`. Se o PC estiver
+desligado às 4h, o backup roda assim que o WSL subir.
+
+### 4.3 Conferir
+
+```bash
+systemctl list-timers call-backup.timer
+journalctl -u call-backup -n 20
+ls -l /mnt/d/call-backups
+```
+
+O `journalctl` mostra uma linha "backup concluído" por dia. Para fazer um backup fora de hora:
+`sudo systemctl start call-backup`.
+
+### 4.4 Testar a restauração, uma vez por mês
+
+Um backup que nunca foi restaurado não é garantia. Uma vez por mês, e depois de mexer no script:
+
+```bash
+~/call/deploy/wsl/backup.sh --restaurar /mnt/d/call-backups/call-AAAA-MM-DD.dump
+```
+
+Ele restaura o arquivo num banco à parte, `call_teste`, sem tocar no `call`, mostra as contagens de
+cada tabela nos dois e apaga o `call_teste`. As tabelas que mudaram depois do backup (mensagens
+novas, sessões) podem diferir; uma tabela vazia no `call_teste` com dados no `call` é problema.
+
+### 4.5 A cópia fora de casa
+
+Um incêndio ou um roubo levam o PC e o disco juntos. Copie de vez em quando o backup mais novo para
+fora de casa (a decisão 6 da spec: para onde, e quem guarda a senha). Para a nuvem, **sempre
+cifrado**, por exemplo com o 7-Zip no Windows: botão direito no arquivo → 7-Zip → Adicionar ao
+arquivo → formato `7z`, uma senha forte em "Criptografia" (AES-256) e "Criptografar nomes de
+arquivo" marcado. A senha fica no gerenciador de senhas, junto com o `db.env` e o `call.env`: sem
+eles, o backup não volta a ser um Call.
+
+### 4.6 Voltar um backup no Call de verdade
+
+Só num desastre (o banco perdido ou estragado). Com o Call parado, num banco vazio:
+
+```bash
+cd ~/call/deploy/wsl
+docker compose stop server
+docker compose exec -T db psql -U postgres -c 'DROP DATABASE call' -c 'CREATE DATABASE call OWNER call'
+docker compose exec -T db pg_restore -U postgres -d call --no-owner --role=call --exit-on-error < /mnt/d/call-backups/call-AAAA-MM-DD.dump
+docker compose start server
+```
+
+O `DROP DATABASE` apaga o banco atual: antes, faça um backup dele também
+(`sudo systemctl start call-backup`), mesmo estragado.
