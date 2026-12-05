@@ -32,6 +32,7 @@ precisa_docker() {
 perfis=()
 [[ -f $CALL_ENV_DIR/tunnel.env ]] && perfis+=(tunel)
 [[ -f $CALL_ENV_DIR/livekit.env ]] && perfis+=(livekit)
+[[ -f $CALL_ENV_DIR/portainer.ligado ]] && perfis+=(portainer)
 if ((${#perfis[@]})); then
     COMPOSE_PROFILES=$(IFS=,; echo "${perfis[*]}")
     export COMPOSE_PROFILES

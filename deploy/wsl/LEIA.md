@@ -333,6 +333,36 @@ pull request de fora roda aqui). O `atualizar.sh` recusa um commit que não este
 Para trocar o token (vencido, ou se vazar: revogue no GitHub), rode o `instalar-deploy.sh` de novo.
 Para desligar: `sudo systemctl disable --now call-deploy.timer`.
 
+### 3.9 O Portainer: ver os contêineres de outro PC da rede
+
+Um painel web com os contêineres, os logs e o uso de CPU e memória, aberto só na rede de casa.
+Com o socket do Docker, quem entra no Portainer manda no PC: senha forte, a porta só para
+192.168.15.0/24 e **nunca** no túnel nem no roteador.
+
+1. Ligar (no Ubuntu):
+
+   ```bash
+   touch ~/call-env/portainer.ligado
+   cd ~/call/deploy/wsl && . ./comum.sh && docker compose up -d portainer
+   ```
+
+2. Em até 5 minutos, abra `https://localhost:9443` neste PC (o aviso de certificado é esperado),
+   cole o setup token (`docker logs call-portainer-1 2>&1 | grep -i token`) e crie o admin. Passou
+   do prazo: `docker restart call-portainer-1` e pegue o token novo.
+3. No PowerShell como administrador, libere a 9443 só para a rede de casa. Com o WSL espelhado,
+   precisa das duas regras:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Call Portainer" -Direction Inbound -Protocol TCP -LocalPort 9443 -RemoteAddress 192.168.15.0/24 -Action Allow
+   New-NetFirewallHyperVRule -Name CallPortainer -DisplayName "Call Portainer" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 9443 -RemoteAddresses 192.168.15.0/24 -Action Allow
+   ```
+
+4. Do outro PC: `https://192.168.15.10:9443`. Daqui mesmo o IP da rede pode não responder: teste
+   de outra máquina.
+
+Desligar: `rm ~/call-env/portainer.ligado && docker rm -f call-portainer-1` (os dados ficam no
+volume `call_portainer`).
+
 ## 4. O backup do banco (issue 06)
 
 O banco mora no disco virtual do WSL: reinstalar a distro o apaga. Por isso, todo dia de madrugada,
