@@ -25,7 +25,8 @@ e voltar é o mesmo comando ao contrário. Sem release.
 
 ## O que falta (dono)
 
-- Conferir o IP da WAN no roteador: sem IP público (CGNAT), não dá.
+- ~~Conferir o IP da WAN no roteador~~: feito em 05/12/2026, o IP da WAN é o público (sem CGNAT).
+  Ele é dinâmico: muda de tempos em tempos (veja os riscos).
 - IP do PC reservado no DHCP, 7882/UDP e 7881/TCP encaminhadas no roteador.
 - `networkingMode=mirrored` no `.wslconfig`, as regras do firewall do Windows, e conferir de novo
   com o `conferir-call-pc.ps1` que as portas 3000 e 5432 continuam fechadas na rede de casa.
