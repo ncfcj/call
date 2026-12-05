@@ -1,36 +1,74 @@
-# A virada para o PC
+# A virada para o PC, de uma vez
 
 Status: needs-triage
-Tipo: humano (roteiro no `LEIA.md`, executado pelo dono)
-Blocked by: 04, 05, 06, 07, 08, 09
+Tipo: humano (roteiro executado pelo dono), com a release da issue 08
+Blocked by: 01, 04, 05, 06, 07, 08, 09
 
 ## Antes
 
-- A release da issue 08 saiu há alguns dias, e a maioria dos apps já atualizou.
-- Data e janela avisadas aos amigos. O tempo vem do ensaio.
-- O último backup do PC (vazio) e o do Neon (um `pg_dump` normal) guardados.
+- O PC no ar e conferido (`scripts\conferir-call-pc.ps1` com "Tudo certo"), na mesma versão do
+  Render (`deploy/wsl/atualizar.sh`).
+- O túnel (issue 05) e o monitor (issue 07) prontos. O backup (issue 06) ligado.
+- O PR da issue 08 na `main`, sem a release ainda.
+- Data e janela avisadas aos amigos. Sem o ensaio, o tempo da cópia só se sabe na hora; o banco é
+  pequeno, então a conta é de minutos.
 
 ## Roteiro
 
-1. Suspender o serviço no Render (escrita congelada).
-2. `docker compose stop server` no PC e `deploy/wsl/migrar-banco.sh` do Neon para o banco `call`;
-   as contagens precisam bater.
-3. `docker compose up -d` e conferir o `/health` por `teste.<domínio>`.
-4. No painel do túnel, o nome público `call.<domínio>` para `http://server:3000`: o Cloudflare
-   troca o CNAME do Render para o túnel.
-5. Login, mensagem e voz pelo app.
-6. **Ponto de decisão:** fica ou volta? Antes de liberar o uso, voltar é só DNS.
+1. **Congelar o Render:** suspender o serviço no painel do Render. A partir daqui, nada escreve no
+   Neon.
+2. **Copiar o banco**, no Ubuntu:
+
+   ```bash
+   cd ~/call/deploy/wsl
+   docker compose stop server
+   read -rs ORIGEM_URL && export ORIGEM_URL
+   ./migrar-banco.sh --substituir
+   docker compose start server
+   ```
+
+   Ele termina com "Migração concluída": as contagens e a migration mais recente batem. Anote os
+   tempos.
+3. **O endereço:** no painel do túnel, o nome público `call.<domínio>` para `http://server:3000`.
+   Conferir `https://call.<domínio>/health`.
+4. **Testar com o app atual, antes da release.** Feche o Call (inclusive na bandeja) e abra-o
+   apontado para o domínio:
+
+   ```powershell
+   $env:CALL_API_URL = "https://call.<domínio>"; & "$env:LOCALAPPDATA\Call\call-desktop.exe"
+   ```
+
+   Se o executável não estiver aí: botão direito no atalho do Call → "Abrir local do arquivo".
+
+   Confira o login com a sua conta, servidores, canais e mensagens antigas, uma mensagem nova e a
+   voz.
+5. **Ponto de decisão: fica ou volta?** Até aqui, os amigos ainda estão no Render congelado. Voltar
+   é só reativar o Render; o que você escreveu no teste se perde.
+6. **A release da issue 08**, pedida pelo dono. Os apps dos amigos se atualizam ao abrir (a
+   atualização vem do GitHub, não da API) e passam a falar com o PC.
 7. Avisar os amigos.
 
-## Rollback
+## A volta
 
-- Sem escritas no PC: CNAME de volta para `call-70hr.onrender.com` (sem proxy) e reativar o Render.
-- Com escritas no PC: `docker compose stop server`, `migrar-banco.sh` do PC para um branch novo do Neon,
-  apontar o Render para ele e voltar o CNAME.
+- **Antes da release (passo 5):** reativar o Render. O Neon não mudou desde o congelamento.
+- **Depois da release, com escritas no PC:**
+  1. `docker compose stop server`;
+  2. `DESTINO_URL` de um branch novo do Neon e `migrar-banco.sh --volta`;
+  3. o Render apontado para o branch novo e reativado;
+  4. uma release que volte o `DEFAULT_API_URL` para o Render, ou o domínio adicionado no Render.
 
-## Depois (14 dias, ou o prazo do dono)
+## Depois
 
-- Apagar o serviço do Render e o projeto do Neon, pelo dono.
+- Apagar o serviço do Render, pelo dono. Apagar o Neon depois do prazo (proposta: 14 dias, como
+  rede para a volta).
 - Remover ou marcar como antigos o `render.yaml`, o `deploy/` da VM e o `scripts/deploy.ps1`.
 - Atualizar o `README.md`, o `Plano de MVP.md` e a spec `api-gateway`.
-- Tirar a origem do Render do `WEB_ORIGIN`.
+- Apagar da pasta dos backups os `migracao-*.dump`, quando o prazo terminar.
+
+## Comments
+
+### Mudou em 05/12/2026
+
+O dono decidiu virar de uma vez (decisão 8), sem o ensaio e sem a release antecipada. O teste com
+o app atual e a `CALL_API_URL` faz o papel do ensaio, já no banco de verdade e antes de os amigos
+mudarem.

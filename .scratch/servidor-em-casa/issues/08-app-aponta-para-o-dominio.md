@@ -1,29 +1,38 @@
-# O app desktop passa a usar o domínio, ainda servido pelo Render
+# O app desktop passa a usar o domínio, com a release na virada
 
 Status: needs-triage
-Tipo: código (`desktop/src/main.rs`) e painel do Render e do Cloudflare (pelo dono)
+Tipo: código (`desktop/src/main.rs`); a release é pedida pelo dono durante a virada
 Blocked by: 01
 
 ## Por quê
 
-Trocar o endereço do app antes de trocar o servidor: a virada passa a ser só DNS, e o rollback
-também, sem depender de uma release nem de os apps já terem se atualizado.
+Na virada de uma vez (decisão 8 da spec), o Render é abandonado. Por isso, não há a fase em que o
+domínio aponta para o Render. O app troca de endereço numa release publicada no meio da virada,
+depois de o PC estar no ar e testado.
+
+O plano original publicava a release dias antes, com o domínio ainda no Render. Assim a virada seria
+só DNS, e a volta também. Sem essa fase, a volta é simples até a release sair (basta reativar o
+Render, e nenhum amigo viu nada). Depois da release, voltar pede outra release ou o domínio no Render.
 
 ## O que fazer
 
-- Pelo dono:
-  - no Render, adicionar `call.<domínio>` como domínio próprio do serviço;
-  - no Cloudflare, o CNAME para `call-70hr.onrender.com`, **sem proxy** (nuvem cinza) e TTL de 60 s;
-  - no Render, `WEB_ORIGIN` com as duas origens: `https://call-70hr.onrender.com,https://call.<domínio>`.
 - No código:
   - `DEFAULT_API_URL = "https://call.<domínio>"`;
   - o comentário dizendo que o domínio é do dono e que mudar o servidor não exige release.
-- Versão: PATCH. O app novo fala com o mesmo servidor.
-- Release só com o pedido do dono.
+- Versão: PATCH.
+- O PR pode entrar antes da virada. A release só sai no passo da issue 10, com o pedido do dono.
 
 ## Como conferir
 
-- `https://call.<domínio>/health` responde pelo Render.
-- O app compilado entra, conversa e liga, com `CALL_API_URL` vazio.
-- Um app já logado na versão anterior continua logado depois de atualizar (o cookie salvo é
-  devolvido à URL nova).
+- Antes da release, o app instalado, aberto com `CALL_API_URL=https://call.<domínio>`, entra,
+  conversa e liga no PC.
+- Depois da release, o app atualizado entra sem a variável.
+- Um app já logado na versão anterior continua logado depois de atualizar: o cookie salvo é
+  devolvido à URL nova, e os refresh tokens vieram do Neon no dump.
+
+## Comments
+
+### Mudou em 05/12/2026
+
+O dono abandona o Render e vira de uma vez. Saíram os passos no painel do Render e o CNAME para o
+Render, e a release passou para dentro da virada (issue 10).

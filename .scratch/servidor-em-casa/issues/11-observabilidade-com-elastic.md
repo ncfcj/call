@@ -69,3 +69,11 @@ Não bloqueia a virada (issue 10): pode entrar depois, com o monitor da issue 07
   encurtado no teste).
 - O painel mostra CPU, memória, disco, os contêineres e o tamanho do banco.
 - Nenhum segredo nos arquivos de `deploy/wsl/elastic/` (conferir antes do commit).
+
+## Comments
+
+### Decisões do dono (05/12/2026)
+
+- No próprio PC, depois da virada (decisão 9). Ele passa a receber também os erros que iam para o
+  Sentry. Conta para o teto de memória do `.wslconfig` (seção 2.4 do `LEIA.md`).
+- A retenção dos logs segue aberta.

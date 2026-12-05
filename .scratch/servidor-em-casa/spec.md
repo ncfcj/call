@@ -267,6 +267,15 @@ e de canal: a retenção no Elastic segue a das mensagens (30 dias, proposta).
 
 ## 6. A virada
 
+> **Mudou em 05/12/2026 (decisão 8):** o dono escolheu virar de uma vez, sem a fase 1 e sem o
+> ensaio. O roteiro em vigor é o da issue 10. Em resumo:
+> - a release com o domínio sai **durante** a virada, depois de o dono testar o PC com o app atual
+>   apontado para o domínio (`CALL_API_URL`);
+> - até a release, voltar é só reativar o Render;
+> - os apps velhos se atualizam ao abrir, porque a atualização vem do GitHub.
+>
+> O texto abaixo fica como o plano original.
+
 **A ideia principal: trocar o endereço do app antes de trocar o servidor.** Se a release que muda o
 `DEFAULT_API_URL` sair junto com a virada, os apps que ainda não se atualizaram batem no Render
 congelado, e o rollback exige outra release. Por isso, em duas fases:
@@ -326,22 +335,35 @@ congelado, e o rollback exige outra release. Por isso, em duas fases:
 
 ## Decisões do dono
 
+Respostas do dono em 05/12/2026 marcadas com **Decidido**.
+
 1. **Domínio:** comprar um (e qual), ou ficar sem domínio com o Tailscale Funnel ou o DuckDNS.
    A recomendação, um domínio no Cloudflare, é a base do resto.
+   **Decidido:** um `.com.br` no registro.br, com o DNS no Cloudflare.
 2. **Túnel ou porta aberta:** recomendado o Cloudflare Tunnel. Conferir antes se o roteador tem
    IPv4 público, caso a escolha seja a porta aberta.
+   **Decidido:** o Cloudflare Tunnel, quando houver a conta do Cloudflare.
 3. **LiveKit:** recomendado ficar no LiveKit Cloud.
 4. **Sentry:** manter (grátis) ou sair. O monitor externo no `/health` entra nos dois casos. Com
    o Elastic (issue 11), os erros vão para o Kibana, e o Sentry pode sair.
+   **Decidido:** sair do Sentry. Os erros e os logs vão para o Elastic no PC (issue 11); até lá,
+   ficam no `docker compose logs`.
 5. **O client web:** continuar servindo no PC (a imagem do `Dockerfile` já o inclui) ou
    aposentar. Ele está congelado, e aposentar diminui o que fica exposto.
+   **Decidido:** continua servido no PC por ora; a decisão fica para depois.
 6. **Backups fora de casa:** para onde, e quem guarda a senha da cifra.
+   **Decidido:** os backups ficam no PC, e o dono tira cópias à mão de tempo em tempo. Para onde
+   vão as cópias ainda está aberto.
 7. **Como a versão nova chega ao PC:** compilar no próprio PC com `git pull` (recomendado, sem
    nada novo) ou uma imagem pronta no GHCR, gerada pelo GitHub Actions (um workflow a mais, deploy
    mais rápido).
 8. **Prazo** até apagar o Render e o Neon (proposta: 14 dias) e a **data da janela**.
+   **Decidido:** virar o quanto antes, de uma vez (big bang), sem o ensaio da issue 09 nem a
+   release antecipada da issue 08. O Render é abandonado na virada. O prazo para apagar o Neon
+   segue aberto (proposta: 14 dias, como rede para a volta).
 9. **Elastic:** no Elastic Cloud (recomendado, pago depois do teste) ou no próprio PC; e a
    retenção dos logs.
+   **Decidido:** no próprio PC, depois da virada. A retenção segue aberta.
 10. **Docker no WSL** (decidido): o Docker Engine dentro do Ubuntu, e não o Docker Desktop, para
     subir sem login.
 

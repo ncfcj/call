@@ -64,3 +64,10 @@ Blocked by: 02, 03
   `sharing=locked` no registry e um cache de `target` para cada estágio.
 - Falta, com o dono: o `instalar.sh` de verdade com os segredos reais, o reinício sem login e a
   conferência da 3000 e da 5432 a partir da rede de casa.
+
+### Decisões do dono (05/12/2026)
+
+- A instalação ficou automática: o `instalar.sh` pergunta o domínio e os valores do `call.env`
+  (os segredos sem eco; `Enter` no `SIGNUP_CODE` gera um). Testado no `scripts/teste-instalar.sh`.
+- A conferência depois de reiniciar sem login é o `scripts\conferir-call-pc.ps1`, no Windows.
+- Sem Sentry (decisão 4): o `SENTRY_DSN` saiu do `call.env.example`.

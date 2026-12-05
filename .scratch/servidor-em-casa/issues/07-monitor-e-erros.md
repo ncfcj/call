@@ -1,6 +1,6 @@
 # Monitor do /health e destino dos erros
 
-Status: needs-triage
+Status: needs-info
 Tipo: configuração (painéis externos) e documentação
 Blocked by: 05
 
@@ -17,3 +17,10 @@ Blocked by: 05
 
 - `docker compose stop server` gera o alerta; subir de novo o encerra.
 - Com o Sentry mantido, um erro forçado em ambiente de teste aparece no projeto.
+
+## Comments
+
+### Decisões do dono (05/12/2026)
+
+- Sem Sentry (decisão 4): os erros ficam no `docker compose logs` até o Elastic (issue 11).
+- Falta o dono escolher o monitor externo do `/health` e onde cai o ping do backup.

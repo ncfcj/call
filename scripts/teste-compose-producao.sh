@@ -27,7 +27,8 @@ limpa() {
 trap limpa EXIT
 
 echo "1. instalar.sh sem os valores preenchidos recusa seguir"
-"$wsl/instalar.sh" teste.exemplo.com.br >/dev/null 2>&1
+# </dev/null: fora de um terminal, o instalar.sh não pergunta nada (o teste-instalar.sh testa as perguntas).
+"$wsl/instalar.sh" teste.exemplo.com.br </dev/null >/dev/null 2>&1
 rc=$?
 confere "sai com código 2" '[[ $rc -eq 2 ]]'
 confere "criou call.env e db.env com permissão 600" \
@@ -42,7 +43,7 @@ sed -i -e 's|^LIVEKIT_URL=PREENCHA|LIVEKIT_URL=ws://localhost:7880|' \
     -e 's|^LIVEKIT_API_KEY=PREENCHA|LIVEKIT_API_KEY=devkey|' \
     -e 's|^LIVEKIT_API_SECRET=PREENCHA|LIVEKIT_API_SECRET=secret|' \
     -e 's|^SIGNUP_CODE=PREENCHA|SIGNUP_CODE=codigo-de-teste-123456|' "$CALL_ENV_DIR/call.env"
-"$wsl/instalar.sh"
+"$wsl/instalar.sh" </dev/null
 rc=$?
 confere "instalar.sh termina bem" '[[ $rc -eq 0 ]]'
 if ((rc)); then

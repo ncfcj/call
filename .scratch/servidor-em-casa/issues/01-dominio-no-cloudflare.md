@@ -1,6 +1,6 @@
 # Domínio próprio com o DNS no Cloudflare
 
-Status: needs-triage
+Status: ready-for-human
 Tipo: humano (compra e painel; nada no git)
 Blocked by: nenhuma
 
@@ -16,3 +16,9 @@ Blocked by: nenhuma
 
 - O painel do Cloudflare mostra o domínio como "Active".
 - `Resolve-DnsName -Type NS <domínio>` responde com os nameservers do Cloudflare.
+
+## Comments
+
+### Decisões do dono (05/12/2026)
+
+- Um `.com.br` no registro.br, com os nameservers trocados para os do Cloudflare (decisão 1).
