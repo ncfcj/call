@@ -1,0 +1,68 @@
+# Publica o servidor no PC (o Call em casa). Actions → "Deploy do servidor" → Run workflow.
+# Este job não acessa o PC: confere o commit e cria um deployment no ambiente "producao". O PC
+# busca os deployments novos a cada minuto (deploy/wsl/deploy-github.sh), roda o atualizar.sh
+# naquele commit e grava o resultado aqui, na página Deployments do repositório.
+name: Deploy do servidor
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit, tag ou branch a publicar; precisa estar na main (padrão: o último da main)"
+        default: main
+        required: true
+
+permissions:
+  contents: read
+  checks: read
+  deployments: write
+
+concurrency:
+  group: deploy-servidor
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confere o commit (na main e com a CI verde)
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" -q .sha)
+          # "behind" ou "identical": o commit já está na main.
+          relacao=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$sha" -q .status)
+          if [[ $relacao != behind && $relacao != identical ]]; then
+            echo "::error::O commit $sha não está na main ($relacao). Só a main vai para o PC."
+            exit 1
+          fi
+          ci=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?check_name=ci-ok" \
+            -q '[.check_runs[] | .conclusion] | first // "sem CI"')
+          if [[ $ci != success ]]; then
+            echo "::error::O check ci-ok do commit $sha não está verde ($ci)."
+            exit 1
+          fi
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          echo "Commit $sha: na main e com a CI verde."
+
+      - name: Cria o deployment para o PC
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # required_contexts vazio: a CI já foi conferida no passo anterior.
+          id=$(jq -n --arg sha "$SHA" --arg actor "$GITHUB_ACTOR" \
+            '{ref: $sha, environment: "producao", auto_merge: false, required_contexts: [],
+              description: ("Pedido por " + $actor)}' |
+            gh api "repos/$GITHUB_REPOSITORY/deployments" --input - -q .id)
+          echo "Deployment $id criado para ${SHA:0:7}. O PC o pega em até 1 minuto; o resultado"
+          echo "aparece em https://github.com/$GITHUB_REPOSITORY/deployments/producao"
+          {
+            echo "### Deployment $id criado"
+            echo "Commit \`${SHA:0:7}\`. O PC o publica em até 1 minuto e grava o resultado em"
+            echo "[Deployments](https://github.com/$GITHUB_REPOSITORY/deployments/producao)."
+          } >>"$GITHUB_STEP_SUMMARY"
