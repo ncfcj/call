@@ -57,6 +57,27 @@ services:
     restart: unless-stopped
     <<: *logs
 
+  # O Cloudflare Tunnel (issue 05): a única entrada da internet, sem porta aberta no roteador. Os
+  # nomes públicos ficam no painel do Cloudflare e apontam para nomes desta rede (http://server:3000).
+  # Fica de fora até existir o ~/call-env/tunnel.env, com o TUNNEL_TOKEN; o comum.sh liga o perfil.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    profiles: [tunel]
+    # Só o token, não o call.env inteiro.
+    env_file: ${CALL_ENV_DIR:-${HOME}/call-env}/tunnel.env
+    environment:
+      # As métricas só dentro do contêiner, para o healthcheck.
+      TUNNEL_METRICS: 127.0.0.1:20241
+    command: tunnel --no-autoupdate run
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+    restart: unless-stopped
+    <<: *logs
+
   # A voz no próprio PC, em vez do LiveKit Cloud (issue 12). Fica de fora até o livekit.sh ligar:
   # ele cria o ~/call-env/livekit.env, e o comum.sh liga o perfil quando o arquivo existe.
   livekit:

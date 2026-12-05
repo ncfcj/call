@@ -262,11 +262,43 @@ Na pasta `~/call/deploy/wsl`:
 | Ver o estado | `docker compose ps` |
 | Ver o log da API | `docker compose logs --tail 100 -f server` |
 | Reiniciar a API | `docker compose restart server` |
-| Parar tudo | `docker compose stop` |
-| Subir tudo | `docker compose up -d` |
+| Parar tudo (com o túnel) | `COMPOSE_PROFILES=tunel docker compose stop` |
+| Subir tudo (com o túnel) | `COMPOSE_PROFILES=tunel docker compose up -d` |
 
 **Nunca rode `docker compose down -v`** nem `docker volume rm call_pgdata`: o `-v` apaga o volume do
 banco. O `down` sem `-v` não apaga dados.
+
+### 3.7 O túnel do Cloudflare (issue 05)
+
+O túnel é a única entrada da internet no PC: o `cloudflared` sai do PC até o Cloudflare, e nenhuma
+porta do roteador abre. O token do túnel fica num arquivo só dele, `~/call-env/tunnel.env`.
+
+1. No painel do Cloudflare, **Zero Trust → Networks → Tunnels → Create a tunnel**, tipo
+   **Cloudflared**. Na tela de instalação, não instale nada: copie só o token (o texto longo depois
+   de `--token`).
+2. No Ubuntu, guarde o token sem que ele apareça na tela (cole e aperte Enter):
+
+   ```bash
+   read -rs TOKEN && (umask 077 && echo "TUNNEL_TOKEN=$TOKEN" > ~/call-env/tunnel.env) && unset TOKEN
+   ```
+
+3. Suba o túnel junto com o resto. O `instalar.sh` e o `atualizar.sh` o incluem sozinhos quando o
+   `tunnel.env` existe; à mão:
+
+   ```bash
+   cd ~/call/deploy/wsl && COMPOSE_PROFILES=tunel docker compose up -d cloudflared
+   ```
+
+   No painel, o túnel passa a **Healthy**. O log: `docker compose logs --tail 30 cloudflared`.
+4. No painel do túnel, aba **Public Hostname → Add a public hostname**: subdomínio `teste`, domínio
+   `callserver.com.br`, tipo **HTTP**, URL `server:3000`. Confira de qualquer navegador:
+   `https://teste.callserver.com.br/health`.
+5. **Não crie** o `callserver.com.br` sem subdomínio agora: ele entra no passo 3 da virada (issue 10).
+
+O firewall do Windows não precisa de regra nova, e nada de `netsh portproxy`.
+
+Para trocar o token (por exemplo, se ele vazar: no painel, o túnel → **Refresh token**), repita o
+passo 2 e rode `COMPOSE_PROFILES=tunel docker compose up -d --force-recreate cloudflared`.
 
 ## 4. O backup do banco (issue 06)
 

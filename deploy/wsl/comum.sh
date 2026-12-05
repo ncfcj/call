@@ -27,7 +27,13 @@ precisa_docker() {
     fi
 }
 
-# Com o LiveKit ligado (livekit.sh), o docker compose daqui também cuida dele.
-if [[ -f $CALL_ENV_DIR/livekit.env ]]; then
-    export COMPOSE_PROFILES=livekit
+# Os serviços opcionais entram quando o arquivo de segredos deles existe: o túnel com o
+# tunnel.env (issue 05), o LiveKit com o livekit.env (livekit.sh, issue 12).
+perfis=()
+[[ -f $CALL_ENV_DIR/tunnel.env ]] && perfis+=(tunel)
+[[ -f $CALL_ENV_DIR/livekit.env ]] && perfis+=(livekit)
+if ((${#perfis[@]})); then
+    COMPOSE_PROFILES=$(IFS=,; echo "${perfis[*]}")
+    export COMPOSE_PROFILES
 fi
+unset perfis

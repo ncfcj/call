@@ -79,7 +79,7 @@ ligar() {
         echo "Guardei o LiveKit Cloud em $nuvem."
     fi
 
-    export COMPOSE_PROFILES=livekit
+    export COMPOSE_PROFILES=${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}livekit
     docker compose up -d livekit
     if ! espera_livekit; then
         echo "O LiveKit não ficou saudável em 60 s. Fim do log:" >&2
@@ -105,7 +105,7 @@ desligar() {
         troca "LIVEKIT_$k" "$(valor "LIVEKIT_$k" "$nuvem")"
     done
     recria_server
-    export COMPOSE_PROFILES=livekit
+    export COMPOSE_PROFILES=${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}livekit
     docker compose rm -sf livekit
     if [[ -f $chaves ]]; then
         mv -f "$chaves" "$guardadas"
