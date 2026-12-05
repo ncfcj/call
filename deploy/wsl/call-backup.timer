@@ -1,0 +1,12 @@
+# Dispara o call-backup.service de madrugada. Persistent: se o PC estava desligado na hora, o backup
+# roda logo que o WSL subir.
+[Unit]
+Description=Backup diário do banco do Call
+
+[Timer]
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
