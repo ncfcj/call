@@ -1,8 +1,7 @@
-﻿# Teste do compartilhamento de tela no app desktop (compartilhamento-de-tela 01), 2ª rodada: só
-# o que mudou depois da primeira. A página da chamada no servidor com o chat do canal de voz, o
-# diálogo com abas e miniaturas, a prévia da própria tela, as cores dos botões, sem borda amarela,
-# assistir pelo menu do botão direito (entrando no canal), sem piscar, parar de assistir e tela
-# cheia nos controles, o som de uma janela e a janela fechada parando o compartilhamento.
+﻿# Teste do compartilhamento de tela no app desktop (compartilhamento-de-tela 01), 3ª rodada: só
+# o que mudou depois da segunda. Assistir pelo menu entrando no canal (falhou na 2ª), a qualidade
+# no diálogo, o menu de opções da transmissão (qualidade, trocar o que transmite, parar), os
+# controles da tela cheia que somem sozinhos e o volume do som da transmissão.
 #
 # Duas janelas do app na mesma máquina, com duas contas: a Ana pelo endereço 127.0.0.1 e a Bia
 # por localhost. O app guarda uma sessão por endereço da API, então as duas não se misturam.
@@ -53,59 +52,50 @@ Start-Process $exe | Out-Null
 Write-Host "Abriram duas janelas 'Call'. Se alguma abrir já logada com outra conta, clique na engrenagem, Conta, Sair da conta.`n"
 
 Write-Host "1. Entre com $ana na primeira janela e com $bia na segunda (senha: senha-forte-1)." -ForegroundColor Cyan
-Write-Host "   Na $bia, aceite o pedido de amizade da $ana em Amigos. Nas duas, abra o servidor 'Tela $sufixo'."
-Write-Host "   Na $ana, clique no canal de voz 'Geral'. A $bia fica fora da voz e no canal de texto."
+Write-Host "   Nas duas, abra o servidor 'Tela $sufixo'. Na $ana, clique no canal de voz 'Geral'. A $bia fica fora da voz."
 Read-Host "Enter quando estiver assim" | Out-Null
-Confirm-Step "na $ana, o meio virou a página da chamada: em cima, a faixa com o seu bloco e os controles; embaixo, o chat do canal 'Geral'; a lista de membros continua à direita"
-Confirm-Step "nos controles da faixa (mudo, som, monitor, telefone) e no painel de voz, o monitor tem fundo verde"
-
-Write-Host ""
-Write-Host "2. O diálogo." -ForegroundColor Cyan
 Write-Host "   Na $ana, clique no monitor verde."
-Confirm-Step "o diálogo tem as abas 'Telas' e 'Janelas'; em Telas aparece a miniatura de cada tela"
-Write-Host "   Clique na aba 'Janelas'."
-Confirm-Step "aparecem as janelas abertas com a miniatura de cada uma e, embaixo, a opção 'Compartilhar também o som da janela'"
-Write-Host "   Volte para 'Telas' e clique na Tela 1."
-Confirm-Step "o monitor ficou vermelho ('Parar de compartilhar'), não há borda amarela em volta da tela, e o seu bloco mostra a prévia da sua tela, com o 'AO VIVO'"
+Confirm-Step "embaixo do diálogo há 'Qualidade' com '2160p 60 fps' escolhido, e a lista vai até '480p 15 fps'"
+Write-Host "   Deixe em 2160p 60 fps e clique na Tela 1."
 
 Write-Host ""
-Write-Host "3. Assistir pelo menu, de fora da voz." -ForegroundColor Cyan
-Write-Host "   Na $bia (fora da voz), clique com o botão direito na $ana, na lista de membros à direita."
-Confirm-Step "o menu tem 'Assistir à transmissão' com o ícone do monitor"
-Write-Host "   Clique nele."
-Confirm-Step "a $bia entrou no canal de voz, abriu a página da chamada e, em poucos segundos, a faixa mostra a tela da $ana"
-Write-Host "   Mexa uma janela na tela por uns 10 segundos olhando a $bia."
-Confirm-Step "a tela na $bia não pisca"
-Confirm-Step "nos controles da $bia, entre o monitor e o telefone, há 'Parar de assistir' e 'Tela cheia', sem botão de parar em cima da tela"
-Write-Host "   Na $bia, clique em 'Tela cheia'."
-Confirm-Step "a tela da $ana ocupa o monitor inteiro, com 'Sair da tela cheia' no canto"
-Write-Host "   Aperte Esc."
+Write-Host "2. Assistir pelo menu, de fora da voz (o que falhou na rodada anterior)." -ForegroundColor Cyan
+Write-Host "   Na $bia, clique com o botão direito na $ana, na lista de membros à direita, e em 'Assistir à transmissão'."
+Confirm-Step "a $bia entrou na voz e, em poucos segundos, aparece a tela da $ana, sem precisar parar e assistir de novo"
+
+Write-Host ""
+Write-Host "3. O menu da transmissão." -ForegroundColor Cyan
+Write-Host "   Na $ana, clique no monitor vermelho."
+Confirm-Step "abre um menu com 'Sua transmissão', a qualidade de agora (2160p 60 fps), 'Qualidade da transmissão', 'Mudar o que transmite' e 'Parar de transmitir' (vermelho)"
+Write-Host "   Clique em 'Qualidade da transmissão' e escolha '720p 30 fps'."
+Confirm-Step "na $bia, a tela continua sozinha (pode piscar uma vez) e fica visivelmente menos nítida"
+Write-Host "   Abra um vídeo com som no navegador. Na $ana, monitor vermelho, 'Mudar o que transmite'."
+Confirm-Step "o diálogo abre com a qualidade em '720p 30 fps'"
+Write-Host "   Aba 'Janelas', marque 'Compartilhar também o som da janela' e escolha o navegador."
+Confirm-Step "na $bia, a tela virou o navegador sozinha, com o som do vídeo, sem parar de assistir"
+
+Write-Host ""
+Write-Host "4. O volume da transmissão." -ForegroundColor Cyan
+Write-Host "   Na $bia, clique com o botão direito na $ana embaixo do canal 'Geral', na coluna da esquerda."
+Confirm-Step "o menu tem 'VOLUME DO USUÁRIO' e, embaixo, 'VOLUME DA TRANSMISSÃO'"
+Write-Host "   Arraste o da transmissão até 0%."
+Confirm-Step "o som do vídeo sumiu na $bia e a voz da $ana continua (fale algo na $ana)"
+Write-Host "   Volte a transmissão para 100% e feche o menu."
+
+Write-Host ""
+Write-Host "5. A tela cheia." -ForegroundColor Cyan
+Write-Host "   Na $bia, clique em 'Tela cheia' e não mexa o mouse."
+Confirm-Step "os controles (mudo, som, monitor, parar de assistir, sair da tela cheia, telefone) aparecem embaixo e somem em uns 3 segundos"
+Write-Host "   Leve o mouse até a parte de baixo da tela."
+Confirm-Step "os controles voltam e ficam enquanto o mouse está ali; saindo, somem de novo em uns 3 segundos"
+Write-Host "   Pelos controles, clique em 'Sair da tela cheia'."
 Confirm-Step "voltou à janela normal, ainda assistindo"
-Write-Host "   Na $bia, clique em 'Parar de assistir'."
-Confirm-Step "voltaram os dois blocos (o da $ana com a prévia e o 'AO VIVO')"
-Write-Host "   Na $bia, clique com o botão direito no bloco da $ana e em 'Assistir à transmissão'."
-Confirm-Step "a tela voltou"
 
 Write-Host ""
-Write-Host "4. O chat do canal de voz." -ForegroundColor Cyan
-Write-Host "   Na $bia, escreva 'oi da voz' na caixa embaixo da faixa e aperte Enter."
-Confirm-Step "a mensagem aparece nas duas, no chat do canal 'Geral', e o canal de texto 'geral' não a tem"
-
-Write-Host ""
-Write-Host "5. Uma janela com som, e ela fechar." -ForegroundColor Cyan
-Write-Host "   Abra um vídeo com som no navegador. Na $ana, clique no monitor vermelho para parar."
-Write-Host "   Clique de novo no monitor, aba 'Janelas', marque 'Compartilhar também o som da janela' e escolha o navegador. Na $bia, assista."
-Confirm-Step "na $bia aparece só o navegador e se ouve o som do vídeo (a $ana não ouve o vídeo em dobro)"
-Write-Host "   Na $ana, pare. Abra o Bloco de Notas, compartilhe a janela dele, e a $bia assiste."
-Write-Host "   Feche o Bloco de Notas (sem salvar)."
-Confirm-Step "em uns 2 segundos, na $ana o compartilhamento parou sozinho (monitor verde de novo), e na $bia a tela sumiu"
-Write-Host "   As duas saem da voz."
-
-Write-Host ""
-Write-Host "6. Na chamada privada." -ForegroundColor Cyan
-Write-Host "   Na $ana, abra Amigos, a conversa com a $bia, e ligue. Atenda na $bia. A $ana compartilha a Tela 1 e a $bia assiste."
-Confirm-Step "os controles são os mesmos do servidor: monitor vermelho na $ana com a prévia no bloco dela; na $bia, 'Parar de assistir' e 'Tela cheia' antes do telefone"
-Write-Host "   Desliguem e fechem as duas janelas."
+Write-Host "6. Parar pelo menu." -ForegroundColor Cyan
+Write-Host "   Na $ana, monitor vermelho, 'Parar de transmitir'."
+Confirm-Step "o monitor da $ana voltou a verde e a tela sumiu na $bia"
+Write-Host "   Saiam da voz e fechem as duas janelas."
 
 Write-Host ""
 Write-Host "Se algo falhou, mande as linhas 'tela:' e 'voz:' do %APPDATA%\Call\log.txt."

@@ -264,6 +264,16 @@ pub enum Msg {
     FullScreen(bool),
     /// Uma tecla com a tela cheia: o Esc sai dela.
     FullScreenKey(iced::keyboard::Event),
+    /// A qualidade escolhida no diálogo de compartilhar.
+    ShareQuality(screen::Quality),
+    /// O botão da sua transmissão no ar: abre o menu de opções no cursor.
+    ShareMenu,
+    /// Abre ou fecha o diálogo de qualidade da transmissão no ar.
+    QualityDialog(bool),
+    /// Recomeça a transmissão no ar nesta qualidade.
+    Restream(screen::Quality),
+    /// O mouse entrou (`true`) ou saiu da faixa de baixo da tela cheia, onde ficam os controles.
+    Hud(bool),
 }
 
 /// De onde vem um quadro de tela.
@@ -296,6 +306,7 @@ struct SharePicker {
     thumbs: HashMap<u64, iced::widget::image::Handle>,
     windows: bool,
     audio: bool,
+    quality: screen::Quality,
 }
 
 /// As seções das Configurações.
@@ -527,11 +538,22 @@ pub struct Chat {
     fullscreen: bool,
     /// Assistir a esta pessoa assim que a tela dela aparecer na sala (entrou para assistir).
     pending_watch: Option<String>,
+    /// O menu de opções da sua transmissão, aberto neste ponto.
+    share_menu: Option<Point>,
+    /// O diálogo de qualidade da transmissão no ar.
+    quality_open: bool,
+    /// Na tela cheia, o mouse está na faixa dos controles; fora dela, eles ficam até `hud_until`.
+    hud_hover: bool,
+    hud_until: Instant,
 }
 
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
 const TYPING_RESEND: Duration = Duration::from_secs(7);
 const NOTICE_TTL: Duration = Duration::from_secs(6);
+/// Quanto os controles da tela cheia ficam depois que o mouse sai de perto deles.
+const HUD_LINGER: Duration = Duration::from_secs(3);
+/// A faixa de baixo da tela cheia que mostra os controles quando o mouse chega.
+const HUD_ZONE: f32 = 140.0;
 const TOAST_TTL: Duration = Duration::from_secs(2);
 
 impl Chat {
@@ -620,6 +642,10 @@ impl Chat {
             own_frames: Frames::default(),
             fullscreen: false,
             pending_watch: None,
+            share_menu: None,
+            quality_open: false,
+            hud_hover: false,
+            hud_until: Instant::now(),
         };
         let guilds = chat.call(|api| async move { api.my_guilds().await }, Msg::Guilds);
         let ringtone = match saved.ringtone {
@@ -1066,7 +1092,14 @@ impl Chat {
                 match (current, result) {
                     (Some(call), Ok(handle)) => {
                         let uplink = handle.clone().uplink();
+                        // Entrou para assistir: a tela já entra na primeira leitura da sala.
+                        if let Some(who) = &self.pending_watch {
+                            call.watching = Some(who.clone());
+                        }
                         call.connected(handle, self.controls.deafened, &self.volumes);
+                        if call.watching.is_some() {
+                            self.pending_watch = None;
+                        }
                         self.send_voice_state();
                         // O mute ou a tecla podem ter mudado enquanto conectava.
                         self.apply_mic();
@@ -1090,17 +1123,19 @@ impl Chat {
                 match event {
                     voice::Event::Changed => {
                         let sharing = call.sharing();
+                        // Entrou para assistir: pede a tela nesta mesma leitura. Pedir depois
+                        // tirava e recolocava a inscrição da faixa, e a imagem não chegava.
+                        if let Some(who) = &self.pending_watch {
+                            call.watching = Some(who.clone());
+                        }
                         call.refresh(self.controls.deafened, &self.volumes);
+                        if call.watching.is_some() {
+                            self.pending_watch = None;
+                        }
                         if std::mem::take(&mut call.playout_started)
                             && let Some(audio) = call.audio()
                         {
                             voice::select_output(audio, &self.prefs);
-                        }
-                        if let Some(who) = self.pending_watch.take_if(|who| {
-                            call.participants.iter().any(|p| &p.identity == who && p.screen)
-                        }) {
-                            call.watching = Some(who);
-                            call.refresh(self.controls.deafened, &self.volumes);
                         }
                         // A janela compartilhada fechou: os outros param de ver o AO VIVO.
                         if sharing != call.sharing() {
@@ -1144,7 +1179,14 @@ impl Chat {
             }
             Msg::LeaveVoice => return self.leave_voice(),
             Msg::SharePicker(true) => {
-                self.share_picker = Some(SharePicker::default());
+                self.share_menu = None;
+                // Trocando o que transmite: começa com a qualidade e o som de agora.
+                let now = self.call.as_ref().and_then(Call::share);
+                self.share_picker = Some(SharePicker {
+                    quality: now.map_or_else(screen::Quality::default, |s| s.quality),
+                    audio: now.is_some_and(|s| s.audio),
+                    ..SharePicker::default()
+                });
                 return Task::perform(
                     async {
                         tokio::task::spawn_blocking(screen::sources).await.unwrap_or_default()
@@ -1177,21 +1219,43 @@ impl Chat {
                     picker.audio = on;
                 }
             }
+            Msg::ShareQuality(quality) => {
+                if let Some(picker) = &mut self.share_picker {
+                    picker.quality = quality;
+                }
+            }
             Msg::Share(source) => {
-                let audio = self.share_picker.take().is_some_and(|p| p.audio);
-                let Some((room, session)) =
-                    self.call.as_ref().and_then(|c| Some((c.room()?, c.session)))
-                else {
+                let picker = self.share_picker.take().unwrap_or_default();
+                return self.start_share(source, picker.audio, picker.quality);
+            }
+            Msg::ShareMenu => {
+                let _ = self.handle(Msg::CloseMenu);
+                self.share_menu = Some(self.cursor);
+            }
+            Msg::QualityDialog(open) => {
+                self.share_menu = None;
+                self.quality_open = open;
+            }
+            Msg::Restream(quality) => {
+                self.quality_open = false;
+                let Some(share) = self.call.as_ref().and_then(Call::share).cloned() else {
                     return Task::none();
                 };
-                return Task::perform(screen::start(room, source, audio), move |res| {
-                    Msg::Shared(session, res)
-                });
+                if share.quality != quality {
+                    return self.start_share(share.source, share.audio, quality);
+                }
+            }
+            Msg::Hud(inside) => {
+                self.hud_hover = inside;
+                if !inside {
+                    self.hud_until = Instant::now() + HUD_LINGER;
+                }
             }
             Msg::Shared(session, res) => {
                 match (self.call.as_mut().filter(|c| c.session == session), res) {
                     (Some(call), Ok(share)) => {
                         call.set_share(Some(share));
+                        self.quality_open = false;
                         call.refresh(self.controls.deafened, &self.volumes);
                         self.own_frames = Frames::default();
                         self.send_voice_state();
@@ -1205,6 +1269,7 @@ impl Chat {
                 }
             }
             Msg::StopShare => {
+                self.share_menu = None;
                 if let Some(call) = &mut self.call {
                     call.set_share(None);
                     call.refresh(self.controls.deafened, &self.volumes);
@@ -1611,6 +1676,7 @@ impl Chat {
                 }
             }
             Msg::CloseMenu => {
+                self.share_menu = None;
                 self.guild_menu = None;
                 self.volume_open = None;
                 self.member_menu = None;
@@ -1701,6 +1767,22 @@ impl Chat {
         Task::batch([open, self.select_channel(channel)])
     }
 
+    /// Compartilha `source` na chamada. Já no ar, a nova substitui a de agora quando começar.
+    fn start_share(
+        &mut self,
+        source: screen::Source,
+        audio: bool,
+        quality: screen::Quality,
+    ) -> Task<Msg> {
+        let Some((room, session)) = self.call.as_ref().and_then(|c| Some((c.room()?, c.session)))
+        else {
+            return Task::none();
+        };
+        Task::perform(screen::start(room, source, audio, quality), move |res| {
+            Msg::Shared(session, res)
+        })
+    }
+
     fn frames_mut(&mut self, feed: Feed) -> &mut Frames {
         match feed {
             Feed::Watched => &mut self.watched_frames,
@@ -1715,6 +1797,9 @@ impl Chat {
             return Task::none();
         }
         self.fullscreen = on;
+        // Os controles aparecem ao entrar e somem se o mouse não for até eles.
+        self.hud_hover = false;
+        self.hud_until = Instant::now() + HUD_LINGER;
         let mode = if on { iced::window::Mode::Fullscreen } else { iced::window::Mode::Windowed };
         iced::window::oldest().and_then(move |id| iced::window::set_mode::<Msg>(id, mode))
     }
@@ -2442,38 +2527,11 @@ impl Chat {
     // --- Tela -------------------------------------------------------------------------------
 
     pub fn view(&self) -> Element<'_, Msg> {
-        if self.fullscreen
-            && let Some(screen) = self.screen_view(true)
-        {
-            return screen;
-        }
-        let content: Element<'_, Msg> = if self.forms.adding {
-            center(self.add_guild_dialog()).into()
-        } else if let Some(dialog) = &self.restrictions {
-            center(self.restrictions_dialog(dialog)).into()
-        } else if self.friends_open {
-            self.friends_page()
-        } else if self.selected_guild.is_some() {
-            row![self.message_pane(), self.member_list()].into()
-        } else {
-            center(
-                column![
-                    text("Você ainda não está em nenhum servidor."),
-                    button("Criar ou entrar num servidor").on_press(Msg::Dialog(true)),
-                ]
-                .spacing(16)
-                .align_x(iced::Alignment::Center),
-            )
-            .into()
+        // Na tela cheia, a tela assistida ocupa tudo; os menus e diálogos continuam por cima.
+        let base = match self.fullscreen.then(|| self.screen_view(true)).flatten() {
+            Some(screen) => screen,
+            None => self.app_view(),
         };
-        let line =
-            container(space()).width(1).height(Length::Fill).style(|_| panel(theme::DIVIDER));
-        // A borda direita da coluna arrasta para os lados.
-        let grip = mouse_area(container(space()).width(4).height(Length::Fill))
-            .interaction(iced::mouse::Interaction::ResizingHorizontally)
-            .on_press(Msg::ResizeSide);
-        let base = row![self.guild_bar(), line, self.channel_sidebar(), grip, content]
-            .height(Length::Fill);
         // O mouse é seguido para os menus do botão direito abrirem no cursor (e para o arrasto).
         let base = mouse_area(base).on_move(Msg::Cursor).on_release(Msg::DragEnd);
         // Os diálogos ficam por cima do app, um sobre o outro: Configurações, a lista de
@@ -2500,6 +2558,9 @@ impl Chat {
         if let Some(picker) = &self.share_picker {
             layers.push(modal(share_dialog(picker)));
         }
+        if let Some(share) = self.quality_open.then(|| self.call.as_ref()?.share()).flatten() {
+            layers.push(modal(quality_dialog(share.quality)));
+        }
         // Atendido aqui, o diálogo some enquanto a sala conecta.
         if let Some(call) = self.dm_call.as_ref().filter(|c| c.ringing_me() && !c.mine) {
             layers.push(modal(incoming_call(call)));
@@ -2509,7 +2570,8 @@ impl Chat {
             .or_else(|| self.member_menu_view())
             .or_else(|| self.channel_menu_view())
             .or_else(|| self.friend_menu_view())
-            .or_else(|| self.volume_menu());
+            .or_else(|| self.volume_menu())
+            .or_else(|| self.share_menu_view());
         if layers.len() == 1
             && let Some(menu) = menu
         {
@@ -2540,6 +2602,38 @@ impl Chat {
         Stack::with_children(layers).into()
     }
 
+    /// O app de sempre: a barra dos servidores, a coluna dos canais e o meio.
+    fn app_view(&self) -> Element<'_, Msg> {
+        let content: Element<'_, Msg> = if self.forms.adding {
+            center(self.add_guild_dialog()).into()
+        } else if let Some(dialog) = &self.restrictions {
+            center(self.restrictions_dialog(dialog)).into()
+        } else if self.friends_open {
+            self.friends_page()
+        } else if self.selected_guild.is_some() {
+            row![self.message_pane(), self.member_list()].into()
+        } else {
+            center(
+                column![
+                    text("Você ainda não está em nenhum servidor."),
+                    button("Criar ou entrar num servidor").on_press(Msg::Dialog(true)),
+                ]
+                .spacing(16)
+                .align_x(iced::Alignment::Center),
+            )
+            .into()
+        };
+        let line =
+            container(space()).width(1).height(Length::Fill).style(|_| panel(theme::DIVIDER));
+        // A borda direita da coluna arrasta para os lados.
+        let grip = mouse_area(container(space()).width(4).height(Length::Fill))
+            .interaction(iced::mouse::Interaction::ResizingHorizontally)
+            .on_press(Msg::ResizeSide);
+        row![self.guild_bar(), line, self.channel_sidebar(), grip, content]
+            .height(Length::Fill)
+            .into()
+    }
+
     /// O menu do botão direito numa pessoa da chamada, como o do Discord: o volume dela, de 0% a
     /// 200%, só para você, e "Remover da chamada" para quem pode.
     fn volume_menu(&self) -> Option<Element<'_, Msg>> {
@@ -2561,26 +2655,30 @@ impl Chat {
             .then_some(())
             .filter(|()| call.watching.as_deref() != Some(identity.as_str()))
             .map(|()| Msg::Watch(Some(identity.clone())));
-        let height =
-            96.0 + 34.0 * f32::from(u8::from(remove.is_some()) + u8::from(watch.is_some()));
-        let volume = self.volumes.get(&identity).copied().unwrap_or(100);
+        // O som da transmissão dela tem o volume dele, como no Discord.
+        let stream = call
+            .participants
+            .iter()
+            .any(|p| p.identity == identity && p.screen_audio && !p.local)
+            .then(|| voice::stream_volume_key(&identity));
+        let height = 96.0
+            + 34.0 * f32::from(u8::from(remove.is_some()) + u8::from(watch.is_some()))
+            + if stream.is_some() { 52.0 } else { 0.0 };
+        let level = |key: &str| self.volumes.get(key).copied().unwrap_or(100);
+        let volume = level(&identity);
+        let stream = stream.map(|key| (level(&key), key));
         Some(menu_at(at, height, move || {
-            let identity = identity.clone();
             let mut col = column![
                 text(name.clone()).font(bold()),
                 heading("VOLUME DO USUÁRIO"),
-                row![
-                    slider(0..=voice::VOLUME_MAX, volume, move |v| {
-                        Msg::Volume(identity.clone(), v)
-                    })
-                    .step(5u16)
-                    .on_release(Msg::VolumeSaved),
-                    text!("{volume}%").size(12).width(40),
-                ]
-                .spacing(8)
-                .align_y(iced::Alignment::Center),
+                volume_slider(identity.clone(), volume),
             ]
             .spacing(4);
+            if let Some((level, key)) = &stream {
+                col = col
+                    .push(heading("VOLUME DA TRANSMISSÃO"))
+                    .push(volume_slider(key.clone(), *level));
+            }
             if let Some(msg) = watch.clone() {
                 col = col.push(watch_entry(msg));
             }
@@ -2593,6 +2691,39 @@ impl Chat {
                 ));
             }
             col.into()
+        }))
+    }
+
+    /// O menu do botão da sua transmissão: a qualidade, trocar o que transmite e parar.
+    fn share_menu_view(&self) -> Option<Element<'_, Msg>> {
+        let at = self.share_menu?;
+        let share = self.call.as_ref()?.share()?;
+        let quality = share.quality.to_string();
+        Some(menu_at(at, 150.0, move || {
+            column![
+                text("Sua transmissão").font(bold()),
+                text(quality.clone()).size(12).color(theme::MUTED),
+                menu_entry(
+                    icon(GEAR, 16.0, Some(iced::Color::WHITE)),
+                    "Qualidade da transmissão",
+                    Msg::QualityDialog(true),
+                    None,
+                ),
+                menu_entry(
+                    icon(SCREEN, 16.0, Some(iced::Color::WHITE)),
+                    "Mudar o que transmite",
+                    Msg::SharePicker(true),
+                    None,
+                ),
+                menu_entry(
+                    icon(SCREEN_OFF, 16.0, Some(theme::DANGER)),
+                    "Parar de transmitir",
+                    Msg::StopShare,
+                    Some(theme::DANGER),
+                ),
+            ]
+            .spacing(2)
+            .into()
         }))
     }
 
@@ -3058,30 +3189,43 @@ impl Chat {
                 .into(),
             None => center(text("Carregando a tela...").color(theme::MUTED)).into(),
         };
-        let mut top =
-            row![text!("Tela de {name}").size(16).font(bold()), space().width(Length::Fill)]
-                .spacing(8)
-                .align_y(iced::Alignment::Center);
-        if full {
-            top = top.push(text("Esc sai").size(12).color(theme::MUTED)).push(round_button(
-                FULLSCREEN_EXIT,
-                "Sair da tela cheia",
-                Msg::FullScreen(false),
-                theme::secondary_button,
-                36.0,
-            ));
+        if !full {
+            let top = text!("Tela de {name}").size(16).font(bold());
+            return Some(column![top, body].spacing(12).height(Length::Fill).into());
         }
-        let page = column![top, body].spacing(12).width(Length::Fill).height(Length::Fill);
-        Some(if full {
-            container(page)
-                .padding(16)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(|_| panel(iced::Color::BLACK))
-                .into()
+        // A tela cheia: só a imagem, e os controles da chamada embaixo, que somem sozinhos e
+        // voltam quando o mouse chega perto.
+        let picture = container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| panel(iced::Color::BLACK));
+        let controls: Element<'_, Msg> = if self.hud_hover || Instant::now() < self.hud_until {
+            let (leave, tip) = match call.guild {
+                Some(_) => (Msg::LeaveVoice, "Sair da voz"),
+                None => (Msg::EndCall, "Desligar"),
+            };
+            let bar = column![
+                text!("Tela de {name}  ·  Esc sai da tela cheia").size(12).color(theme::MUTED),
+                self.call_controls(Some(call), leave, tip),
+            ]
+            .spacing(8)
+            .align_x(iced::Alignment::Center);
+            container(bar).padding(12).style(|_| float_style()).into()
         } else {
-            page.into()
-        })
+            space().into()
+        };
+        let zone = mouse_area(
+            container(controls)
+                .width(Length::Fill)
+                .height(HUD_ZONE)
+                .padding(16)
+                .center_x(Length::Fill)
+                .align_bottom(HUD_ZONE),
+        )
+        .on_enter(Msg::Hud(true))
+        .on_exit(Msg::Hud(false));
+        let hud = column![space().height(Length::Fill), zone];
+        Some(Stack::with_children([picture.into(), hud.into()]).into())
     }
 
     /// Os controles embaixo da faixa da chamada, iguais na privada e na do servidor: mudo, som,
@@ -3100,13 +3244,23 @@ impl Chat {
                     theme::secondary_button,
                     44.0,
                 ))
-                .push(round_button(
-                    FULLSCREEN,
-                    "Tela cheia",
-                    Msg::FullScreen(true),
-                    theme::secondary_button,
-                    44.0,
-                ));
+                .push(if self.fullscreen {
+                    round_button(
+                        FULLSCREEN_EXIT,
+                        "Sair da tela cheia",
+                        Msg::FullScreen(false),
+                        theme::secondary_button,
+                        44.0,
+                    )
+                } else {
+                    round_button(
+                        FULLSCREEN,
+                        "Tela cheia",
+                        Msg::FullScreen(true),
+                        theme::secondary_button,
+                        44.0,
+                    )
+                });
         }
         controls.push(hang_up(leave, tip, 44.0)).into()
     }
@@ -4922,10 +5076,10 @@ fn hang_up<'a>(msg: Msg, tip: &'a str, side: f32) -> Element<'a, Msg> {
     )
 }
 
-/// Compartilhar a tela (verde), ou parar (vermelho, enquanto compartilha). Desligado até a voz
-/// conectar.
+/// Compartilhar a tela (verde), ou, no ar (vermelho), o menu de opções da transmissão.
+/// Desligado até a voz conectar.
 fn share_button<'a>(sharing: bool, enabled: bool, side: f32) -> Element<'a, Msg> {
-    let msg = if sharing { Msg::StopShare } else { Msg::SharePicker(true) };
+    let msg = if sharing { Msg::ShareMenu } else { Msg::SharePicker(true) };
     bar_tip(
         button(center(icon(SCREEN, side * 0.5, Some(iced::Color::WHITE))))
             .width(side)
@@ -4933,7 +5087,7 @@ fn share_button<'a>(sharing: bool, enabled: bool, side: f32) -> Element<'a, Msg>
             .padding(0)
             .on_press_maybe(enabled.then_some(msg))
             .style(if sharing { theme::danger_button } else { theme::success_button }),
-        if sharing { "Parar de compartilhar" } else { "Compartilhar a tela" },
+        if sharing { "Opções da transmissão" } else { "Compartilhar a tela" },
     )
 }
 
@@ -5028,7 +5182,12 @@ fn share_dialog<'a>(picker: &'a SharePicker) -> Element<'a, Msg> {
         }
         scrollable(grid).into()
     };
-    let mut bottom = row![].spacing(12).align_y(iced::Alignment::Center);
+    let mut bottom = row![
+        text("Qualidade").size(13),
+        pick_list(screen::QUALITIES, Some(picker.quality), Msg::ShareQuality).text_size(13),
+    ]
+    .spacing(12)
+    .align_y(iced::Alignment::Center);
     if picker.windows {
         bottom = bottom.push(
             checkbox(picker.audio)
@@ -5056,6 +5215,53 @@ fn share_dialog<'a>(picker: &'a SharePicker) -> Element<'a, Msg> {
         ]
         .spacing(12),
     )
+}
+
+/// A qualidade da transmissão no ar: escolher uma recomeça a transmissão nela.
+fn quality_dialog<'a>(now: screen::Quality) -> Element<'a, Msg> {
+    let mut list = Column::new().spacing(4);
+    for quality in screen::QUALITIES {
+        let selected = quality == now;
+        list = list.push(
+            button(text(quality.to_string()).size(14))
+                .width(Length::Fill)
+                .padding([8, 12])
+                .on_press(Msg::Restream(quality))
+                .style(move |t, st| row_button(t, st, selected)),
+        );
+    }
+    dialog_card(
+        360,
+        500,
+        column![
+            text("Qualidade da transmissão").size(20).font(bold()),
+            text("A resolução nunca passa a da tela. Mais alta pesa mais na rede de todos.")
+                .size(13)
+                .color(theme::MUTED),
+            scrollable(list).height(Length::Fill),
+            row![
+                space().width(Length::Fill),
+                button("Cancelar")
+                    .padding([6, 14])
+                    .on_press(Msg::QualityDialog(false))
+                    .style(theme::secondary_button),
+            ],
+        ]
+        .spacing(12),
+    )
+}
+
+/// O controle de volume de 0% a 200% do menu de uma pessoa, pela chave no mapa de volumes.
+fn volume_slider<'a>(key: String, volume: u16) -> Element<'a, Msg> {
+    row![
+        slider(0..=voice::VOLUME_MAX, volume, move |v| Msg::Volume(key.clone(), v))
+            .step(5u16)
+            .on_release(Msg::VolumeSaved),
+        text!("{volume}%").size(12).width(40),
+    ]
+    .spacing(8)
+    .align_y(iced::Alignment::Center)
+    .into()
 }
 
 /// O nome de uma tela ou janela embaixo da miniatura, numa linha só.

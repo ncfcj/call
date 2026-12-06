@@ -37,10 +37,8 @@ use livekit::{
 
 use crate::loopback;
 
-/// Um perfil só por enquanto (os dois perfis são a issue 03): texto legível, poucos quadros.
-pub const MAX: (u32, u32) = (1920, 1080);
-const FPS: u64 = 15;
-const BITRATE: u64 = 3_000_000;
+/// O maior quadro que quem assiste desenha (o da melhor qualidade).
+pub const MAX: (u32, u32) = (3840, 2160);
 /// A prévia da sua própria tela, num bloco da chamada.
 pub const PREVIEW: (u32, u32) = (640, 360);
 /// As miniaturas do diálogo de compartilhar.
@@ -57,6 +55,50 @@ pub struct Source {
 impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.title)
+    }
+}
+
+/// A qualidade da transmissão: a altura (a largura segue o 16:9) e os quadros por segundo.
+/// Nunca aumenta a fonte: uma tela 1080p em "2160p" sai em 1080p.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Quality {
+    pub height: u32,
+    pub fps: u32,
+}
+
+/// As qualidades do diálogo, da melhor (a padrão) para a mais leve.
+pub const QUALITIES: [Quality; 8] = [
+    Quality { height: 2160, fps: 60 },
+    Quality { height: 1440, fps: 60 },
+    Quality { height: 1080, fps: 60 },
+    Quality { height: 1080, fps: 30 },
+    Quality { height: 720, fps: 60 },
+    Quality { height: 720, fps: 30 },
+    Quality { height: 480, fps: 30 },
+    Quality { height: 480, fps: 15 },
+];
+
+impl Default for Quality {
+    fn default() -> Self {
+        QUALITIES[0]
+    }
+}
+
+impl fmt::Display for Quality {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}p {} fps", self.height, self.fps)
+    }
+}
+
+impl Quality {
+    fn max(self) -> (u32, u32) {
+        (self.height * 16 / 9, self.height)
+    }
+
+    /// Uns 0,05 bit por pixel por quadro: 1080p 60 fps dá uns 6 Mbps.
+    fn bitrate(self) -> u64 {
+        let (w, h) = self.max();
+        u64::from(w) * u64::from(h) * u64::from(self.fps) / 20
     }
 }
 
@@ -122,16 +164,21 @@ fn snapshot(source: &Source) -> Option<image::Handle> {
     got.lock().unwrap().take()
 }
 
-/// O compartilhamento no ar. `stop` avisa as threads, que despublicam as faixas.
+/// O compartilhamento no ar. `stop` avisa as threads, que despublicam as faixas dele (`sids`):
+/// as de outro compartilhamento, que o substitui, ficam.
 #[derive(Clone)]
 pub struct Share {
     stop: Arc<AtomicBool>,
+    sids: Arc<Mutex<Vec<String>>>,
     /// A sua faixa de tela, para a prévia.
     pub preview: LocalVideoTrack,
     /// Muda a cada compartilhamento: a prévia troca junto.
     pub sid: String,
     /// Com o som da janela.
     pub audio: bool,
+    /// O que está no ar e como: trocar a qualidade recomeça com a mesma fonte.
+    pub source: Source,
+    pub quality: Quality,
 }
 
 impl fmt::Debug for Share {
@@ -151,17 +198,26 @@ impl Share {
     }
 }
 
-/// Começa a capturar `source` e publica a faixa na sala; com `audio` e uma janela, também o som
-/// dela. Sem o som (Windows antigo, processo protegido), a imagem segue sozinha.
-pub async fn start(room: Arc<Room>, source: Source, audio: bool) -> Result<Share, String> {
-    let video = NativeVideoSource::new(VideoResolution { width: MAX.0, height: MAX.1 }, true);
+/// Começa a capturar `source` em `quality` e publica a faixa na sala; com `audio` e uma janela,
+/// também o som dela. Sem o som (Windows antigo, processo protegido), a imagem segue sozinha.
+pub async fn start(
+    room: Arc<Room>,
+    source: Source,
+    audio: bool,
+    quality: Quality,
+) -> Result<Share, String> {
+    let (width, height) = quality.max();
+    let video = NativeVideoSource::new(VideoResolution { width, height }, true);
     let stop = Arc::new(AtomicBool::new(false));
+    let sids = Arc::new(Mutex::new(Vec::new()));
     let (ready_tx, ready_rx) = mpsc::channel();
     let rt = tokio::runtime::Handle::current();
     {
-        let (video, stop, room, source, rt) =
-            (video.clone(), stop.clone(), room.clone(), source.clone(), rt.clone());
-        std::thread::spawn(move || capture(&source, &video, &stop, &ready_tx, &rt, &room));
+        let (video, stop, sids, room, source, rt) =
+            (video.clone(), stop.clone(), sids.clone(), room.clone(), source.clone(), rt.clone());
+        std::thread::spawn(move || {
+            capture(&source, quality, &video, &stop, &ready_tx, &rt, &room, &sids);
+        });
     }
     tokio::task::spawn_blocking(move || ready_rx.recv())
         .await
@@ -170,7 +226,10 @@ pub async fn start(room: Arc<Room>, source: Source, audio: bool) -> Result<Share
     let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(video));
     let options = TrackPublishOptions {
         source: TrackSource::Screenshare,
-        video_encoding: Some(VideoEncoding { max_bitrate: BITRATE, max_framerate: FPS as f64 }),
+        video_encoding: Some(VideoEncoding {
+            max_bitrate: quality.bitrate(),
+            max_framerate: f64::from(quality.fps),
+        }),
         // Grupos pequenos: uma camada só basta.
         simulcast: false,
         ..Default::default()
@@ -184,19 +243,20 @@ pub async fn start(room: Arc<Room>, source: Source, audio: bool) -> Result<Share
             return Err(err.to_string());
         }
     };
-    let mut share = Share { stop, preview: track, sid, audio: false };
+    sids.lock().unwrap().push(sid.clone());
+    let mut share = Share { stop, sids, preview: track, sid, audio: false, source, quality };
     // A janela fechou enquanto publicava: a thread já saiu sem ver a faixa.
     if !share.live() {
-        unpublish(&room).await;
+        unpublish(&room, &share.sids).await;
         return Err("a janela fechou".into());
     }
-    if audio && source.window {
-        match start_audio(&room, &source, &share.stop, &rt).await {
+    if audio && share.source.window {
+        match start_audio(&room, &share.source, &share.stop, &share.sids, &rt).await {
             Ok(()) => share.audio = true,
             Err(err) => log::warn!("tela: sem o som da janela ({err})"),
         }
     }
-    log::info!("tela: compartilhando");
+    log::info!("tela: compartilhando em {quality}");
     Ok(share)
 }
 
@@ -205,6 +265,7 @@ async fn start_audio(
     room: &Arc<Room>,
     source: &Source,
     stop: &Arc<AtomicBool>,
+    sids: &Arc<Mutex<Vec<String>>>,
     rt: &tokio::runtime::Handle,
 ) -> Result<(), String> {
     let pid = loopback::process_of(source.id).ok_or("a janela não tem processo")?;
@@ -219,10 +280,17 @@ async fn start_audio(
         LocalAudioTrack::create_audio_track("screen-audio", RtcAudioSource::Native(audio.clone()));
     let options =
         TrackPublishOptions { source: TrackSource::ScreenshareAudio, ..Default::default() };
-    room.local_participant()
+    let published = room
+        .local_participant()
         .publish_track(LocalTrack::Audio(track), options)
         .await
         .map_err(|err| err.to_string())?;
+    sids.lock().unwrap().push(published.sid().to_string());
+    // Parou enquanto publicava: a thread da imagem já despublicou o que via.
+    if stop.load(Ordering::Relaxed) {
+        unpublish(room, sids).await;
+        return Ok(());
+    }
     let (stop, rt) = (stop.clone(), rt.clone());
     std::thread::spawn(move || {
         // O WebRTC quer pedaços de 10 ms.
@@ -248,29 +316,33 @@ async fn start_audio(
     Ok(())
 }
 
-/// Tira da sala a sua faixa de tela e o som dela, se houver.
-async fn unpublish(room: &Room) {
+/// Tira da sala as faixas deste compartilhamento (a tela e o som dela, se houver).
+async fn unpublish(room: &Room, sids: &Mutex<Vec<String>>) {
     let local = room.local_participant();
-    let screens: Vec<_> = local
+    let mine: Vec<String> = std::mem::take(&mut *sids.lock().unwrap());
+    let found: Vec<_> = local
         .track_publications()
         .into_values()
-        .filter(|p| matches!(p.source(), TrackSource::Screenshare | TrackSource::ScreenshareAudio))
+        .filter(|p| mine.iter().any(|sid| sid.as_str() == p.sid().as_str()))
         .map(|p| p.sid())
         .collect();
-    for sid in screens {
+    for sid in found {
         let _ = local.unpublish_track(&sid).await;
     }
 }
 
-/// A thread da captura: pede um quadro a cada 1/FPS s até mandarem parar ou a fonte sumir
+/// A thread da captura: pede um quadro a cada 1/fps s até mandarem parar ou a fonte sumir
 /// (janela fechada), e aí tira as faixas da sala.
+#[allow(clippy::too_many_arguments)]
 fn capture(
     source: &Source,
+    quality: Quality,
     video: &NativeVideoSource,
     stop: &Arc<AtomicBool>,
     ready: &mpsc::Sender<Result<(), String>>,
     rt: &tokio::runtime::Handle,
     room: &Room,
+    sids: &Mutex<Vec<String>>,
 ) {
     let mut options = DesktopCapturerOptions::new(kind(source.window));
     options.set_include_cursor(true);
@@ -284,24 +356,33 @@ fn capture(
     };
     let (video, ended) = (video.clone(), stop.clone());
     capturer.start_capture(Some(found), move |res| match res {
-        Ok(frame) => push(&video, &frame),
+        Ok(frame) => push(&video, &frame, quality.max()),
         Err(CaptureError::Permanent) => ended.store(true, Ordering::Relaxed),
         Err(CaptureError::Temporary) => {}
     });
     let _ = ready.send(Ok(()));
+    let step = Duration::from_secs(1) / quality.fps;
+    let mut next = std::time::Instant::now();
     let mut tick = 0;
     while !stop.load(Ordering::Relaxed) {
         capturer.capture_frame();
-        std::thread::sleep(Duration::from_millis(1000 / FPS));
+        // No ritmo do fps, descontando o tempo da captura (a 60 fps ele pesa).
+        next += step;
+        let now = std::time::Instant::now();
+        if next > now {
+            std::thread::sleep(next - now);
+        } else {
+            next = now;
+        }
         // A captura de janela não avisa quando ela fecha: confere uma vez por segundo.
         tick += 1;
-        if source.window && tick % FPS == 0 && !loopback::window_alive(source.id) {
+        if source.window && tick % quality.fps == 0 && !loopback::window_alive(source.id) {
             log::info!("tela: a janela fechou");
             stop.store(true, Ordering::Relaxed);
         }
     }
     drop(capturer);
-    rt.block_on(unpublish(room));
+    rt.block_on(unpublish(room, sids));
     log::info!("tela: parou");
 }
 
@@ -325,8 +406,8 @@ fn shrink(mut i420: I420Buffer, max: (u32, u32)) -> I420Buffer {
     if (sw, sh) == (w, h) { i420 } else { i420.scale(sw.cast_signed(), sh.cast_signed()) }
 }
 
-fn push(video: &NativeVideoSource, frame: &DesktopFrame) {
-    if let Some(buffer) = i420_of(frame, MAX) {
+fn push(video: &NativeVideoSource, frame: &DesktopFrame, max: (u32, u32)) {
+    if let Some(buffer) = i420_of(frame, max) {
         video.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
     }
 }
@@ -393,20 +474,32 @@ impl std::hash::Hash for Feed {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX, PREVIEW, fit};
+    use super::{PREVIEW, QUALITIES, Quality, fit};
 
     #[test]
     fn fit_keeps_small_sizes_and_shrinks_big_ones_without_distortion() {
-        assert_eq!(fit(1280, 720, MAX), (1280, 720));
-        assert_eq!(fit(1920, 1080, MAX), (1920, 1080));
-        assert_eq!(fit(3840, 2160, MAX), (1920, 1080));
+        let full_hd = Quality { height: 1080, fps: 60 }.max();
+        assert_eq!(full_hd, (1920, 1080));
+        assert_eq!(fit(1280, 720, full_hd), (1280, 720));
+        assert_eq!(fit(1920, 1080, full_hd), (1920, 1080));
+        assert_eq!(fit(3840, 2160, full_hd), (1920, 1080));
         // Ultrawide: a largura manda.
-        assert_eq!(fit(3440, 1440, MAX), (1920, 802));
+        assert_eq!(fit(3440, 1440, full_hd), (1920, 802));
         // Janela ímpar fica par.
-        assert_eq!(fit(801, 601, MAX), (800, 600));
+        assert_eq!(fit(801, 601, full_hd), (800, 600));
         // Janela alta e fina: a altura manda.
-        assert_eq!(fit(500, 2000, MAX), (270, 1080));
+        assert_eq!(fit(500, 2000, full_hd), (270, 1080));
         // A prévia de uma tela 1080p.
         assert_eq!(fit(1920, 1080, PREVIEW), (640, 360));
+    }
+
+    #[test]
+    fn qualities_go_from_the_best_down_and_the_best_is_the_default() {
+        assert_eq!(Quality::default(), QUALITIES[0]);
+        assert_eq!(QUALITIES[0].max(), (3840, 2160));
+        assert_eq!(QUALITIES[0].to_string(), "2160p 60 fps");
+        assert!(QUALITIES.windows(2).all(|w| w[0].bitrate() > w[1].bitrate()));
+        let full_hd = Quality { height: 1080, fps: 60 }.bitrate();
+        assert!((5_000_000..8_000_000).contains(&full_hd), "{full_hd}");
     }
 }
