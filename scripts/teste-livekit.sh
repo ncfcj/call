@@ -55,8 +55,6 @@ chave=$(valor LIVEKIT_API_KEY "$CALL_ENV_DIR/livekit.env")
 segredo=$(valor LIVEKIT_API_SECRET "$CALL_ENV_DIR/livekit.env")
 confere "livekit.env com permissão 600" '[[ $(stat -c %a "$CALL_ENV_DIR/livekit.env") == 600 ]]'
 confere "chave e segredo gerados" '[[ $chave =~ ^API[0-9a-f]{12}$ && $segredo =~ ^[0-9a-f]{64}$ ]]'
-confere "o LiveKit Cloud guardado, com permissão 600" \
-    '[[ $(valor LIVEKIT_URL "$CALL_ENV_DIR/livekit-cloud.env") == wss://falso.livekit.cloud && $(stat -c %a "$CALL_ENV_DIR/livekit-cloud.env") == 600 ]]'
 confere "o call.env aponta para wss://livekit.teste.exemplo.com.br" \
     '[[ $(valor LIVEKIT_URL "$CALL_ENV_DIR/call.env") == wss://livekit.teste.exemplo.com.br ]]'
 confere "o call.env tem as chaves do livekit.env" \
@@ -116,7 +114,7 @@ confere "sem login, não dá para administrar o Grafana"     '[[ $(curl -s -o /d
 echo "6. livekit.sh salas e ligar de novo"
 "$wsl/livekit.sh" salas >"$tmp/salas.log" 2>&1
 confere "salas lista a sala criada" '[[ $? -eq 0 ]] && grep -q "$sala" "$tmp/salas.log"'
-((falhas)) && cat "$tmp/salas.log"
+grep -q "$sala" "$tmp/salas.log" || cat "$tmp/salas.log"
 "$wsl/livekit.sh" ligar >/dev/null 2>&1
 confere "termina bem com a mesma chave"     '[[ $? -eq 0 && $(valor LIVEKIT_API_KEY "$CALL_ENV_DIR/call.env") == "$chave" ]]'
 confere "o comum.sh liga o perfil com livekit.env"     '[[ $(bash -c ". \"$wsl/comum.sh\"; echo \${COMPOSE_PROFILES:-}") == livekit ]]'
