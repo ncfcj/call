@@ -26,8 +26,8 @@ use proto::{
     Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
     CreateInviteRequest, Dm, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
     MessageId, MessageKind, MessagesQuery, PresenceStatus, Relation, Relationship,
-    RestrictionTarget, Role, ServerEvent, TimeoutDuration, UpdateModerationRequest, User, UserId,
-    VoiceState,
+    RestrictionTarget, Role, ServerEvent, SoundId, SoundKind, TimeoutDuration,
+    UpdateModerationRequest, User, UserId, UserSounds, VoiceState,
     guild::INVITE_NOTE_MAX,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
@@ -41,7 +41,7 @@ use crate::{
     ptt::{self, Ptt},
     ringtone::{self, Clip, Ringer},
     screen,
-    settings::{self, Alerts, Settings, VoiceSounds},
+    settings::{self, Alerts, Settings},
     taskbar, theme,
     voice::{self, Call, Device},
 };
@@ -147,12 +147,19 @@ pub enum Msg {
     /// A barra de sensibilidade mudou (desliga o automático); `ThresholdSaved` ao soltar.
     Threshold(i16),
     /// Liga ou desliga os sons de entrada e saída da sala de voz.
-    VoiceSounds(bool),
-    /// O volume desses sons, enquanto arrasta; ao soltar, `VoiceSoundsSaved` grava.
-    VoiceSoundsVolume(u8),
-    VoiceSoundsSaved,
     /// Toca o som de entrada, para ouvir o volume.
-    PreviewChime,
+    PreviewSound(SoundKind),
+    /// Os seus sons de entrada e saída, ao abrir o app e depois de trocar um.
+    MySounds(Res<UserSounds>),
+    PickSound(SoundKind),
+    SoundPicked(SoundKind, Option<std::path::PathBuf>),
+    /// O arquivo escolhido, já convertido para o formato do servidor.
+    SoundPrepared(SoundKind, Result<Vec<u8>, String>),
+    ResetSound(SoundKind),
+    /// O servidor guardou (ou apagou) o som: os seus sons agora.
+    SoundSaved(SoundKind, Res<UserSounds>),
+    /// Um som baixado do servidor e, com `Some`, para tocar agora.
+    SoundFetched(SoundId, Option<Chime>, Res<Vec<u8>>),
     ThresholdSaved,
     Auto(bool),
     /// Liga ou desliga o "Testar microfone".
@@ -470,7 +477,12 @@ pub struct Chat {
     /// O número no ícone da barra de tarefas (0 apagado).
     taskbar: usize,
     alerts: Alerts,
-    voice_sounds: VoiceSounds,
+    /// Os seus sons de entrada e saída.
+    my_sounds: UserSounds,
+    /// Os sons de entrada e saída das pessoas, já baixados, pelo id.
+    sound_cache: HashMap<SoundId, Arc<Clip>>,
+    /// O som sendo enviado.
+    sound_busy: Option<SoundKind>,
     /// O último som de entrada ou saída de cada pessoa.
     chime_throttle: chime::Throttle,
     typing: Typing,
@@ -608,7 +620,9 @@ impl Chat {
             // Diferente de tudo: a primeira conta acerta o que uma sessão anterior deixou.
             taskbar: usize::MAX,
             alerts: saved.alerts,
-            voice_sounds: saved.voice_sounds,
+            my_sounds: UserSounds::default(),
+            sound_cache: HashMap::new(),
+            sound_busy: None,
             chime_throttle: chime::Throttle::default(),
             typing: Typing::default(),
             selected_guild: None,
@@ -681,7 +695,8 @@ impl Chat {
             Some(name) => load_ringtone(name, None),
             None => Task::none(),
         };
-        let task = Task::batch([guilds, chat.load_friends(), chat.load_dms(), ringtone]);
+        let sounds = chat.call(|api| async move { api.my_sounds().await }, Msg::MySounds);
+        let task = Task::batch([guilds, chat.load_friends(), chat.load_dms(), ringtone, sounds]);
         (chat, task)
     }
 
@@ -1641,13 +1656,81 @@ impl Chat {
                 self.input_mode.threshold_db = db;
                 self.apply_input_mode();
             }
-            Msg::VoiceSounds(on) => {
-                self.voice_sounds.on = on;
-                self.save_settings();
+            Msg::PreviewSound(kind) => {
+                let chime = if kind == SoundKind::Join { Chime::Join } else { Chime::Leave };
+                return self.play_sound(chime, self.my_sounds.get(kind));
             }
-            Msg::VoiceSoundsVolume(volume) => self.voice_sounds.volume = volume,
-            Msg::VoiceSoundsSaved => self.save_settings(),
-            Msg::PreviewChime => self.play_chime(Chime::Join),
+            Msg::MySounds(Ok(sounds)) => self.my_sounds = sounds,
+            // Um servidor antigo, sem a rota: os sons ficam no padrão.
+            Msg::MySounds(Err(err)) => log::warn!("sons: não li os meus ({err})"),
+            Msg::PickSound(kind) => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Som de até 3 segundos")
+                            .add_filter("Áudio", &ringtone::EXTENSIONS)
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    move |path| Msg::SoundPicked(kind, path),
+                );
+            }
+            Msg::SoundPicked(_, None) => {}
+            Msg::SoundPicked(kind, Some(path)) => {
+                self.sound_busy = Some(kind);
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || chime::prepare(&path))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    move |res| Msg::SoundPrepared(kind, res),
+                );
+            }
+            Msg::SoundPrepared(kind, Ok(pcm)) => {
+                return self.call(
+                    move |api| async move { api.upload_sound(kind, pcm).await },
+                    move |res| Msg::SoundSaved(kind, res),
+                );
+            }
+            Msg::SoundPrepared(_, Err(err)) => {
+                self.sound_busy = None;
+                self.notify(format!("Esse arquivo não serve: {err}."));
+            }
+            Msg::ResetSound(kind) => {
+                return self.call(
+                    move |api| async move { api.reset_sound(kind).await },
+                    move |res| Msg::SoundSaved(kind, res),
+                );
+            }
+            Msg::SoundSaved(kind, res) => {
+                self.sound_busy = None;
+                match res {
+                    Ok(sounds) => {
+                        self.my_sounds = sounds;
+                        let which = if kind == SoundKind::Join { "entrada" } else { "saída" };
+                        self.toast =
+                            Some((format!("Som de {which} trocado"), Instant::now() + TOAST_TTL));
+                    }
+                    Err(err) => self.report(&err),
+                }
+            }
+            Msg::SoundFetched(id, chime, res) => {
+                let clip = match res {
+                    Ok(pcm) => Some(Arc::new(chime::from_pcm(&pcm))),
+                    Err(err) => {
+                        log::warn!("som {id}: não baixou ({err})");
+                        None
+                    }
+                };
+                if let Some(clip) = &clip {
+                    self.sound_cache.insert(id, clip.clone());
+                }
+                if let Some(chime) = chime {
+                    self.play_clip(clip.unwrap_or_else(|| chime.clip()));
+                }
+            }
             Msg::ThresholdSaved => {
                 self.save_settings();
                 log::info!("voz: modo de entrada {}", self.input_mode.encode());
@@ -1983,10 +2066,42 @@ impl Chat {
         });
     }
 
-    /// Toca o som de entrada ou saída na saída escolhida, no volume das Configurações.
-    fn play_chime(&self, chime: Chime) {
-        let gain = f32::from(self.voice_sounds.volume) / 100.0;
-        ringtone::play_once(self.prefs.output.clone(), chime.clip(), gain);
+    /// Toca o som `id` de alguém, ou o padrão de `chime`. Um som ainda não baixado toca quando
+    /// chega (ou o padrão, se não chegar).
+    fn play_sound(&self, chime: Chime, id: Option<SoundId>) -> Task<Msg> {
+        let Some(id) = id else {
+            self.play_clip(chime.clip());
+            return Task::none();
+        };
+        match self.sound_cache.get(&id) {
+            Some(clip) => {
+                self.play_clip(clip.clone());
+                Task::none()
+            }
+            None => self.fetch_sound(id, Some(chime)),
+        }
+    }
+
+    fn fetch_sound(&self, id: SoundId, play: Option<Chime>) -> Task<Msg> {
+        self.call(
+            move |api| async move { api.user_sound(id).await },
+            move |res| Msg::SoundFetched(id, play, res),
+        )
+    }
+
+    /// Baixa antes os sons de `states` que faltam, para tocarem sem esperar.
+    fn prefetch_sounds<'a>(&self, states: impl IntoIterator<Item = &'a VoiceState>) -> Task<Msg> {
+        let ids: HashSet<SoundId> = states
+            .into_iter()
+            .flat_map(|s| [s.join_sound, s.leave_sound])
+            .flatten()
+            .filter(|id| !self.sound_cache.contains_key(id))
+            .collect();
+        Task::batch(ids.into_iter().map(|id| self.fetch_sound(id, None)))
+    }
+
+    fn play_clip(&self, clip: Arc<Clip>) {
+        ringtone::play_once(self.prefs.output.clone(), clip, 1.0);
     }
 
     fn apply_controls(&mut self) {
@@ -2044,7 +2159,6 @@ impl Chat {
             volumes: self.volumes.clone(),
             read: self.read.clone(),
             alerts: self.alerts,
-            voice_sounds: self.voice_sounds,
             ringtone: self.ringtone.as_ref().map(|(name, _)| name.clone()),
             call_keys: self.call_keys.clone(),
             // A versão vista é do `main`; aqui só não pode se perder.
@@ -2218,8 +2332,9 @@ impl Chat {
             }
             ServerEvent::Subscribed { guild_id, online, voice } => {
                 self.online.insert(guild_id, online.into_iter().collect());
-                let tasks: Vec<_> =
+                let mut tasks: Vec<_> =
                     voice.iter().map(|state| self.ensure_member(guild_id, state.user_id)).collect();
+                tasks.push(self.prefetch_sounds(&voice));
                 self.voice_states
                     .insert(guild_id, voice.into_iter().map(|s| (s.user_id, s)).collect());
                 return Task::batch(tasks);
@@ -2237,17 +2352,22 @@ impl Chat {
                     None => guild.remove(&state.user_id),
                 };
                 let me = self.me.id == state.user_id;
+                let mut tasks = vec![self.prefetch_sounds([&state])];
                 if let Some(chime) = chime::chime_for(me, mine, old, state.channel_id)
-                    && self.voice_sounds.on
                     && !self.controls.deafened
                     // Os seus não contam: trocar de servidor toca a saída e logo a entrada.
                     && (me || self.chime_throttle.allow(state.user_id, Instant::now()))
                 {
-                    self.play_chime(chime);
+                    let id = match chime {
+                        Chime::Join => state.join_sound,
+                        Chime::Leave => state.leave_sound,
+                    };
+                    tasks.push(self.play_sound(chime, id));
                 }
                 if state.channel_id.is_some() {
-                    return self.ensure_member(state.guild_id, state.user_id);
+                    tasks.push(self.ensure_member(state.guild_id, state.user_id));
                 }
+                return Task::batch(tasks);
             }
             ServerEvent::PresenceUpdate { guild_id, user_id, status } => {
                 let set = self.online.entry(guild_id).or_default();
@@ -4304,27 +4424,7 @@ impl Chat {
                     .into(),
             ),
             option("Modo de entrada", input.into()),
-            option(
-                "Sons de entrada e saída",
-                column![
-                    checkbox(self.voice_sounds.on)
-                        .label("Tocar quando alguém entra ou sai da sua sala de voz")
-                        .on_toggle(Msg::VoiceSounds),
-                    row![
-                        slider(0..=100, self.voice_sounds.volume, Msg::VoiceSoundsVolume)
-                            .on_release(Msg::VoiceSoundsSaved),
-                        text!("{}%", self.voice_sounds.volume).size(13).width(40),
-                        button(text("Ouvir").size(13))
-                            .padding([4, 12])
-                            .on_press(Msg::PreviewChime)
-                            .style(theme::secondary_button),
-                    ]
-                    .spacing(12)
-                    .align_y(iced::Alignment::Center),
-                ]
-                .spacing(8)
-                .into(),
-            ),
+            option("Seus sons de entrada e saída", self.sounds_settings()),
             option("Teste", test.into()),
         ]
         .spacing(24)
@@ -4332,6 +4432,56 @@ impl Chat {
         .max_width(600);
         // A barra de rolagem fica ao lado dos campos, não por cima deles.
         scrollable(content).spacing(12).into()
+    }
+
+    /// Os seus sons de entrada e saída: o que os outros ouvem quando você entra ou sai de uma
+    /// sala de voz, em qualquer servidor.
+    fn sounds_settings(&self) -> Element<'_, Msg> {
+        let line = |label: &'static str, kind: SoundKind| {
+            let custom = self.my_sounds.get(kind).is_some();
+            let busy = self.sound_busy == Some(kind);
+            let mut line = row![
+                text!(
+                    "{label}: {}",
+                    if busy {
+                        "enviando..."
+                    } else if custom {
+                        "personalizado"
+                    } else {
+                        "padrão"
+                    }
+                )
+                .size(13)
+                .width(180),
+                button(text("Ouvir").size(13))
+                    .padding([6, 12])
+                    .on_press(Msg::PreviewSound(kind))
+                    .style(theme::secondary_button),
+                button(text("Escolher arquivo").size(13))
+                    .padding([6, 12])
+                    .on_press_maybe(self.sound_busy.is_none().then_some(Msg::PickSound(kind))),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center);
+            if custom {
+                line = line.push(
+                    button(text("Usar o padrão").size(13))
+                        .padding([6, 12])
+                        .on_press_maybe(self.sound_busy.is_none().then_some(Msg::ResetSound(kind)))
+                        .style(theme::secondary_button),
+                );
+            }
+            line
+        };
+        column![
+            text("Os outros ouvem quando você entra ou sai de uma sala de voz, em qualquer servidor. Até 3 segundos.")
+                .size(12)
+                .color(theme::MUTED),
+            line("Entrada", SoundKind::Join),
+            line("Saída", SoundKind::Leave),
+        ]
+        .spacing(8)
+        .into()
     }
 
     /// O nível do microfone de -100 a 0 dB, verde quando passa do limiar.

@@ -7,8 +7,8 @@ existir.
 
 ## 0.20.0
 
-- Um som curto toca quando alguém entra ou sai da sua sala de voz: o de entrada sobe, e o de saída desce.
-- Em Configurações > Áudio, dá para desligar esses sons ou mudar o volume deles.
+- Um som curto toca quando alguém entra ou sai da sua sala de voz: o padrão de entrada sobe, e o de saída desce.
+- Escolha o seu próprio som de entrada e de saída, de até 3 segundos, em Configurações > Áudio. Todos ouvem, em qualquer servidor.
 
 ## 0.19.0
 

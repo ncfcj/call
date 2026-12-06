@@ -11,6 +11,7 @@ pub mod guild;
 pub mod health;
 pub mod ids;
 pub mod message;
+pub mod sound;
 pub mod voice;
 pub mod ws;
 
@@ -25,7 +26,8 @@ pub use guild::{
     UpdateChannelRequest, UpdateGuildRequest, UpdateModerationRequest,
 };
 pub use health::{HealthResponse, HealthStatus};
-pub use ids::{ChannelId, GuildId, MessageId, UserId};
+pub use ids::{ChannelId, GuildId, MessageId, SoundId, UserId};
 pub use message::{CreateMessageRequest, Message, MessageKind, MessagesQuery};
+pub use sound::{SoundKind, UserSounds};
 pub use voice::{VoiceState, VoiceTokenResponse};
 pub use ws::{ClientEvent, PresenceStatus, ServerEvent, WsQuery, WsTicketResponse};

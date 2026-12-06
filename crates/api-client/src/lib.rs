@@ -17,9 +17,9 @@ use proto::{
     AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
     CreateInviteRequest, CreateMessageRequest, Dm, ErrorResponse, FriendRequest, Guild, GuildId,
     HealthResponse, Invite, LoginRequest, Member, Message, MessagesQuery, OpenDmRequest,
-    RegisterRequest, Relationship, Role, SetRoleRequest, TimeoutDuration, TimeoutRequest,
-    TransferOwnershipRequest, UpdateModerationRequest, User, UserId, VoiceTokenResponse,
-    WsTicketResponse,
+    RegisterRequest, Relationship, Role, SetRoleRequest, SoundId, SoundKind, TimeoutDuration,
+    TimeoutRequest, TransferOwnershipRequest, UpdateModerationRequest, User, UserId, UserSounds,
+    VoiceTokenResponse, WsTicketResponse,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
@@ -135,14 +135,34 @@ impl ApiClient {
         if let Some(body) = body {
             req = req.json(body);
         }
-        let resp = req.send().await?;
-        if resp.status().is_success() {
-            return Ok(resp);
-        }
-        let status = resp.status().as_u16();
-        match resp.json::<ErrorResponse>().await {
-            Ok(body) => Err(ApiError::Api { status, body }),
-            Err(_) => Err(ApiError::Status(status)),
+        checked(req.send().await?).await
+    }
+
+    /// Como o [`Self::send`], com o corpo bruto (o PCM de um som).
+    async fn send_bytes(
+        &self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+    ) -> ApiResult<reqwest::Response> {
+        let once = |body: Vec<u8>| {
+            let mut req = self.request(method.clone(), path);
+            if let Some(token) = self.token() {
+                req = req.bearer_auth(token);
+            }
+            let req = req.header(reqwest::header::CONTENT_TYPE, "application/octet-stream");
+            async move { checked(req.body(body).send().await?).await }
+        };
+        let used = self.token();
+        match once(body.clone()).await {
+            Err(err) if err.is_unauthorized() && used.is_some() => {
+                let _one_at_a_time = self.refreshing.lock().await;
+                if self.token() == used {
+                    self.refresh().await?;
+                }
+                once(body).await
+            }
+            other => other,
         }
     }
 
@@ -247,6 +267,31 @@ impl ApiClient {
         req: &CreateInviteRequest,
     ) -> ApiResult<Invite> {
         self.json(Method::POST, &format!("/guilds/{guild}/invites"), Some(req)).await
+    }
+
+    // --- Sons de entrada e saída -------------------------------------------------------------
+
+    /// `GET /users/@me/sounds`
+    pub async fn my_sounds(&self) -> ApiResult<UserSounds> {
+        self.get("/users/@me/sounds").await
+    }
+
+    /// `PUT /users/@me/sounds/{kind}`: `pcm` no formato de `proto::sound`.
+    pub async fn upload_sound(&self, kind: SoundKind, pcm: Vec<u8>) -> ApiResult<UserSounds> {
+        let path = format!("/users/@me/sounds/{}", kind.as_str());
+        Ok(self.send_bytes(Method::PUT, &path, pcm).await?.json().await?)
+    }
+
+    /// `DELETE /users/@me/sounds/{kind}`: volta ao padrão.
+    pub async fn reset_sound(&self, kind: SoundKind) -> ApiResult<UserSounds> {
+        let path = format!("/users/@me/sounds/{}", kind.as_str());
+        self.json(Method::DELETE, &path, None::<&()>).await
+    }
+
+    /// `GET /user-sounds/{id}`: o PCM do som.
+    pub async fn user_sound(&self, id: SoundId) -> ApiResult<Vec<u8>> {
+        let resp = self.send(Method::GET, &format!("/user-sounds/{id}"), None::<&()>).await?;
+        Ok(resp.bytes().await?.to_vec())
     }
 
     /// `GET /guilds/{id}/invites`: os convites que ainda valem (só o dono e os moderadores).
@@ -466,6 +511,18 @@ fn messages_path(channel: ChannelId, q: &MessagesQuery) -> String {
     }
     let path = format!("/channels/{channel}/messages");
     if params.is_empty() { path } else { format!("{path}?{}", params.join("&")) }
+}
+
+/// A resposta, ou o erro da API nela.
+async fn checked(resp: reqwest::Response) -> ApiResult<reqwest::Response> {
+    if resp.status().is_success() {
+        return Ok(resp);
+    }
+    let status = resp.status().as_u16();
+    match resp.json::<ErrorResponse>().await {
+        Ok(body) => Err(ApiError::Api { status, body }),
+        Err(_) => Err(ApiError::Status(status)),
+    }
 }
 
 #[cfg(test)]

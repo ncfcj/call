@@ -15,7 +15,7 @@
 
 use std::{collections::HashMap, sync::Mutex};
 
-use proto::{ChannelId, GuildId, UserId, VoiceState};
+use proto::{ChannelId, GuildId, UserId, UserSounds, VoiceState};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VoiceFlags {
@@ -37,11 +37,14 @@ struct Inner {
     seats: HashMap<UserId, Seat>,
     /// Último mute e deaf de cada usuário, mesmo fora de uma chamada.
     flags: HashMap<UserId, VoiceFlags>,
+    /// Os sons de entrada e saída de quem já entrou na voz, lidos do banco na entrada.
+    sounds: HashMap<UserId, UserSounds>,
 }
 
 impl Inner {
     fn state(&self, user: UserId, guild: GuildId, channel: Option<ChannelId>) -> VoiceState {
         let flags = self.flags.get(&user).copied().unwrap_or_default();
+        let sounds = self.sounds.get(&user).copied().unwrap_or_default();
         VoiceState {
             guild_id: guild,
             user_id: user,
@@ -49,6 +52,8 @@ impl Inner {
             muted: flags.muted,
             deafened: flags.deafened,
             screen: flags.screen,
+            join_sound: sounds.join,
+            leave_sound: sounds.leave,
         }
     }
 
@@ -118,6 +123,11 @@ impl VoiceStates {
         }
         let seat = inner.seats.remove(&user)?;
         Some(inner.left(user, &seat))
+    }
+
+    /// Guarda os sons de `user`, que vão nos eventos dele daqui em diante.
+    pub fn set_sounds(&self, user: UserId, sounds: UserSounds) {
+        self.inner.lock().unwrap().sounds.insert(user, sounds);
     }
 
     /// Guarda o mute e o deaf. Devolve o evento, se mudou e a pessoa está numa chamada.
@@ -218,6 +228,16 @@ mod tests {
         assert!(v.leave(c, u, "PA_aba1").is_none());
         assert_eq!(v.guild(g).len(), 1);
         assert!(v.leave(c, u, "PA_aba2").is_some());
+    }
+
+    #[test]
+    fn sounds_go_in_the_join_and_in_the_leave() {
+        let (g, c, _, u) = ids();
+        let v = VoiceStates::new();
+        let join = Some(proto::SoundId(Uuid::from_u128(7)));
+        v.set_sounds(u, UserSounds { join, leave: None });
+        assert_eq!(v.join(g, c, u, None)[0].join_sound, join);
+        assert_eq!(v.leave_declared(u).unwrap().join_sound, join);
     }
 
     #[test]

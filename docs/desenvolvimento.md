@@ -73,7 +73,7 @@ outros, com duas janelas do app),
 `scripts\teste-desktop-servidor.ps1` (no app, o menu do ícone do servidor, a aba Servidor, os diálogos de transferência e de moderação, sair, excluir e a lista de membros ao vivo),
 `scripts\teste-desktop-convites.ps1` (no app, o botão Convite e os convites de uso único ou com prazo, gerados só pelo dono e pelos moderadores),
 `scripts\teste-desktop-convites-ativos.ps1` (no app, o aviso do convite gerado, com o código, por 30 segundos),
-`scripts\teste-desktop-sons-de-entrada.ps1` (no app, os sons padrão de entrada e saída da sala de voz),
+`scripts\teste-desktop-sons-de-entrada.ps1` (no app, os sons de entrada e saída: o padrão e o escolhido por cada pessoa),
 `scripts\teste-codigo-fixo.ps1` (o código fixo foi aposentado: só um convite gerado dá entrada),
 `scripts\teste-cadastro-fechado.ps1` (o servidor publicado, com origem https, não sobe sem o `SIGNUP_CODE`),
 `scripts\teste-limite-websocket.ps1` (uma rajada de eventos no WebSocket recebe rate_limited, e o heartbeat continua),
@@ -229,6 +229,8 @@ LiveKit avisa o servidor de quem entra e sai pelo webhook `POST /livekit/webhook
 | `POST /auth/logout` | cookie | Revoga a sessão e apaga o cookie (204) |
 | `GET /users/@me` | Bearer | Usuário logado |
 | `GET /users/@me/guilds` | Bearer | Servidores do usuário |
+| `GET /users/@me/sounds`, `PUT/DELETE /users/@me/sounds/{join\|leave}` | Bearer | Os seus sons de entrada e saída: lê, troca (corpo: PCM de 16 bits, mono, 24 kHz, até 3 s) e volta ao padrão. 10 trocas por hora |
+| `GET /user-sounds/{id}` | Bearer | O PCM de um som, só para quem tem um servidor em comum com o dono |
 | `POST /guilds`, `GET/PATCH/DELETE /guilds/{id}` | Bearer | Cria, vê, renomeia e apaga um servidor (mudanças só para o dono) |
 | `GET /guilds/{id}/members`, `DELETE /guilds/{id}/members/@me` | Bearer | Lista os membros e sai do servidor |
 | `POST /invites/{code}` | Bearer | Entra no servidor pelo código de convite |

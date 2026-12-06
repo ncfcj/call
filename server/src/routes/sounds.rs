@@ -1,0 +1,165 @@
+//! Os sons de entrada e saída de cada pessoa (`proto::sound`): enviar, voltar ao padrão e baixar.
+
+use axum::{
+    Json,
+    body::Bytes,
+    extract::{Path, State},
+    http::{HeaderValue, header},
+    response::{IntoResponse, Response},
+};
+use proto::{
+    SoundId, SoundKind, UserId, UserSounds,
+    sound::{check_pcm, samples},
+};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::{
+    auth::AuthUser,
+    error::{AppError, AppResult},
+    state::AppState,
+};
+
+/// O pico de todo som guardado (metade da escala): um áudio estourado de propósito chega no
+/// mesmo nível de um baixo.
+const PEAK: f32 = 16_384.0;
+/// E a energia média, no máximo: um som "quadrado" no pico ainda seria alto demais.
+const MAX_RMS: f32 = 5_000.0;
+
+/// Os sons de `user`, para o `VoiceState` e para o app.
+pub async fn load(db: &PgPool, user: UserId) -> AppResult<UserSounds> {
+    let rows: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, kind FROM user_sounds WHERE user_id = $1")
+            .bind(user.0)
+            .fetch_all(db)
+            .await?;
+    let mut sounds = UserSounds::default();
+    for (id, kind) in rows {
+        if let Some(kind) = SoundKind::parse(&kind) {
+            sounds.set(kind, Some(SoundId(id)));
+        }
+    }
+    Ok(sounds)
+}
+
+fn kind(raw: &str) -> AppResult<SoundKind> {
+    SoundKind::parse(raw).ok_or(AppError::NotFound)
+}
+
+/// `GET /users/@me/sounds`
+pub async fn mine(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+) -> AppResult<Json<UserSounds>> {
+    Ok(Json(load(&state.db, user).await?))
+}
+
+/// `PUT /users/@me/sounds/{kind}`: o corpo é o PCM (ver `proto::sound`). Troca o anterior, com
+/// um id novo.
+pub async fn upload(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(raw): Path<String>,
+    body: Bytes,
+) -> AppResult<Json<UserSounds>> {
+    let kind = kind(&raw)?;
+    state.limits.user_sound.check(user)?;
+    check_pcm(&body).map_err(AppError::Validation)?;
+    sqlx::query(
+        "INSERT INTO user_sounds (id, user_id, kind, pcm) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (user_id, kind)
+         DO UPDATE SET id = EXCLUDED.id, pcm = EXCLUDED.pcm, created_at = now()",
+    )
+    .bind(Uuid::now_v7())
+    .bind(user.0)
+    .bind(kind.as_str())
+    .bind(normalize(&body))
+    .execute(&state.db)
+    .await?;
+    let sounds = load(&state.db, user).await?;
+    state.voice_states.set_sounds(user, sounds);
+    Ok(Json(sounds))
+}
+
+/// `DELETE /users/@me/sounds/{kind}`: volta ao som padrão.
+pub async fn reset(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(raw): Path<String>,
+) -> AppResult<Json<UserSounds>> {
+    let kind = kind(&raw)?;
+    sqlx::query("DELETE FROM user_sounds WHERE user_id = $1 AND kind = $2")
+        .bind(user.0)
+        .bind(kind.as_str())
+        .execute(&state.db)
+        .await?;
+    let sounds = load(&state.db, user).await?;
+    state.voice_states.set_sounds(user, sounds);
+    Ok(Json(sounds))
+}
+
+/// `GET /user-sounds/{id}`: o PCM, só para o dono e para quem tem um servidor em comum com ele.
+/// O id muda a cada troca, então a resposta não muda nunca.
+pub async fn get(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Response> {
+    let pcm: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT s.pcm FROM user_sounds s
+         WHERE s.id = $1 AND (s.user_id = $2 OR EXISTS (
+             SELECT 1 FROM guild_members a JOIN guild_members b ON a.guild_id = b.guild_id
+             WHERE a.user_id = s.user_id AND b.user_id = $2))",
+    )
+    .bind(id)
+    .bind(user.0)
+    .fetch_optional(&state.db)
+    .await?;
+    let pcm = pcm.ok_or(AppError::NotFound)?;
+    let headers = [
+        (header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")),
+        (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
+        (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox")),
+        (header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment")),
+        (header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=31536000, immutable")),
+        (
+            header::HeaderName::from_static("cross-origin-resource-policy"),
+            HeaderValue::from_static("same-origin"),
+        ),
+    ];
+    Ok((headers, pcm).into_response())
+}
+
+/// Leva o pico a [`PEAK`] e limita a energia a [`MAX_RMS`].
+fn normalize(pcm: &[u8]) -> Vec<u8> {
+    let values: Vec<f32> = samples(pcm).map(f32::from).collect();
+    let peak = values.iter().fold(0.0_f32, |m, v| m.max(v.abs())).max(1.0);
+    #[allow(clippy::cast_precision_loss)] // até 72 mil amostras
+    let rms = (values.iter().map(|v| v * v).sum::<f32>() / values.len().max(1) as f32).sqrt();
+    let gain = (PEAK / peak).min(MAX_RMS / rms.max(1.0));
+    values
+        .iter()
+        .flat_map(|v| {
+            #[allow(clippy::cast_possible_truncation)] // já limitado ao i16
+            let out = (v * gain).clamp(-32_768.0, 32_767.0) as i16;
+            out.to_le_bytes()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loud_and_quiet_sounds_end_at_the_same_level() {
+        let square = |amp: i16| -> Vec<u8> {
+            (0..2400).flat_map(|i| (if i % 2 == 0 { amp } else { -amp }).to_le_bytes()).collect()
+        };
+        for amp in [i16::MAX, 2000, 100] {
+            let out: Vec<i16> = samples(&normalize(&square(amp))).collect();
+            let peak = out.iter().map(|s| s.unsigned_abs()).max().unwrap();
+            assert!((4_900..=5_100).contains(&peak), "{amp} virou {peak}");
+        }
+    }
+}

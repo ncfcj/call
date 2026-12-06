@@ -1,12 +1,12 @@
-﻿# Teste dos sons padrão de entrada e saída da sala de voz no app desktop (sons de entrada 01).
+﻿# Teste dos sons de entrada e saída de cada pessoa no app desktop (sons de entrada 01).
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-sons-de-entrada.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-sons-de-entrada.ps1 -Api http://127.0.0.1:3001
 #
 # Você (no app) e duas robôs, a ana e a bia, que entram e saem da voz pelo WebSocket. Use fone.
-# Elas entram só no WebSocket, sem áudio: aparecem embaixo do canal de voz na barra de canais,
-# mas não na faixa da chamada.
+# Elas entram só no WebSocket, sem áudio: o som toca, mas elas não aparecem na lista da chamada,
+# que mostra só quem está com o áudio conectado.
 
 param([string]$Api = "http://127.0.0.1:3000")
 
@@ -19,6 +19,10 @@ function Confirm-Step([string]$Pergunta) {
 }
 
 # Põe o robô no canal `$Canal`, ou tira da voz com `$null`.
+function Get-Token([string]$Nome) {
+    (Invoke-Api POST "/auth/login" @{ username = $Nome; password = "senha-forte-1" }).Body.access_token
+}
+
 function Set-Voz($Ws, $Canal) {
     Send-Ws $Ws @{ t = "VOICE_STATE_UPDATE"; d = @{ channel_id = $Canal; muted = $false; deafened = $false; screen = $false } }
 }
@@ -55,34 +59,43 @@ $wsBia = Connect-Ws $bia; Start-KeepAlive $wsBia
 
 Write-Host ""
 Write-Host "2. Entre no canal de voz '$($canal.name)'." -ForegroundColor Cyan
-Confirm-Step "ao conectar, tocou um som curto de duas notas, subindo"
-Read-Host "Enter para a ana entrar" | Out-Null
-Set-Voz $wsAna $canal.id
-Confirm-Step "tocou o mesmo som de entrada, e a ana apareceu embaixo do canal na barra de canais"
-Read-Host "Enter para a ana sair" | Out-Null
-Set-Voz $wsAna $null
-Confirm-Step "tocou um som diferente, descendo"
+Write-Host "   Engrenagem > Áudio > 'Seus sons de entrada e saída': em Entrada, 'Escolher arquivo'."
+Write-Host "   Escolha um áudio de mais de 3 segundos."
+Confirm-Step "apareceu o aviso vermelho dizendo que passa de 3 s"
+Write-Host "   Agora escolha um de até 3 segundos, e o mesmo para a Saída (outro áudio)."
+Confirm-Step "apareceu 'Som de entrada trocado' e 'Som de saída trocado', e os dois dizem 'personalizado'"
+Confirm-Step "o 'Ouvir' de cada um toca o seu áudio, num volume parecido com o dos sons padrão"
+$voce = @((Invoke-Api GET "/guilds/$($guild.id)/members" $null $ana).Body | Where-Object { $_.user.username -notlike "*$sufixo" })[0].user
 
 Write-Host ""
-Write-Host "3. A bia vai entrar e sair cinco vezes seguidas." -ForegroundColor Cyan
-Read-Host "Enter para começar" | Out-Null
-foreach ($i in 1..5) { Set-Voz $wsBia $canal.id; Start-Sleep -Milliseconds 400; Set-Voz $wsBia $null; Start-Sleep -Milliseconds 400 }
-Confirm-Step "tocou um som só, não dez"
-
-Write-Host ""
-Write-Host "4. Abra a engrenagem > Áudio, em 'Sons de entrada e saída'." -ForegroundColor Cyan
-Write-Host "   Baixe o volume para uns 20% e clique em 'Ouvir'."
-Confirm-Step "o som de entrada tocou mais baixo"
-Write-Host "   Desmarque 'Tocar quando alguém entra ou sai da sua sala de voz'."
+Write-Host "3. A bia ouve o seu som: saia do canal e entre de novo." -ForegroundColor Cyan
+Write-Host "   (A bia é robô: o script confere que o VOICE_STATE_UPDATE leva o seu som.)"
+Send-Ws $wsBia @{ t = "SUBSCRIBE"; d = @{ guild_id = $guild.id } }
+Receive-WsOf $wsBia "SUBSCRIBED" | Out-Null
+Read-Host "Enter depois de entrar de novo" | Out-Null
+$evento = $null
+for ($i = 0; $i -lt 20 -and -not $evento; $i++) {
+    $e = Receive-WsOf $wsBia "VOICE_STATE_UPDATE" 1000
+    if ($e -and $e.d.user_id -eq $voce.id -and $e.d.channel_id) { $evento = $e }
+}
+Test-Step "a entrada vai para os outros com o seu som" ($evento -and $evento.d.join_sound -and $evento.d.leave_sound)
+if ($evento) {
+    $r = Invoke-Api GET "/user-sounds/$($evento.d.join_sound)" $null (Get-Token "bia$sufixo")
+    Test-Step "a bia, num servidor em comum, baixa o seu som (200)" ($r.Status -eq 200)
+}
+Confirm-Step "você ouviu o seu som de entrada, não o padrão"
 Read-Host "Enter para a ana entrar" | Out-Null
 Set-Voz $wsAna $canal.id
-Confirm-Step "não tocou nada"
-Write-Host "   Marque de novo, feche as Configurações e clique no botão de som (headset) para ficar sem som."
+Confirm-Step "a ana, sem som próprio, entrou com o som padrão (duas notas subindo)"
 Read-Host "Enter para a ana sair" | Out-Null
 Set-Voz $wsAna $null
-Confirm-Step "sem som, não tocou nada"
-Write-Host "   Volte o som e saia da chamada."
-Confirm-Step "ao sair, tocou o som de saída"
+Confirm-Step "e saiu com o padrão (descendo)"
+
+Write-Host ""
+Write-Host "4. Em Configurações > Áudio, clique em 'Usar o padrão' na Entrada." -ForegroundColor Cyan
+Confirm-Step "a Entrada voltou a 'padrão', e o 'Ouvir' toca as duas notas subindo"
+Write-Host "   Saia da chamada."
+Confirm-Step "ao sair, tocou o seu som de saída"
 
 Close-Ws $wsAna
 Close-Ws $wsBia

@@ -6,6 +6,7 @@ pub(crate) mod friends;
 mod guilds;
 mod health;
 pub(crate) mod messages;
+pub(crate) mod sounds;
 pub(crate) mod users;
 pub(crate) mod voice;
 mod web;
@@ -42,6 +43,14 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/logout", post(auth::logout))
         .route("/users/@me", get(users::me))
         .route("/users/@me/guilds", get(guilds::list_mine))
+        .route("/users/@me/sounds", get(sounds::mine))
+        .route(
+            "/users/@me/sounds/{kind}",
+            put(sounds::upload)
+                .layer(DefaultBodyLimit::max(proto::sound::MAX_BYTES))
+                .delete(sounds::reset),
+        )
+        .route("/user-sounds/{id}", get(sounds::get))
         .route("/friends", get(friends::list))
         .route("/friends/requests", post(friends::request))
         .route("/friends/requests/{user}", delete(friends::cancel))

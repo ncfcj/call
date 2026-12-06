@@ -35,22 +35,6 @@ pub struct Settings {
     pub ringtone: Option<String>,
     /// `call_accept` e `call_decline`: as teclas de atender e recusar a chamada recebida.
     pub call_keys: CallKeys,
-    /// `voice_sounds` e `voice_sounds_volume`: os sons de entrada e saída da sala de voz.
-    pub voice_sounds: VoiceSounds,
-}
-
-/// Os sons de entrada e saída da sala de voz: ligados, no volume cheio, numa instalação nova.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VoiceSounds {
-    pub on: bool,
-    /// De 0 a 100%.
-    pub volume: u8,
-}
-
-impl Default for VoiceSounds {
-    fn default() -> Self {
-        Self { on: true, volume: 100 }
-    }
 }
 
 /// As teclas globais que atendem e recusam enquanto uma chamada toca para você, como "F9".
@@ -155,12 +139,6 @@ fn parse(text: &str) -> Settings {
             "alert_call_on_top" => settings.alerts.call_on_top = value.as_deref() != Some("0"),
             "call_accept" => settings.call_keys.accept = value,
             "call_decline" => settings.call_keys.decline = value,
-            "voice_sounds" => settings.voice_sounds.on = value.as_deref() != Some("0"),
-            "voice_sounds_volume" => {
-                if let Some(volume) = value.and_then(|v| v.parse::<u8>().ok()) {
-                    settings.voice_sounds.volume = volume.min(100);
-                }
-            }
             _ => {}
         }
     }
@@ -188,8 +166,6 @@ fn format(settings: &Settings) -> String {
         line("alert_call_on_top", &Some(u8::from(settings.alerts.call_on_top).to_string())),
         line("call_accept", &settings.call_keys.accept),
         line("call_decline", &settings.call_keys.decline),
-        line("voice_sounds", &Some(u8::from(settings.voice_sounds.on).to_string())),
-        line("voice_sounds_volume", &Some(settings.voice_sounds.volume.to_string())),
     ]
     .concat();
     for (user, volume) in &settings.volumes {
@@ -219,12 +195,10 @@ mod tests {
             alerts: Alerts { servers: false, friends: true, taskbar: false, call_on_top: false },
             ringtone: Some("minha música.mp3".into()),
             call_keys: CallKeys { accept: Some("F9".into()), decline: None },
-            voice_sounds: VoiceSounds { on: false, volume: 40 },
         };
         assert_eq!(parse(&format(&settings)), settings);
         assert_eq!(parse("").alerts, Alerts::default(), "sem a linha, o aviso fica ligado");
         assert_eq!(parse("").ringtone, None, "sem a linha, o toque padrão");
-        assert_eq!(parse("").voice_sounds, VoiceSounds::default(), "sem a linha, ligados");
         assert_eq!(ringtone_file("Minha.Música.MP3").as_deref(), Some("toque.mp3"));
         assert_eq!(ringtone_file("sem-extensao"), None);
         assert_eq!(ringtone_file("x.exe"), None);
