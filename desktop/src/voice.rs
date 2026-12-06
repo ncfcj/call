@@ -196,9 +196,11 @@ impl Call {
                 if publication.source() == TrackSource::Microphone && !publication.is_muted() {
                     mic = true;
                 }
-                if publication.source() == TrackSource::Screenshare {
-                    screen = true;
-                    // Só a tela assistida desce. Só quando muda: cada troca gera um evento.
+                let source = publication.source();
+                if matches!(source, TrackSource::Screenshare | TrackSource::ScreenshareAudio) {
+                    screen |= source == TrackSource::Screenshare;
+                    // Só a tela assistida (e o som dela) desce. Só quando muda: cada troca gera
+                    // um evento.
                     let want = self.watching.as_deref() == Some(identity.as_str());
                     if publication.is_desired() != want {
                         publication.set_subscribed(want);
@@ -256,6 +258,11 @@ impl Call {
 
     pub fn sharing(&self) -> bool {
         self.share.as_ref().is_some_and(Share::live)
+    }
+
+    /// O seu compartilhamento no ar, para a prévia.
+    pub fn share(&self) -> Option<&Share> {
+        self.share.as_ref().filter(|s| s.live())
     }
 
     /// A tela começou (`Some`) ou parou: a anterior para a captura e tira a faixa.

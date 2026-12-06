@@ -21,6 +21,9 @@ tokio = { version = "1", features = ["macros", "rt", "time"] }
 # "advanced": medir o texto, para cortar nomes compridos com "..." no lugar certo.
 # "image-without-codecs": os quadros da tela compartilhada, já em RGBA.
 iced = { version = "0.14", features = ["tokio", "svg", "advanced", "image-without-codecs"] }
+# O `image::allocate`: o quadro da tela só aparece depois de estar na GPU (o `iced` só o expõe
+# com os codecs de imagem, que o app não usa).
+iced_runtime = "0.14"
 # Voz: o libwebrtc nativo, com o microfone e a saída pelo WASAPI e o processamento de áudio dele.
 livekit = { version = "0.12", features = ["rustls-tls-webpki-roots"] }
 # Push-to-Talk: tecla global, que funciona com o app em segundo plano.
@@ -39,13 +42,22 @@ ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
 [target.'cfg(windows)'.dependencies]
 keyring = "4"
 # O ponto de mensagem não lida no ícone da barra de tarefas (ITaskbarList3).
+# O som da janela compartilhada (loopback de processo do WASAPI) e a captura sem a borda amarela.
 windows = { version = "0.62", features = [
+  "Foundation",
+  "Graphics_Capture",
+  "Security_Authorization_AppCapabilityAccess",
   "Win32_Foundation",
+  "Win32_Media_Audio",
   "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
   "Win32_UI_HiDpi",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# O `#[implement]` do COM gera código que chama o `windows_core` pelo nome.
+windows-core = "0.62"
 
 [dev-dependencies]
 uuid.workspace = true

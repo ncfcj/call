@@ -18,3 +18,8 @@ Depende de: 01.
   os outros ouvem o vídeo e não a própria voz de volta.
 
 ## Comments
+
+- 05/12: o som **de uma janela** entrou na issue 01, a pedido: a opção "Compartilhar também o som
+  da janela" na aba Janelas, por loopback do processo dono da janela (`INCLUDE_TARGET_PROCESS_TREE`)
+  em `desktop/src/loopback.rs`, publicado como `ScreenshareAudio` (o token já aceita
+  `screen_share_audio`), e só quem assiste baixa. Falta o som do computador inteiro, com a tela.

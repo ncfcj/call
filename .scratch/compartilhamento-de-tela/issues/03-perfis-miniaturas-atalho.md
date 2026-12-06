@@ -19,3 +19,6 @@ Depende de: 01.
 - No `teste-compartilhamento-de-tela.ps1`: os dois perfis, as miniaturas e o atalho.
 
 ## Comments
+
+- 05/12: as miniaturas entraram na issue 01, a pedido (abas Telas e Janelas no diálogo). Faltam os
+  perfis, o atalho e a medição.

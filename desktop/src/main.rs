@@ -7,6 +7,7 @@ mod chat;
 mod dm_call;
 mod friends;
 mod gateway;
+mod loopback;
 mod mic_test;
 mod moderation;
 mod ptt;

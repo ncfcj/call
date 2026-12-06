@@ -169,9 +169,6 @@ async fn handle(state: &AppState, conn: ConnId, user: UserId, text: &str) -> Opt
                         return Ok(None);
                     }
                 };
-                if access.channel.kind != proto::ChannelKind::Text {
-                    return Err(AppError::Validation("só se digita em canais de texto"));
-                }
                 // Quem não pode escrever no canal também não aparece digitando.
                 if !channel_rights(&state.db, &access).await?.can_send {
                     return Ok(None);
@@ -181,10 +178,10 @@ async fn handle(state: &AppState, conn: ConnId, user: UserId, text: &str) -> Opt
                 state.hub.publish(guild_id, &typing, Some(conn));
                 Ok(None)
             }
-            ClientEvent::VoiceStateUpdate { channel_id, muted, deafened } => {
+            ClientEvent::VoiceStateUpdate { channel_id, muted, deafened, screen } => {
                 let voice = &state.voice_states;
-                let mut events: Vec<_> =
-                    voice.set_flags(user, VoiceFlags { muted, deafened }).into_iter().collect();
+                let flags = VoiceFlags { muted, deafened, screen };
+                let mut events: Vec<_> = voice.set_flags(user, flags).into_iter().collect();
                 match channel_id {
                     Some(channel_id) => {
                         let access = channel_member(&state.db, channel_id, user).await?;

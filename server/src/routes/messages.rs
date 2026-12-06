@@ -5,8 +5,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use proto::{
-    ChannelId, ChannelKind, CreateMessageRequest, Message, MessageId, MessageKind, MessagesQuery,
-    ServerEvent, User, UserId,
+    ChannelId, CreateMessageRequest, Message, MessageId, MessageKind, MessagesQuery, ServerEvent,
+    User, UserId,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 use uuid::Uuid;
@@ -84,19 +84,14 @@ const SELECT_MESSAGE: &str = "SELECT m.id, m.channel_id, m.content, m.created_at
         m.kind, u.id AS author_id, u.username, u.display_name
     FROM messages m LEFT JOIN users u ON u.id = m.author_id";
 
-/// Canal de texto em que o usuário é membro, ou conversa privada em que ele participa.
+/// Canal (de texto, ou o chat de um canal de voz) em que o usuário é membro, ou conversa privada
+/// em que ele participa.
 async fn text_channel(
     state: &AppState,
     channel: ChannelId,
     user: UserId,
 ) -> AppResult<MessagePlace> {
-    let place = message_place(&state.db, channel, user).await?;
-    if let MessagePlace::Guild(access) = &place
-        && access.channel.kind != ChannelKind::Text
-    {
-        return Err(AppError::Validation("canais de voz não têm mensagens"));
-    }
-    Ok(place)
+    message_place(&state.db, channel, user).await
 }
 
 /// `GET /channels/{id}/messages?before=<id>|after=<id>&limit=50`

@@ -756,6 +756,7 @@ dependencies = [
  "cpal",
  "global-hotkey",
  "iced",
+ "iced_runtime",
  "keyring",
  "livekit",
  "log",
@@ -768,6 +769,7 @@ dependencies = [
  "tokio",
  "uuid",
  "windows 0.62.2",
+ "windows-core 0.62.2",
  "winresource",
 ]
 

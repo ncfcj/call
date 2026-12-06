@@ -7,8 +7,9 @@ existir.
 
 ## 0.18.0
 
-- Compartilhe a sua tela inteira ou uma janela numa chamada, pelo botão com o monitor ao lado do desligar.
-- Quem está compartilhando ganha o selo AO VIVO; clique nele para assistir à tela da pessoa no meio do app.
+- Compartilhe a sua tela inteira ou uma janela numa chamada, escolhendo pela miniatura, e leve junto o som da janela se quiser.
+- Quem está compartilhando ganha o selo AO VIVO; clique nele, ou em "Assistir à transmissão" no menu da pessoa, para assistir (de fora da voz, você entra no canal), e ponha em tela cheia.
+- O canal de voz ganha uma página como a da chamada com amigos: um bloco por pessoa, com a prévia da sua tela, e o chat do próprio canal embaixo.
 
 ## 0.17.2
 

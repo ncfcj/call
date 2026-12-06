@@ -43,3 +43,16 @@ publicação e a exibição de vídeo que a câmera vai reusar nascem aqui.
 - Conferido nesta máquina, fora da sala: a captura da tela 4K chega, é reduzida para 1920x1080 e
   volta em RGBA válido. Com duas pessoas numa sala, falta o `scripts/teste-compartilhamento-de-tela.ps1`.
 - Ficou de fora: miniaturas, perfis e atalho (03), som (02).
+
+### 05/12/2026 — 2ª rodada, depois do primeiro teste
+
+- Falhou no teste: fechar a janela compartilhada não parava (a captura de janela não avisa). Agora
+  a thread confere o `IsWindow` uma vez por segundo.
+- O flicker era do iced: imagem acima de 2 MB sobe para a GPU em segundo plano, e o widget não
+  desenha nada até lá. O quadro novo só aparece depois do `image::allocate`; o anterior fica.
+- Pedidos do teste: abas Telas e Janelas com miniaturas (da 03), som da janela (parte da 02),
+  prévia da própria tela, botão de compartilhar verde e de parar vermelho, parar de assistir e
+  tela cheia nos controles, sem a borda amarela (`GraphicsCaptureAccess` sem borda), "Assistir à
+  transmissão" no menu do botão direito (de fora, entra no canal; o estado de voz ganhou `screen`),
+  e a página do canal de voz como a da chamada privada, com o chat do próprio canal (o servidor
+  passou a aceitar mensagens em canal de voz).

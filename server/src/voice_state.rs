@@ -21,6 +21,7 @@ use proto::{ChannelId, GuildId, UserId, VoiceState};
 pub struct VoiceFlags {
     pub muted: bool,
     pub deafened: bool,
+    pub screen: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -47,6 +48,7 @@ impl Inner {
             channel_id: channel,
             muted: flags.muted,
             deafened: flags.deafened,
+            screen: flags.screen,
         }
     }
 
@@ -222,7 +224,7 @@ mod tests {
     fn flags_follow_the_user_into_the_call() {
         let (g, c, _, u) = ids();
         let v = VoiceStates::new();
-        let deaf = VoiceFlags { muted: false, deafened: true };
+        let deaf = VoiceFlags { deafened: true, ..VoiceFlags::default() };
         assert!(v.set_flags(u, deaf).is_none(), "fora da chamada não publica");
         let joined = v.join(g, c, u, None);
         assert!(joined[0].deafened);
