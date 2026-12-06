@@ -19,7 +19,6 @@ prioridade também está na linha `Prioridade:` de cada spec ou issue.
 | 10 | Média | Imagens no chat | `imagens-no-chat/spec.md` | Antes, o ADR de armazenamento de arquivos |
 | 11 | Média | Chamada privada | `chamada-privada/spec.md` | Depois do 4 |
 | 12 | Média | Cancelamento de ruído | `cancelamento-de-ruido/spec.md` | Solução em discussão na spec |
-| 13 | Média | Convites: listar, revogar e limpar os vencidos | `convites/spec.md` | Sem issue ainda |
 | 14 | Média | `/health` conferindo o Postgres e o LiveKit | Plano de MVP, Fase 3 | |
 | 15 | Média | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | |
 | 16 | Média | Decidir o nível de criptografia (Fase 7) | Plano de MVP, Fase 7 | Decisão sua |
@@ -50,6 +49,8 @@ Esperando informação: o amigo sem áudio (issue 06 de `desktop-ajustes`) esper
   moderação no desktop e opções do servidor com transferência de titularidade.
 - **Convites 01:** convites gerados de uso único ou com prazo (v0.8.0).
 - **Convites 02:** o código fixo de cada servidor aposentado (v0.9.0).
+- **Convites 03:** observação, convites ativos com revogar, histórico de 30 dias e o aviso com
+  o código (v0.19.0).
 - **Limites 01:** limite de frequência nos eventos do WebSocket (v0.9.1).
 - **Limiar do microfone (01 a 03):** modo de entrada, sensibilidade e teste do microfone (v0.10.0).
 - **Atualização silenciosa 01:** sem a janela do instalador, baixada antes e instalada ao fechar
