@@ -113,6 +113,11 @@ pub enum Msg {
     InviteUses(Uses),
     CreateInvite,
     InviteCreated(Res<Invite>),
+    /// Os convites que ainda valem, para a lista do diálogo.
+    Invites(GuildId, Res<Vec<Invite>>),
+    /// Revoga o convite com este código.
+    RevokeInvite(String),
+    InviteRevoked(String, Res<()>),
     /// O texto da busca por nome nas listas de membros dos diálogos.
     MemberFilter(String),
     Deleted(GuildId, Res<()>),
@@ -359,6 +364,8 @@ struct InviteDialog {
     uses: Option<u32>,
     busy: bool,
     made: Option<Invite>,
+    /// Os convites deste servidor que ainda valem, do que vence antes ao último.
+    active: Vec<Invite>,
 }
 
 /// Um prazo de convite, como aparece na lista.
@@ -1013,7 +1020,52 @@ impl Chat {
                     uses: Some(10),
                     busy: false,
                     made: None,
+                    active: Vec::new(),
                 });
+                return self.call(
+                    move |api| async move { api.invites(guild).await },
+                    move |res| Msg::Invites(guild, res),
+                );
+            }
+            Msg::Invites(guild, res) => match res {
+                Ok(list) => {
+                    if let Some(d) = self.invite.as_mut().filter(|d| d.guild == guild) {
+                        d.active = list;
+                    }
+                }
+                Err(err) => self.report(&err),
+            },
+            Msg::RevokeInvite(code) => {
+                let Some(guild) = self.invite.as_ref().map(|d| d.guild) else {
+                    return Task::none();
+                };
+                return self.call(
+                    {
+                        let code = code.clone();
+                        move |api| async move { api.revoke_invite(guild, &code).await }
+                    },
+                    move |res| Msg::InviteRevoked(code.clone(), res),
+                );
+            }
+            Msg::InviteRevoked(code, res) => {
+                // 404: já tinha vencido ou outro moderador revogou; some da lista do mesmo jeito.
+                let gone = match &res {
+                    Ok(()) => true,
+                    Err(err) => {
+                        matches!(&**err, ApiError::Api { body, .. } if body.code == ErrorCode::NotFound)
+                    }
+                };
+                if !gone {
+                    if let Err(err) = res {
+                        self.report(&err);
+                    }
+                    return Task::none();
+                }
+                if let Some(d) = &mut self.invite {
+                    d.active.retain(|i| i.code != code);
+                    d.made = d.made.take().filter(|i| i.code != code);
+                }
+                self.toast = Some(("Convite revogado".to_owned(), Instant::now()));
             }
             Msg::CloseInvite => self.invite = None,
             Msg::InviteMode(single) => {
@@ -1055,6 +1107,8 @@ impl Chat {
                 match res {
                     Ok(invite) => {
                         if let Some(d) = &mut self.invite {
+                            d.active.push(invite.clone());
+                            d.active.sort_by_key(|i| i.expires_at);
                             d.made = Some(invite);
                         }
                     }
@@ -3949,6 +4003,39 @@ impl Chat {
                 .style(|_| section_style()),
             );
         }
+        if !d.active.is_empty() {
+            let rows = d.active.iter().map(|invite| {
+                row![
+                    column![
+                        text(invite.code.clone()).size(14).font(bold()),
+                        text(invite_summary(invite)).size(12).color(theme::MUTED),
+                    ]
+                    .spacing(2)
+                    .width(Length::Fill),
+                    button(text("Copiar").size(12))
+                        .padding([4, 10])
+                        .on_press(Msg::CopyInvite(invite.code.clone()))
+                        .style(theme::secondary_button),
+                    button(text("Revogar").size(12))
+                        .padding([4, 10])
+                        .on_press(Msg::RevokeInvite(invite.code.clone()))
+                        .style(theme::danger_button),
+                ]
+                .spacing(8)
+                .padding([6, 12])
+                .align_y(iced::Alignment::Center)
+                .into()
+            });
+            col = col.push(
+                column![
+                    text("CONVITES ATIVOS").size(12).font(bold()).color(theme::MUTED),
+                    container(scrollable(Column::with_children(rows)))
+                        .max_height(200.0)
+                        .style(|_| section_style()),
+                ]
+                .spacing(6),
+            );
+        }
         container(col.push(row![
             space().width(Length::Fill),
             button("Fechar").padding([6, 14]).on_press(Msg::CloseInvite),
@@ -5362,8 +5449,9 @@ fn invite_summary(invite: &Invite) -> String {
     let until = until_label(invite.expires_at);
     match invite.max_uses {
         Some(1) => format!("Uso único · vale até {until}"),
-        Some(n) => format!("{n} entradas · vale até {until}"),
-        None => format!("Sem limite de entradas · vale até {until}"),
+        Some(n) => format!("{} de {n} entradas · vale até {until}", invite.uses),
+        None if invite.uses == 1 => format!("1 entrada, sem limite · vale até {until}"),
+        None => format!("{} entradas, sem limite · vale até {until}", invite.uses),
     }
 }
 

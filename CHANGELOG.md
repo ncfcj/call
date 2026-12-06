@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.19.0
+
+- O diálogo de Convite lista os convites que ainda valem, com quantas entradas já foram usadas, e deixa copiar ou revogar cada um.
+- Os convites vencidos ou esgotados são apagados sozinhos.
+
 ## 0.18.1
 
 - Esc, ou um clique fora do diálogo, fecha o diálogo aberto, um por vez; o Esc também fecha os menus e a tela cheia.

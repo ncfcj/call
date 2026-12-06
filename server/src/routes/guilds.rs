@@ -554,6 +554,45 @@ pub async fn create_invite(
     Err(anyhow::anyhow!("não consegui gerar um código de convite único").into())
 }
 
+/// `GET /guilds/{id}/invites`: os convites que ainda dão entrada, do que vence antes ao último. Só
+/// o dono e os moderadores.
+pub async fn list_invites(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<GuildId>,
+) -> AppResult<Json<Vec<Invite>>> {
+    guild_member(&state.db, id, user).await?.require_inviter()?;
+    let rows: Vec<InviteRow> = sqlx::query_as(
+        "SELECT code, guild_id, expires_at, max_uses, uses FROM guild_invites
+         WHERE guild_id = $1 AND expires_at > now() AND (max_uses IS NULL OR uses < max_uses)
+         ORDER BY expires_at",
+    )
+    .bind(id.0)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(rows.into_iter().map(Invite::from).collect()))
+}
+
+/// `DELETE /guilds/{id}/invites/{code}`: revoga um convite deste servidor, de quem quer que o tenha
+/// gerado. Só o dono e os moderadores; código de outro servidor ou inexistente: 404.
+pub async fn revoke_invite(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path((id, code)): Path<(GuildId, String)>,
+) -> AppResult<StatusCode> {
+    guild_member(&state.db, id, user).await?.require_inviter()?;
+    let deleted = sqlx::query("DELETE FROM guild_invites WHERE guild_id = $1 AND code = $2")
+        .bind(id.0)
+        .bind(&code)
+        .execute(&state.db)
+        .await?
+        .rows_affected();
+    if deleted == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// `POST /invites/{code}`: entra no servidor de um convite gerado. Quem já é
 /// membro recebe o mesmo 200 e não gasta entrada. Convite gerado vencido, esgotado ou inexistente:
 /// 404.

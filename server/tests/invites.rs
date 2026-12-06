@@ -139,3 +139,55 @@ async fn limited_invite_stops_at_the_last_use_and_at_the_deadline(db: PgPool) {
     assert_eq!(join(&app, &fabi, &open).await, StatusCode::NOT_FOUND, "vencido");
     assert_eq!(join(&app, &fabi, "inventado").await, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test(migrations = "../migrations")]
+async fn owner_and_moderators_list_and_revoke_invites(db: PgPool) {
+    let app = app(db.clone());
+    let (ana, bia, caio, g) = setup(&app).await;
+    let list = format!("/guilds/{g}/invites");
+    let code = |r: Reply| r.body["code"].as_str().unwrap().to_owned();
+    let week = code(invite(&app, &bia, &g, json!({"expires_in": "7d", "max_uses": 1})).await);
+    let hour = code(invite(&app, &ana, &g, json!({"expires_in": "1h"})).await);
+    let used = code(invite(&app, &ana, &g, json!({"expires_in": "1d", "max_uses": 1})).await);
+    let dani = user(&app, "dani").await;
+    assert_eq!(join(&app, &dani, &used).await, StatusCode::OK);
+
+    assert_eq!(send(&app, &caio, "GET", &list, None).await.status, StatusCode::FORBIDDEN);
+    let r = send(&app, &bia, "GET", &list, None).await;
+    assert_eq!(r.status, StatusCode::OK, "moderador lista");
+    let codes: Vec<&str> =
+        r.body.as_array().unwrap().iter().map(|i| i["code"].as_str().unwrap()).collect();
+    // O do meio é o convite aberto do `setup`, de 7 dias, gerado antes do `week`.
+    assert_eq!(codes.len(), 3, "o esgotado não aparece");
+    assert_eq!((codes[0], codes[2]), (hour.as_str(), week.as_str()), "do que vence antes");
+
+    let revoke = format!("{list}/{week}");
+    assert_eq!(send(&app, &caio, "DELETE", &revoke, None).await.status, StatusCode::FORBIDDEN);
+    let r = send(&app, &ana, "DELETE", &revoke, None).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "o dono revoga o convite da moderadora");
+    assert_eq!(send(&app, &ana, "DELETE", &revoke, None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(join(&app, &user(&app, "edu").await, &week).await, StatusCode::NOT_FOUND);
+
+    // O código de outro servidor não é revogado por aqui.
+    let outro = send(&app, &caio, "POST", "/guilds", Some(json!({"name": "Outro"}))).await.body;
+    let og = outro["id"].as_str().unwrap();
+    let other = code(invite(&app, &caio, og, json!({"expires_in": "1h"})).await);
+    let r = send(&app, &ana, "DELETE", &format!("{list}/{other}"), None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert_eq!(join(&app, &user(&app, "fabi").await, &other).await, StatusCode::OK);
+
+    // O expurgo apaga o esgotado e o vencido, e deixa o que vale.
+    sqlx::query(
+        "UPDATE guild_invites SET expires_at = now() - interval '1 second' WHERE code = $1",
+    )
+    .bind(&hour)
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(call_server::retention::purge_invites(&db).await.unwrap(), 2);
+    let left: Vec<String> = sqlx::query_scalar("SELECT code FROM guild_invites ORDER BY code")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert!(!left.contains(&hour) && !left.contains(&used) && left.contains(&other));
+}
