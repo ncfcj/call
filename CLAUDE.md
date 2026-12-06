@@ -1,6 +1,6 @@
 # Call
 
-MVP de chat de texto e voz estilo Discord, num monorepo Rust. Veja o `README.md` e o `Plano de MVP.md`.
+MVP de chat de texto e voz estilo Discord, num monorepo Rust. Veja o `docs/desenvolvimento.md` (como rodar, testar e o fluxo de entrega) e o `Plano de MVP.md`.
 
 ## Agent skills
 
