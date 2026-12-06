@@ -72,7 +72,7 @@ outros, com duas janelas do app),
 `scripts\teste-desktop-restricoes.ps1` (no app, o diálogo de restrições do canal e a caixa desligada para quem não pode escrever),
 `scripts\teste-desktop-servidor.ps1` (no app, o menu do ícone do servidor, a aba Servidor, os diálogos de transferência e de moderação, sair, excluir e a lista de membros ao vivo),
 `scripts\teste-desktop-convites.ps1` (no app, o botão Convite e os convites de uso único ou com prazo, gerados só pelo dono e pelos moderadores),
-`scripts\teste-desktop-convites-ativos.ps1` (no app, a lista dos convites que ainda valem no diálogo de Convite, com as entradas usadas, e revogar),
+`scripts\teste-desktop-convites-ativos.ps1` (no app, a observação do convite, o convite gerado que fica na tela, os convites ativos com revogar e o histórico de 30 dias),
 `scripts\teste-codigo-fixo.ps1` (o código fixo foi aposentado: só um convite gerado dá entrada),
 `scripts\teste-cadastro-fechado.ps1` (o servidor publicado, com origem https, não sobe sem o `SIGNUP_CODE`),
 `scripts\teste-limite-websocket.ps1` (uma rajada de eventos no WebSocket recebe rate_limited, e o heartbeat continua),
@@ -231,7 +231,7 @@ LiveKit avisa o servidor de quem entra e sai pelo webhook `POST /livekit/webhook
 | `POST /guilds`, `GET/PATCH/DELETE /guilds/{id}` | Bearer | Cria, vê, renomeia e apaga um servidor (mudanças só para o dono) |
 | `GET /guilds/{id}/members`, `DELETE /guilds/{id}/members/@me` | Bearer | Lista os membros e sai do servidor |
 | `POST /invites/{code}` | Bearer | Entra no servidor pelo código de convite |
-| `GET/POST /guilds/{id}/invites`, `DELETE /guilds/{id}/invites/{code}` | Bearer | Lista os convites que ainda valem, gera um (uso único ou com prazo) e revoga (só o dono e os moderadores; os vencidos e esgotados são apagados a cada 6 h) |
+| `GET/POST /guilds/{id}/invites`, `DELETE /guilds/{id}/invites/{code}` | Bearer | Histórico dos convites (os ativos primeiro; os vencidos ficam 30 dias), gera um (uso único ou com prazo, com observação opcional) e revoga (o revogado fica no histórico). Só o dono e os moderadores |
 | `GET /friends`, `POST /friends/requests` | Bearer | Amigos e pedidos; pede amizade pelo nome de usuário (201, ou 200 se a outra pessoa já tinha pedido) |
 | `POST /friends/requests/{user}/accept`, `DELETE /friends/requests/{user}`, `DELETE /friends/{user}` | Bearer | Aceita, recusa ou cancela um pedido, e desfaz a amizade |
 | `GET /dms`, `POST /dms` | Bearer | Conversas privadas, da última mensagem mais recente para a mais antiga; abre (ou devolve) a conversa com um amigo (403 para quem não é amigo). As mensagens usam `/channels/{id}/messages` |

@@ -8,7 +8,7 @@ use proto::{
     ChannelKind, CreateGuildRequest, CreateInviteRequest, Guild, GuildId, Invite, Member,
     Moderation, Role, ServerEvent, SetRoleRequest, TimeoutDuration, TimeoutRequest,
     TransferOwnershipRequest, UpdateGuildRequest, UpdateModerationRequest, User, UserId,
-    guild::{validate_guild_name, validate_max_uses},
+    guild::{clean_invite_note, validate_guild_name, validate_max_uses},
 };
 use rand::RngExt;
 use sqlx::PgPool;
@@ -506,7 +506,12 @@ struct InviteRow {
     expires_at: DateTime<Utc>,
     max_uses: Option<i32>,
     uses: i32,
+    note: Option<String>,
+    revoked: bool,
 }
+
+const INVITE_COLUMNS: &str =
+    "code, guild_id, expires_at, max_uses, uses, note, revoked_at IS NOT NULL AS revoked";
 
 impl From<InviteRow> for Invite {
     fn from(row: InviteRow) -> Self {
@@ -516,6 +521,8 @@ impl From<InviteRow> for Invite {
             expires_at: row.expires_at,
             max_uses: row.max_uses.and_then(|n| u32::try_from(n).ok()),
             uses: u32::try_from(row.uses).unwrap_or(0),
+            note: row.note,
+            revoked: row.revoked,
         }
     }
 }
@@ -530,21 +537,23 @@ pub async fn create_invite(
 ) -> AppResult<(StatusCode, Json<Invite>)> {
     guild_member(&state.db, id, user).await?.require_inviter()?;
     validate_max_uses(req.max_uses).map_err(AppError::Validation)?;
+    let note = clean_invite_note(req.note.as_deref()).map_err(AppError::Validation)?;
     // Já validado: no máximo 100.
     let max_uses = req.max_uses.map(|n| i32::try_from(n).unwrap_or(i32::MAX));
     for _ in 0..3 {
         // Sem linha de volta: o código colidiu com outro convite; tenta de novo.
-        let inserted: Option<InviteRow> = sqlx::query_as(
-            "INSERT INTO guild_invites (code, guild_id, created_by, expires_at, max_uses)
-             VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5)
+        let inserted: Option<InviteRow> = sqlx::query_as(&format!(
+            "INSERT INTO guild_invites (code, guild_id, created_by, expires_at, max_uses, note)
+             VALUES ($1, $2, $3, now() + make_interval(secs => $4), $5, $6)
              ON CONFLICT DO NOTHING
-             RETURNING code, guild_id, expires_at, max_uses, uses",
-        )
+             RETURNING {INVITE_COLUMNS}",
+        ))
         .bind(invite_code())
         .bind(id.0)
         .bind(user.0)
         .bind(f64::from(req.expires_in.seconds()))
         .bind(max_uses)
+        .bind(&note)
         .fetch_optional(&state.db)
         .await?;
         if let Some(row) = inserted {
@@ -554,19 +563,26 @@ pub async fn create_invite(
     Err(anyhow::anyhow!("não consegui gerar um código de convite único").into())
 }
 
-/// `GET /guilds/{id}/invites`: os convites que ainda dão entrada, do que vence antes ao último. Só
-/// o dono e os moderadores.
+/// `GET /guilds/{id}/invites`: o histórico dos convites do servidor, com os que venceram há menos
+/// de 30 dias (o expurgo apaga os mais velhos). Primeiro os que ainda dão entrada, do que vence
+/// antes ao último; depois os outros, do que venceu por último ao mais antigo. Só o dono e os
+/// moderadores.
 pub async fn list_invites(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(id): Path<GuildId>,
 ) -> AppResult<Json<Vec<Invite>>> {
     guild_member(&state.db, id, user).await?.require_inviter()?;
-    let rows: Vec<InviteRow> = sqlx::query_as(
-        "SELECT code, guild_id, expires_at, max_uses, uses FROM guild_invites
-         WHERE guild_id = $1 AND expires_at > now() AND (max_uses IS NULL OR uses < max_uses)
-         ORDER BY expires_at",
-    )
+    let rows: Vec<InviteRow> = sqlx::query_as(&format!(
+        "SELECT {INVITE_COLUMNS} FROM (
+             SELECT *, expires_at > now() AND (max_uses IS NULL OR uses < max_uses) AS active
+             FROM guild_invites WHERE guild_id = $1
+         ) i
+         ORDER BY active DESC,
+                  CASE WHEN active THEN expires_at END,
+                  expires_at DESC
+         LIMIT 200",
+    ))
     .bind(id.0)
     .fetch_all(&state.db)
     .await?;
@@ -574,20 +590,24 @@ pub async fn list_invites(
 }
 
 /// `DELETE /guilds/{id}/invites/{code}`: revoga um convite deste servidor, de quem quer que o tenha
-/// gerado. Só o dono e os moderadores; código de outro servidor ou inexistente: 404.
+/// gerado. Ele vence na hora e fica no histórico. Só o dono e os moderadores; código de outro
+/// servidor, inexistente ou já revogado: 404.
 pub async fn revoke_invite(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path((id, code)): Path<(GuildId, String)>,
 ) -> AppResult<StatusCode> {
     guild_member(&state.db, id, user).await?.require_inviter()?;
-    let deleted = sqlx::query("DELETE FROM guild_invites WHERE guild_id = $1 AND code = $2")
-        .bind(id.0)
-        .bind(&code)
-        .execute(&state.db)
-        .await?
-        .rows_affected();
-    if deleted == 0 {
+    let revoked = sqlx::query(
+        "UPDATE guild_invites SET revoked_at = now(), expires_at = LEAST(expires_at, now())
+         WHERE guild_id = $1 AND code = $2 AND revoked_at IS NULL",
+    )
+    .bind(id.0)
+    .bind(&code)
+    .execute(&state.db)
+    .await?
+    .rows_affected();
+    if revoked == 0 {
         return Err(AppError::NotFound);
     }
     Ok(StatusCode::NO_CONTENT)

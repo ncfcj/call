@@ -7,8 +7,9 @@ existir.
 
 ## 0.19.0
 
-- O diálogo de Convite lista os convites que ainda valem, com quantas entradas já foram usadas, e deixa copiar ou revogar cada um.
-- Os convites vencidos ou esgotados são apagados sozinhos.
+- Escreva uma observação no convite ao gerar, para lembrar para quem ele é.
+- O diálogo de Convite mostra os convites ativos, com copiar e revogar, e o histórico dos últimos 30 dias, com o vencimento, os usos que restam e a observação.
+- O convite gerado continua na tela ao trocar entre Uso único e Com prazo.
 
 ## 0.18.1
 

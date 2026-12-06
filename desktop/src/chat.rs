@@ -28,6 +28,7 @@ use proto::{
     MessageId, MessageKind, MessagesQuery, PresenceStatus, Relation, Relationship,
     RestrictionTarget, Role, ServerEvent, TimeoutDuration, UpdateModerationRequest, User, UserId,
     VoiceState,
+    guild::INVITE_NOTE_MAX,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 
@@ -113,7 +114,9 @@ pub enum Msg {
     InviteUses(Uses),
     CreateInvite,
     InviteCreated(Res<Invite>),
-    /// Os convites que ainda valem, para a lista do diálogo.
+    /// A observação do convite a gerar.
+    InviteNote(String),
+    /// O histórico de convites do servidor, para o diálogo.
     Invites(GuildId, Res<Vec<Invite>>),
     /// Revoga o convite com este código.
     RevokeInvite(String),
@@ -364,8 +367,10 @@ struct InviteDialog {
     uses: Option<u32>,
     busy: bool,
     made: Option<Invite>,
-    /// Os convites deste servidor que ainda valem, do que vence antes ao último.
-    active: Vec<Invite>,
+    /// A observação do próximo convite.
+    note: String,
+    /// Os convites recentes deste servidor, na ordem de [`sort_invites`].
+    history: Vec<Invite>,
 }
 
 /// Um prazo de convite, como aparece na lista.
@@ -1020,7 +1025,8 @@ impl Chat {
                     uses: Some(10),
                     busy: false,
                     made: None,
-                    active: Vec::new(),
+                    note: String::new(),
+                    history: Vec::new(),
                 });
                 return self.call(
                     move |api| async move { api.invites(guild).await },
@@ -1030,7 +1036,7 @@ impl Chat {
             Msg::Invites(guild, res) => match res {
                 Ok(list) => {
                     if let Some(d) = self.invite.as_mut().filter(|d| d.guild == guild) {
-                        d.active = list;
+                        d.history = list;
                     }
                 }
                 Err(err) => self.report(&err),
@@ -1062,7 +1068,12 @@ impl Chat {
                     return Task::none();
                 }
                 if let Some(d) = &mut self.invite {
-                    d.active.retain(|i| i.code != code);
+                    let now = chrono::Utc::now();
+                    for invite in d.history.iter_mut().filter(|i| i.code == code) {
+                        invite.revoked = true;
+                        invite.expires_at = invite.expires_at.min(now);
+                    }
+                    sort_invites(&mut d.history, now);
                     d.made = d.made.take().filter(|i| i.code != code);
                 }
                 self.toast = Some(("Convite revogado".to_owned(), Instant::now()));
@@ -1071,30 +1082,33 @@ impl Chat {
             Msg::InviteMode(single) => {
                 if let Some(d) = &mut self.invite {
                     d.single = single;
-                    d.made = None;
                 }
             }
             Msg::InviteLasts(Lasts(lasts)) => {
                 if let Some(d) = &mut self.invite {
                     d.lasts = lasts;
-                    d.made = None;
                 }
             }
             Msg::InviteUses(Uses(uses)) => {
                 if let Some(d) = &mut self.invite {
                     d.uses = uses;
-                    d.made = None;
+                }
+            }
+            Msg::InviteNote(note) => {
+                if let Some(d) = &mut self.invite {
+                    d.note = note.chars().take(INVITE_NOTE_MAX).collect();
                 }
             }
             Msg::CreateInvite => {
                 let Some(d) = &mut self.invite else { return Task::none() };
                 d.busy = true;
                 let guild = d.guild;
-                let req = if d.single {
+                let base = if d.single {
                     CreateInviteRequest::single_use()
                 } else {
-                    CreateInviteRequest { expires_in: d.lasts, max_uses: d.uses }
+                    CreateInviteRequest { expires_in: d.lasts, max_uses: d.uses, note: None }
                 };
+                let req = CreateInviteRequest { note: Some(d.note.clone()), ..base };
                 return self.call(
                     move |api| async move { api.create_invite(guild, &req).await },
                     Msg::InviteCreated,
@@ -1107,8 +1121,9 @@ impl Chat {
                 match res {
                     Ok(invite) => {
                         if let Some(d) = &mut self.invite {
-                            d.active.push(invite.clone());
-                            d.active.sort_by_key(|i| i.expires_at);
+                            d.note.clear();
+                            d.history.push(invite.clone());
+                            sort_invites(&mut d.history, chrono::Utc::now());
                             d.made = Some(invite);
                         }
                     }
@@ -3978,6 +3993,17 @@ impl Chat {
             );
         }
         col = col.push(
+            column![
+                text("Observação (opcional)").size(12).color(theme::MUTED),
+                text_input("Para quem é, ou de onde veio", &d.note)
+                    .on_input(Msg::InviteNote)
+                    .on_submit(Msg::CreateInvite)
+                    .padding([8, 12])
+                    .style(field_style),
+            ]
+            .spacing(6),
+        );
+        col = col.push(
             button(text(if d.busy { "Gerando..." } else { "Gerar convite" }).size(14))
                 .padding([8, 18])
                 .on_press_maybe((!d.busy).then_some(Msg::CreateInvite)),
@@ -4003,15 +4029,17 @@ impl Chat {
                 .style(|_| section_style()),
             );
         }
-        if !d.active.is_empty() {
-            let rows = d.active.iter().map(|invite| {
+        let now = chrono::Utc::now();
+        let active: Vec<_> = d.history.iter().filter(|i| i.active(now)).collect();
+        if !active.is_empty() {
+            let rows = active.into_iter().map(|invite| {
+                let mut info = column![text(invite.code.clone()).size(14).font(bold())].spacing(2);
+                if let Some(note) = &invite.note {
+                    info = info.push(text(note.clone()).size(12));
+                }
                 row![
-                    column![
-                        text(invite.code.clone()).size(14).font(bold()),
-                        text(invite_summary(invite)).size(12).color(theme::MUTED),
-                    ]
-                    .spacing(2)
-                    .width(Length::Fill),
+                    info.push(text(invite_summary(invite)).size(12).color(theme::MUTED))
+                        .width(Length::Fill),
                     button(text("Copiar").size(12))
                         .padding([4, 10])
                         .on_press(Msg::CopyInvite(invite.code.clone()))
@@ -4028,10 +4056,46 @@ impl Chat {
             });
             col = col.push(
                 column![
-                    text("CONVITES ATIVOS").size(12).font(bold()).color(theme::MUTED),
+                    heading("CONVITES ATIVOS"),
                     container(scrollable(Column::with_children(rows)))
-                        .max_height(200.0)
+                        .max_height(170.0)
                         .style(|_| section_style()),
+                ]
+                .spacing(6),
+            );
+        }
+        if !d.history.is_empty() {
+            let cell = |value: String, width: f32, color: Option<iced::Color>| {
+                container(text(value).size(12).color_maybe(color)).width(width)
+            };
+            let head = row![
+                cell("CÓDIGO".into(), 100.0, Some(theme::MUTED)),
+                cell("VENCIMENTO".into(), 150.0, Some(theme::MUTED)),
+                cell("RESTAM".into(), 90.0, Some(theme::MUTED)),
+                text("OBSERVAÇÃO").size(12).color(theme::MUTED),
+            ]
+            .padding([6, 12]);
+            let rows = d.history.iter().map(|invite| {
+                let on = invite.active(now);
+                let faded = (!on).then_some(theme::MUTED);
+                row![
+                    cell(invite.code.clone(), 100.0, faded),
+                    cell(expiry_label(invite, now), 150.0, faded),
+                    cell(remaining_label(invite), 90.0, faded),
+                    text(invite.note.clone().unwrap_or_default()).size(12).color_maybe(faded),
+                ]
+                .padding([4, 12])
+                .into()
+            });
+            col = col.push(
+                column![
+                    heading("HISTÓRICO (30 DIAS)"),
+                    container(column![
+                        head,
+                        scrollable(Column::with_children(rows)).height(Length::Shrink)
+                    ])
+                    .max_height(220.0)
+                    .style(|_| section_style()),
                 ]
                 .spacing(6),
             );
@@ -4041,7 +4105,7 @@ impl Chat {
             button("Fechar").padding([6, 14]).on_press(Msg::CloseInvite),
         ]))
         .padding(24)
-        .width(500)
+        .width(620)
         .style(|_| card_style())
         .into()
     }
@@ -5445,6 +5509,38 @@ fn menu_item(label: &str, msg: Msg, danger: bool) -> Element<'_, Msg> {
 }
 
 /// O que um convite gerado aceita e até quando, numa linha.
+/// A ordem do histórico de convites: primeiro os que ainda valem, do que vence antes ao último;
+/// depois os outros, do que venceu por último ao mais antigo. A mesma do servidor.
+fn sort_invites(list: &mut [Invite], now: chrono::DateTime<chrono::Utc>) {
+    list.sort_by_key(|i| {
+        let active = i.active(now);
+        let at = i.expires_at.timestamp_millis();
+        (!active, if active { at } else { -at })
+    });
+}
+
+/// A coluna de vencimento do histórico.
+fn expiry_label(invite: &Invite, now: chrono::DateTime<chrono::Utc>) -> String {
+    let at = until_label(invite.expires_at);
+    if invite.revoked {
+        format!("Revogado em {at}")
+    } else if invite.expires_at <= now {
+        format!("Venceu em {at}")
+    } else {
+        format!("Vence em {at}")
+    }
+}
+
+/// A coluna de usos restantes do histórico.
+fn remaining_label(invite: &Invite) -> String {
+    match invite.remaining() {
+        None => "Sem limite".to_owned(),
+        Some(0) => "Esgotado".to_owned(),
+        Some(1) => "1 uso".to_owned(),
+        Some(n) => format!("{n} usos"),
+    }
+}
+
 fn invite_summary(invite: &Invite) -> String {
     let until = until_label(invite.expires_at);
     match invite.max_uses {
@@ -5916,6 +6012,36 @@ fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn invite_history_puts_the_active_first_and_the_last_expired_next() {
+        let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let invite = |code: &str, secs: i64, max_uses, uses| proto::Invite {
+            code: code.into(),
+            guild_id: proto::GuildId(uuid::Uuid::nil()),
+            expires_at: now + chrono::TimeDelta::seconds(secs),
+            max_uses,
+            uses,
+            note: None,
+            revoked: false,
+        };
+        let mut list = vec![
+            invite("venceu-antes", -600, None, 0),
+            invite("vence-depois", 7200, None, 0),
+            invite("esgotado", 3600, Some(1), 1),
+            invite("venceu-agora", -60, None, 0),
+            invite("vence-antes", 600, Some(5), 2),
+        ];
+        super::sort_invites(&mut list, now);
+        let codes: Vec<_> = list.iter().map(|i| i.code.as_str()).collect();
+        assert_eq!(
+            codes,
+            ["vence-antes", "vence-depois", "esgotado", "venceu-agora", "venceu-antes"]
+        );
+        assert_eq!(super::remaining_label(&list[0]), "3 usos");
+        assert_eq!(super::remaining_label(&list[2]), "Esgotado");
+        assert!(super::expiry_label(&list[3], now).starts_with("Venceu em"));
+    }
+
     #[test]
     fn the_call_band_starts_at_65_percent_and_keeps_room_for_messages() {
         assert_eq!(super::call_band(None, 1000.0), (650.0, 320.0, 800.0));

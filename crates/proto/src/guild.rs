@@ -151,18 +151,35 @@ impl InviteDuration {
 /// O máximo de entradas de um convite gerado.
 pub const INVITE_MAX_USES: u32 = 100;
 
-/// `POST /guilds/{id}/invites`. `max_uses` nulo é sem limite de entradas.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// O máximo de caracteres da observação de um convite.
+pub const INVITE_NOTE_MAX: usize = 100;
+
+/// `POST /guilds/{id}/invites`. `max_uses` nulo é sem limite de entradas; `note` é o contexto que
+/// quem gera escreve (para quem é, por exemplo).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateInviteRequest {
     pub expires_in: InviteDuration,
     #[serde(default)]
     pub max_uses: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 impl CreateInviteRequest {
     /// Uso único: uma entrada, e vence em 7 dias se ninguém usar.
     pub fn single_use() -> Self {
-        Self { expires_in: InviteDuration::SevenDays, max_uses: Some(1) }
+        Self { expires_in: InviteDuration::SevenDays, max_uses: Some(1), note: None }
+    }
+}
+
+/// A observação sem espaços nas pontas; vazia vira `None`.
+pub fn clean_invite_note(note: Option<&str>) -> Result<Option<String>, &'static str> {
+    let note = note.map(str::trim).filter(|n| !n.is_empty());
+    match note {
+        Some(n) if n.chars().count() > INVITE_NOTE_MAX => {
+            Err("a observação do convite pode ter no máximo 100 caracteres")
+        }
+        _ => Ok(note.map(str::to_owned)),
     }
 }
 
@@ -184,6 +201,23 @@ pub struct Invite {
     /// Nulo: sem limite de entradas até vencer.
     pub max_uses: Option<u32>,
     pub uses: u32,
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Revogado antes de vencer; o `expires_at` é a hora em que foi revogado.
+    #[serde(default)]
+    pub revoked: bool,
+}
+
+impl Invite {
+    /// Ainda dá entrada em `now`.
+    pub fn active(&self, now: DateTime<Utc>) -> bool {
+        self.expires_at > now && self.max_uses.is_none_or(|max| self.uses < max)
+    }
+
+    /// Quantas entradas sobram; `None` é sem limite.
+    pub fn remaining(&self) -> Option<u32> {
+        self.max_uses.map(|max| max.saturating_sub(self.uses))
+    }
 }
 
 /// `POST /guilds`
@@ -373,6 +407,35 @@ mod tests {
         for bad in [Some(0), Some(101)] {
             assert!(validate_max_uses(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn invite_note_is_trimmed_and_limited() {
+        assert_eq!(clean_invite_note(None), Ok(None));
+        assert_eq!(clean_invite_note(Some("   ")), Ok(None));
+        assert_eq!(clean_invite_note(Some(" Primo ")), Ok(Some("Primo".to_owned())));
+        assert!(clean_invite_note(Some(&"é".repeat(100))).is_ok());
+        assert!(clean_invite_note(Some(&"é".repeat(101))).is_err());
+    }
+
+    #[test]
+    fn invite_is_active_until_it_expires_or_runs_out() {
+        let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let invite = |secs: i64, max_uses, uses| Invite {
+            code: "abc".into(),
+            guild_id: GuildId(uuid::Uuid::nil()),
+            expires_at: now + chrono::TimeDelta::seconds(secs),
+            max_uses,
+            uses,
+            note: None,
+            revoked: false,
+        };
+        assert!(invite(1, None, 50).active(now));
+        assert!(invite(1, Some(2), 1).active(now));
+        assert!(!invite(1, Some(2), 2).active(now), "esgotado");
+        assert!(!invite(0, None, 0).active(now), "vencido");
+        assert_eq!(invite(1, Some(5), 2).remaining(), Some(3));
+        assert_eq!(invite(1, None, 2).remaining(), None);
     }
 
     #[test]

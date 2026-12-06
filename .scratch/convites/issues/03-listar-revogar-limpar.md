@@ -1,4 +1,4 @@
-# Listar e revogar convites, e apagar os vencidos
+# Convites ativos, histórico, observação e revogar
 
 Status: ready-for-human
 Prioridade: média (13)
@@ -29,3 +29,14 @@ O que a spec deixou fora da 01:
 
 - Sem evento no WebSocket: quem está com o diálogo aberto vê a lista de quando abriu. Revogar um
   que outro moderador já revogou dá 404, e a linha some do mesmo jeito.
+
+### 06/12/2026 — 2ª rodada, depois do primeiro teste
+
+- O teste rodou o app antigo: o `cargo build` falhou com o Call aberto (exe travado) e o script
+  seguiu. Agora ele para com o aviso.
+- Pedidos: observação ao gerar (até 100 caracteres, coluna `note`); histórico no diálogo com o
+  vencimento, os usos que restam e a observação, os ativos em cima (do que vence antes) e os
+  outros embaixo (do que venceu por último); o convite gerado não some ao trocar de modo.
+- Para o histórico: revogar marca `revoked_at` e vence na hora, sem apagar; o expurgo só apaga
+  30 dias depois do vencimento. O `GET` devolve o histórico inteiro (até 200), e o app separa os
+  ativos.

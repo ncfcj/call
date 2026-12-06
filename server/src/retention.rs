@@ -49,16 +49,13 @@ pub async fn purge(db: &PgPool, ttl_days: u32, now: DateTime<Utc>) -> sqlx::Resu
     }
 }
 
-/// Apaga os convites vencidos ou esgotados, que o `POST /invites/{code}` já recusa. Devolve
-/// quantos apagou.
+/// Apaga os convites vencidos há mais de 30 dias: até lá, ficam no histórico do diálogo de
+/// convite. Devolve quantos apagou.
 pub async fn purge_invites(db: &PgPool) -> sqlx::Result<u64> {
-    sqlx::query(
-        "DELETE FROM guild_invites
-         WHERE expires_at <= now() OR (max_uses IS NOT NULL AND uses >= max_uses)",
-    )
-    .execute(db)
-    .await
-    .map(|r| r.rows_affected())
+    sqlx::query("DELETE FROM guild_invites WHERE expires_at <= now() - interval '30 days'")
+        .execute(db)
+        .await
+        .map(|r| r.rows_affected())
 }
 
 /// Menor UUIDv7 possível em `at`: os 48 bits mais altos são o tempo em milissegundos.
