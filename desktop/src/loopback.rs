@@ -180,6 +180,15 @@ pub fn capture(
     Ok(())
 }
 
+#[cfg(not(windows))]
+pub fn capture(
+    _pid: u32,
+    _stop: &std::sync::atomic::AtomicBool,
+    _push: impl FnMut(&[i16]),
+) -> Result<(), &'static str> {
+    Err("o som de uma janela só existe no Windows")
+}
+
 /// Avisa quando a ativação assíncrona do WASAPI termina.
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "o macro do COM gera o vtable com código unsafe")]
