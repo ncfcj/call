@@ -2655,11 +2655,12 @@ impl Chat {
             .then_some(())
             .filter(|()| call.watching.as_deref() != Some(identity.as_str()))
             .map(|()| Msg::Watch(Some(identity.clone())));
-        // O som da transmissão dela tem o volume dele, como no Discord.
+        // Quem transmite tem o volume da transmissão, separado do da voz, como no Discord. Fica
+        // mesmo sem som agora: a transmissão pode trocar para uma janela com som.
         let stream = call
             .participants
             .iter()
-            .any(|p| p.identity == identity && p.screen_audio && !p.local)
+            .any(|p| p.identity == identity && p.screen && !p.local)
             .then(|| voice::stream_volume_key(&identity));
         let height = 96.0
             + 34.0 * f32::from(u8::from(remove.is_some()) + u8::from(watch.is_some()))

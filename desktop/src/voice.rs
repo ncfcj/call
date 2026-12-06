@@ -47,8 +47,6 @@ pub struct Participant {
     pub mic: bool,
     /// Está compartilhando a tela.
     pub screen: bool,
-    /// E o som de uma janela junto.
-    pub screen_audio: bool,
 }
 
 /// Um microfone ou uma saída na lista de escolha. `id` vazio é o padrão do sistema.
@@ -189,12 +187,10 @@ impl Call {
             local: true,
             mic: self.mic_open,
             screen: self.share.is_some(),
-            screen_audio: self.share.as_ref().is_some_and(|s| s.audio),
         }];
         for remote in handle.room.remote_participants().values() {
             let mut mic = false;
             let mut screen = false;
-            let mut screen_audio = false;
             let identity = remote.identity().to_string();
             for publication in remote.track_publications().values() {
                 if publication.source() == TrackSource::Microphone && !publication.is_muted() {
@@ -203,7 +199,6 @@ impl Call {
                 let source = publication.source();
                 if matches!(source, TrackSource::Screenshare | TrackSource::ScreenshareAudio) {
                     screen |= source == TrackSource::Screenshare;
-                    screen_audio |= source == TrackSource::ScreenshareAudio;
                     // Só a tela assistida (e o som dela) desce. Só quando muda: cada troca gera
                     // um evento.
                     let want = self.watching.as_deref() == Some(identity.as_str());
@@ -232,7 +227,6 @@ impl Call {
                 local: false,
                 mic,
                 screen,
-                screen_audio,
             });
         }
         // Quem você assistia parou de compartilhar (ou saiu).
