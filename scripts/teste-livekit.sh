@@ -107,8 +107,7 @@ for _ in $(seq 30); do
     sleep 2
 done
 confere "o painel da voz está no Grafana, sem login" '[[ $painel == *"Call — voz (LiveKit)"* ]]'
-papel=$(curl -fsS --max-time 5 http://127.0.0.1:13001/api/user 2>/dev/null)
-confere "quem entra sem login só vê (Viewer)" '[[ $papel == *'"'"'"orgRole":"Viewer"'"'"'* || $(curl -s -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" -d "{\"dashboard\":{\"title\":\"x\"}}" http://127.0.0.1:13001/api/dashboards/db) == 403 ]]'
+confere "sem login, só dá para ver (salvar um painel dá 403)"     '[[ $(curl -s -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" -d "{\"dashboard\":{\"title\":\"x\"}}" http://127.0.0.1:13001/api/dashboards/db) == 403 ]]'
 fonte=$(curl -fsS --max-time 10 "http://127.0.0.1:13001/api/datasources/uid/prometheus/health" 2>/dev/null)
 confere "a fonte Prometheus do Grafana funciona" '[[ $fonte == *'"'"'"status":"OK"'"'"'* ]]'
 confere "sem login, não dá para administrar o Grafana"     '[[ $(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:13001/api/admin/settings) == 40[13] ]]'
