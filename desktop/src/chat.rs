@@ -469,7 +469,7 @@ pub struct Chat {
     ws: Option<UnboundedSender<ClientEvent>>,
     message_ttl_days: Option<u32>,
     notice: Option<(String, Instant)>,
-    /// Aviso curto e bom (ex.: convite copiado), no canto de cima à direita.
+    /// Aviso curto e bom (ex.: convite copiado), no canto de cima à direita, até o instante.
     toast: Option<(String, Instant)>,
     draft: String,
     last_typing: Option<Instant>,
@@ -570,6 +570,7 @@ const HUD_LINGER: Duration = Duration::from_secs(3);
 /// A faixa de baixo da tela cheia que mostra os controles quando o mouse chega.
 const HUD_ZONE: f32 = 140.0;
 const TOAST_TTL: Duration = Duration::from_secs(2);
+const INVITE_TOAST_TTL: Duration = Duration::from_secs(30);
 
 impl Chat {
     pub fn new(api: ApiClient, me: User) -> (Self, Task<Msg>) {
@@ -730,7 +731,7 @@ impl Chat {
                 if self.notice.as_ref().is_some_and(|(_, at)| at.elapsed() >= NOTICE_TTL) {
                     self.notice = None;
                 }
-                if self.toast.as_ref().is_some_and(|(_, at)| at.elapsed() >= TOAST_TTL) {
+                if self.toast.as_ref().is_some_and(|(_, until)| *until <= Instant::now()) {
                     self.toast = None;
                 }
             }
@@ -886,7 +887,7 @@ impl Chat {
                     }
                     _ => "Pedido de amizade enviado".to_owned(),
                 };
-                self.toast = Some((toast, Instant::now()));
+                self.toast = Some((toast, Instant::now() + TOAST_TTL));
                 friends::upsert(&mut self.friends, rel);
             }
             Msg::FriendAdded(Err(err)) => {
@@ -984,7 +985,7 @@ impl Chat {
                 );
             }
             Msg::CopyInvite(code) => {
-                self.toast = Some(("Convite copiado".to_owned(), Instant::now()));
+                self.toast = Some(("Convite copiado".to_owned(), Instant::now() + TOAST_TTL));
                 return iced::clipboard::write(code);
             }
             Msg::GuildMenu(guild) => {
@@ -1078,7 +1079,7 @@ impl Chat {
                     }
                     sort_invites(&mut d.history, now);
                 }
-                self.toast = Some(("Convite revogado".to_owned(), Instant::now()));
+                self.toast = Some(("Convite revogado".to_owned(), Instant::now() + TOAST_TTL));
             }
             Msg::CloseInvite => self.invite = None,
             Msg::InviteList(open) => {
@@ -1133,7 +1134,11 @@ impl Chat {
                             d.history.push(invite);
                             sort_invites(&mut d.history, chrono::Utc::now());
                         }
-                        self.toast = Some(("Convite criado e copiado".to_owned(), Instant::now()));
+                        // Fica mais tempo: é o jeito de ver o código gerado.
+                        self.toast = Some((
+                            format!("Convite {code} criado e copiado"),
+                            Instant::now() + INVITE_TOAST_TTL,
+                        ));
                         return iced::clipboard::write(code);
                     }
                     Err(err) => self.report(&err),
@@ -1457,7 +1462,8 @@ impl Chat {
                 self.ringtone = Some((name, clip));
                 if picked {
                     self.save_settings();
-                    self.toast = Some(("Toque da chamada trocado".to_owned(), Instant::now()));
+                    self.toast =
+                        Some(("Toque da chamada trocado".to_owned(), Instant::now() + TOAST_TTL));
                 }
             }
             Msg::RingtoneLoaded(name, Err(err)) => {
@@ -2025,7 +2031,7 @@ impl Chat {
         }
     }
 
-    /// Esc, ou o clique fora do diálogo, fecha o que está por cima, na ordem das camadas do
+    /// Esc fecha o que está por cima, na ordem das camadas do
     /// [`Chat::view`]. A chamada recebida não fecha: ela se atende ou se recusa.
     fn escape(&mut self) -> Task<Msg> {
         let close = if self.dm_call.as_ref().is_some_and(|c| c.ringing_me() && !c.mine) {
@@ -6010,16 +6016,12 @@ fn escape_key(event: iced::Event, _: iced::event::Status, _: iced::window::Id) -
 }
 
 /// Um diálogo no meio da tela, sobre uma sombra que deixa ver o app e bloqueia os cliques nele.
-/// Clicar na sombra fecha o diálogo de cima, como o Esc.
 fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
     opaque(
-        mouse_area(
-            container(center(opaque(card)))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK })),
-        )
-        .on_press(Msg::Escape),
+        container(center(card))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK })),
     )
 }
 

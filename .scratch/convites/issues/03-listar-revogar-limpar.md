@@ -48,3 +48,5 @@ O que a spec deixou fora da 01:
   clique fora fecham só ele.
 - O código gerado não aparece mais no diálogo: vai direto para a área de transferência, com o
   aviso verde "Convite criado e copiado".
+- 4ª rodada: o aviso mostra o código e fica 30 segundos. O clique fora deixou de fechar os
+  diálogos (desfaz o da 6d), inclusive o de Novidades; o Esc continua.

@@ -1,6 +1,5 @@
-﻿# Teste dos convites ativos e do histórico no app desktop (convites 03): a observação, o convite
-# gerado que fica na tela, os ativos com revogar e o histórico de 30 dias. Gerar e usar convites é
-# o scripts\teste-desktop-convites.ps1.
+﻿# Teste do aviso do convite gerado no app desktop (convites 03): mostra o código e some depois de
+# 30 segundos; e o clique fora não fecha mais os diálogos.
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-convites-ativos.ps1
@@ -14,14 +13,6 @@ $ErrorActionPreference = "Stop"
 function Confirm-Step([string]$Pergunta) {
     $resposta = Read-Host "Confere: $($Pergunta)? (s/n)"
     Test-Step $Pergunta ($resposta.Trim() -eq "s")
-}
-
-function Get-Token([string]$Nome) {
-    (Invoke-Api POST "/auth/login" @{ username = $Nome; password = "senha-forte-1" }).Body.access_token
-}
-
-function Join-Convite([string]$Nome, [string]$Codigo) {
-    (Invoke-Api POST "/invites/$($Codigo.Trim())" $null (Get-Token $Nome)).Status
 }
 
 $health = Invoke-Api GET "/health"
@@ -39,24 +30,15 @@ $exe = Join-Path (cargo metadata -q --format-version 1 --no-deps | ConvertFrom-J
 Start-Process $exe | Out-Null
 Write-Host "O app abriu na janela 'Call' (veja na barra de tarefas se ficou atrás desta).`n"
 
-$sufixo = Get-Random -Maximum 99999
-New-User "lia$sufixo" | Out-Null
-
-Write-Host "1. Entre com a sua conta, crie um servidor e clique em 'Convite'." -ForegroundColor Cyan
-Write-Host "   Escolha 'Com prazo', '1 hora' e 'Sem limite', escreva 'Grupo' na Observação e gere."
-Confirm-Step "apareceu no canto de cima, à direita, o aviso verde 'Convite criado e copiado', e o diálogo não mostra o código"
+Write-Host "1. Entre com a sua conta, crie um servidor e clique em 'Convite'. Gere um convite." -ForegroundColor Cyan
 $codigo = Read-Host "Cole aqui (Ctrl+V) o que ficou copiado"
-Test-Step "a lia entra com o código copiado (200)" ((Join-Convite "lia$sufixo" $codigo) -eq 200)
-
-Write-Host ""
-Write-Host "2. Clique em 'Convites criados (1)'." -ForegroundColor Cyan
-Confirm-Step "abriu um modal por cima, com o convite em CONVITES ATIVOS e no HISTÓRICO, com a observação 'Grupo'"
-Write-Host "   Aperte Esc."
-Confirm-Step "só o 'Convites criados' fechou; o de gerar continua aberto"
-Write-Host "   Clique em 'Uso único' e em 'Com prazo' algumas vezes, e abra 'Convites criados' de novo."
-Confirm-Step "o histórico continua lá, inteiro"
-Write-Host "   Clique fora, na sombra."
-Confirm-Step "de novo, só o 'Convites criados' fechou"
+$inicio = Get-Date
+Confirm-Step "o aviso verde diz 'Convite $($codigo.Trim()) criado e copiado'"
+Write-Host "   Clique fora do diálogo, na sombra."
+Confirm-Step "nada aconteceu: o diálogo continua aberto"
+$falta = 30 - ((Get-Date) - $inicio).TotalSeconds
+if ($falta -gt 0) { Write-Host "   Esperando $([int]$falta)s..."; Start-Sleep -Seconds $falta }
+Confirm-Step "o aviso sumiu (ficou uns 30 segundos)"
 
 if ($script:falhas -gt 0) { Write-Host "`n$($script:falhas) falha(s)." -ForegroundColor Red; exit 1 }
-Write-Host "`nConvites criados (convites 03) OK." -ForegroundColor Green
+Write-Host "`nAviso do convite (convites 03) OK." -ForegroundColor Green

@@ -8,7 +8,8 @@ existir.
 ## 0.19.0
 
 - Escreva uma observação no convite ao gerar, para lembrar para quem ele é.
-- Gerar um convite já copia o código, com um aviso verde.
+- Gerar um convite já copia o código, e o aviso verde mostra o código por 30 segundos.
+- Clicar fora de um diálogo não o fecha mais; feche com Esc ou com o botão dele.
 - O botão Convites criados mostra os convites ativos, com copiar e revogar, e o histórico dos últimos 30 dias, com o vencimento, os usos que restam e a observação.
 
 ## 0.18.1

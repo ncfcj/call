@@ -694,11 +694,10 @@ fn view(state: &State) -> Element<'_, Message> {
         },
         ..chat::card_style()
     });
-    let backdrop = mouse_area(center(card).style(|_| container::Style {
+    let backdrop = center(card).style(|_| container::Style {
         background: Some(iced::Color { a: 0.35, ..iced::Color::BLACK }.into()),
         ..container::Style::default()
-    }))
-    .on_press(Message::Notes(None));
+    });
     stack![page, opaque(backdrop)].into()
 }
 
