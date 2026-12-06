@@ -5,6 +5,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-sons-de-entrada.ps1 -Api http://127.0.0.1:3001
 #
 # Você (no app) e duas robôs, a ana e a bia, que entram e saem da voz pelo WebSocket. Use fone.
+# Elas entram só no WebSocket, sem áudio: aparecem embaixo do canal de voz na barra de canais,
+# mas não na faixa da chamada.
 
 param([string]$Api = "http://127.0.0.1:3000")
 
@@ -40,11 +42,12 @@ $sufixo = Get-Random -Maximum 99999
 $ana = New-User "ana$sufixo"
 $bia = New-User "bia$sufixo"
 
-Write-Host "1. Entre com a sua conta, crie um servidor, clique em 'Convite' e gere um." -ForegroundColor Cyan
+Write-Host "1. Entre com a sua conta, crie um servidor e clique em 'Convite'." -ForegroundColor Cyan
+Write-Host "   Escolha 'Com prazo' (as duas robôs usam o mesmo convite) e gere."
 $codigo = (Read-Host "Cole aqui (Ctrl+V) o código").Trim()
 $guild = (Invoke-Api POST "/invites/$codigo" $null $ana).Body
 Test-Step "a ana entra no servidor" ($null -ne $guild.id)
-Invoke-Api POST "/invites/$codigo" $null $bia | Out-Null
+Test-Step "a bia entra no servidor" ((Invoke-Api POST "/invites/$codigo" $null $bia).Status -eq 200)
 $canais = @((Invoke-Api GET "/guilds/$($guild.id)/channels" $null $ana).Body | Where-Object { $_.kind -eq "voice" })
 $canal = $canais[0]
 $wsAna = Connect-Ws $ana; Start-KeepAlive $wsAna
@@ -55,7 +58,7 @@ Write-Host "2. Entre no canal de voz '$($canal.name)'." -ForegroundColor Cyan
 Confirm-Step "ao conectar, tocou um som curto de duas notas, subindo"
 Read-Host "Enter para a ana entrar" | Out-Null
 Set-Voz $wsAna $canal.id
-Confirm-Step "tocou o mesmo som de entrada"
+Confirm-Step "tocou o mesmo som de entrada, e a ana apareceu embaixo do canal na barra de canais"
 Read-Host "Enter para a ana sair" | Out-Null
 Set-Voz $wsAna $null
 Confirm-Step "tocou um som diferente, descendo"
