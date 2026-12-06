@@ -262,8 +262,8 @@ pub enum Msg {
     FrameReady(Feed, Option<iced::advanced::image::Allocation>),
     /// A tela assistida ocupa a janela inteira (`true`) ou volta.
     FullScreen(bool),
-    /// Uma tecla com a tela cheia: o Esc sai dela.
-    FullScreenKey(iced::keyboard::Event),
+    /// Esc: fecha o diálogo de cima, o menu aberto ou a tela cheia.
+    Escape,
     /// A qualidade escolhida no diálogo de compartilhar.
     ShareQuality(screen::Quality),
     /// O botão da sua transmissão no ar: abre o menu de opções no cursor.
@@ -1328,11 +1328,7 @@ impl Chat {
                 }
             }
             Msg::FullScreen(on) => return self.set_fullscreen(on),
-            Msg::FullScreenKey(iced::keyboard::Event::KeyPressed {
-                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
-                ..
-            }) => return self.set_fullscreen(false),
-            Msg::FullScreenKey(_) => {}
+            Msg::Escape => return self.escape(),
             Msg::PlaceCall(channel) => return self.place_call(channel),
             Msg::AcceptCall => {
                 let Some(call) = self.dm_call.as_mut().filter(|c| c.ringing_me()) else {
@@ -1951,6 +1947,39 @@ impl Chat {
         }
     }
 
+    /// Esc, ou o clique fora do diálogo, fecha o que está por cima, na ordem das camadas do
+    /// [`Chat::view`]. A chamada recebida não fecha: ela se atende ou se recusa.
+    fn escape(&mut self) -> Task<Msg> {
+        let close = if self.dm_call.as_ref().is_some_and(|c| c.ringing_me() && !c.mine) {
+            return Task::none();
+        } else if self.quality_open {
+            Msg::QualityDialog(false)
+        } else if self.share_picker.is_some() {
+            Msg::SharePicker(false)
+        } else if self.confirm.is_some() {
+            Msg::CancelConfirm
+        } else if self.forms.friend_open {
+            Msg::FriendDialog(false)
+        } else if self.invite.is_some() {
+            Msg::CloseInvite
+        } else if self.moderation_open.is_some() {
+            Msg::CloseModeration
+        } else if self.transfer.is_some() {
+            Msg::CloseTransfer
+        } else if self.audio_dialog.is_some() {
+            Msg::Settings(None)
+        } else if self.restrictions.is_some() {
+            Msg::CloseRestrictions
+        } else if self.forms.adding {
+            Msg::Dialog(false)
+        } else if self.fullscreen {
+            Msg::FullScreen(false)
+        } else {
+            Msg::CloseMenu
+        };
+        self.handle(close)
+    }
+
     pub fn voice_subscription(&self) -> iced::Subscription<Msg> {
         let call = match &self.call {
             Some(call) => call.subscription().with(call.session).map(|(s, e)| Msg::Voice(s, e)),
@@ -1986,9 +2015,10 @@ impl Chat {
             .map(|frame| Msg::ScreenFrame(Feed::Own, frame)),
             None => iced::Subscription::none(),
         };
-        let escape = match self.fullscreen {
-            true => iced::keyboard::listen().map(Msg::FullScreenKey),
-            false => iced::Subscription::none(),
+        // Esperando uma tecla de atalho, o Esc é dela (tira o atalho).
+        let escape = match self.capturing_key || self.capturing_call_key.is_some() {
+            true => iced::Subscription::none(),
+            false => iced::event::listen_with(escape_key),
         };
         iced::Subscription::batch([call, held, capture, meter, watched, own, escape])
     }
@@ -2539,6 +2569,12 @@ impl Chat {
         // Os diálogos ficam por cima do app, um sobre o outro: Configurações, a lista de
         // transferência e o "tem certeza?".
         let mut layers: Vec<Element<'_, Msg>> = vec![base.into()];
+        if self.forms.adding {
+            layers.push(modal(self.add_guild_dialog()));
+        }
+        if let Some(dialog) = &self.restrictions {
+            layers.push(modal(self.restrictions_dialog(dialog)));
+        }
         if let Some((inputs, outputs)) = &self.audio_dialog {
             layers.push(modal(self.settings_dialog(inputs, outputs)));
         }
@@ -2606,11 +2642,7 @@ impl Chat {
 
     /// O app de sempre: a barra dos servidores, a coluna dos canais e o meio.
     fn app_view(&self) -> Element<'_, Msg> {
-        let content: Element<'_, Msg> = if self.forms.adding {
-            center(self.add_guild_dialog()).into()
-        } else if let Some(dialog) = &self.restrictions {
-            center(self.restrictions_dialog(dialog)).into()
-        } else if self.friends_open {
+        let content: Element<'_, Msg> = if self.friends_open {
             self.friends_page()
         } else if self.selected_guild.is_some() {
             row![self.message_pane(), self.member_list()].into()
@@ -5765,13 +5797,32 @@ fn message_text_style(theme: &iced::Theme, status: text_editor::Status) -> text_
     }
 }
 
+/// O Esc, mesmo com um campo em foco: o campo só perde o foco, e o diálogo fecharia no segundo.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "o listen_with do iced entrega o evento por valor"
+)]
+fn escape_key(event: iced::Event, _: iced::event::Status, _: iced::window::Id) -> Option<Msg> {
+    use iced::keyboard::{Event, Key, key::Named};
+    match event {
+        iced::Event::Keyboard(Event::KeyPressed { key: Key::Named(Named::Escape), .. }) => {
+            Some(Msg::Escape)
+        }
+        _ => None,
+    }
+}
+
 /// Um diálogo no meio da tela, sobre uma sombra que deixa ver o app e bloqueia os cliques nele.
+/// Clicar na sombra fecha o diálogo de cima, como o Esc.
 fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
     opaque(
-        container(center(opaque(card)))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK })),
+        mouse_area(
+            container(center(opaque(card)))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK })),
+        )
+        .on_press(Msg::Escape),
     )
 }
 

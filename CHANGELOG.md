@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.18.1
+
+- Esc, ou um clique fora do diálogo, fecha o diálogo aberto, um por vez; o Esc também fecha os menus e a tela cheia.
+- As restrições do canal e o adicionar servidor abrem por cima do app, como os outros diálogos.
+
 ## 0.18.0
 
 - Compartilhe a sua tela inteira ou uma janela numa chamada, escolhendo pela miniatura, e leve junto o som da janela se quiser.
