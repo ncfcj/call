@@ -91,6 +91,7 @@ outros, com duas janelas do app),
 `scripts\teste-desktop-resolucao.ps1` (o clique no lugar certo depois de trocar a resolução, a escala, o monitor e o tamanho da janela) e
 `scripts\teste-desktop-chamada-privada.ps1` (no app, a chamada com um amigo: o diálogo e o toque, recusar, deixar desistir com a barra piscando, a janela por cima dos outros apps, a chamada perdida na conversa, atender, a página da chamada e os controles em ícones, ligar e cancelar, uma voz por vez, ligar para quem está offline, Ligar e Enviar mensagem no menu de uma pessoa, o toque personalizado, sair do servidor pelo menu, com o dono passando o servidor antes, e as teclas de atender e recusar).
 `scripts\teste-desktop-chamada-ajustes.ps1` (só os ajustes da chamada que ainda não foram aprovados: os blocos da chamada iguais e dentro da faixa com a janela estreita; aponta para a API na nuvem e pede um amigo de verdade na chamada).
+`scripts\teste-desktop-esc.ps1` (o Esc fecha os diálogos, um por vez, os menus e a tela cheia; as restrições do canal e o adicionar servidor como modais).
 
 Instalador do Windows (NSIS, por usuário, sem pedir administrador), com o
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager):
