@@ -10,6 +10,10 @@ existir.
 - Compartilhe a sua tela inteira ou uma janela numa chamada, pelo botão com o monitor ao lado do desligar.
 - Quem está compartilhando ganha o selo AO VIVO; clique nele para assistir à tela da pessoa no meio do app.
 
+## 0.17.2
+
+- O Call passa a usar o endereço próprio, callserver.com.br. Quem já estava conectado continua conectado.
+
 ## 0.17.1
 
 - O servidor se recusa a subir na internet sem o código de convite para criar conta, também fora do Render.

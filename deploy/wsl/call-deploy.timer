@@ -1,0 +1,11 @@
+# Confere a cada minuto se há deploy novo pedido no GitHub. Com o token, o GitHub permite 5000
+# chamadas por hora; isto usa 60.
+[Unit]
+Description=Confere os deploys do Call pedidos no GitHub
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target

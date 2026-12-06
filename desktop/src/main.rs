@@ -37,7 +37,12 @@ use iced::{
 use proto::{LoginRequest, RegisterRequest, User};
 
 /// A API de produção; `CALL_API_URL` troca, por exemplo para `http://localhost:3000`.
-const DEFAULT_API_URL: &str = "https://call-70hr.onrender.com";
+/// O domínio é do dono: trocar a máquina que serve o Call muda só o DNS (o túnel do Cloudflare), sem
+/// release. Antes era o `call-70hr.onrender.com`; o cookie de refresh salvo para ele volta à URL nova.
+const DEFAULT_API_URL: &str = "https://callserver.com.br";
+/// O endereço até a 0.17.1. A sessão salva para ele passa para o [`DEFAULT_API_URL`] na primeira
+/// abertura da versão nova.
+const OLD_API_URL: &str = "https://call-70hr.onrender.com";
 
 fn main() -> iced::Result {
     *LOGGER.file.lock().unwrap() = open_log();
@@ -240,7 +245,12 @@ struct State {
 fn boot() -> (State, Task<Message>) {
     let url = std::env::var("CALL_API_URL").unwrap_or_else(|_| DEFAULT_API_URL.to_owned());
     let api = ApiClient::new(url);
-    let saved = session::load(api.base_url());
+    // Só no endereço de produção: com o CALL_API_URL, a sessão é a daquele endereço e pronto.
+    let saved = if api.base_url() == DEFAULT_API_URL {
+        session::load_or_move(DEFAULT_API_URL, OLD_API_URL)
+    } else {
+        session::load(api.base_url())
+    };
     let task = match &saved {
         Some(cookie) => {
             api.restore_refresh_cookie(cookie);

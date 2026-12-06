@@ -51,8 +51,14 @@ Test-Step "Docker Engine do Ubuntu, não o Docker Desktop" ($contexto -notmatch 
 Write-Host "`n.wslconfig"
 $arquivo = Join-Path $env:UserProfile ".wslconfig"
 $conf = if (Test-Path $arquivo) { Get-Content $arquivo -Raw } else { "" }
-Test-Step "vmIdleTimeout=-1" ($conf -match "(?m)^\s*vmIdleTimeout\s*=\s*-1\s*$") "(veja a seção 2.4)"
-Test-Step "sem o modo de rede mirrored" ($conf -notmatch "(?m)^\s*networkingMode\s*=\s*mirrored") "(o WSL exporia as portas na rede de casa)"
+# O app "Configurações do WSL" grava instanceIdleTimeout em [general]; à mão, vmIdleTimeout em [wsl2].
+Test-Step "o WSL não desliga por ociosidade (vmIdleTimeout ou instanceIdleTimeout = -1)" `
+    ($conf -match "(?mi)^\s*(vm|instance)IdleTimeout\s*=\s*-1\s*$") "(veja a seção 2.4)"
+# O modo mirrored, que o LiveKit no PC pede (issue 12), põe o WSL na rede de casa: o que importa é
+# que só o 127.0.0.1 escute, e o conferir-call-pc.ps1 confere as portas 3000 e 5432 na rede.
+if ($conf -match "(?mi)^\s*networkingMode\s*=\s*mirrored") {
+    Write-Host "  rede do WSL: mirrored (as portas do Call são conferidas no conferir-call-pc.ps1)"
+}
 if ($conf -match "(?m)^\s*memory\s*=\s*(\S+)") { Write-Host "  teto de memória: $($Matches[1])" }
 
 $uptime = Invoke-Wsl "uptime", "-s"

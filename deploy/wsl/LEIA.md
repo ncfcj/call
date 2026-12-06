@@ -102,8 +102,9 @@ memory=4GB
 vmIdleTimeout=-1
 ```
 
-Não acrescente `networkingMode=mirrored`: no modo padrão, o que escuta no `127.0.0.1` do WSL não
-aparece na rede de casa. Aplique com `wsl --shutdown`.
+Não acrescente `networkingMode=mirrored` agora: ele só entra com o LiveKit no PC (seção 6). No
+modo padrão, o que escuta no `127.0.0.1` do WSL não aparece na rede de casa. Aplique com
+`wsl --shutdown`.
 
 ### 2.5 Ligar o WSL ao iniciar o Windows, sem login
 
@@ -250,7 +251,8 @@ Quando sair uma versão nova na `main`:
 
 Ele baixa a `main`, compila, troca o `server` e espera o `/health` por 60 s. Se a versão nova não
 subir, ele volta sozinho para a anterior e mostra o fim do log. O banco não volta: as migrations da
-versão nova já rodaram. Por isso as versões só mudam o banco de forma compatível.
+versão nova já rodaram. Por isso as versões só mudam o banco de forma compatível. Com
+`--ref <commit>`, ele publica um commit da `main` (o deploy pelo GitHub, seção 3.8, usa este).
 
 ### 3.6 Comandos do dia a dia
 
@@ -261,11 +263,105 @@ Na pasta `~/call/deploy/wsl`:
 | Ver o estado | `docker compose ps` |
 | Ver o log da API | `docker compose logs --tail 100 -f server` |
 | Reiniciar a API | `docker compose restart server` |
-| Parar tudo | `docker compose stop` |
-| Subir tudo | `docker compose up -d` |
+| Parar tudo (com o túnel) | `COMPOSE_PROFILES=tunel docker compose stop` |
+| Subir tudo (com o túnel) | `COMPOSE_PROFILES=tunel docker compose up -d` |
 
 **Nunca rode `docker compose down -v`** nem `docker volume rm call_pgdata`: o `-v` apaga o volume do
 banco. O `down` sem `-v` não apaga dados.
+
+### 3.7 O túnel do Cloudflare (issue 05)
+
+O túnel é a única entrada da internet no PC: o `cloudflared` sai do PC até o Cloudflare, e nenhuma
+porta do roteador abre. O token do túnel fica num arquivo só dele, `~/call-env/tunnel.env`.
+
+1. No painel do Cloudflare, **Zero Trust → Networks → Tunnels → Create a tunnel**, tipo
+   **Cloudflared**. Na tela de instalação, não instale nada: copie só o token (o texto longo depois
+   de `--token`).
+2. No Ubuntu, guarde o token sem que ele apareça na tela (cole e aperte Enter):
+
+   ```bash
+   read -rs TOKEN && (umask 077 && echo "TUNNEL_TOKEN=$TOKEN" > ~/call-env/tunnel.env) && unset TOKEN
+   ```
+
+3. Suba o túnel junto com o resto. O `instalar.sh` e o `atualizar.sh` o incluem sozinhos quando o
+   `tunnel.env` existe; à mão:
+
+   ```bash
+   cd ~/call/deploy/wsl && COMPOSE_PROFILES=tunel docker compose up -d cloudflared
+   ```
+
+   No painel, o túnel passa a **Healthy**. O log: `docker compose logs --tail 30 cloudflared`.
+4. No painel do túnel, aba **Public Hostname → Add a public hostname**: subdomínio `teste`, domínio
+   `callserver.com.br`, tipo **HTTP**, URL `server:3000`. Confira de qualquer navegador:
+   `https://teste.callserver.com.br/health`.
+5. **Não crie** o `callserver.com.br` sem subdomínio agora: ele entra no passo 3 da virada (issue 10).
+
+O firewall do Windows não precisa de regra nova, e nada de `netsh portproxy`.
+
+Para trocar o token (por exemplo, se ele vazar: no painel, o túnel → **Refresh token**), repita o
+passo 2 e rode `COMPOSE_PROFILES=tunel docker compose up -d --force-recreate cloudflared`.
+
+### 3.8 Deploy pelo GitHub
+
+Depois de ligado, uma versão nova do servidor vai ao ar por um botão no GitHub, sem entrar no PC.
+
+**Ligar, uma vez:**
+
+1. No GitHub: **foto do perfil → Settings → Developer settings → Personal access tokens →
+   Fine-grained tokens → Generate new token**.
+   - **Repository access:** "Only select repositories" → `ncfcj/call`.
+   - **Permissions → Repository permissions → Deployments:** "Read and write". Nenhuma outra.
+   - Validade: a maior que aceitar (anote para trocar antes de vencer).
+2. No Ubuntu (ele pede o token, sem eco, e a senha do sudo):
+
+   ```bash
+   ~/call/deploy/wsl/instalar-deploy.sh
+   ```
+
+**Publicar uma versão:**
+
+1. Com o PR na `main` e a CI verde: **Actions → Deploy do servidor → Run workflow**. O campo
+   aceita um commit da `main` (o padrão é o último).
+2. Em até 1 minuto, o PC pega o pedido e roda o `atualizar.sh` naquele commit. Se a versão nova
+   não subir, ele volta para a anterior, como na seção 3.5.
+3. O resultado aparece em **Deployments → producao**, na página do repositório: "success" ou
+   "failure". O log fica no PC: `journalctl -u call-deploy -n 100`.
+
+O workflow só cria o pedido; quem publica é o PC, que busca no GitHub (nada entra no PC, e nenhum
+pull request de fora roda aqui). O `atualizar.sh` recusa um commit que não esteja na `main`.
+
+Para trocar o token (vencido, ou se vazar: revogue no GitHub), rode o `instalar-deploy.sh` de novo.
+Para desligar: `sudo systemctl disable --now call-deploy.timer`.
+
+### 3.9 O Portainer: ver os contêineres de outro PC da rede
+
+Um painel web com os contêineres, os logs e o uso de CPU e memória, aberto só na rede de casa.
+Com o socket do Docker, quem entra no Portainer manda no PC: senha forte, a porta só para
+192.168.15.0/24 e **nunca** no túnel nem no roteador.
+
+1. Ligar (no Ubuntu):
+
+   ```bash
+   touch ~/call-env/portainer.ligado
+   cd ~/call/deploy/wsl && . ./comum.sh && docker compose up -d portainer
+   ```
+
+2. Em até 5 minutos, abra `https://localhost:9443` neste PC (o aviso de certificado é esperado),
+   cole o setup token (`docker logs call-portainer-1 2>&1 | grep -i token`) e crie o admin. Passou
+   do prazo: `docker restart call-portainer-1` e pegue o token novo.
+3. No PowerShell como administrador, libere a 9443 só para a rede de casa. Com o WSL espelhado,
+   precisa das duas regras:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Call Portainer" -Direction Inbound -Protocol TCP -LocalPort 9443 -RemoteAddress 192.168.15.0/24 -Action Allow
+   New-NetFirewallHyperVRule -Name CallPortainer -DisplayName "Call Portainer" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 9443 -RemoteAddresses 192.168.15.0/24 -Action Allow
+   ```
+
+4. Do outro PC: `https://192.168.15.10:9443`. Daqui mesmo o IP da rede pode não responder: teste
+   de outra máquina.
+
+Desligar: `rm ~/call-env/portainer.ligado && docker rm -f call-portainer-1` (os dados ficam no
+volume `call_portainer`).
 
 ## 4. O backup do banco (issue 06)
 
@@ -438,3 +534,72 @@ volta. Depois, aponte o Render para o branch novo.
 
 Os arquivos `migracao-*.dump` ficam na pasta dos backups, e o `backup.sh` não os apaga. Eles têm
 tudo do banco: apague-os quando o prazo da virada terminar.
+
+## 6. O LiveKit no PC (issue 12, depois da virada)
+
+A voz começa no LiveKit Cloud, como no Render. Esta seção a traz para o PC, quando o Call já estiver
+no PC há alguns dias. Trocar de LiveKit não mexe no banco e não pede release: o server entrega o
+endereço do LiveKit aos apps quando alguém entra na voz. Voltar à nuvem é um comando.
+
+O túnel do Cloudflare só leva a sinalização (o WebSocket). O áudio vai direto ao PC, em UDP, então
+esta parte depende da rede de casa e expõe o IP de casa a quem entra na voz.
+
+### 6.1 Antes: a rede de casa
+
+1. **IP público de verdade.** No roteador (`192.168.15.1`), veja o IP da WAN/Internet. Ele precisa
+   ser igual ao que `https://1.1.1.1/cdn-cgi/trace` mostra em `ip=`. Se começar com `100.64` a
+   `100.127`, ou for diferente, é CGNAT: peça IP público à operadora, ou fique no LiveKit Cloud.
+2. **IP fixo do PC na rede de casa:** reserve no DHCP do roteador o IP do PC, para o
+   encaminhamento não se perder.
+3. **Encaminhar no roteador** para o IP do PC: **7882/UDP** (o áudio) e **7881/TCP** (a reserva
+   para quem não sai por UDP). Nenhuma outra porta.
+4. **O WSL na rede do Windows.** No modo padrão, o Windows não repassa UDP para dentro do WSL. No
+   `%UserProfile%\.wslconfig`, na seção `[wsl2]`, acrescente `networkingMode=mirrored` e aplique
+   com `wsl --shutdown`. O que escuta no `127.0.0.1` continua fora da rede de casa (o
+   `conferir-call-pc.ps1` confere as portas 3000 e 5432). Libere as duas portas no Windows, no
+   **PowerShell (Admin)**:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Call LiveKit UDP" -Direction Inbound -Protocol UDP -LocalPort 7882 -Action Allow
+   New-NetFirewallRule -DisplayName "Call LiveKit TCP" -Direction Inbound -Protocol TCP -LocalPort 7881 -Action Allow
+   ```
+
+5. **Cabo de rede**, se der: o PC serve o áudio de todos, e o Wi-Fi oscila mais.
+
+### 6.2 O nome no túnel
+
+No painel do túnel, um nome público `livekit.callserver.com.br` para `http://livekit:7880`.
+
+### 6.3 Ligar
+
+```bash
+~/call/deploy/wsl/livekit.sh ligar
+```
+
+Ele gera as chaves do LiveKit na primeira vez (`~/call-env/livekit.env`), guarda as do LiveKit
+Cloud em `~/call-env/livekit-cloud.env`, aponta o `call.env` para `wss://livekit.callserver.com.br`,
+sobe o LiveKit e recria o server. Quem estiver na voz naquela hora cai e entra de novo.
+
+O webhook vai direto do LiveKit ao server, pela rede do compose: nada a configurar em painel.
+
+Confira com alguém **de fora de casa** (outra rede, ou o celular no 4G com o client web): entrar
+na voz, falar e ouvir. De dentro de casa, a voz depende de o roteador aceitar o próprio IP público
+(NAT loopback); se só quem está fora funcionar, veja a issue 12.
+
+### 6.4 Desligar (voltar ao LiveKit Cloud)
+
+```bash
+~/call/deploy/wsl/livekit.sh desligar
+```
+
+Volta o `call.env` para o LiveKit Cloud guardado, recria o server e para o LiveKit. As chaves ficam
+guardadas para ligar de novo. `livekit.sh estado` mostra qual LiveKit está em uso.
+
+### 6.5 Testar antes (opcional)
+
+```bash
+bash ~/call/scripts/teste-livekit.sh
+```
+
+Sobe um Call de teste à parte, liga e desliga o LiveKit e confere o webhook chegando ao server. Não
+testa o áudio vindo da internet: isso é o roteador.

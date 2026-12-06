@@ -151,17 +151,22 @@ jobs:
         run: |
           git diff origin/${{ github.base_ref }}...HEAD > pr.diff
           cargo mutants --workspace --in-diff pr.diff --no-shuffle -j 2 --timeout 300
+      # Só na rodada semanal (ou à mão): a completa passa das 90 min do job, e no push para a main
+      # ela era cancelada e deixava o ci-ok vermelho, o que barra o deploy do servidor. O commit da
+      # main já passou pela mutação das linhas alteradas no PR.
       - name: Mutação completa
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: cargo mutants --workspace --no-shuffle -j 2 --timeout 300
       - name: Sobreviventes
         if: failure()
         run: |
-          echo '## Mutações que sobreviveram' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Cada uma é um comportamento que nenhum teste verifica.' >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          cat mutants.out/missed.txt mutants.out/timeout.txt 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || true
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo '## Mutações que sobreviveram'
+            echo 'Cada uma é um comportamento que nenhum teste verifica.'
+            echo '```'
+            cat mutants.out/missed.txt mutants.out/timeout.txt 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
