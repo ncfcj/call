@@ -67,15 +67,16 @@ pub struct Quality {
 }
 
 /// As qualidades do diálogo, da melhor (a padrão) para a mais leve.
-pub const QUALITIES: [Quality; 8] = [
+pub const QUALITIES: [Quality; 9] = [
     Quality { height: 2160, fps: 60 },
+    Quality { height: 2160, fps: 30 },
     Quality { height: 1440, fps: 60 },
+    Quality { height: 1440, fps: 30 },
     Quality { height: 1080, fps: 60 },
     Quality { height: 1080, fps: 30 },
     Quality { height: 720, fps: 60 },
     Quality { height: 720, fps: 30 },
     Quality { height: 480, fps: 30 },
-    Quality { height: 480, fps: 15 },
 ];
 
 impl Default for Quality {
@@ -86,7 +87,11 @@ impl Default for Quality {
 
 impl fmt::Display for Quality {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}p {} fps", self.height, self.fps)
+        match self.height {
+            2160 => write!(f, "4K {}fps", self.fps),
+            1440 => write!(f, "2K {}fps", self.fps),
+            h => write!(f, "{h}p {}fps", self.fps),
+        }
     }
 }
 
@@ -497,8 +502,10 @@ mod tests {
     fn qualities_go_from_the_best_down_and_the_best_is_the_default() {
         assert_eq!(Quality::default(), QUALITIES[0]);
         assert_eq!(QUALITIES[0].max(), (3840, 2160));
-        assert_eq!(QUALITIES[0].to_string(), "2160p 60 fps");
-        assert!(QUALITIES.windows(2).all(|w| w[0].bitrate() > w[1].bitrate()));
+        assert_eq!(QUALITIES[0].to_string(), "4K 60fps");
+        assert_eq!(QUALITIES[3].to_string(), "2K 30fps");
+        assert_eq!(QUALITIES[4].to_string(), "1080p 60fps");
+        assert!(QUALITIES.windows(2).all(|w| w[0].height >= w[1].height));
         let full_hd = Quality { height: 1080, fps: 60 }.bitrate();
         assert!((5_000_000..8_000_000).contains(&full_hd), "{full_hd}");
     }

@@ -55,8 +55,8 @@ Write-Host "1. Entre com $ana na primeira janela e com $bia na segunda (senha: s
 Write-Host "   Nas duas, abra o servidor 'Tela $sufixo'. Na $ana, clique no canal de voz 'Geral'. A $bia fica fora da voz."
 Read-Host "Enter quando estiver assim" | Out-Null
 Write-Host "   Na $ana, clique no monitor verde."
-Confirm-Step "embaixo do diálogo há 'Qualidade' com '2160p 60 fps' escolhido, e a lista vai até '480p 15 fps'"
-Write-Host "   Deixe em 2160p 60 fps e clique na Tela 1."
+Confirm-Step "embaixo do diálogo há 'Qualidade' com '4K 60fps' escolhido, e a lista vai até '480p 30fps'"
+Write-Host "   Deixe em 4K 60fps e clique na Tela 1."
 
 Write-Host ""
 Write-Host "2. Assistir pelo menu, de fora da voz (o que falhou na rodada anterior)." -ForegroundColor Cyan
@@ -66,11 +66,11 @@ Confirm-Step "a $bia entrou na voz e, em poucos segundos, aparece a tela da $ana
 Write-Host ""
 Write-Host "3. O menu da transmissão." -ForegroundColor Cyan
 Write-Host "   Na $ana, clique no monitor vermelho."
-Confirm-Step "abre um menu com 'Sua transmissão', a qualidade de agora (2160p 60 fps), 'Qualidade da transmissão', 'Mudar o que transmite' e 'Parar de transmitir' (vermelho)"
-Write-Host "   Clique em 'Qualidade da transmissão' e escolha '720p 30 fps'."
+Confirm-Step "abre um menu com 'Sua transmissão', a qualidade de agora (4K 60fps), 'Qualidade da transmissão', 'Mudar o que transmite' e 'Parar de transmitir' (vermelho)"
+Write-Host "   Clique em 'Qualidade da transmissão' e escolha '720p 30fps'."
 Confirm-Step "na $bia, a tela continua sozinha (pode piscar uma vez) e fica visivelmente menos nítida"
 Write-Host "   Abra um vídeo com som no navegador. Na $ana, monitor vermelho, 'Mudar o que transmite'."
-Confirm-Step "o diálogo abre com a qualidade em '720p 30 fps'"
+Confirm-Step "o diálogo abre com a qualidade em '720p 30fps'"
 Write-Host "   Aba 'Janelas', marque 'Compartilhar também o som da janela' e escolha o navegador."
 Confirm-Step "na $bia, a tela virou o navegador sozinha, com o som do vídeo, sem parar de assistir"
 

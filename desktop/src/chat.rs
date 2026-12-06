@@ -3189,6 +3189,9 @@ impl Chat {
                 .into(),
             None => center(text("Carregando a tela...").color(theme::MUTED)).into(),
         };
+        // O botão direito na transmissão abre o volume dela (e o da voz de quem transmite).
+        let body: Element<'_, Msg> =
+            mouse_area(body).on_right_press(Msg::VolumeOpen(who.to_owned())).into();
         if !full {
             let top = text!("Tela de {name}").size(16).font(bold());
             return Some(column![top, body].spacing(12).height(Length::Fill).into());

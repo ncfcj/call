@@ -22,6 +22,6 @@ Depende de: 01.
 
 - 05/12: as miniaturas entraram na issue 01, a pedido (abas Telas e Janelas no diálogo). Faltam os
   perfis, o atalho e a medição.
-- 06/12: no lugar dos dois perfis, entraram 8 qualidades (de 2160p 60 fps, a padrão, até 480p
-  15 fps), escolhidas no diálogo e trocáveis no ar pelo menu do botão da transmissão. Faltam o
-  atalho e a medição (2160p 60 fps em CPU, dos dois lados, ainda não foi medido).
+- 06/12: no lugar dos dois perfis, entraram 9 qualidades (de 4K 60fps, a padrão, até 480p
+  30fps), escolhidas no diálogo e trocáveis no ar pelo menu do botão da transmissão. Faltam o
+  atalho e a medição (4K 60fps em CPU, dos dois lados, ainda não foi medido).
