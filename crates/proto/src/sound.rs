@@ -16,6 +16,8 @@ pub const RATE: u32 = 24_000;
 pub const MAX_SECS: u32 = 3;
 /// 3 s de PCM de 16 bits em [`RATE`] Hz.
 pub const MAX_BYTES: usize = (RATE * MAX_SECS * 2) as usize;
+/// O maior nome de arquivo guardado, em caracteres.
+pub const NAME_MAX: usize = 100;
 /// O mais curto: 50 ms.
 const MIN_BYTES: usize = (RATE / 20 * 2) as usize;
 
@@ -44,7 +46,30 @@ impl SoundKind {
     }
 }
 
-/// `GET /users/@me/sounds`: os seus sons; `None` é o padrão do app.
+/// Um som seu: o id e o nome do arquivo de onde veio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MySound {
+    pub id: SoundId,
+    pub name: String,
+}
+
+/// `GET /users/@me/sounds` (e a resposta de trocar um): os seus sons; `None` é o padrão do app.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MySounds {
+    pub join: Option<MySound>,
+    pub leave: Option<MySound>,
+}
+
+impl MySounds {
+    pub fn get(&self, kind: SoundKind) -> Option<&MySound> {
+        match kind {
+            SoundKind::Join => self.join.as_ref(),
+            SoundKind::Leave => self.leave.as_ref(),
+        }
+    }
+}
+
+/// Os ids dos sons de alguém, para o `VoiceState`; `None` é o padrão do app.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserSounds {
     pub join: Option<SoundId>,
@@ -65,6 +90,12 @@ impl UserSounds {
             SoundKind::Leave => self.leave = id,
         }
     }
+}
+
+/// O nome guardado: sem espaços nas pontas e com até [`NAME_MAX`] caracteres; vazio vira "som".
+pub fn clean_name(raw: &str) -> String {
+    let name: String = raw.trim().chars().take(NAME_MAX).collect();
+    if name.is_empty() { "som".to_owned() } else { name }
 }
 
 /// As amostras de 16 bits de `pcm` (little-endian).
@@ -104,5 +135,7 @@ mod tests {
         assert!(check_pcm(&tone(24_000, 0)).is_err(), "silêncio");
         assert_eq!(SoundKind::parse("join"), Some(SoundKind::Join));
         assert_eq!(SoundKind::parse("x"), None);
+        assert_eq!(clean_name("  "), "som");
+        assert_eq!(clean_name(&"a".repeat(200)).len(), NAME_MAX);
     }
 }

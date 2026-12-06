@@ -54,9 +54,11 @@ async fn upload_replace_reset_and_who_can_download(db: PgPool) {
     let (ana, bia, caio) =
         (token(&app, "ana").await, token(&app, "bia").await, token(&app, "caio").await);
 
-    let (status, _, body) = raw(&app, "PUT", "/users/@me/sounds/join", tone(1.0), &ana).await;
+    let uri = "/users/@me/sounds/join?name=%20oi.mp3%20";
+    let (status, _, body) = raw(&app, "PUT", uri, tone(1.0), &ana).await;
     assert_eq!(status, StatusCode::OK);
-    let first = id(&body, "join");
+    assert_eq!(id(&body, "join")["name"], "oi.mp3", "o nome sem os espaços");
+    let first = id(&body, "join")["id"].clone();
     assert!(first.is_string() && id(&body, "leave").is_null());
 
     // Acima de 3 s, em silêncio, tipo errado.
@@ -69,7 +71,8 @@ async fn upload_replace_reset_and_who_can_download(db: PgPool) {
 
     // Trocar dá um id novo, e o antigo some.
     let (_, _, body) = raw(&app, "PUT", "/users/@me/sounds/join", tone(2.0), &ana).await;
-    let second = id(&body, "join");
+    let second = id(&body, "join")["id"].clone();
+    assert_eq!(id(&body, "join")["name"], "som", "sem nome, 'som'");
     assert_ne!(first, second);
     let old = format!("/user-sounds/{}", first.as_str().unwrap());
     let new = format!("/user-sounds/{}", second.as_str().unwrap());

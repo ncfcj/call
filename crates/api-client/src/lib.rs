@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex};
 use proto::{
     AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
     CreateInviteRequest, CreateMessageRequest, Dm, ErrorResponse, FriendRequest, Guild, GuildId,
-    HealthResponse, Invite, LoginRequest, Member, Message, MessagesQuery, OpenDmRequest,
+    HealthResponse, Invite, LoginRequest, Member, Message, MessagesQuery, MySounds, OpenDmRequest,
     RegisterRequest, Relationship, Role, SetRoleRequest, SoundId, SoundKind, TimeoutDuration,
-    TimeoutRequest, TransferOwnershipRequest, UpdateModerationRequest, User, UserId, UserSounds,
+    TimeoutRequest, TransferOwnershipRequest, UpdateModerationRequest, User, UserId,
     VoiceTokenResponse, WsTicketResponse,
 };
 use reqwest::{Method, StatusCode};
@@ -272,18 +272,23 @@ impl ApiClient {
     // --- Sons de entrada e saída -------------------------------------------------------------
 
     /// `GET /users/@me/sounds`
-    pub async fn my_sounds(&self) -> ApiResult<UserSounds> {
+    pub async fn my_sounds(&self) -> ApiResult<MySounds> {
         self.get("/users/@me/sounds").await
     }
 
-    /// `PUT /users/@me/sounds/{kind}`: `pcm` no formato de `proto::sound`.
-    pub async fn upload_sound(&self, kind: SoundKind, pcm: Vec<u8>) -> ApiResult<UserSounds> {
-        let path = format!("/users/@me/sounds/{}", kind.as_str());
+    /// `PUT /users/@me/sounds/{kind}`: `pcm` no formato de `proto::sound`, e o nome do arquivo.
+    pub async fn upload_sound(
+        &self,
+        kind: SoundKind,
+        name: &str,
+        pcm: Vec<u8>,
+    ) -> ApiResult<MySounds> {
+        let path = format!("/users/@me/sounds/{}?name={}", kind.as_str(), encode(name));
         Ok(self.send_bytes(Method::PUT, &path, pcm).await?.json().await?)
     }
 
     /// `DELETE /users/@me/sounds/{kind}`: volta ao padrão.
-    pub async fn reset_sound(&self, kind: SoundKind) -> ApiResult<UserSounds> {
+    pub async fn reset_sound(&self, kind: SoundKind) -> ApiResult<MySounds> {
         let path = format!("/users/@me/sounds/{}", kind.as_str());
         self.json(Method::DELETE, &path, None::<&()>).await
     }
@@ -513,6 +518,19 @@ fn messages_path(channel: ChannelId, q: &MessagesQuery) -> String {
     if params.is_empty() { path } else { format!("{path}?{}", params.join("&")) }
 }
 
+/// `value` pronto para a query string: letras, números e `-._~` passam; o resto vira `%XX`.
+fn encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 /// A resposta, ou o erro da API nela.
 async fn checked(resp: reqwest::Response) -> ApiResult<reqwest::Response> {
     if resp.status().is_success() {
@@ -571,6 +589,11 @@ mod tests {
         assert!(ApiError::Status(401).is_unauthorized());
         assert!(!api(403, proto::ErrorCode::Forbidden).is_unauthorized());
         assert!(!ApiError::Status(500).is_unauthorized());
+    }
+
+    #[test]
+    fn query_values_are_percent_encoded() {
+        assert_eq!(encode("meu som & é.mp3"), "meu%20som%20%26%20%C3%A9.mp3");
     }
 
     #[test]

@@ -58,44 +58,22 @@ $wsAna = Connect-Ws $ana; Start-KeepAlive $wsAna
 $wsBia = Connect-Ws $bia; Start-KeepAlive $wsBia
 
 Write-Host ""
-Write-Host "2. Entre no canal de voz '$($canal.name)'." -ForegroundColor Cyan
-Write-Host "   Engrenagem > Áudio > 'Seus sons de entrada e saída': em Entrada, 'Escolher arquivo'."
-Write-Host "   Escolha um áudio de mais de 3 segundos."
-Confirm-Step "apareceu o aviso vermelho dizendo que passa de 3 s"
-Write-Host "   Agora escolha um de até 3 segundos, e o mesmo para a Saída (outro áudio)."
-Confirm-Step "apareceu 'Som de entrada trocado' e 'Som de saída trocado', e os dois dizem 'personalizado'"
-Confirm-Step "o 'Ouvir' de cada um toca o seu áudio, num volume parecido com o dos sons padrão"
-$voce = @((Invoke-Api GET "/guilds/$($guild.id)/members" $null $ana).Body | Where-Object { $_.user.username -notlike "*$sufixo" })[0].user
+Write-Host "2. Na barra de canais, clique no balão ao lado do canal de voz '$($canal.name)'." -ForegroundColor Cyan
+Confirm-Step "abriu o chat do canal de voz, com o botão 'Entrar na chamada', sem entrar nela"
+Write-Host "   Engrenagem > Áudio > 'Seus sons de entrada e saída': escolha um áudio de até 3 s na Entrada."
+Confirm-Step "a linha diz 'Entrada:' com o nome do arquivo, como o toque da chamada"
+Write-Host "   Clique em 'Usar o padrão' na Entrada."
+Confirm-Step "a linha voltou a 'Entrada: Padrão'"
 
 Write-Host ""
-Write-Host "3. A bia ouve o seu som: saia do canal e entre de novo." -ForegroundColor Cyan
-Write-Host "   (A bia é robô: o script confere que o VOICE_STATE_UPDATE leva o seu som.)"
-Send-Ws $wsBia @{ t = "SUBSCRIBE"; d = @{ guild_id = $guild.id } }
-Receive-WsOf $wsBia "SUBSCRIBED" | Out-Null
-Read-Host "Enter depois de entrar de novo" | Out-Null
-$evento = $null
-for ($i = 0; $i -lt 20 -and -not $evento; $i++) {
-    $e = Receive-WsOf $wsBia "VOICE_STATE_UPDATE" 1000
-    if ($e -and $e.d.user_id -eq $voce.id -and $e.d.channel_id) { $evento = $e }
-}
-Test-Step "a entrada vai para os outros com o seu som" ($evento -and $evento.d.join_sound -and $evento.d.leave_sound)
-if ($evento) {
-    $r = Invoke-Api GET "/user-sounds/$($evento.d.join_sound)" $null (Get-Token "bia$sufixo")
-    Test-Step "a bia, num servidor em comum, baixa o seu som (200)" ($r.Status -eq 200)
-}
-Confirm-Step "você ouviu o seu som de entrada, não o padrão"
+Write-Host "3. Entre no canal de voz '$($canal.name)'." -ForegroundColor Cyan
 Read-Host "Enter para a ana entrar" | Out-Null
 Set-Voz $wsAna $canal.id
-Confirm-Step "a ana, sem som próprio, entrou com o som padrão (duas notas subindo)"
-Read-Host "Enter para a ana sair" | Out-Null
+# Um som por pessoa a cada 5 s: antes disso, a saída dela seria ignorada.
+Write-Host "   Esperando 6 s..."
+Start-Sleep -Seconds 6
 Set-Voz $wsAna $null
-Confirm-Step "e saiu com o padrão (descendo)"
-
-Write-Host ""
-Write-Host "4. Em Configurações > Áudio, clique em 'Usar o padrão' na Entrada." -ForegroundColor Cyan
-Confirm-Step "a Entrada voltou a 'padrão', e o 'Ouvir' toca as duas notas subindo"
-Write-Host "   Saia da chamada."
-Confirm-Step "ao sair, tocou o seu som de saída"
+Confirm-Step "a ana saiu com o som padrão de saída (duas notas descendo)"
 
 Close-Ws $wsAna
 Close-Ws $wsBia

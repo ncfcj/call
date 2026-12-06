@@ -28,6 +28,6 @@ pub use guild::{
 pub use health::{HealthResponse, HealthStatus};
 pub use ids::{ChannelId, GuildId, MessageId, SoundId, UserId};
 pub use message::{CreateMessageRequest, Message, MessageKind, MessagesQuery};
-pub use sound::{SoundKind, UserSounds};
+pub use sound::{MySound, MySounds, SoundKind, UserSounds};
 pub use voice::{VoiceState, VoiceTokenResponse};
 pub use ws::{ClientEvent, PresenceStatus, ServerEvent, WsQuery, WsTicketResponse};

@@ -9,6 +9,7 @@ existir.
 
 - Um som curto toca quando alguém entra ou sai da sua sala de voz: o padrão de entrada sobe, e o de saída desce.
 - Escolha o seu próprio som de entrada e de saída, de até 3 segundos, em Configurações > Áudio. Todos ouvem, em qualquer servidor.
+- Um botão ao lado de cada canal de voz abre o chat dele sem entrar na chamada.
 
 ## 0.19.0
 

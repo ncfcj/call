@@ -3,14 +3,15 @@
 use axum::{
     Json,
     body::Bytes,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
 use proto::{
-    SoundId, SoundKind, UserId, UserSounds,
-    sound::{check_pcm, samples},
+    MySound, MySounds, SoundId, SoundKind, UserId, UserSounds,
+    sound::{check_pcm, clean_name, samples},
 };
+use serde::Deserialize;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -42,6 +43,38 @@ pub async fn load(db: &PgPool, user: UserId) -> AppResult<UserSounds> {
     Ok(sounds)
 }
 
+/// Os seus sons com os nomes, para as Configurações.
+async fn load_mine(db: &PgPool, user: UserId) -> AppResult<MySounds> {
+    let rows: Vec<(Uuid, String, String)> =
+        sqlx::query_as("SELECT id, kind, name FROM user_sounds WHERE user_id = $1")
+            .bind(user.0)
+            .fetch_all(db)
+            .await?;
+    let mut sounds = MySounds::default();
+    for (id, kind, name) in rows {
+        let sound = Some(MySound { id: SoundId(id), name });
+        match SoundKind::parse(&kind) {
+            Some(SoundKind::Join) => sounds.join = sound,
+            Some(SoundKind::Leave) => sounds.leave = sound,
+            None => {}
+        }
+    }
+    Ok(sounds)
+}
+
+/// Guarda os ids novos para os eventos de voz e devolve os seus sons.
+async fn changed(state: &AppState, user: UserId) -> AppResult<Json<MySounds>> {
+    state.voice_states.set_sounds(user, load(&state.db, user).await?);
+    Ok(Json(load_mine(&state.db, user).await?))
+}
+
+#[derive(Deserialize)]
+pub struct UploadQuery {
+    /// O nome do arquivo escolhido.
+    #[serde(default)]
+    name: String,
+}
+
 fn kind(raw: &str) -> AppResult<SoundKind> {
     SoundKind::parse(raw).ok_or(AppError::NotFound)
 }
@@ -50,8 +83,8 @@ fn kind(raw: &str) -> AppResult<SoundKind> {
 pub async fn mine(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
-) -> AppResult<Json<UserSounds>> {
-    Ok(Json(load(&state.db, user).await?))
+) -> AppResult<Json<MySounds>> {
+    Ok(Json(load_mine(&state.db, user).await?))
 }
 
 /// `PUT /users/@me/sounds/{kind}`: o corpo é o PCM (ver `proto::sound`). Troca o anterior, com
@@ -60,25 +93,26 @@ pub async fn upload(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(raw): Path<String>,
+    Query(query): Query<UploadQuery>,
     body: Bytes,
-) -> AppResult<Json<UserSounds>> {
+) -> AppResult<Json<MySounds>> {
     let kind = kind(&raw)?;
     state.limits.user_sound.check(user)?;
     check_pcm(&body).map_err(AppError::Validation)?;
     sqlx::query(
-        "INSERT INTO user_sounds (id, user_id, kind, pcm) VALUES ($1, $2, $3, $4)
+        "INSERT INTO user_sounds (id, user_id, kind, name, pcm) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (user_id, kind)
-         DO UPDATE SET id = EXCLUDED.id, pcm = EXCLUDED.pcm, created_at = now()",
+         DO UPDATE SET id = EXCLUDED.id, name = EXCLUDED.name, pcm = EXCLUDED.pcm,
+                       created_at = now()",
     )
     .bind(Uuid::now_v7())
     .bind(user.0)
     .bind(kind.as_str())
+    .bind(clean_name(&query.name))
     .bind(normalize(&body))
     .execute(&state.db)
     .await?;
-    let sounds = load(&state.db, user).await?;
-    state.voice_states.set_sounds(user, sounds);
-    Ok(Json(sounds))
+    changed(&state, user).await
 }
 
 /// `DELETE /users/@me/sounds/{kind}`: volta ao som padrão.
@@ -86,16 +120,14 @@ pub async fn reset(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(raw): Path<String>,
-) -> AppResult<Json<UserSounds>> {
+) -> AppResult<Json<MySounds>> {
     let kind = kind(&raw)?;
     sqlx::query("DELETE FROM user_sounds WHERE user_id = $1 AND kind = $2")
         .bind(user.0)
         .bind(kind.as_str())
         .execute(&state.db)
         .await?;
-    let sounds = load(&state.db, user).await?;
-    state.voice_states.set_sounds(user, sounds);
-    Ok(Json(sounds))
+    changed(&state, user).await
 }
 
 /// `GET /user-sounds/{id}`: o PCM, só para o dono e para quem tem um servidor em comum com ele.

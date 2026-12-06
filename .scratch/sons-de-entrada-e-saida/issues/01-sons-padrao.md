@@ -43,3 +43,11 @@ Depende de: nada (a mixagem dos sons do servidor fica para quando eles existirem
   liga/desliga e sem o volume.
 - A ana do script não aparece na lista da chamada porque entra só pelo WebSocket, sem áudio: a
   lista da chamada mostra o LiveKit. O som toca mesmo assim.
+
+### 06/12/2026 — 3ª rodada
+
+- O nome do arquivo aparece em Entrada e Saída (coluna `name`, migração própria, porque a dos
+  sons já tinha rodado no banco local).
+- A saída da ana "falhou" porque ela saiu menos de 5 s depois de entrar: o limite por pessoa
+  ignorou. O script agora espera.
+- Pedido junto: o balão ao lado de cada canal de voz abre o chat dele sem entrar na chamada.
