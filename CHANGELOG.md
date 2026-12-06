@@ -5,6 +5,14 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.18.0
+
+- Compartilhe a sua tela inteira ou uma janela numa chamada, escolhendo pela miniatura, e leve junto o som da janela se quiser.
+- Quem está compartilhando ganha o selo AO VIVO; clique nele, ou em "Assistir à transmissão" no menu da pessoa, para assistir (de fora da voz, você entra no canal), e ponha em tela cheia.
+- O canal de voz ganha uma página como a da chamada com amigos: um bloco por pessoa, com a prévia da sua tela, e o chat do próprio canal embaixo.
+- Escolha a qualidade da transmissão, de 480p a 4K em até 60 fps, e troque a qualidade ou o que transmite sem parar, pelo botão da sua transmissão.
+- Ajuste o volume do som da transmissão de alguém separado do volume da voz, e use os controles da chamada na tela cheia (eles somem sozinhos).
+
 ## 0.17.2
 
 - O Call passa a usar o endereço próprio, callserver.com.br. Quem já estava conectado continua conectado.

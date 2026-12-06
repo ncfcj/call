@@ -167,6 +167,9 @@ pub enum ClientEvent {
         channel_id: Option<ChannelId>,
         muted: bool,
         deafened: bool,
+        /// Compartilhando a tela. Ausente num client antigo: não.
+        #[serde(default)]
+        screen: bool,
     },
 }
 
@@ -213,7 +216,12 @@ mod tests {
             r#"{"t":"VOICE_STATE_UPDATE","d":{"channel_id":null,"muted":true,"deafened":false}}"#;
         assert_eq!(
             serde_json::from_str::<ClientEvent>(json).unwrap(),
-            ClientEvent::VoiceStateUpdate { channel_id: None, muted: true, deafened: false }
+            ClientEvent::VoiceStateUpdate {
+                channel_id: None,
+                muted: true,
+                deafened: false,
+                screen: false
+            }
         );
         // Um SUBSCRIBED de um servidor antigo, sem `voice`, ainda é lido.
         let json = r#"{"t":"SUBSCRIBED","d":{"guild_id":"00000000-0000-0000-0000-000000000000","online":[]}}"#;

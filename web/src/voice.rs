@@ -112,6 +112,7 @@ impl Store {
             channel_id,
             muted: controls.muted,
             deafened: controls.deafened,
+            screen: false,
         });
     }
 

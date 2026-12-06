@@ -24,7 +24,7 @@ prioridade também está na linha `Prioridade:` de cada spec ou issue.
 | 15 | Média | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | |
 | 16 | Média | Decidir o nível de criptografia (Fase 7) | Plano de MVP, Fase 7 | Decisão sua |
 | 17 | Baixa | Chamada de vídeo | `chamada-de-video/spec.md` | |
-| 18 | Baixa | Compartilhamento de tela | `compartilhamento-de-tela/spec.md` | Depois do 17 |
+| 18 | Baixa | Compartilhamento de tela | `compartilhamento-de-tela/issues/01` a `03` | Triada em 05/12: vem antes do 17 |
 | 19 | Baixa | Mensagens de voz | `mensagens-de-voz/spec.md` | Depois do 10 |
 | 20 | Baixa | Sons do servidor | `sons-do-servidor/spec.md` | |
 | 21 | Baixa | Sons de entrada e saída | `sons-de-entrada-e-saida/spec.md` | Depois do 20 |

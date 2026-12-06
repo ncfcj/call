@@ -260,11 +260,22 @@ async fn invalid_message_requests_are_rejected(db: PgPool) {
         let r = get(&app, &ana, &format!("{uri}?{query}")).await;
         assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{query}");
     }
+}
 
+#[sqlx::test(migrations = "../migrations")]
+async fn voice_channels_have_their_own_chat(db: PgPool) {
+    let app = app(db);
+    let ana = user(&app, "ana").await;
+    let guild = create_guild(&app, &ana, "Amigos").await;
     let channels = get(&app, &ana, &format!("/guilds/{}/channels", id(&guild))).await.body;
     let voice = channels.as_array().unwrap().iter().find(|c| c["kind"] == "voice").unwrap();
-    let r = get(&app, &ana, &format!("/channels/{}/messages", id(voice))).await;
-    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let uri = format!("/channels/{}/messages", id(voice));
+
+    let r = send(&app, &ana, "POST", &uri, Some(json!({"content": "olha a tela"}))).await;
+    assert_eq!(r.status, StatusCode::CREATED);
+    let list = get(&app, &ana, &uri).await;
+    assert_eq!(list.status, StatusCode::OK);
+    assert_eq!(list.body[0]["content"], "olha a tela");
 }
 
 #[sqlx::test(migrations = "../migrations")]

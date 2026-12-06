@@ -15,7 +15,7 @@ use iced::{Subscription, futures::stream};
 use livekit::{
     PlatformAudio,
     prelude::{
-        LocalAudioTrack, LocalTrack, RemoteTrack, Room, RoomEvent, RoomOptions,
+        LocalAudioTrack, LocalTrack, RemoteTrack, RemoteVideoTrack, Room, RoomEvent, RoomOptions,
         TrackPublishOptions, TrackSource,
     },
     webrtc::{
@@ -25,6 +25,8 @@ use livekit::{
 };
 use proto::{ChannelId, GuildId};
 use tokio::sync::mpsc::UnboundedReceiver;
+
+use crate::screen::Share;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -43,6 +45,10 @@ pub struct Participant {
     pub name: String,
     pub local: bool,
     pub mic: bool,
+    /// Está compartilhando a tela.
+    pub screen: bool,
+    /// E o som de uma janela junto.
+    pub screen_audio: bool,
 }
 
 /// Um microfone ou uma saída na lista de escolha. `id` vazio é o padrão do sistema.
@@ -140,6 +146,10 @@ pub struct Call {
     remote_audio: bool,
     /// A saída acabou de começar a tocar e ainda não teve o dispositivo reaplicado.
     pub playout_started: bool,
+    /// A sua tela no ar.
+    share: Option<Share>,
+    /// De quem é a tela que você assiste (identidade). Só ela é baixada.
+    pub watching: Option<String>,
 }
 
 impl Call {
@@ -155,6 +165,8 @@ impl Call {
             mic_open: false,
             remote_audio: false,
             playout_started: false,
+            share: None,
+            watching: None,
         }
     }
 
@@ -168,19 +180,36 @@ impl Call {
     /// Relê quem está na sala e aplica o deaf e o volume de cada um, inclusive a quem entrou.
     pub fn refresh(&mut self, deafened: bool, volumes: &Volumes) {
         let Some(handle) = &self.handle else { return };
+        // A janela compartilhada fechou: a thread já tirou a faixa.
+        self.share = self.share.take().filter(Share::live);
         let local = handle.room.local_participant();
         let mut list = vec![Participant {
             identity: local.identity().to_string(),
             name: local.name(),
             local: true,
             mic: self.mic_open,
+            screen: self.share.is_some(),
+            screen_audio: self.share.as_ref().is_some_and(|s| s.audio),
         }];
         for remote in handle.room.remote_participants().values() {
             let mut mic = false;
+            let mut screen = false;
+            let mut screen_audio = false;
             let identity = remote.identity().to_string();
             for publication in remote.track_publications().values() {
                 if publication.source() == TrackSource::Microphone && !publication.is_muted() {
                     mic = true;
+                }
+                let source = publication.source();
+                if matches!(source, TrackSource::Screenshare | TrackSource::ScreenshareAudio) {
+                    screen |= source == TrackSource::Screenshare;
+                    screen_audio |= source == TrackSource::ScreenshareAudio;
+                    // Só a tela assistida (e o som dela) desce. Só quando muda: cada troca gera
+                    // um evento.
+                    let want = self.watching.as_deref() == Some(identity.as_str());
+                    if publication.is_desired() != want {
+                        publication.set_subscribed(want);
+                    }
                 }
                 if let Some(RemoteTrack::Audio(track)) = publication.track() {
                     if deafened {
@@ -189,7 +218,11 @@ impl Call {
                         track.enable();
                     }
                     // O WebRTC guarda o ganho e o reaplica quando o deaf solta a faixa.
-                    track.rtc_track().set_volume(gain(volumes, &identity));
+                    let key = match publication.source() {
+                        TrackSource::ScreenshareAudio => stream_volume_key(&identity),
+                        _ => identity.clone(),
+                    };
+                    track.rtc_track().set_volume(gain(volumes, &key));
                 }
             }
             let name = remote.name();
@@ -198,7 +231,15 @@ impl Call {
                 identity,
                 local: false,
                 mic,
+                screen,
+                screen_audio,
             });
+        }
+        // Quem você assistia parou de compartilhar (ou saiu).
+        if let Some(who) = &self.watching
+            && !list.iter().any(|p| &p.identity == who && p.screen)
+        {
+            self.watching = None;
         }
         self.participants = list;
         let remote_audio = handle.room.remote_participants().values().any(|p| {
@@ -220,11 +261,53 @@ impl Call {
         }
     }
 
+    /// A sala, para começar a compartilhar.
+    pub fn room(&self) -> Option<Arc<Room>> {
+        self.handle.as_ref().map(|h| h.room.clone())
+    }
+
+    pub fn sharing(&self) -> bool {
+        self.share.as_ref().is_some_and(Share::live)
+    }
+
+    /// O seu compartilhamento no ar, para a prévia.
+    pub fn share(&self) -> Option<&Share> {
+        self.share.as_ref().filter(|s| s.live())
+    }
+
+    /// A tela começou (`Some`) ou parou: a anterior para a captura e tira a faixa.
+    pub fn set_share(&mut self, share: Option<Share>) {
+        if let Some(old) = std::mem::replace(&mut self.share, share) {
+            old.stop();
+        }
+    }
+
+    /// A tela que você assiste, quando já chegou: a identidade da faixa (a subscription muda com
+    /// ela) e a faixa.
+    pub fn watched_track(&self) -> Option<(String, RemoteVideoTrack)> {
+        let who = self.watching.as_deref()?;
+        let handle = self.handle.as_ref()?;
+        let remote = handle
+            .room
+            .remote_participants()
+            .into_values()
+            .find(|p| p.identity().as_str() == who)?;
+        remote.track_publications().into_values().find_map(|p| match p.track() {
+            Some(RemoteTrack::Video(track)) if p.source() == TrackSource::Screenshare => {
+                Some((p.sid().to_string(), track))
+            }
+            _ => None,
+        })
+    }
+
     pub fn audio(&self) -> Option<&PlatformAudio> {
         self.handle.as_ref().map(|h| &h.audio)
     }
 
     pub fn close(self) -> impl Future<Output = ()> + Send + 'static {
+        if let Some(share) = &self.share {
+            share.stop();
+        }
         let handle = self.handle;
         async move {
             if let Some(handle) = handle {
@@ -258,6 +341,7 @@ impl Call {
                                 | RoomEvent::TrackMuted { .. }
                                 | RoomEvent::TrackUnmuted { .. }
                                 | RoomEvent::LocalTrackPublished { .. }
+                                | RoomEvent::LocalTrackUnpublished { .. }
                                 | RoomEvent::ParticipantNameChanged { .. } => Event::Changed,
                                 _ => continue,
                             };
@@ -276,6 +360,11 @@ impl Call {
 pub type Volumes = BTreeMap<String, u16>;
 
 pub const VOLUME_MAX: u16 = 200;
+
+/// O volume do som da transmissão de alguém fica no mesmo mapa, separado do da voz.
+pub fn stream_volume_key(identity: &str) -> String {
+    format!("{identity}:tela")
+}
 
 /// O ganho que o WebRTC aplica no áudio da pessoa: 1.0 é o original.
 fn gain(volumes: &Volumes, identity: &str) -> f64 {

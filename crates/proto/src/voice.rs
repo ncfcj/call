@@ -29,6 +29,9 @@ pub struct VoiceState {
     pub channel_id: Option<ChannelId>,
     pub muted: bool,
     pub deafened: bool,
+    /// Está compartilhando a tela. Ausente num servidor antigo: não.
+    #[serde(default)]
+    pub screen: bool,
 }
 
 #[cfg(test)]
@@ -45,6 +48,7 @@ mod tests {
             channel_id: None,
             muted: true,
             deafened: false,
+            screen: true,
         };
         let json = serde_json::to_value(state).unwrap();
         assert_eq!(json["channel_id"], serde_json::Value::Null, "saída = canal nulo");
