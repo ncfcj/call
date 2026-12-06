@@ -1,0 +1,10 @@
+# Os painéis desta pasta entram no Grafana ao subir. Mudanças feitas na tela não ficam: edite o
+# JSON no git.
+apiVersion: 1
+providers:
+  - name: call
+    folder: Call
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/dashboards

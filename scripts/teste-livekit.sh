@@ -1,7 +1,8 @@
 #!/bin/bash
 # Testa o LiveKit do compose de produção (issue 12) num projeto à parte, sem tocar no Call de
 # produção: sobe o banco e a API com segredos falsos, liga o LiveKit com o livekit.sh, confere o
-# webhook chegando ao server e desliga de volta para o "LiveKit Cloud" falso. Tudo é apagado no fim.
+# webhook chegando ao server, o painel (Prometheus e Grafana) e o livekit.sh salas. Tudo é apagado
+# no fim.
 # Roda no Ubuntu do PC servidor (ou em qualquer Linux com Docker): bash scripts/teste-livekit.sh
 # Não testa a mídia vinda da internet: isso depende do roteador (LEIA.md, seção 6).
 set -uo pipefail
@@ -10,7 +11,7 @@ raiz=$(cd "$(dirname "$0")/.." && pwd)
 wsl=$raiz/deploy/wsl
 tmp=$(mktemp -d)
 export COMPOSE_PROJECT_NAME=call-teste-lk CALL_IMAGEM=call-server-teste-lk CALL_PORTA=3998
-export CALL_LIVEKIT_TCP=17881 CALL_LIVEKIT_UDP=17882
+export CALL_LIVEKIT_TCP=17881 CALL_LIVEKIT_UDP=17882 CALL_GRAFANA_PORTA=13001
 export CALL_ENV_DIR=$tmp/env
 lk_cli=livekit/livekit-cli:v2.20.2
 falhas=0
@@ -29,14 +30,13 @@ limpa() {
 }
 trap limpa EXIT
 
-echo "1. o Call sobe com um LiveKit Cloud falso"
+echo "1. o Call sobe com um LiveKit falso no call.env"
 "$wsl/instalar.sh" teste.exemplo.com.br </dev/null >/dev/null 2>&1
 sed -i -e 's|^LIVEKIT_URL=PREENCHA|LIVEKIT_URL=wss://falso.livekit.cloud|' \
     -e 's|^LIVEKIT_API_KEY=PREENCHA|LIVEKIT_API_KEY=chave-da-nuvem|' \
     -e 's|^LIVEKIT_API_SECRET=PREENCHA|LIVEKIT_API_SECRET=segredo-da-nuvem|' \
     -e 's|^SIGNUP_CODE=PREENCHA|SIGNUP_CODE=codigo-de-teste-123456|' \
     -e 's|^RUST_LOG=.*|RUST_LOG=call_server=debug,tower_http=info|' "$CALL_ENV_DIR/call.env"
-cp "$CALL_ENV_DIR/call.env" "$tmp/call.env.antes"
 "$wsl/instalar.sh" </dev/null >/dev/null 2>&1
 rc=$?
 confere "instalar.sh termina bem" '[[ $rc -eq 0 ]]'
@@ -90,29 +90,36 @@ confere "nenhum 401 no /livekit/webhook" '! dc logs server 2>&1 | grep "/livekit
 
 echo "4. livekit.sh estado"
 "$wsl/livekit.sh" estado >"$tmp/estado.log" 2>&1
-confere "mostra ligado e a URL" \
-    'grep -q "ligado" "$tmp/estado.log" && grep -q "wss://livekit.teste.exemplo.com.br" "$tmp/estado.log"'
+confere "mostra o LiveKit no ar e a URL" \
+    'grep -q "livekit: Up" "$tmp/estado.log" && grep -q "wss://livekit.teste.exemplo.com.br" "$tmp/estado.log"'
 
-echo "5. livekit.sh desligar"
-"$wsl/livekit.sh" desligar >"$tmp/desligar.log" 2>&1
-rc=$?
-confere "termina bem" '[[ $rc -eq 0 ]]'
-((rc)) && cat "$tmp/desligar.log"
-confere "o call.env voltou a ser o de antes" 'cmp -s "$tmp/call.env.antes" "$CALL_ENV_DIR/call.env"'
-confere "o LiveKit saiu" '[[ -z $(dc ps -aq livekit) ]]'
-confere "as chaves ficaram guardadas" '[[ -f $CALL_ENV_DIR/livekit.env.desligado && ! -f $CALL_ENV_DIR/livekit.env ]]'
-confere "o server, recriado, voltou à nuvem" \
-    '[[ $(docker exec call-teste-lk-server-1 printenv LIVEKIT_URL) == wss://falso.livekit.cloud ]]'
-confere "o /health responde" '[[ $(curl -fsS --max-time 3 http://127.0.0.1:3998/health) == *"\"database\":true"* ]]'
-confere "o comum.sh não liga o perfil sem livekit.env" \
-    '[[ -z $(bash -c ". \"$wsl/comum.sh\"; echo \${COMPOSE_PROFILES:-}") ]]'
+echo "5. o painel: Prometheus lê o LiveKit, Grafana mostra"
+alvo=
+for _ in $(seq 30); do
+    alvo=$(dc exec -T prometheus wget -qO- "http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D%22livekit%22%7D" 2>/dev/null)
+    [[ $alvo == *'"value":['*',"1"]'* ]] && break
+    sleep 2
+done
+confere "o Prometheus vê o LiveKit no ar (up=1)" '[[ $alvo == *'"'"'"value":['"'"'*'"'"',"1"]'"'"'* ]]'
+confere "o Prometheus não sai da rede do compose" '[[ -z $(docker port call-teste-lk-prometheus-1) ]]'
+confere "o Grafana responde só no 127.0.0.1"     '[[ $(docker port call-teste-lk-grafana-1) == "3000/tcp -> 127.0.0.1:13001" ]]'
+painel=
+for _ in $(seq 30); do
+    painel=$(curl -fsS --max-time 3 "http://127.0.0.1:13001/api/dashboards/uid/call-livekit" 2>/dev/null) && break
+    sleep 2
+done
+confere "o painel da voz está no Grafana, sem login" '[[ $painel == *"Call — voz (LiveKit)"* ]]'
+fonte=$(curl -fsS --max-time 10 "http://127.0.0.1:13001/api/datasources/uid/prometheus/health" 2>/dev/null)
+confere "a fonte Prometheus do Grafana funciona" '[[ $fonte == *'"'"'"status":"OK"'"'"'* ]]'
+confere "sem login, não dá para administrar o Grafana"     '[[ $(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:13001/api/admin/settings) == 40[13] ]]'
 
-echo "6. ligar de novo usa as mesmas chaves"
+echo "6. livekit.sh salas e ligar de novo"
+"$wsl/livekit.sh" salas >"$tmp/salas.log" 2>&1
+confere "salas lista a sala criada" '[[ $? -eq 0 ]] && grep -q "$sala" "$tmp/salas.log"'
+((falhas)) && cat "$tmp/salas.log"
 "$wsl/livekit.sh" ligar >/dev/null 2>&1
-confere "termina bem com a mesma chave" \
-    '[[ $? -eq 0 && $(valor LIVEKIT_API_KEY "$CALL_ENV_DIR/call.env") == "$chave" ]]'
-confere "o comum.sh liga o perfil com livekit.env" \
-    '[[ $(bash -c ". \"$wsl/comum.sh\"; echo \${COMPOSE_PROFILES:-}") == livekit ]]'
+confere "termina bem com a mesma chave"     '[[ $? -eq 0 && $(valor LIVEKIT_API_KEY "$CALL_ENV_DIR/call.env") == "$chave" ]]'
+confere "o comum.sh liga o perfil com livekit.env"     '[[ $(bash -c ". \"$wsl/comum.sh\"; echo \${COMPOSE_PROFILES:-}") == livekit ]]'
 
 echo
 if ((falhas)); then
