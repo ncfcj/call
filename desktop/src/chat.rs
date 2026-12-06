@@ -1340,12 +1340,14 @@ impl Chat {
                 };
                 call.mine = true;
                 call.stop_ringing();
-                let channel = call.channel;
+                let (channel, peer) = (call.channel, call.peer.id);
                 // Uma voz por vez: atender sai do canal de voz do servidor.
                 let leave = self.leave_voice();
                 let accept = self
                     .call(move |api| async move { api.accept_call(channel).await }, Msg::CallSent);
-                return Task::batch([leave, accept, attention(false)]);
+                // Atendeu de qualquer tela (ou pela tecla): vai para a conversa, onde fica a chamada.
+                let open = self.handle(Msg::MessageUser(peer));
+                return Task::batch([leave, accept, open, attention(false)]);
             }
             Msg::DeclineCall => {
                 let Some(call) = self.dm_call.take() else { return Task::none() };
