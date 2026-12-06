@@ -145,25 +145,17 @@ impl ApiClient {
         path: &str,
         body: Vec<u8>,
     ) -> ApiResult<reqwest::Response> {
-        let once = |body: Vec<u8>| {
+        self.retrying(|| {
             let mut req = self.request(method.clone(), path);
             if let Some(token) = self.token() {
                 req = req.bearer_auth(token);
             }
-            let req = req.header(reqwest::header::CONTENT_TYPE, "application/octet-stream");
-            async move { checked(req.body(body).send().await?).await }
-        };
-        let used = self.token();
-        match once(body.clone()).await {
-            Err(err) if err.is_unauthorized() && used.is_some() => {
-                let _one_at_a_time = self.refreshing.lock().await;
-                if self.token() == used {
-                    self.refresh().await?;
-                }
-                once(body).await
-            }
-            other => other,
-        }
+            let req = req
+                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .body(body.clone());
+            async move { checked(req.send().await?).await }
+        })
+        .await
     }
 
     /// Chamada autenticada: num 401, tenta um refresh e repete uma vez.
@@ -173,15 +165,24 @@ impl ApiClient {
         path: &str,
         body: Option<&(impl Serialize + ?Sized)>,
     ) -> ApiResult<reqwest::Response> {
+        self.retrying(|| self.send_once(method.clone(), path, body)).await
+    }
+
+    /// Faz `attempt`; num 401 com sessão, renova o token e faz de novo, uma vez.
+    async fn retrying<F, Fut>(&self, attempt: F) -> ApiResult<reqwest::Response>
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = ApiResult<reqwest::Response>>,
+    {
         let used = self.token();
-        match self.send_once(method.clone(), path, body).await {
+        match attempt().await {
             Err(err) if err.is_unauthorized() && used.is_some() => {
                 let _one_at_a_time = self.refreshing.lock().await;
                 // Outro pedido já renovou enquanto este esperava: só repete com o token novo.
                 if self.token() == used {
                     self.refresh().await?;
                 }
-                self.send_once(method, path, body).await
+                attempt().await
             }
             other => other,
         }

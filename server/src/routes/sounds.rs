@@ -193,5 +193,10 @@ mod tests {
             let peak = out.iter().map(|s| s.unsigned_abs()).max().unwrap();
             assert!((4_900..=5_100).contains(&peak), "{amp} virou {peak}");
         }
+        // Um estalo só, no meio do silêncio: a energia é baixa, e quem limita é o pico.
+        let mut click = vec![0_u8; 4800];
+        click[2400..2402].copy_from_slice(&1000_i16.to_le_bytes());
+        let peak = samples(&normalize(&click)).map(i16::unsigned_abs).max().unwrap();
+        assert_eq!(peak, 16_384);
     }
 }

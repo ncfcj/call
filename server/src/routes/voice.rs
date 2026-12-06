@@ -78,10 +78,9 @@ pub async fn webhook(
                 Vec::new()
             }
             Some(guild) => {
-                if state.voice_states.channel_of(guild, user) != Some(channel) {
-                    let sounds = super::sounds::load(&state.db, user).await?;
-                    state.voice_states.set_sounds(user, sounds);
-                }
+                // Os sons vão no evento de entrada; o webhook só chega uma vez por conexão.
+                let sounds = super::sounds::load(&state.db, user).await?;
+                state.voice_states.set_sounds(user, sounds);
                 state.voice_states.join(guild, channel, user, Some(sid))
             }
             None => Vec::new(),

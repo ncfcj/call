@@ -121,6 +121,18 @@ pub fn check_pcm(pcm: &[u8]) -> Result<(), &'static str> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn get_and_set_by_kind() {
+        let (a, b) = (SoundId(uuid::Uuid::from_u128(1)), SoundId(uuid::Uuid::from_u128(2)));
+        let mut ids = UserSounds::default();
+        ids.set(SoundKind::Join, Some(a));
+        ids.set(SoundKind::Leave, Some(b));
+        assert_eq!((ids.get(SoundKind::Join), ids.get(SoundKind::Leave)), (Some(a), Some(b)));
+        let mine = MySounds { join: None, leave: Some(MySound { id: b, name: "x".into() }) };
+        assert_eq!(mine.get(SoundKind::Leave).map(|s| s.id), Some(b));
+        assert!(mine.get(SoundKind::Join).is_none());
+    }
+
     fn tone(len: usize, amp: i16) -> Vec<u8> {
         (0..len).flat_map(|i| (if i % 2 == 0 { amp } else { -amp }).to_le_bytes()).collect()
     }
@@ -128,13 +140,21 @@ mod tests {
     #[test]
     fn only_short_audible_pcm_passes() {
         assert_eq!(MAX_BYTES, 144_000);
-        assert!(check_pcm(&tone(MAX_BYTES / 2, 5000)).is_ok());
+        assert!(check_pcm(&tone(MAX_BYTES / 2, 5000)).is_ok(), "3 s");
         assert!(check_pcm(&tone(MAX_BYTES / 2 + 1, 5000)).is_err(), "passa de 3 s");
         assert!(check_pcm(&tone(100, 5000)).is_err(), "curto demais");
+        assert!(check_pcm(&tone(1199, 5000)).is_err(), "um pouco menos de 50 ms");
+        assert!(check_pcm(&tone(1200, 5000)).is_ok(), "50 ms");
+        assert!(check_pcm(&tone(24_000, 32)).is_err(), "baixo demais conta como silêncio");
+        assert!(check_pcm(&tone(24_000, 33)).is_ok());
         assert!(check_pcm(&tone(24_000, 5000)[1..]).is_err(), "byte sobrando");
         assert!(check_pcm(&tone(24_000, 0)).is_err(), "silêncio");
         assert_eq!(SoundKind::parse("join"), Some(SoundKind::Join));
         assert_eq!(SoundKind::parse("x"), None);
+        for kind in [SoundKind::Join, SoundKind::Leave] {
+            assert_eq!(SoundKind::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(SoundKind::Leave.as_str(), "leave");
         assert_eq!(clean_name("  "), "som");
         assert_eq!(clean_name(&"a".repeat(200)).len(), NAME_MAX);
     }
