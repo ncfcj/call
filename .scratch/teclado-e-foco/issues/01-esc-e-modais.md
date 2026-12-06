@@ -11,6 +11,7 @@ Parte da Fase 6d (teclado e foco) do `Plano de MVP.md`, com as pendências do ha
 - Esc fecha o diálogo de cima (um por vez, na ordem das camadas), depois o menu do botão direito
   e, por último, a tela cheia. Funciona com um campo em foco. A chamada recebida não fecha com
   Esc. Gravando uma tecla de atalho, o Esc continua sendo dela.
+- Clicar na sombra, fora do diálogo, fecha o de cima, como o Esc.
 - O diálogo de restrições do canal vira modal, como os outros.
 - O diálogo de adicionar servidor também vira modal. A engrenagem fica atrás do modal e não abre
   mais as Configurações com ele aberto: é assim que ele "fecha na engrenagem".

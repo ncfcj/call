@@ -7,7 +7,7 @@ existir.
 
 ## 0.18.1
 
-- Esc fecha o diálogo aberto, um por vez, e também os menus e a tela cheia.
+- Esc, ou um clique fora do diálogo, fecha o diálogo aberto, um por vez; o Esc também fecha os menus e a tela cheia.
 - As restrições do canal e o adicionar servidor abrem por cima do app, como os outros diálogos.
 
 ## 0.18.0

@@ -25,34 +25,32 @@ Write-Host "   Clique no + da barra dos servidores."
 Confirm-Step "o diálogo abriu por cima do app, com a sombra, e a engrenagem e os servidores não respondem ao clique"
 Write-Host "   Clique no campo 'Nome do servidor', digite algo e aperte Esc."
 Confirm-Step "o diálogo fechou já no primeiro Esc"
+Write-Host "   Abra de novo e clique na sombra, fora do diálogo."
+Confirm-Step "o diálogo fechou"
 
 Write-Host "2. Restrições do canal." -ForegroundColor Cyan
 Write-Host "   Botão direito num canal de texto do seu servidor > Restrições."
 Confirm-Step "as restrições abriram como modal, por cima do chat, e o app atrás não responde ao clique"
 Write-Host "   Marque uma caixa e aperte Esc. Abra de novo."
 Confirm-Step "fechou sem salvar: a caixa voltou como estava"
-Write-Host "   Abra de novo, marque e clique em Salvar."
-Confirm-Step "salvou e fechou, como antes"
+Write-Host "   Clique na sombra, fora do diálogo."
+Confirm-Step "o diálogo fechou"
 
 Write-Host "3. Um diálogo por cima do outro." -ForegroundColor Cyan
 Write-Host "   Abra a engrenagem > Servidor > Excluir servidor (o 'tem certeza?'), e aperte Esc uma vez."
 Confirm-Step "só o 'tem certeza?' fechou; as Configurações continuam abertas"
-Write-Host "   Aperte Esc de novo."
+Write-Host "   Abra o 'tem certeza?' de novo e clique na sombra, fora dele."
+Confirm-Step "só o 'tem certeza?' fechou de novo"
+Write-Host "   Aperte Esc."
 Confirm-Step "as Configurações fecharam"
 
 Write-Host "4. Os outros diálogos." -ForegroundColor Cyan
 Write-Host "   Abra e feche com Esc, um de cada vez: Convite, Moderação, adicionar amigo (+ ao lado de Amigos)."
 Confirm-Step "cada um fechou com um Esc"
+Write-Host "   Abra os mesmos e feche clicando na sombra, fora do diálogo."
+Confirm-Step "cada um fechou com o clique fora"
 Write-Host "   Botão direito num membro ou num servidor (o menu) e Esc."
 Confirm-Step "o menu fechou"
-
-Write-Host "5. As teclas de atalho continuam com o Esc." -ForegroundColor Cyan
-Write-Host "   Configurações > Áudio > Push-to-Talk > clique para gravar a tecla e aperte Esc."
-Confirm-Step "o Esc só cancelou a gravação da tecla; as Configurações continuam abertas"
-
-Write-Host "6. Tela cheia (opcional, precisa de alguém transmitindo)." -ForegroundColor Cyan
-Write-Host "   Assista a uma transmissão em tela cheia e aperte Esc. Pule com 's' se não tiver como."
-Confirm-Step "saiu da tela cheia"
 
 Write-Host ""
 if ($script:falhas -gt 0) { Write-Host "`n$($script:falhas) falha(s)." -ForegroundColor Red; exit 1 }

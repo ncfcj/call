@@ -1947,8 +1947,8 @@ impl Chat {
         }
     }
 
-    /// Esc fecha o que está por cima, na ordem das camadas do [`Chat::view`]. A chamada
-    /// recebida não fecha: ela se atende ou se recusa.
+    /// Esc, ou o clique fora do diálogo, fecha o que está por cima, na ordem das camadas do
+    /// [`Chat::view`]. A chamada recebida não fecha: ela se atende ou se recusa.
     fn escape(&mut self) -> Task<Msg> {
         let close = if self.dm_call.as_ref().is_some_and(|c| c.ringing_me() && !c.mine) {
             return Task::none();
@@ -5813,12 +5813,16 @@ fn escape_key(event: iced::Event, _: iced::event::Status, _: iced::window::Id) -
 }
 
 /// Um diálogo no meio da tela, sobre uma sombra que deixa ver o app e bloqueia os cliques nele.
+/// Clicar na sombra fecha o diálogo de cima, como o Esc.
 fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
     opaque(
-        container(center(opaque(card)))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK })),
+        mouse_area(
+            container(center(opaque(card)))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK })),
+        )
+        .on_press(Msg::Escape),
     )
 }
 
