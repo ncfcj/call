@@ -310,7 +310,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(livekit_room_total)",
+          "expr": "sum(livekit_room_total) or vector(0)",
           "legendFormat": "salas",
           "datasource": {
             "type": "prometheus",
@@ -319,7 +319,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum(livekit_participant_total)",
+          "expr": "sum(livekit_participant_total) or vector(0)",
           "legendFormat": "pessoas",
           "datasource": {
             "type": "prometheus",
