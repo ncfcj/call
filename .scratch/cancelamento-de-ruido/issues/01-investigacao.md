@@ -71,4 +71,4 @@ gerados pela ferramenta. Gravações reais podem dar outros números, principalm
 ferramenta aceita a sua voz (`amostras/voz.wav`) e qualquer `ruido-*.wav` gravado. A CPU é desta
 máquina; um notebook fraco deve gastar de 3 a 4 vezes mais.
 
-**Decisão pendente:** ouvir as saídas e escolher o filtro do "Avançado".
+**Decisão (06/12):** o RNNoise vira o "Avançado". O DeepFilterNet fica de fora pelo atraso de 30 ms e pelo peso no instalador.

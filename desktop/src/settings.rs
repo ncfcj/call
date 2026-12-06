@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use call_core::{InputKind, InputMode};
 use proto::{ChannelId, MessageId};
 
-use crate::voice::{Prefs, VOLUME_MAX, Volumes};
+use crate::voice::{NoiseMode, Prefs, VOLUME_MAX, Volumes};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -35,6 +35,9 @@ pub struct Settings {
     pub ringtone: Option<String>,
     /// `call_accept` e `call_decline`: as teclas de atender e recusar a chamada recebida.
     pub call_keys: CallKeys,
+    /// `noise=off|standard|advanced`: o cancelamento de ruído do microfone. Sem a linha, o
+    /// Avançado.
+    pub noise: NoiseMode,
 }
 
 /// As teclas globais que atendem e recusam enquanto uma chamada toca para você, como "F9".
@@ -139,6 +142,9 @@ fn parse(text: &str) -> Settings {
             "alert_call_on_top" => settings.alerts.call_on_top = value.as_deref() != Some("0"),
             "call_accept" => settings.call_keys.accept = value,
             "call_decline" => settings.call_keys.decline = value,
+            "noise" => {
+                settings.noise = value.as_deref().and_then(NoiseMode::decode).unwrap_or_default();
+            }
             _ => {}
         }
     }
@@ -166,6 +172,7 @@ fn format(settings: &Settings) -> String {
         line("alert_call_on_top", &Some(u8::from(settings.alerts.call_on_top).to_string())),
         line("call_accept", &settings.call_keys.accept),
         line("call_decline", &settings.call_keys.decline),
+        line("noise", &Some(settings.noise.encode().to_owned())),
     ]
     .concat();
     for (user, volume) in &settings.volumes {
@@ -195,9 +202,11 @@ mod tests {
             alerts: Alerts { servers: false, friends: true, taskbar: false, call_on_top: false },
             ringtone: Some("minha música.mp3".into()),
             call_keys: CallKeys { accept: Some("F9".into()), decline: None },
+            noise: NoiseMode::Standard,
         };
         assert_eq!(parse(&format(&settings)), settings);
         assert_eq!(parse("").alerts, Alerts::default(), "sem a linha, o aviso fica ligado");
+        assert_eq!(parse("").noise, NoiseMode::Advanced, "sem a linha, o Avançado");
         assert_eq!(parse("").ringtone, None, "sem a linha, o toque padrão");
         assert_eq!(ringtone_file("Minha.Música.MP3").as_deref(), Some("toque.mp3"));
         assert_eq!(ringtone_file("sem-extensao"), None);

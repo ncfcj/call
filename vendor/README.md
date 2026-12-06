@@ -21,6 +21,16 @@ Mais três patches em cima dele, todos no `AdmProxy` (`webrtc-sys/src/adm_proxy.
   quadro em dBFS e só deixa passar acima do limiar, com 300 ms de soltura. Reexporta
   `set_capture_threshold_db` (-100 desliga) e `capture_level_db` em `libwebrtc::native`.
 
+E um em `webrtc-sys` fora do `AdmProxy`:
+
+- `cancelamento-de-ruido.patch` (depois dos outros) monta o APM com um processamento de
+  pós-captura (`include/livekit/capture_denoise.h`, `src/capture_denoise.cpp`), que passa cada
+  quadro de 10 ms a 48 kHz, já sem eco, pelo RNNoise em Rust (`src/capture_denoise.rs`, crate
+  `nnnoiseless`). Também guarda o APM, para ligar e desligar a supressão clássica ao vivo: a
+  função do SDK só mexe no processamento por hardware, que o desktop não tem. Reexporta
+  `set_capture_denoise`, `set_noise_suppression` e `capture_denoise_slow_frames` em
+  `libwebrtc::native`.
+
 O resto é o conteúdo publicado no crates.io, sem mudança. A licença das duas é Apache-2.0
 (veja o `Cargo.toml` e o `NOTICE.md` de cada uma).
 
@@ -45,10 +55,12 @@ processamento do WebRTC. O SDK 0.12.1 não deixa fazer isso pelo `RtpSender` (o 
    (`~/.cargo/registry/src/index.crates.io-*/`) para cá, apague o `.cargo-ok` e reaplique o
    patch na raiz desta pasta: `git apply --directory=vendor vendor/volume-remoto.patch`,
    `git apply --directory=vendor vendor/aec-do-windows.patch`,
-   `git apply --directory=vendor vendor/porta-do-microfone.patch` e
-   `git apply --directory=vendor vendor/limiar-do-microfone.patch`.
+   `git apply --directory=vendor vendor/porta-do-microfone.patch`,
+   `git apply --directory=vendor vendor/limiar-do-microfone.patch` e
+   `git apply --directory=vendor vendor/cancelamento-de-ruido.patch`.
 3. Confira o volume com `scripts\teste-desktop-volume.ps1`, o microfone e a saída com
    `scripts\teste-desktop-dispositivo.ps1` e o chiado com `scripts\teste-desktop-chiado.ps1` e o limiar com
-   `scripts\teste-desktop-limiar.ps1`.
+   `scripts\teste-desktop-limiar.ps1` e o cancelamento de ruído com
+   `scripts\teste-desktop-ruido.ps1`.
 
 O `exclude = ["vendor"]` do workspace deixa estas crates fora do clippy e dos testes do projeto.

@@ -144,6 +144,7 @@ pub enum Msg {
     PttKey(iced::keyboard::Event),
     /// Sempre aberto, detecção de voz ou Push-to-Talk.
     Mode(InputKind),
+    Noise(voice::NoiseMode),
     /// A barra de sensibilidade mudou (desliga o automático); `ThresholdSaved` ao soltar.
     Threshold(i16),
     /// Liga ou desliga os sons de entrada e saída da sala de voz.
@@ -521,6 +522,9 @@ pub struct Chat {
     call_keys: settings::CallKeys,
     /// O modo de entrada; no Push-to-Talk, o `ptt` tem a tecla registrada.
     input_mode: InputMode,
+    /// O cancelamento de ruído do microfone, e a vigia da volta automática para o Padrão.
+    noise: voice::NoiseMode,
+    overload: voice::Overload,
     auto_threshold: AutoThreshold,
     mic_test: Option<MicTest>,
     /// O nível do microfone para o medidor, com o teste ou a chamada abertos.
@@ -599,6 +603,7 @@ impl Chat {
     pub fn new(api: ApiClient, me: User) -> (Self, Task<Msg>) {
         let saved = settings::load();
         voice::set_input_mode(saved.input_mode);
+        voice::set_noise_mode(saved.noise);
         log::info!("voz: modo de entrada {}", saved.input_mode.encode());
         // A tecla salva é registrada de novo; se outro programa a pegou, fica sem PTT.
         let ptt = (saved.input_mode.kind == InputKind::PushToTalk)
@@ -649,6 +654,8 @@ impl Chat {
             capturing_call_key: None,
             call_keys: saved.call_keys.clone(),
             input_mode: saved.input_mode,
+            noise: saved.noise,
+            overload: voice::Overload::default(),
             auto_threshold: AutoThreshold::default(),
             mic_test: None,
             mic_level: None,
@@ -762,6 +769,28 @@ impl Chat {
                 if self.toast.as_ref().is_some_and(|(_, until)| *until <= Instant::now()) {
                     self.toast = None;
                 }
+                if self.call.is_some() {
+                    // O WebRTC regrava a supressão clássica ao publicar o microfone.
+                    voice::set_noise_mode(self.noise);
+                    if self.noise == voice::NoiseMode::Advanced
+                        && self.overload.check(Instant::now(), voice::denoise_slow_frames())
+                    {
+                        log::warn!("voz: o RNNoise atrasou o áudio; voltando para o Padrão");
+                        self.noise = voice::NoiseMode::Standard;
+                        voice::set_noise_mode(self.noise);
+                        self.save_settings();
+                        self.notify(
+                            "O cancelamento de ruído Avançado deixou o áudio lento neste computador. Voltei para o Padrão.",
+                        );
+                    }
+                }
+            }
+            Msg::Noise(mode) => {
+                self.noise = mode;
+                self.overload = voice::Overload::default();
+                voice::set_noise_mode(mode);
+                self.save_settings();
+                log::info!("voz: cancelamento de ruído {}", mode.encode());
             }
             Msg::Guilds(Ok(guilds)) => {
                 self.guilds = guilds;
@@ -2158,6 +2187,7 @@ impl Chat {
             // Fora do Push-to-Talk a tecla fica guardada para quando ele voltar.
             ptt: self.ptt.as_ref().map(|p| p.label.clone()).or(saved.ptt.clone()),
             input_mode: self.input_mode,
+            noise: self.noise,
             volumes: self.volumes.clone(),
             read: self.read.clone(),
             alerts: self.alerts,
@@ -4403,6 +4433,27 @@ impl Chat {
             .align_y(iced::Alignment::Center)
             .into(),
         });
+        let noise = self.noise;
+        let mut denoise =
+            column(voice::NoiseMode::ALL.map(|mode| {
+                radio(mode.to_string(), mode, Some(noise), Msg::Noise).size(16).into()
+            }))
+            .spacing(8);
+        denoise = denoise.push(
+            text(match noise {
+                voice::NoiseMode::Off => {
+                    "O microfone vai como está. Bom para música e instrumentos."
+                }
+                voice::NoiseMode::Standard => {
+                    "O filtro clássico: tira chiado e ventilador, mas o teclado passa."
+                }
+                voice::NoiseMode::Advanced => {
+                    "Uma rede neural (RNNoise) tira também o teclado e outros ruídos repentinos. Não tira vozes de fundo."
+                }
+            })
+            .size(12)
+            .color(theme::MUTED),
+        );
         let in_call = self.call.is_some();
         let test = row![
             button(if self.mic_test.is_some() { "Parar o teste" } else { "Testar microfone" })
@@ -4439,6 +4490,7 @@ impl Chat {
                     .into(),
             ),
             option("Modo de entrada", input.into()),
+            option("Cancelamento de ruído", denoise.into()),
             option("Seus sons de entrada e saída", self.sounds_settings()),
             option("Teste", test.into()),
         ]

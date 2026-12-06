@@ -72,6 +72,8 @@ pub mod native {
     pub use webrtc_sys::audio_device_controller::ffi::{
         capture_level_db, set_capture_gated, set_capture_threshold_db,
     };
+    pub use webrtc_sys::capture_denoise::ffi::set_noise_suppression;
+    pub use webrtc_sys::capture_denoise::{capture_denoise_slow_frames, set_capture_denoise};
     pub use webrtc_sys::webrtc::ffi::create_random_uuid;
 
     pub use crate::imp::{

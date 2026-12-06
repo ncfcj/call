@@ -19,7 +19,10 @@ use livekit::{
         TrackPublishOptions, TrackSource,
     },
     webrtc::{
-        native::{capture_level_db, set_capture_gated, set_capture_threshold_db},
+        native::{
+            capture_denoise_slow_frames, capture_level_db, set_capture_denoise, set_capture_gated,
+            set_capture_threshold_db, set_noise_suppression,
+        },
         stats::{DtlsTransportState, RtcStats},
     },
 };
@@ -389,6 +392,82 @@ pub fn set_input_mode(mode: InputMode) {
     set_capture_threshold_db(f32::from(mode.gate_db()));
 }
 
+/// O cancelamento de ruído do microfone (spec `cancelamento-de-ruido`), `noise=` no config.txt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NoiseMode {
+    Off,
+    /// A supressão clássica do WebRTC.
+    Standard,
+    /// O RNNoise, depois do cancelamento de eco, no lugar da clássica.
+    #[default]
+    Advanced,
+}
+
+impl NoiseMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Standard, Self::Advanced];
+
+    pub fn encode(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Standard => "standard",
+            Self::Advanced => "advanced",
+        }
+    }
+
+    pub fn decode(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.encode() == value)
+    }
+}
+
+impl fmt::Display for NoiseMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Off => "Desligado",
+            Self::Standard => "Padrão",
+            Self::Advanced => "Avançado",
+        })
+    }
+}
+
+/// Liga o filtro do modo, com ou sem chamada. Barato quando nada mudou: na chamada, vale chamar a
+/// cada segundo, porque o WebRTC regrava a supressão clássica quando publica o microfone.
+pub fn set_noise_mode(mode: NoiseMode) {
+    set_capture_denoise(mode == NoiseMode::Advanced);
+    set_noise_suppression(mode == NoiseMode::Standard);
+}
+
+/// Quadros que passaram de 5 ms no RNNoise desde que o app abriu.
+pub fn denoise_slow_frames() -> u32 {
+    capture_denoise_slow_frames()
+}
+
+/// Decide a volta automática para o Padrão: o RNNoise atrasando a thread de áudio em
+/// [`Overload::LIMIT`] quadros dentro de [`Overload::WINDOW`].
+#[derive(Debug, Default)]
+pub struct Overload {
+    /// A contagem de quadros lentos a cada verificação, da mais antiga à mais nova.
+    marks: std::collections::VecDeque<(std::time::Instant, u32)>,
+}
+
+impl Overload {
+    const LIMIT: u32 = 20;
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
+    /// `slow` é o total de [`denoise_slow_frames`] agora. `true`: hora de voltar para o Padrão.
+    pub fn check(&mut self, now: std::time::Instant, slow: u32) -> bool {
+        while self.marks.front().is_some_and(|(at, _)| now.duration_since(*at) > Self::WINDOW) {
+            self.marks.pop_front();
+        }
+        self.marks.push_back((now, slow));
+        let oldest = self.marks.front().map_or(slow, |(_, n)| *n);
+        if slow.saturating_sub(oldest) >= Self::LIMIT {
+            self.marks.clear();
+            return true;
+        }
+        false
+    }
+}
+
 /// O nível do microfone na chamada, em dBFS, medido na porta (antes do mute e do limiar).
 pub fn mic_level_db() -> f32 {
     capture_level_db()
@@ -489,5 +568,30 @@ mod tests {
         assert!((gain(&volumes, "b") - 1.5).abs() < f64::EPSILON);
         assert!((gain(&volumes, "c") - 2.0).abs() < f64::EPSILON);
         assert!((gain(&volumes, "ninguém") - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn noise_mode_round_trips() {
+        for mode in NoiseMode::ALL {
+            assert_eq!(NoiseMode::decode(mode.encode()), Some(mode));
+        }
+        assert_eq!(NoiseMode::decode("x"), None);
+        assert_eq!(NoiseMode::default(), NoiseMode::Advanced);
+    }
+
+    #[test]
+    fn overload_needs_20_slow_frames_within_10_s() {
+        let t0 = std::time::Instant::now();
+        let at = |s: u64| t0 + std::time::Duration::from_secs(s);
+        let mut o = Overload::default();
+        assert!(!o.check(at(0), 100), "o que já tinha antes não conta");
+        assert!(!o.check(at(5), 119));
+        assert!(o.check(at(10), 120), "20 em 10 s");
+        assert!(!o.check(at(11), 120), "recomeça depois de voltar");
+
+        let mut o = Overload::default();
+        assert!(!o.check(at(0), 0));
+        assert!(!o.check(at(11), 19));
+        assert!(!o.check(at(22), 38), "19 a cada 11 s não chega lá");
     }
 }
