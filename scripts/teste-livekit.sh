@@ -100,13 +100,15 @@ for _ in $(seq 30); do
 done
 confere "o Prometheus vê o LiveKit no ar (up=1)" '[[ $alvo == *'"'"'"value":['"'"'*'"'"',"1"]'"'"'* ]]'
 confere "o Prometheus não sai da rede do compose" '[[ -z $(docker port call-teste-lk-prometheus-1) ]]'
-confere "o Grafana responde só no 127.0.0.1"     '[[ $(docker port call-teste-lk-grafana-1) == "3000/tcp -> 127.0.0.1:13001" ]]'
+confere "o Grafana publica só a 3000, na porta escolhida"     '[[ $(docker port call-teste-lk-grafana-1 | sort -u) == "3000/tcp -> 0.0.0.0:13001"*"3000/tcp -> [::]:13001" ]]'
 painel=
 for _ in $(seq 30); do
     painel=$(curl -fsS --max-time 3 "http://127.0.0.1:13001/api/dashboards/uid/call-livekit" 2>/dev/null) && break
     sleep 2
 done
 confere "o painel da voz está no Grafana, sem login" '[[ $painel == *"Call — voz (LiveKit)"* ]]'
+papel=$(curl -fsS --max-time 5 http://127.0.0.1:13001/api/user 2>/dev/null)
+confere "quem entra sem login só vê (Viewer)" '[[ $papel == *'"'"'"orgRole":"Viewer"'"'"'* || $(curl -s -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" -d "{\"dashboard\":{\"title\":\"x\"}}" http://127.0.0.1:13001/api/dashboards/db) == 403 ]]'
 fonte=$(curl -fsS --max-time 10 "http://127.0.0.1:13001/api/datasources/uid/prometheus/health" 2>/dev/null)
 confere "a fonte Prometheus do Grafana funciona" '[[ $fonte == *'"'"'"status":"OK"'"'"'* ]]'
 confere "sem login, não dá para administrar o Grafana"     '[[ $(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:13001/api/admin/settings) == 40[13] ]]'

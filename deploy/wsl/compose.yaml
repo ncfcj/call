@@ -113,8 +113,10 @@ services:
     <<: *logs
 
   # O painel da voz (LEIA.md, seção 6.6): o Prometheus guarda as métricas do LiveKit, e o Grafana as
-  # mostra. Sobem com o LiveKit. Nenhum dos dois sai da rede do compose, a não ser o Grafana no
-  # 127.0.0.1 do WSL, que o Windows vê como localhost.
+  # mostra. Sobem com o LiveKit. O Prometheus não sai da rede do compose; o Grafana fica na porta 3001
+  # de todas as interfaces, para outro PC da rede de casa. Os firewalls do Windows e do Hyper-V
+  # barram tudo que chega até você liberar a porta só para 192.168.15.0/24: nunca no túnel nem no
+  # roteador.
   prometheus:
     image: prom/prometheus:v3.16.0
     profiles: [livekit]
@@ -132,9 +134,10 @@ services:
     image: grafana/grafana:13.2.7
     profiles: [livekit]
     environment:
-      # Sem login, só para quem já está neste PC: a porta fica no 127.0.0.1.
+      # Sem login e só para ver: a porta fica restrita à rede de casa (LEIA.md, seção 6.6). Não há
+      # como entrar como admin; o painel e a fonte de dados vêm do git.
       GF_AUTH_ANONYMOUS_ENABLED: "true"
-      GF_AUTH_ANONYMOUS_ORG_ROLE: Editor
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_AUTH_DISABLE_LOGIN_FORM: "true"
       GF_AUTH_BASIC_ENABLED: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
@@ -144,7 +147,7 @@ services:
       - ./painel/grafana:/etc/grafana/provisioning:ro
       - grafana:/var/lib/grafana
     ports:
-      - 127.0.0.1:${CALL_GRAFANA_PORTA:-3001}:3000
+      - ${CALL_GRAFANA_PORTA:-3001}:3000
     depends_on:
       - prometheus
     restart: unless-stopped

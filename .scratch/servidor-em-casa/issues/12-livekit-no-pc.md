@@ -22,8 +22,8 @@ e voltar é o mesmo comando ao contrário. Sem release.
   `livekit.env`. O passo do webhook no painel do LiveKit Cloud deixa de existir.
 - `deploy/wsl/livekit.sh ligar | estado | salas`. Sem volta ao LiveKit Cloud: decisão do dono em
   05/12/2026, para não depender dos minutos da nuvem.
-- O painel da voz: Prometheus e Grafana no perfil `livekit`, o Grafana em `http://localhost:3001`
-  (LEIA.md, seção 6.6).
+- O painel da voz: Prometheus e Grafana no perfil `livekit`, o Grafana na porta 3001, aberto
+  só para a rede de casa (LEIA.md, seção 6.6).
 - `scripts/teste-livekit.sh` e a seção 6 do `deploy/wsl/LEIA.md`.
 
 ## Feito em 05/12/2026

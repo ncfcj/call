@@ -610,14 +610,25 @@ Sobe um Call de teste à parte, liga o LiveKit, confere o webhook chegando ao se
 
 ### 6.6 O painel da voz (Grafana)
 
-Abra **`http://localhost:3001`** neste PC. Abre direto no painel **Call — voz (LiveKit)**: salas
-abertas, pessoas na voz, faixas, tráfego de mídia (a saída pesa na banda de subida de casa), perda
-de pacotes, nota de qualidade das conexões, CPU e memória do LiveKit. Atualiza a cada 10 s e guarda
-30 dias.
+Abra **`http://localhost:3001`** neste PC (de outro PC da casa, veja abaixo). Abre direto no
+painel **Call — voz (LiveKit)**: salas abertas, pessoas na voz, faixas, tráfego de mídia (a saída
+pesa na banda de subida de casa), perda de pacotes, nota de qualidade das conexões, CPU e memória do
+LiveKit. Atualiza a cada 10 s e guarda 30 dias.
 
-- O Prometheus lê as métricas do LiveKit a cada 15 s; nenhum dos dois sai da rede do compose.
-- O Grafana fica no `127.0.0.1`: só quem está neste PC o abre, e por isso sem login. De outro PC
-  da casa, não. `CALL_GRAFANA_PORTA` troca a porta.
-- O painel vem do git (`deploy/wsl/painel/grafana/dashboards/livekit.json`): mudanças feitas na
-  tela não ficam. Para explorar as métricas à vontade, use **Explore** no menu.
+- O Prometheus lê as métricas do LiveKit a cada 15 s e não sai da rede do compose.
+- Sem login e só para ver (sem editar nem o Explore). Não há conta de admin para entrar.
+  `CALL_GRAFANA_PORTA` troca a porta.
+- O painel vem do git (`deploy/wsl/painel/grafana/dashboards/livekit.json`): para mudar, edite o
+  JSON e suba de novo.
 - O painel mostra números. Os nomes das salas e de quem está nelas estão no `livekit.sh salas` (6.4).
+
+**De outro PC da casa:** `http://192.168.15.10:3001`. Antes, no **PowerShell (Admin)**, libere a
+3001 só para a rede de casa, nos dois firewalls (o do WSL espelhado bloqueia tudo que chega). Nunca
+encaminhe a 3001 no roteador nem a ponha no túnel: o painel não tem login.
+
+```powershell
+New-NetFirewallRule -DisplayName "Call Grafana" -Direction Inbound -Protocol TCP -LocalPort 3001 -RemoteAddress 192.168.15.0/24 -Action Allow
+New-NetFirewallHyperVRule -Name CallGrafana -DisplayName "Call Grafana" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 3001 -RemoteAddresses 192.168.15.0/24 -Action Allow
+```
+
+Teste do outro PC: neste aqui, o IP da rede não alcança o WSL (só o `localhost`).
