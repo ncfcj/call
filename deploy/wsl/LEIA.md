@@ -535,33 +535,36 @@ volta. Depois, aponte o Render para o branch novo.
 Os arquivos `migracao-*.dump` ficam na pasta dos backups, e o `backup.sh` não os apaga. Eles têm
 tudo do banco: apague-os quando o prazo da virada terminar.
 
-## 6. O LiveKit no PC (issue 12, depois da virada)
+## 6. O LiveKit no PC (issue 12)
 
-A voz começa no LiveKit Cloud, como no Render. Esta seção a traz para o PC, quando o Call já estiver
-no PC há alguns dias. Trocar de LiveKit não mexe no banco e não pede release: o server entrega o
-endereço do LiveKit aos apps quando alguém entra na voz. Voltar à nuvem é um comando.
+A voz do Call roda no próprio PC, no compose: sem o LiveKit Cloud e sem limite de minutos. O server
+entrega o endereço do LiveKit (`wss://livekit.callserver.com.br`) aos apps quando alguém entra na
+voz, então mudar algo aqui não pede release.
 
 O túnel do Cloudflare só leva a sinalização (o WebSocket). O áudio vai direto ao PC, em UDP, então
 esta parte depende da rede de casa e expõe o IP de casa a quem entra na voz.
 
-### 6.1 Antes: a rede de casa
+### 6.1 A rede de casa
 
 1. **IP público de verdade.** No roteador (`192.168.15.1`), veja o IP da WAN/Internet. Ele precisa
    ser igual ao que `https://1.1.1.1/cdn-cgi/trace` mostra em `ip=`. Se começar com `100.64` a
-   `100.127`, ou for diferente, é CGNAT: peça IP público à operadora, ou fique no LiveKit Cloud.
-2. **IP fixo do PC na rede de casa:** reserve no DHCP do roteador o IP do PC, para o
-   encaminhamento não se perder.
+   `100.127`, ou for diferente, é CGNAT: peça IP público à operadora.
+2. **IP fixo do PC na rede de casa:** reserve no DHCP do roteador o IP do PC (`192.168.15.10`),
+   para o encaminhamento não se perder.
 3. **Encaminhar no roteador** para o IP do PC: **7882/UDP** (o áudio) e **7881/TCP** (a reserva
    para quem não sai por UDP). Nenhuma outra porta.
 4. **O WSL na rede do Windows.** No modo padrão, o Windows não repassa UDP para dentro do WSL. No
    `%UserProfile%\.wslconfig`, na seção `[wsl2]`, acrescente `networkingMode=mirrored` e aplique
    com `wsl --shutdown`. O que escuta no `127.0.0.1` continua fora da rede de casa (o
-   `conferir-call-pc.ps1` confere as portas 3000 e 5432). Libere as duas portas no Windows, no
-   **PowerShell (Admin)**:
+   `conferir-call-pc.ps1` confere as portas 3000 e 5432). Com o WSL espelhado, o Windows tem
+   **dois** firewalls na frente do WSL: o de sempre e o do Hyper-V, que bloqueia tudo que chega por
+   padrão. Libere as duas portas nos dois, no **PowerShell (Admin)**:
 
    ```powershell
    New-NetFirewallRule -DisplayName "Call LiveKit UDP" -Direction Inbound -Protocol UDP -LocalPort 7882 -Action Allow
    New-NetFirewallRule -DisplayName "Call LiveKit TCP" -Direction Inbound -Protocol TCP -LocalPort 7881 -Action Allow
+   New-NetFirewallHyperVRule -Name CallLiveKitUDP -DisplayName "Call LiveKit UDP" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol UDP -LocalPorts 7882 -Action Allow
+   New-NetFirewallHyperVRule -Name CallLiveKitTCP -DisplayName "Call LiveKit TCP" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 7881 -Action Allow
    ```
 
 5. **Cabo de rede**, se der: o PC serve o áudio de todos, e o Wi-Fi oscila mais.
@@ -576,9 +579,11 @@ No painel do túnel, um nome público `livekit.callserver.com.br` para `http://l
 ~/call/deploy/wsl/livekit.sh ligar
 ```
 
-Ele gera as chaves do LiveKit na primeira vez (`~/call-env/livekit.env`), guarda as do LiveKit
-Cloud em `~/call-env/livekit-cloud.env`, aponta o `call.env` para `wss://livekit.callserver.com.br`,
-sobe o LiveKit e recria o server. Quem estiver na voz naquela hora cai e entra de novo.
+Ele gera as chaves do LiveKit na primeira vez (`~/call-env/livekit.env`), aponta o `call.env` para
+`wss://livekit.callserver.com.br`, sobe o LiveKit e o painel (6.6) e recria o server. Quem estiver
+na voz naquela hora cai e entra de novo. Rodar de novo não troca as chaves. Depois disso, o
+`atualizar.sh` e o deploy pelo GitHub sobem o LiveKit junto (o `comum.sh` liga o perfil quando o
+`livekit.env` existe).
 
 O webhook vai direto do LiveKit ao server, pela rede do compose: nada a configurar em painel.
 
@@ -586,14 +591,13 @@ Confira com alguém **de fora de casa** (outra rede, ou o celular no 4G com o cl
 na voz, falar e ouvir. De dentro de casa, a voz depende de o roteador aceitar o próprio IP público
 (NAT loopback); se só quem está fora funcionar, veja a issue 12.
 
-### 6.4 Desligar (voltar ao LiveKit Cloud)
+### 6.4 Ver o que está acontecendo
 
 ```bash
-~/call/deploy/wsl/livekit.sh desligar
+~/call/deploy/wsl/livekit.sh estado   # qual LiveKit o server usa e os contêineres
+~/call/deploy/wsl/livekit.sh salas    # as salas de voz abertas agora e quem está em cada uma
+docker compose -p call logs -f livekit
 ```
-
-Volta o `call.env` para o LiveKit Cloud guardado, recria o server e para o LiveKit. As chaves ficam
-guardadas para ligar de novo. `livekit.sh estado` mostra qual LiveKit está em uso.
 
 ### 6.5 Testar antes (opcional)
 
@@ -601,5 +605,30 @@ guardadas para ligar de novo. `livekit.sh estado` mostra qual LiveKit está em u
 bash ~/call/scripts/teste-livekit.sh
 ```
 
-Sobe um Call de teste à parte, liga e desliga o LiveKit e confere o webhook chegando ao server. Não
-testa o áudio vindo da internet: isso é o roteador.
+Sobe um Call de teste à parte, liga o LiveKit, confere o webhook chegando ao server, o painel e o
+`salas`. Não testa o áudio vindo da internet: isso é o roteador.
+
+### 6.6 O painel da voz (Grafana)
+
+Abra **`http://localhost:3001`** neste PC (de outro PC da casa, veja abaixo). Abre direto no
+painel **Call — voz (LiveKit)**: salas abertas, pessoas na voz, faixas, tráfego de mídia (a saída
+pesa na banda de subida de casa), perda de pacotes, nota de qualidade das conexões, CPU e memória do
+LiveKit. Atualiza a cada 10 s e guarda 30 dias.
+
+- O Prometheus lê as métricas do LiveKit a cada 15 s e não sai da rede do compose.
+- Sem login e só para ver (sem editar nem o Explore). Não há conta de admin para entrar.
+  `CALL_GRAFANA_PORTA` troca a porta.
+- O painel vem do git (`deploy/wsl/painel/grafana/dashboards/livekit.json`): para mudar, edite o
+  JSON e suba de novo.
+- O painel mostra números. Os nomes das salas e de quem está nelas estão no `livekit.sh salas` (6.4).
+
+**De outro PC da casa:** `http://192.168.15.10:3001`. Antes, no **PowerShell (Admin)**, libere a
+3001 só para a rede de casa, nos dois firewalls (o do WSL espelhado bloqueia tudo que chega). Nunca
+encaminhe a 3001 no roteador nem a ponha no túnel: o painel não tem login.
+
+```powershell
+New-NetFirewallRule -DisplayName "Call Grafana" -Direction Inbound -Protocol TCP -LocalPort 3001 -RemoteAddress 192.168.15.0/24 -Action Allow
+New-NetFirewallHyperVRule -Name CallGrafana -DisplayName "Call Grafana" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 3001 -RemoteAddresses 192.168.15.0/24 -Action Allow
+```
+
+Teste do outro PC: neste aqui, o IP da rede não alcança o WSL (só o `localhost`).

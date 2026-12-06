@@ -14,3 +14,6 @@ rtc:
   use_external_ip: true
 logging:
   level: info
+# As métricas para o Prometheus do painel (LEIA.md, seção 6.6). A porta não é publicada: só a rede
+# do compose a alcança.
+prometheus_port: 6789

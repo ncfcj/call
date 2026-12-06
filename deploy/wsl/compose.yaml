@@ -112,6 +112,47 @@ services:
     restart: unless-stopped
     <<: *logs
 
+  # O painel da voz (LEIA.md, seção 6.6): o Prometheus guarda as métricas do LiveKit, e o Grafana as
+  # mostra. Sobem com o LiveKit. O Prometheus não sai da rede do compose; o Grafana fica na porta 3001
+  # de todas as interfaces, para outro PC da rede de casa. Os firewalls do Windows e do Hyper-V
+  # barram tudo que chega até você liberar a porta só para 192.168.15.0/24: nunca no túnel nem no
+  # roteador.
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: [livekit]
+    volumes:
+      - ./painel/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    restart: unless-stopped
+    <<: *logs
+
+  grafana:
+    image: grafana/grafana:13.2.7
+    profiles: [livekit]
+    environment:
+      # Sem login e só para ver: a porta fica restrita à rede de casa (LEIA.md, seção 6.6). Não há
+      # como entrar como admin; o painel e a fonte de dados vêm do git.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/livekit.json
+    volumes:
+      - ./painel/grafana:/etc/grafana/provisioning:ro
+      - grafana:/var/lib/grafana
+    ports:
+      - ${CALL_GRAFANA_PORTA:-3001}:3000
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    <<: *logs
+
   # O Portainer: painel web dos contêineres, para ver de outro PC da rede de casa. Fica de fora até
   # o portainer.sh ligar (ele cria ~/call-env/portainer.ligado; o comum.sh liga o perfil).
   # Atenção: com o socket do Docker, quem entra no Portainer manda no PC. Só na rede de casa, com o
@@ -131,3 +172,5 @@ services:
 volumes:
   pgdata:
   portainer:
+  prometheus:
+  grafana:

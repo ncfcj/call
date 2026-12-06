@@ -1,16 +1,14 @@
 #!/bin/bash
-# Liga ou desliga o LiveKit no PC (issue 12), no lugar do LiveKit Cloud. Guia: LEIA.md, seção 6.
-# Uso: deploy/wsl/livekit.sh ligar | desligar | estado
+# O LiveKit no PC (issue 12): a voz do Call, sem o LiveKit Cloud. Guia: LEIA.md, seção 6.
+# Uso: deploy/wsl/livekit.sh ligar | estado | salas
 #
-#   ligar     gera as chaves na primeira vez (~/call-env/livekit.env), guarda o LiveKit Cloud do
-#             call.env em ~/call-env/livekit-cloud.env, aponta o call.env para
-#             wss://livekit.<domínio> e sobe o LiveKit. Os apps pegam o endereço novo ao entrar na
-#             voz, sem release.
-#   desligar  volta o call.env para o LiveKit Cloud guardado e para o LiveKit. As chaves ficam
-#             guardadas para ligar de novo.
-#   estado    mostra qual LiveKit o server usa.
+#   ligar   gera as chaves na primeira vez (~/call-env/livekit.env), aponta o call.env para
+#           wss://livekit.<domínio> e sobe o LiveKit e o painel (Prometheus e Grafana). Os apps
+#           pegam o endereço novo ao entrar na voz, sem release. Pode rodar de novo.
+#   estado  mostra qual LiveKit o server usa e como estão os contêineres.
+#   salas   lista as salas de voz abertas agora e quem está em cada uma.
 #
-# Trocar de LiveKit derruba quem está na voz naquela hora: os apps reconectam ao entrar de novo.
+# Ligar derruba quem está na voz naquela hora: os apps reconectam ao entrar de novo.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -19,8 +17,9 @@ umask 077
 
 env=$CALL_ENV_DIR/call.env
 chaves=$CALL_ENV_DIR/livekit.env
+# As chaves de antes, se um livekit.sh antigo as tirou do lugar.
 guardadas=$CALL_ENV_DIR/livekit.env.desligado
-nuvem=$CALL_ENV_DIR/livekit-cloud.env
+lk_cli=livekit/livekit-cli:v2.20.2
 
 valor() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
 
@@ -73,61 +72,69 @@ ligar() {
     fi
     chmod 600 "$chaves"
 
-    # Guarda o LiveKit Cloud uma vez só, para o desligar voltar a ele.
-    if [[ ! -f $nuvem && $(valor LIVEKIT_URL "$env") != "$url" ]]; then
-        grep '^LIVEKIT_' "$env" >"$nuvem"
-        echo "Guardei o LiveKit Cloud em $nuvem."
-    fi
-
     export COMPOSE_PROFILES=${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}livekit
-    docker compose up -d livekit
+    docker compose up -d livekit prometheus grafana
     if ! espera_livekit; then
         echo "O LiveKit não ficou saudável em 60 s. Fim do log:" >&2
         docker compose logs --tail 30 livekit >&2
         exit 1
     fi
 
-    troca LIVEKIT_URL "$url"
-    troca LIVEKIT_API_KEY "$(valor LIVEKIT_API_KEY "$chaves")"
-    troca LIVEKIT_API_SECRET "$(valor LIVEKIT_API_SECRET "$chaves")"
-    recria_server
+    if [[ $(valor LIVEKIT_URL "$env") != "$url" ||
+        $(valor LIVEKIT_API_KEY "$env") != "$(valor LIVEKIT_API_KEY "$chaves")" ||
+        $(valor LIVEKIT_API_SECRET "$env") != "$(valor LIVEKIT_API_SECRET "$chaves")" ]]; then
+        troca LIVEKIT_URL "$url"
+        troca LIVEKIT_API_KEY "$(valor LIVEKIT_API_KEY "$chaves")"
+        troca LIVEKIT_API_SECRET "$(valor LIVEKIT_API_SECRET "$chaves")"
+        recria_server
+    fi
     echo "LiveKit no PC ligado: o server entrega $url aos apps."
+    echo "Painel: http://localhost:${CALL_GRAFANA_PORTA:-3001} neste PC."
     echo "Precisa, fora daqui: o nome público livekit.$dominio -> http://livekit:7880 no túnel, e"
     echo "7882/UDP e 7881/TCP abertas no roteador para este PC (LEIA.md, seção 6)."
-}
-
-desligar() {
-    if [[ ! -f $nuvem ]]; then
-        echo "Não achei $nuvem: não há LiveKit Cloud guardado para voltar." >&2
-        exit 1
-    fi
-    for k in URL API_KEY API_SECRET; do
-        troca "LIVEKIT_$k" "$(valor "LIVEKIT_$k" "$nuvem")"
-    done
-    recria_server
-    export COMPOSE_PROFILES=${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}livekit
-    docker compose rm -sf livekit
-    if [[ -f $chaves ]]; then
-        mv -f "$chaves" "$guardadas"
-    fi
-    echo "De volta ao LiveKit Cloud: o server entrega $(valor LIVEKIT_URL "$env") aos apps."
 }
 
 estado() {
     echo "O server usa: $(valor LIVEKIT_URL "$env")"
     if [[ -f $chaves ]]; then
-        echo "LiveKit no PC: ligado ($(docker compose ps --format '{{.Status}}' livekit 2>/dev/null))"
+        docker compose ps --format '{{.Service}}: {{.Status}}' livekit prometheus grafana 2>/dev/null
     else
-        echo "LiveKit no PC: desligado"
+        echo "LiveKit no PC: desligado (rode: $0 ligar)"
     fi
+}
+
+# Fala com o LiveKit pela rede do compose, com as chaves do livekit.env.
+lk() {
+    docker run --rm --network "${COMPOSE_PROJECT_NAME:-call}_default" --env-file "$chaves" \
+        -e LIVEKIT_URL=http://livekit:7880 "$lk_cli" "$@"
+}
+
+salas() {
+    if [[ ! -f $chaves ]]; then
+        echo "O LiveKit do PC está desligado." >&2
+        exit 1
+    fi
+    local nomes
+    nomes=$(lk room list --json | python3 -c '
+import json, sys
+for s in json.load(sys.stdin).get("rooms", []):
+    print(s["name"])')
+    if [[ -z $nomes ]]; then
+        echo "Nenhuma sala de voz aberta."
+        return
+    fi
+    while read -r sala; do
+        echo "== $sala"
+        lk room participants list "$sala"
+    done <<<"$nomes"
 }
 
 case ${1:-} in
     ligar) precisa_docker; ligar ;;
-    desligar) precisa_docker; desligar ;;
     estado) estado ;;
+    salas) precisa_docker; salas ;;
     *)
-        echo "Uso: $0 ligar | desligar | estado" >&2
+        echo "Uso: $0 ligar | estado | salas" >&2
         exit 2
         ;;
 esac

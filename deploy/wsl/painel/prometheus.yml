@@ -1,0 +1,7 @@
+# O Prometheus do painel da voz (LEIA.md, seção 6.6): lê as métricas do LiveKit a cada 15 s.
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: livekit
+    static_configs:
+      - targets: ["livekit:6789"]

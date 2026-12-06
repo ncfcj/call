@@ -20,18 +20,27 @@ e voltar é o mesmo comando ao contrário. Sem release.
   multiplexada) e 7881/TCP.
 - O webhook vai direto ao `http://server:3000/livekit/webhook`, assinado com a chave do
   `livekit.env`. O passo do webhook no painel do LiveKit Cloud deixa de existir.
-- `deploy/wsl/livekit.sh ligar | desligar | estado`, que guarda o LiveKit Cloud para a volta.
+- `deploy/wsl/livekit.sh ligar | estado | salas`. Sem volta ao LiveKit Cloud: decisão do dono em
+  05/12/2026, para não depender dos minutos da nuvem.
+- O painel da voz: Prometheus e Grafana no perfil `livekit`, o Grafana na porta 3001, aberto
+  só para a rede de casa (LEIA.md, seção 6.6).
 - `scripts/teste-livekit.sh` e a seção 6 do `deploy/wsl/LEIA.md`.
+
+## Feito em 05/12/2026
+
+- `livekit.sh ligar` no PC: o server entrega `wss://livekit.callserver.com.br`.
+- O nome `livekit.callserver.com.br` -> `http://livekit:7880` no túnel; um token assinado com a
+  chave do PC é aceito por ele.
+- O `.wslconfig` já está em `networkingMode=mirrored`, e as regras do firewall do Windows existem.
 
 ## O que falta (dono)
 
 - ~~Conferir o IP da WAN no roteador~~: feito em 05/12/2026, o IP da WAN é o público (sem CGNAT).
   Ele é dinâmico: muda de tempos em tempos (veja os riscos).
 - IP do PC reservado no DHCP, 7882/UDP e 7881/TCP encaminhadas no roteador.
-- `networkingMode=mirrored` no `.wslconfig`, as regras do firewall do Windows, e conferir de novo
-  com o `conferir-call-pc.ps1` que as portas 3000 e 5432 continuam fechadas na rede de casa.
-- O nome `livekit.callserver.com.br` -> `http://livekit:7880` no túnel.
-- `livekit.sh ligar` e o teste com alguém de fora de casa.
+- As regras do firewall do **Hyper-V** (o do WSL espelhado bloqueia tudo que chega), e conferir
+  de novo com o `conferir-call-pc.ps1` que as portas 3000 e 5432 continuam fechadas na rede de casa.
+- O teste com alguém de fora de casa.
 
 ## Riscos e o que ainda falta decidir
 
@@ -53,4 +62,4 @@ e voltar é o mesmo comando ao contrário. Sem release.
 - `scripts/teste-livekit.sh` com "Tudo certo".
 - Com o LiveKit ligado: duas pessoas, uma de fora de casa, entram no mesmo canal de voz, se ouvem,
   e a lista de quem está na voz atualiza (o webhook) ao entrar e sair.
-- `livekit.sh desligar` volta ao LiveKit Cloud, e a voz funciona de novo.
+- O painel em `http://localhost:3001` mostra a sala e as pessoas enquanto a voz está aberta.
