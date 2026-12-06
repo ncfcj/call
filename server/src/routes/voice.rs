@@ -77,7 +77,12 @@ pub async fn webhook(
                 remove_from_room(&state, channel, user);
                 Vec::new()
             }
-            Some(guild) => state.voice_states.join(guild, channel, user, Some(sid)),
+            Some(guild) => {
+                // Os sons vão no evento de entrada; o webhook só chega uma vez por conexão.
+                let sounds = super::sounds::load(&state.db, user).await?;
+                state.voice_states.set_sounds(user, sounds);
+                state.voice_states.join(guild, channel, user, Some(sid))
+            }
             None => Vec::new(),
         },
         ("participant_left" | "participant_connection_aborted", Some(user)) => {

@@ -25,14 +25,15 @@ use iced::{
 use proto::{
     Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
     CreateInviteRequest, Dm, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
-    MessageId, MessageKind, MessagesQuery, PresenceStatus, Relation, Relationship,
-    RestrictionTarget, Role, ServerEvent, TimeoutDuration, UpdateModerationRequest, User, UserId,
-    VoiceState,
+    MessageId, MessageKind, MessagesQuery, MySounds, PresenceStatus, Relation, Relationship,
+    RestrictionTarget, Role, ServerEvent, SoundId, SoundKind, TimeoutDuration,
+    UpdateModerationRequest, User, UserId, VoiceState,
     guild::INVITE_NOTE_MAX,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 
 use crate::{
+    chime::{self, Chime},
     dm_call::{self, DmCall},
     friends, gateway,
     mic_test::MicTest,
@@ -145,6 +146,20 @@ pub enum Msg {
     Mode(InputKind),
     /// A barra de sensibilidade mudou (desliga o automático); `ThresholdSaved` ao soltar.
     Threshold(i16),
+    /// Liga ou desliga os sons de entrada e saída da sala de voz.
+    /// Toca o som de entrada, para ouvir o volume.
+    PreviewSound(SoundKind),
+    /// Os seus sons de entrada e saída, ao abrir o app e depois de trocar um.
+    MySounds(Res<MySounds>),
+    PickSound(SoundKind),
+    SoundPicked(SoundKind, Option<std::path::PathBuf>),
+    /// O arquivo escolhido, já convertido para o formato do servidor.
+    SoundPrepared(SoundKind, String, Result<Vec<u8>, String>),
+    ResetSound(SoundKind),
+    /// O servidor guardou (ou apagou) o som: os seus sons agora.
+    SoundSaved(SoundKind, Res<MySounds>),
+    /// Um som baixado do servidor e, com `Some`, para tocar agora.
+    SoundFetched(SoundId, Option<Chime>, Res<Vec<u8>>),
     ThresholdSaved,
     Auto(bool),
     /// Liga ou desliga o "Testar microfone".
@@ -462,6 +477,14 @@ pub struct Chat {
     /// O número no ícone da barra de tarefas (0 apagado).
     taskbar: usize,
     alerts: Alerts,
+    /// Os seus sons de entrada e saída.
+    my_sounds: MySounds,
+    /// Os sons de entrada e saída das pessoas, já baixados, pelo id.
+    sound_cache: HashMap<SoundId, Arc<Clip>>,
+    /// O som sendo enviado.
+    sound_busy: Option<SoundKind>,
+    /// O último som de entrada ou saída de cada pessoa.
+    chime_throttle: chime::Throttle,
     typing: Typing,
     selected_guild: Option<GuildId>,
     selected_channel: Option<ChannelId>,
@@ -597,6 +620,10 @@ impl Chat {
             // Diferente de tudo: a primeira conta acerta o que uma sessão anterior deixou.
             taskbar: usize::MAX,
             alerts: saved.alerts,
+            my_sounds: MySounds::default(),
+            sound_cache: HashMap::new(),
+            sound_busy: None,
+            chime_throttle: chime::Throttle::default(),
             typing: Typing::default(),
             selected_guild: None,
             selected_channel: None,
@@ -668,7 +695,8 @@ impl Chat {
             Some(name) => load_ringtone(name, None),
             None => Task::none(),
         };
-        let task = Task::batch([guilds, chat.load_friends(), chat.load_dms(), ringtone]);
+        let sounds = chat.call(|api| async move { api.my_sounds().await }, Msg::MySounds);
+        let task = Task::batch([guilds, chat.load_friends(), chat.load_dms(), ringtone, sounds]);
         (chat, task)
     }
 
@@ -1628,6 +1656,83 @@ impl Chat {
                 self.input_mode.threshold_db = db;
                 self.apply_input_mode();
             }
+            Msg::PreviewSound(kind) => {
+                let chime = if kind == SoundKind::Join { Chime::Join } else { Chime::Leave };
+                return self.play_sound(chime, self.my_sounds.get(kind).map(|s| s.id));
+            }
+            Msg::MySounds(Ok(sounds)) => self.my_sounds = sounds,
+            // Um servidor antigo, sem a rota: os sons ficam no padrão.
+            Msg::MySounds(Err(err)) => log::warn!("sons: não li os meus ({err})"),
+            Msg::PickSound(kind) => {
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Som de até 3 segundos")
+                            .add_filter("Áudio", &ringtone::EXTENSIONS)
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    move |path| Msg::SoundPicked(kind, path),
+                );
+            }
+            Msg::SoundPicked(_, None) => {}
+            Msg::SoundPicked(kind, Some(path)) => {
+                self.sound_busy = Some(kind);
+                let name =
+                    path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || chime::prepare(&path))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    move |res| Msg::SoundPrepared(kind, name, res),
+                );
+            }
+            Msg::SoundPrepared(kind, name, Ok(pcm)) => {
+                return self.call(
+                    move |api| async move { api.upload_sound(kind, &name, pcm).await },
+                    move |res| Msg::SoundSaved(kind, res),
+                );
+            }
+            Msg::SoundPrepared(_, _, Err(err)) => {
+                self.sound_busy = None;
+                self.notify(format!("Esse arquivo não serve: {err}."));
+            }
+            Msg::ResetSound(kind) => {
+                return self.call(
+                    move |api| async move { api.reset_sound(kind).await },
+                    move |res| Msg::SoundSaved(kind, res),
+                );
+            }
+            Msg::SoundSaved(kind, res) => {
+                self.sound_busy = None;
+                match res {
+                    Ok(sounds) => {
+                        self.my_sounds = sounds;
+                        let which = if kind == SoundKind::Join { "entrada" } else { "saída" };
+                        self.toast =
+                            Some((format!("Som de {which} trocado"), Instant::now() + TOAST_TTL));
+                    }
+                    Err(err) => self.report(&err),
+                }
+            }
+            Msg::SoundFetched(id, chime, res) => {
+                let clip = match res {
+                    Ok(pcm) => Some(Arc::new(chime::from_pcm(&pcm))),
+                    Err(err) => {
+                        log::warn!("som {id}: não baixou ({err})");
+                        None
+                    }
+                };
+                if let Some(clip) = &clip {
+                    self.sound_cache.insert(id, clip.clone());
+                }
+                if let Some(chime) = chime {
+                    self.play_clip(clip.unwrap_or_else(|| chime.clip()));
+                }
+            }
             Msg::ThresholdSaved => {
                 self.save_settings();
                 log::info!("voz: modo de entrada {}", self.input_mode.encode());
@@ -1963,6 +2068,44 @@ impl Chat {
         });
     }
 
+    /// Toca o som `id` de alguém, ou o padrão de `chime`. Um som ainda não baixado toca quando
+    /// chega (ou o padrão, se não chegar).
+    fn play_sound(&self, chime: Chime, id: Option<SoundId>) -> Task<Msg> {
+        let Some(id) = id else {
+            self.play_clip(chime.clip());
+            return Task::none();
+        };
+        match self.sound_cache.get(&id) {
+            Some(clip) => {
+                self.play_clip(clip.clone());
+                Task::none()
+            }
+            None => self.fetch_sound(id, Some(chime)),
+        }
+    }
+
+    fn fetch_sound(&self, id: SoundId, play: Option<Chime>) -> Task<Msg> {
+        self.call(
+            move |api| async move { api.user_sound(id).await },
+            move |res| Msg::SoundFetched(id, play, res),
+        )
+    }
+
+    /// Baixa antes os sons de `states` que faltam, para tocarem sem esperar.
+    fn prefetch_sounds<'a>(&self, states: impl IntoIterator<Item = &'a VoiceState>) -> Task<Msg> {
+        let ids: HashSet<SoundId> = states
+            .into_iter()
+            .flat_map(|s| [s.join_sound, s.leave_sound])
+            .flatten()
+            .filter(|id| !self.sound_cache.contains_key(id))
+            .collect();
+        Task::batch(ids.into_iter().map(|id| self.fetch_sound(id, None)))
+    }
+
+    fn play_clip(&self, clip: Arc<Clip>) {
+        ringtone::play_once(self.prefs.output.clone(), clip, 1.0);
+    }
+
     fn apply_controls(&mut self) {
         self.send_voice_state();
         self.apply_mic();
@@ -2191,21 +2334,42 @@ impl Chat {
             }
             ServerEvent::Subscribed { guild_id, online, voice } => {
                 self.online.insert(guild_id, online.into_iter().collect());
-                let tasks: Vec<_> =
+                let mut tasks: Vec<_> =
                     voice.iter().map(|state| self.ensure_member(guild_id, state.user_id)).collect();
+                tasks.push(self.prefetch_sounds(&voice));
                 self.voice_states
                     .insert(guild_id, voice.into_iter().map(|s| (s.user_id, s)).collect());
                 return Task::batch(tasks);
             }
             ServerEvent::VoiceStateUpdate(state) => {
+                let mine = self
+                    .call
+                    .as_ref()
+                    .filter(|c| c.guild == Some(state.guild_id))
+                    .map(|c| c.channel);
                 let guild = self.voice_states.entry(state.guild_id).or_default();
+                let old = guild.get(&state.user_id).and_then(|s| s.channel_id);
                 match state.channel_id {
                     Some(_) => guild.insert(state.user_id, state),
                     None => guild.remove(&state.user_id),
                 };
-                if state.channel_id.is_some() {
-                    return self.ensure_member(state.guild_id, state.user_id);
+                let me = self.me.id == state.user_id;
+                let mut tasks = vec![self.prefetch_sounds([&state])];
+                if let Some(chime) = chime::chime_for(me, mine, old, state.channel_id)
+                    && !self.controls.deafened
+                    // Os seus não contam: trocar de servidor toca a saída e logo a entrada.
+                    && (me || self.chime_throttle.allow(state.user_id, Instant::now()))
+                {
+                    let id = match chime {
+                        Chime::Join => state.join_sound,
+                        Chime::Leave => state.leave_sound,
+                    };
+                    tasks.push(self.play_sound(chime, id));
                 }
+                if state.channel_id.is_some() {
+                    tasks.push(self.ensure_member(state.guild_id, state.user_id));
+                }
+                return Task::batch(tasks);
             }
             ServerEvent::PresenceUpdate { guild_id, user_id, status } => {
                 let set = self.online.entry(guild_id).or_default();
@@ -3154,21 +3318,34 @@ impl Chat {
                     }
                     (false, None) => "Entrar na chamada".to_owned(),
                 };
+                let enter = tooltip(
+                    button(text!("> {}", channel.name))
+                        .width(Length::Fill)
+                        // Na chamada, o clique só abre a página dela.
+                        .on_press_maybe(if here {
+                            Some(Msg::SelectChannel(channel.id))
+                        } else {
+                            timeout.is_none().then_some(Msg::JoinVoice(guild.id, channel.id))
+                        })
+                        .style(if open { theme::secondary_button } else { button::text }),
+                    text(tip).size(12),
+                    tooltip::Position::Right,
+                )
+                .style(container::rounded_box);
+                // O chat do canal de voz, sem entrar na chamada.
+                let chat = tooltip(
+                    button(icon(CHAT, 14.0, Some(iced::Color::WHITE)))
+                        .padding(5)
+                        .on_press(Msg::SelectChannel(channel.id))
+                        .style(theme::secondary_button),
+                    text("Abrir o chat sem entrar na chamada").size(12),
+                    tooltip::Position::Right,
+                )
+                .style(container::rounded_box);
                 side = side.push(
-                    tooltip(
-                        button(text!("> {}", channel.name))
-                            .width(Length::Fill)
-                            // Na chamada, o clique só abre a página dela.
-                            .on_press_maybe(if here {
-                                Some(Msg::SelectChannel(channel.id))
-                            } else {
-                                timeout.is_none().then_some(Msg::JoinVoice(guild.id, channel.id))
-                            })
-                            .style(if open { theme::secondary_button } else { button::text }),
-                        text(tip).size(12),
-                        tooltip::Position::Right,
-                    )
-                    .style(container::rounded_box),
+                    row![container(enter).width(Length::Fill), chat]
+                        .spacing(4)
+                        .align_y(iced::Alignment::Center),
                 );
                 for row in self.voice_rows(guild.id, channel.id) {
                     let line = voice_member(&row);
@@ -4262,6 +4439,7 @@ impl Chat {
                     .into(),
             ),
             option("Modo de entrada", input.into()),
+            option("Seus sons de entrada e saída", self.sounds_settings()),
             option("Teste", test.into()),
         ]
         .spacing(24)
@@ -4269,6 +4447,50 @@ impl Chat {
         .max_width(600);
         // A barra de rolagem fica ao lado dos campos, não por cima deles.
         scrollable(content).spacing(12).into()
+    }
+
+    /// Os seus sons de entrada e saída: o que os outros ouvem quando você entra ou sai de uma
+    /// sala de voz, em qualquer servidor.
+    fn sounds_settings(&self) -> Element<'_, Msg> {
+        let line = |label: &'static str, kind: SoundKind| {
+            let mine = self.my_sounds.get(kind);
+            let custom = mine.is_some();
+            let current = if self.sound_busy == Some(kind) {
+                "enviando..."
+            } else {
+                mine.map_or("Padrão", |s| s.name.as_str())
+            };
+            let mut line = row![
+                text!("{label}: {current}").size(13).width(Length::Fill),
+                button(text("Ouvir").size(13))
+                    .padding([6, 12])
+                    .on_press(Msg::PreviewSound(kind))
+                    .style(theme::secondary_button),
+                button(text("Escolher arquivo").size(13))
+                    .padding([6, 12])
+                    .on_press_maybe(self.sound_busy.is_none().then_some(Msg::PickSound(kind))),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center);
+            if custom {
+                line = line.push(
+                    button(text("Usar o padrão").size(13))
+                        .padding([6, 12])
+                        .on_press_maybe(self.sound_busy.is_none().then_some(Msg::ResetSound(kind)))
+                        .style(theme::secondary_button),
+                );
+            }
+            line
+        };
+        column![
+            text("Os outros ouvem quando você entra ou sai de uma sala de voz, em qualquer servidor. Até 3 segundos.")
+                .size(12)
+                .color(theme::MUTED),
+            line("Entrada", SoundKind::Join),
+            line("Saída", SoundKind::Leave),
+        ]
+        .spacing(8)
+        .into()
     }
 
     /// O nível do microfone de -100 a 0 dB, verde quando passa do limiar.
@@ -5137,6 +5359,7 @@ const HEADSET_OFF: &[u8] = include_bytes!("../assets/headset-off.svg");
 const DOOR: &[u8] = include_bytes!("../assets/door.svg");
 const GEAR: &[u8] = include_bytes!("../assets/gear.svg");
 const MAIL: &[u8] = include_bytes!("../assets/mail.svg");
+const CHAT: &[u8] = include_bytes!("../assets/chat.svg");
 const X_SQUARE: &[u8] = include_bytes!("../assets/x-square.svg");
 const CLOCK: &[u8] = include_bytes!("../assets/clock.svg");
 const CROWN: &[u8] = include_bytes!("../assets/crown.svg");

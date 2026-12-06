@@ -5,6 +5,12 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.20.0
+
+- Um som curto toca quando alguém entra ou sai da sua sala de voz: o padrão de entrada sobe, e o de saída desce.
+- Escolha o seu próprio som de entrada e de saída, de até 3 segundos, em Configurações > Áudio. Todos ouvem, em qualquer servidor.
+- Um botão ao lado de cada canal de voz abre o chat dele sem entrar na chamada.
+
 ## 0.19.0
 
 - Escreva uma observação no convite ao gerar, para lembrar para quem ele é.

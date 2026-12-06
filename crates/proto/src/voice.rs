@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelId, GuildId, UserId};
+use crate::{ChannelId, GuildId, SoundId, UserId};
 
 /// Resposta de `POST /channels/{id}/voice/token`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +32,11 @@ pub struct VoiceState {
     /// Está compartilhando a tela. Ausente num servidor antigo: não.
     #[serde(default)]
     pub screen: bool,
+    /// O som de entrada e o de saída que a pessoa escolheu; `None` é o padrão do app.
+    #[serde(default)]
+    pub join_sound: Option<SoundId>,
+    #[serde(default)]
+    pub leave_sound: Option<SoundId>,
 }
 
 #[cfg(test)]
@@ -49,6 +54,8 @@ mod tests {
             muted: true,
             deafened: false,
             screen: true,
+            join_sound: None,
+            leave_sound: Some(SoundId(Uuid::nil())),
         };
         let json = serde_json::to_value(state).unwrap();
         assert_eq!(json["channel_id"], serde_json::Value::Null, "saída = canal nulo");

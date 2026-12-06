@@ -16,10 +16,10 @@ use std::sync::{Arc, Mutex};
 use proto::{
     AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
     CreateInviteRequest, CreateMessageRequest, Dm, ErrorResponse, FriendRequest, Guild, GuildId,
-    HealthResponse, Invite, LoginRequest, Member, Message, MessagesQuery, OpenDmRequest,
-    RegisterRequest, Relationship, Role, SetRoleRequest, TimeoutDuration, TimeoutRequest,
-    TransferOwnershipRequest, UpdateModerationRequest, User, UserId, VoiceTokenResponse,
-    WsTicketResponse,
+    HealthResponse, Invite, LoginRequest, Member, Message, MessagesQuery, MySounds, OpenDmRequest,
+    RegisterRequest, Relationship, Role, SetRoleRequest, SoundId, SoundKind, TimeoutDuration,
+    TimeoutRequest, TransferOwnershipRequest, UpdateModerationRequest, User, UserId,
+    VoiceTokenResponse, WsTicketResponse,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
@@ -135,15 +135,27 @@ impl ApiClient {
         if let Some(body) = body {
             req = req.json(body);
         }
-        let resp = req.send().await?;
-        if resp.status().is_success() {
-            return Ok(resp);
-        }
-        let status = resp.status().as_u16();
-        match resp.json::<ErrorResponse>().await {
-            Ok(body) => Err(ApiError::Api { status, body }),
-            Err(_) => Err(ApiError::Status(status)),
-        }
+        checked(req.send().await?).await
+    }
+
+    /// Como o [`Self::send`], com o corpo bruto (o PCM de um som).
+    async fn send_bytes(
+        &self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+    ) -> ApiResult<reqwest::Response> {
+        self.retrying(|| {
+            let mut req = self.request(method.clone(), path);
+            if let Some(token) = self.token() {
+                req = req.bearer_auth(token);
+            }
+            let req = req
+                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .body(body.clone());
+            async move { checked(req.send().await?).await }
+        })
+        .await
     }
 
     /// Chamada autenticada: num 401, tenta um refresh e repete uma vez.
@@ -153,15 +165,24 @@ impl ApiClient {
         path: &str,
         body: Option<&(impl Serialize + ?Sized)>,
     ) -> ApiResult<reqwest::Response> {
+        self.retrying(|| self.send_once(method.clone(), path, body)).await
+    }
+
+    /// Faz `attempt`; num 401 com sessão, renova o token e faz de novo, uma vez.
+    async fn retrying<F, Fut>(&self, attempt: F) -> ApiResult<reqwest::Response>
+    where
+        F: Fn() -> Fut,
+        Fut: Future<Output = ApiResult<reqwest::Response>>,
+    {
         let used = self.token();
-        match self.send_once(method.clone(), path, body).await {
+        match attempt().await {
             Err(err) if err.is_unauthorized() && used.is_some() => {
                 let _one_at_a_time = self.refreshing.lock().await;
                 // Outro pedido já renovou enquanto este esperava: só repete com o token novo.
                 if self.token() == used {
                     self.refresh().await?;
                 }
-                self.send_once(method, path, body).await
+                attempt().await
             }
             other => other,
         }
@@ -247,6 +268,36 @@ impl ApiClient {
         req: &CreateInviteRequest,
     ) -> ApiResult<Invite> {
         self.json(Method::POST, &format!("/guilds/{guild}/invites"), Some(req)).await
+    }
+
+    // --- Sons de entrada e saída -------------------------------------------------------------
+
+    /// `GET /users/@me/sounds`
+    pub async fn my_sounds(&self) -> ApiResult<MySounds> {
+        self.get("/users/@me/sounds").await
+    }
+
+    /// `PUT /users/@me/sounds/{kind}`: `pcm` no formato de `proto::sound`, e o nome do arquivo.
+    pub async fn upload_sound(
+        &self,
+        kind: SoundKind,
+        name: &str,
+        pcm: Vec<u8>,
+    ) -> ApiResult<MySounds> {
+        let path = format!("/users/@me/sounds/{}?name={}", kind.as_str(), encode(name));
+        Ok(self.send_bytes(Method::PUT, &path, pcm).await?.json().await?)
+    }
+
+    /// `DELETE /users/@me/sounds/{kind}`: volta ao padrão.
+    pub async fn reset_sound(&self, kind: SoundKind) -> ApiResult<MySounds> {
+        let path = format!("/users/@me/sounds/{}", kind.as_str());
+        self.json(Method::DELETE, &path, None::<&()>).await
+    }
+
+    /// `GET /user-sounds/{id}`: o PCM do som.
+    pub async fn user_sound(&self, id: SoundId) -> ApiResult<Vec<u8>> {
+        let resp = self.send(Method::GET, &format!("/user-sounds/{id}"), None::<&()>).await?;
+        Ok(resp.bytes().await?.to_vec())
     }
 
     /// `GET /guilds/{id}/invites`: os convites que ainda valem (só o dono e os moderadores).
@@ -468,6 +519,31 @@ fn messages_path(channel: ChannelId, q: &MessagesQuery) -> String {
     if params.is_empty() { path } else { format!("{path}?{}", params.join("&")) }
 }
 
+/// `value` pronto para a query string: letras, números e `-._~` passam; o resto vira `%XX`.
+fn encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// A resposta, ou o erro da API nela.
+async fn checked(resp: reqwest::Response) -> ApiResult<reqwest::Response> {
+    if resp.status().is_success() {
+        return Ok(resp);
+    }
+    let status = resp.status().as_u16();
+    match resp.json::<ErrorResponse>().await {
+        Ok(body) => Err(ApiError::Api { status, body }),
+        Err(_) => Err(ApiError::Status(status)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -514,6 +590,11 @@ mod tests {
         assert!(ApiError::Status(401).is_unauthorized());
         assert!(!api(403, proto::ErrorCode::Forbidden).is_unauthorized());
         assert!(!ApiError::Status(500).is_unauthorized());
+    }
+
+    #[test]
+    fn query_values_are_percent_encoded() {
+        assert_eq!(encode("meu som & é.mp3"), "meu%20som%20%26%20%C3%A9.mp3");
     }
 
     #[test]

@@ -188,6 +188,10 @@ async fn handle(state: &AppState, conn: ConnId, user: UserId, text: &str) -> Opt
                         if access.channel.kind != proto::ChannelKind::Voice {
                             return Err(AppError::Validation("só canais de voz têm chamada"));
                         }
+                        if voice.channel_of(access.guild.guild_id, user) != Some(channel_id) {
+                            let sounds = crate::routes::sounds::load(&state.db, user).await?;
+                            voice.set_sounds(user, sounds);
+                        }
                         events.extend(voice.join(access.guild.guild_id, channel_id, user, None));
                     }
                     None => events.extend(voice.leave_declared(user)),

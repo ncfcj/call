@@ -30,6 +30,7 @@ id_type!(UserId);
 id_type!(GuildId);
 id_type!(ChannelId);
 id_type!(MessageId);
+id_type!(SoundId);
 
 #[cfg(test)]
 mod tests {
