@@ -8,8 +8,8 @@ existir.
 ## 0.19.0
 
 - Escreva uma observação no convite ao gerar, para lembrar para quem ele é.
-- O diálogo de Convite mostra os convites ativos, com copiar e revogar, e o histórico dos últimos 30 dias, com o vencimento, os usos que restam e a observação.
-- O convite gerado continua na tela ao trocar entre Uso único e Com prazo.
+- Gerar um convite já copia o código, com um aviso verde.
+- O botão Convites criados mostra os convites ativos, com copiar e revogar, e o histórico dos últimos 30 dias, com o vencimento, os usos que restam e a observação.
 
 ## 0.18.1
 

@@ -40,3 +40,11 @@ O que a spec deixou fora da 01:
 - Para o histórico: revogar marca `revoked_at` e vence na hora, sem apagar; o expurgo só apaga
   30 dias depois do vencimento. O `GET` devolve o histórico inteiro (até 200), e o app separa os
   ativos.
+
+### 06/12/2026 — 3ª rodada, diálogo mais limpo
+
+- O histórico sumia ao clicar em Com prazo: o diálogo passava da altura da janela. Os ativos e o
+  histórico saíram para o modal "Convites criados (n)", aberto por um botão no de gerar; Esc ou
+  clique fora fecham só ele.
+- O código gerado não aparece mais no diálogo: vai direto para a área de transferência, com o
+  aviso verde "Convite criado e copiado".

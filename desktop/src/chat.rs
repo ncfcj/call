@@ -121,6 +121,8 @@ pub enum Msg {
     /// Revoga o convite com este código.
     RevokeInvite(String),
     InviteRevoked(String, Res<()>),
+    /// Abre ou fecha o modal "Convites criados".
+    InviteList(bool),
     /// O texto da busca por nome nas listas de membros dos diálogos.
     MemberFilter(String),
     Deleted(GuildId, Res<()>),
@@ -359,14 +361,15 @@ pub enum MenuStep {
     ConfirmKick,
 }
 
-/// O diálogo de gerar convite: as escolhas e o último convite gerado.
+/// O diálogo de gerar convite: as escolhas, e os convites criados num modal por cima.
 struct InviteDialog {
     guild: GuildId,
     single: bool,
     lasts: InviteDuration,
     uses: Option<u32>,
     busy: bool,
-    made: Option<Invite>,
+    /// O modal "Convites criados" está aberto por cima.
+    listing: bool,
     /// A observação do próximo convite.
     note: String,
     /// Os convites recentes deste servidor, na ordem de [`sort_invites`].
@@ -1024,7 +1027,7 @@ impl Chat {
                     lasts: InviteDuration::OneDay,
                     uses: Some(10),
                     busy: false,
-                    made: None,
+                    listing: false,
                     note: String::new(),
                     history: Vec::new(),
                 });
@@ -1074,11 +1077,15 @@ impl Chat {
                         invite.expires_at = invite.expires_at.min(now);
                     }
                     sort_invites(&mut d.history, now);
-                    d.made = d.made.take().filter(|i| i.code != code);
                 }
                 self.toast = Some(("Convite revogado".to_owned(), Instant::now()));
             }
             Msg::CloseInvite => self.invite = None,
+            Msg::InviteList(open) => {
+                if let Some(d) = &mut self.invite {
+                    d.listing = open;
+                }
+            }
             Msg::InviteMode(single) => {
                 if let Some(d) = &mut self.invite {
                     d.single = single;
@@ -1120,12 +1127,14 @@ impl Chat {
                 }
                 match res {
                     Ok(invite) => {
+                        let code = invite.code.clone();
                         if let Some(d) = &mut self.invite {
                             d.note.clear();
-                            d.history.push(invite.clone());
+                            d.history.push(invite);
                             sort_invites(&mut d.history, chrono::Utc::now());
-                            d.made = Some(invite);
                         }
+                        self.toast = Some(("Convite criado e copiado".to_owned(), Instant::now()));
+                        return iced::clipboard::write(code);
                     }
                     Err(err) => self.report(&err),
                 }
@@ -2029,6 +2038,8 @@ impl Chat {
             Msg::CancelConfirm
         } else if self.forms.friend_open {
             Msg::FriendDialog(false)
+        } else if self.invite.as_ref().is_some_and(|d| d.listing) {
+            Msg::InviteList(false)
         } else if self.invite.is_some() {
             Msg::CloseInvite
         } else if self.moderation_open.is_some() {
@@ -2655,6 +2666,9 @@ impl Chat {
         }
         if let Some(dialog) = &self.invite {
             layers.push(modal(self.invite_dialog(dialog)));
+            if dialog.listing {
+                layers.push(modal(created_invites_dialog(dialog)));
+            }
         }
         if self.forms.friend_open {
             layers.push(modal(self.add_friend_dialog()));
@@ -3935,8 +3949,8 @@ impl Chat {
         }))
     }
 
-    /// Gerar convite: uso único ou com prazo (quanto tempo e quantas entradas), e o código gerado
-    /// para copiar.
+    /// Gerar convite: uso único ou com prazo (quanto tempo e quantas entradas) e a observação. O
+    /// código gerado vai direto para a área de transferência.
     fn invite_dialog<'a>(&'a self, d: &'a InviteDialog) -> Element<'a, Msg> {
         let name = self.guilds.iter().find(|g| g.id == d.guild).map_or("", |g| g.name.as_str());
         let mode = |label, hint, single: bool| {
@@ -4008,104 +4022,16 @@ impl Chat {
                 .padding([8, 18])
                 .on_press_maybe((!d.busy).then_some(Msg::CreateInvite)),
         );
-        if let Some(invite) = &d.made {
-            col = col.push(
-                container(
-                    column![
-                        row![
-                            text(invite.code.clone()).size(22).font(bold()).width(Length::Fill),
-                            button(text("Copiar").size(13))
-                                .padding([6, 14])
-                                .on_press(Msg::CopyInvite(invite.code.clone()))
-                                .style(theme::secondary_button),
-                        ]
-                        .align_y(iced::Alignment::Center),
-                        text(invite_summary(invite)).size(12).color(theme::MUTED),
-                    ]
-                    .spacing(6),
-                )
-                .padding(14)
-                .width(Length::Fill)
-                .style(|_| section_style()),
-            );
-        }
-        let now = chrono::Utc::now();
-        let active: Vec<_> = d.history.iter().filter(|i| i.active(now)).collect();
-        if !active.is_empty() {
-            let rows = active.into_iter().map(|invite| {
-                let mut info = column![text(invite.code.clone()).size(14).font(bold())].spacing(2);
-                if let Some(note) = &invite.note {
-                    info = info.push(text(note.clone()).size(12));
-                }
-                row![
-                    info.push(text(invite_summary(invite)).size(12).color(theme::MUTED))
-                        .width(Length::Fill),
-                    button(text("Copiar").size(12))
-                        .padding([4, 10])
-                        .on_press(Msg::CopyInvite(invite.code.clone()))
-                        .style(theme::secondary_button),
-                    button(text("Revogar").size(12))
-                        .padding([4, 10])
-                        .on_press(Msg::RevokeInvite(invite.code.clone()))
-                        .style(theme::danger_button),
-                ]
-                .spacing(8)
-                .padding([6, 12])
-                .align_y(iced::Alignment::Center)
-                .into()
-            });
-            col = col.push(
-                column![
-                    heading("CONVITES ATIVOS"),
-                    container(scrollable(Column::with_children(rows)))
-                        .max_height(170.0)
-                        .style(|_| section_style()),
-                ]
-                .spacing(6),
-            );
-        }
-        if !d.history.is_empty() {
-            let cell = |value: String, width: f32, color: Option<iced::Color>| {
-                container(text(value).size(12).color_maybe(color)).width(width)
-            };
-            let head = row![
-                cell("CÓDIGO".into(), 100.0, Some(theme::MUTED)),
-                cell("VENCIMENTO".into(), 150.0, Some(theme::MUTED)),
-                cell("RESTAM".into(), 90.0, Some(theme::MUTED)),
-                text("OBSERVAÇÃO").size(12).color(theme::MUTED),
-            ]
-            .padding([6, 12]);
-            let rows = d.history.iter().map(|invite| {
-                let on = invite.active(now);
-                let faded = (!on).then_some(theme::MUTED);
-                row![
-                    cell(invite.code.clone(), 100.0, faded),
-                    cell(expiry_label(invite, now), 150.0, faded),
-                    cell(remaining_label(invite), 90.0, faded),
-                    text(invite.note.clone().unwrap_or_default()).size(12).color_maybe(faded),
-                ]
-                .padding([4, 12])
-                .into()
-            });
-            col = col.push(
-                column![
-                    heading("HISTÓRICO (30 DIAS)"),
-                    container(column![
-                        head,
-                        scrollable(Column::with_children(rows)).height(Length::Shrink)
-                    ])
-                    .max_height(220.0)
-                    .style(|_| section_style()),
-                ]
-                .spacing(6),
-            );
-        }
         container(col.push(row![
+            button(text!("Convites criados ({})", d.history.len()))
+                .padding([6, 14])
+                .on_press(Msg::InviteList(true))
+                .style(theme::secondary_button),
             space().width(Length::Fill),
             button("Fechar").padding([6, 14]).on_press(Msg::CloseInvite),
         ]))
         .padding(24)
-        .width(620)
+        .width(460)
         .style(|_| card_style())
         .into()
     }
@@ -5979,6 +5905,93 @@ fn message_text_style(theme: &iced::Theme, status: text_editor::Status) -> text_
         border: Border::default(),
         ..text_editor::default(theme, status)
     }
+}
+
+/// Convites criados: os ativos, para copiar ou revogar, e o histórico de 30 dias.
+fn created_invites_dialog(d: &InviteDialog) -> Element<'_, Msg> {
+    let mut col = column![text("Convites criados").size(20).font(bold())].spacing(14);
+    if d.history.is_empty() {
+        col = col.push(text("Nenhum convite nos últimos 30 dias.").size(13).color(theme::MUTED));
+    }
+    let now = chrono::Utc::now();
+    let active: Vec<_> = d.history.iter().filter(|i| i.active(now)).collect();
+    if !active.is_empty() {
+        let rows = active.into_iter().map(|invite| {
+            let mut info = column![text(invite.code.clone()).size(14).font(bold())].spacing(2);
+            if let Some(note) = &invite.note {
+                info = info.push(text(note.clone()).size(12));
+            }
+            row![
+                info.push(text(invite_summary(invite)).size(12).color(theme::MUTED))
+                    .width(Length::Fill),
+                button(text("Copiar").size(12))
+                    .padding([4, 10])
+                    .on_press(Msg::CopyInvite(invite.code.clone()))
+                    .style(theme::secondary_button),
+                button(text("Revogar").size(12))
+                    .padding([4, 10])
+                    .on_press(Msg::RevokeInvite(invite.code.clone()))
+                    .style(theme::danger_button),
+            ]
+            .spacing(8)
+            .padding([6, 12])
+            .align_y(iced::Alignment::Center)
+            .into()
+        });
+        col = col.push(
+            column![
+                heading("CONVITES ATIVOS"),
+                container(scrollable(Column::with_children(rows)))
+                    .max_height(170.0)
+                    .style(|_| section_style()),
+            ]
+            .spacing(6),
+        );
+    }
+    if !d.history.is_empty() {
+        let cell = |value: String, width: f32, color: Option<iced::Color>| {
+            container(text(value).size(12).color_maybe(color)).width(width)
+        };
+        let head = row![
+            cell("CÓDIGO".into(), 100.0, Some(theme::MUTED)),
+            cell("VENCIMENTO".into(), 150.0, Some(theme::MUTED)),
+            cell("RESTAM".into(), 90.0, Some(theme::MUTED)),
+            text("OBSERVAÇÃO").size(12).color(theme::MUTED),
+        ]
+        .padding([6, 12]);
+        let rows = d.history.iter().map(|invite| {
+            let on = invite.active(now);
+            let faded = (!on).then_some(theme::MUTED);
+            row![
+                cell(invite.code.clone(), 100.0, faded),
+                cell(expiry_label(invite, now), 150.0, faded),
+                cell(remaining_label(invite), 90.0, faded),
+                text(invite.note.clone().unwrap_or_default()).size(12).color_maybe(faded),
+            ]
+            .padding([4, 12])
+            .into()
+        });
+        col = col.push(
+            column![
+                heading("HISTÓRICO (30 DIAS)"),
+                container(column![
+                    head,
+                    scrollable(Column::with_children(rows)).height(Length::Shrink)
+                ])
+                .max_height(220.0)
+                .style(|_| section_style()),
+            ]
+            .spacing(6),
+        );
+    }
+    container(col.push(row![
+        space().width(Length::Fill),
+        button("Fechar").padding([6, 14]).on_press(Msg::InviteList(false)),
+    ]))
+    .padding(24)
+    .width(620)
+    .style(|_| card_style())
+    .into()
 }
 
 /// O Esc, mesmo com um campo em foco: o campo só perde o foco, e o diálogo fecharia no segundo.
