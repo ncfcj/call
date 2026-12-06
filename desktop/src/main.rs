@@ -31,8 +31,8 @@ use chat::Chat;
 use iced::{
     Element, Length, Size, Subscription, Task,
     widget::{
-        button, center, column, container, mouse_area, opaque, progress_bar, row, space, stack,
-        text, text_input,
+        button, center, column, container, opaque, progress_bar, row, space, stack, text,
+        text_input,
     },
 };
 use proto::{LoginRequest, RegisterRequest, User};
