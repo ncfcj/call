@@ -33,6 +33,7 @@ use proto::{
 };
 
 use crate::{
+    chime::{self, Chime},
     dm_call::{self, DmCall},
     friends, gateway,
     mic_test::MicTest,
@@ -40,7 +41,7 @@ use crate::{
     ptt::{self, Ptt},
     ringtone::{self, Clip, Ringer},
     screen,
-    settings::{self, Alerts, Settings},
+    settings::{self, Alerts, Settings, VoiceSounds},
     taskbar, theme,
     voice::{self, Call, Device},
 };
@@ -145,6 +146,13 @@ pub enum Msg {
     Mode(InputKind),
     /// A barra de sensibilidade mudou (desliga o automático); `ThresholdSaved` ao soltar.
     Threshold(i16),
+    /// Liga ou desliga os sons de entrada e saída da sala de voz.
+    VoiceSounds(bool),
+    /// O volume desses sons, enquanto arrasta; ao soltar, `VoiceSoundsSaved` grava.
+    VoiceSoundsVolume(u8),
+    VoiceSoundsSaved,
+    /// Toca o som de entrada, para ouvir o volume.
+    PreviewChime,
     ThresholdSaved,
     Auto(bool),
     /// Liga ou desliga o "Testar microfone".
@@ -462,6 +470,9 @@ pub struct Chat {
     /// O número no ícone da barra de tarefas (0 apagado).
     taskbar: usize,
     alerts: Alerts,
+    voice_sounds: VoiceSounds,
+    /// O último som de entrada ou saída de cada pessoa.
+    chime_throttle: chime::Throttle,
     typing: Typing,
     selected_guild: Option<GuildId>,
     selected_channel: Option<ChannelId>,
@@ -597,6 +608,8 @@ impl Chat {
             // Diferente de tudo: a primeira conta acerta o que uma sessão anterior deixou.
             taskbar: usize::MAX,
             alerts: saved.alerts,
+            voice_sounds: saved.voice_sounds,
+            chime_throttle: chime::Throttle::default(),
             typing: Typing::default(),
             selected_guild: None,
             selected_channel: None,
@@ -1628,6 +1641,13 @@ impl Chat {
                 self.input_mode.threshold_db = db;
                 self.apply_input_mode();
             }
+            Msg::VoiceSounds(on) => {
+                self.voice_sounds.on = on;
+                self.save_settings();
+            }
+            Msg::VoiceSoundsVolume(volume) => self.voice_sounds.volume = volume,
+            Msg::VoiceSoundsSaved => self.save_settings(),
+            Msg::PreviewChime => self.play_chime(Chime::Join),
             Msg::ThresholdSaved => {
                 self.save_settings();
                 log::info!("voz: modo de entrada {}", self.input_mode.encode());
@@ -1963,6 +1983,12 @@ impl Chat {
         });
     }
 
+    /// Toca o som de entrada ou saída na saída escolhida, no volume das Configurações.
+    fn play_chime(&self, chime: Chime) {
+        let gain = f32::from(self.voice_sounds.volume) / 100.0;
+        ringtone::play_once(self.prefs.output.clone(), chime.clip(), gain);
+    }
+
     fn apply_controls(&mut self) {
         self.send_voice_state();
         self.apply_mic();
@@ -2018,6 +2044,7 @@ impl Chat {
             volumes: self.volumes.clone(),
             read: self.read.clone(),
             alerts: self.alerts,
+            voice_sounds: self.voice_sounds,
             ringtone: self.ringtone.as_ref().map(|(name, _)| name.clone()),
             call_keys: self.call_keys.clone(),
             // A versão vista é do `main`; aqui só não pode se perder.
@@ -2198,11 +2225,26 @@ impl Chat {
                 return Task::batch(tasks);
             }
             ServerEvent::VoiceStateUpdate(state) => {
+                let mine = self
+                    .call
+                    .as_ref()
+                    .filter(|c| c.guild == Some(state.guild_id))
+                    .map(|c| c.channel);
                 let guild = self.voice_states.entry(state.guild_id).or_default();
+                let old = guild.get(&state.user_id).and_then(|s| s.channel_id);
                 match state.channel_id {
                     Some(_) => guild.insert(state.user_id, state),
                     None => guild.remove(&state.user_id),
                 };
+                let me = self.me.id == state.user_id;
+                if let Some(chime) = chime::chime_for(me, mine, old, state.channel_id)
+                    && self.voice_sounds.on
+                    && !self.controls.deafened
+                    // Os seus não contam: trocar de servidor toca a saída e logo a entrada.
+                    && (me || self.chime_throttle.allow(state.user_id, Instant::now()))
+                {
+                    self.play_chime(chime);
+                }
                 if state.channel_id.is_some() {
                     return self.ensure_member(state.guild_id, state.user_id);
                 }
@@ -4262,6 +4304,27 @@ impl Chat {
                     .into(),
             ),
             option("Modo de entrada", input.into()),
+            option(
+                "Sons de entrada e saída",
+                column![
+                    checkbox(self.voice_sounds.on)
+                        .label("Tocar quando alguém entra ou sai da sua sala de voz")
+                        .on_toggle(Msg::VoiceSounds),
+                    row![
+                        slider(0..=100, self.voice_sounds.volume, Msg::VoiceSoundsVolume)
+                            .on_release(Msg::VoiceSoundsSaved),
+                        text!("{}%", self.voice_sounds.volume).size(13).width(40),
+                        button(text("Ouvir").size(13))
+                            .padding([4, 12])
+                            .on_press(Msg::PreviewChime)
+                            .style(theme::secondary_button),
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Alignment::Center),
+                ]
+                .spacing(8)
+                .into(),
+            ),
             option("Teste", test.into()),
         ]
         .spacing(24)

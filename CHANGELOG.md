@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.20.0
+
+- Um som curto toca quando alguém entra ou sai da sua sala de voz: o de entrada sobe, e o de saída desce.
+- Em Configurações > Áudio, dá para desligar esses sons ou mudar o volume deles.
+
 ## 0.19.0
 
 - Escreva uma observação no convite ao gerar, para lembrar para quem ele é.

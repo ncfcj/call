@@ -3,7 +3,16 @@
 //! por um áudio dela (mp3, wav, ogg, opus ou flac) de até [`MAX_SECS`]. Sai pela saída escolhida nas
 //! Configurações pelo `cpal`, como o teste do microfone.
 
-use std::{fs::File, path::Path, sync::Arc, sync::mpsc};
+use std::{
+    fs::File,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
 
 use cpal::{
     FromSample, SampleFormat, SizedSample,
@@ -60,7 +69,7 @@ impl Ringer {
     pub fn start(output: Option<String>, clip: Option<Arc<Clip>>) -> Result<Self, String> {
         let (stop, stopped) = mpsc::channel::<()>();
         let (ready, started) = mpsc::channel::<Result<(), String>>();
-        std::thread::spawn(move || match open(output.as_deref(), clip) {
+        std::thread::spawn(move || match open(output.as_deref(), |rate| Source::new(clip, rate)) {
             Ok(stream) => {
                 let _ = ready.send(Ok(()));
                 let _ = stopped.recv();
@@ -73,6 +82,29 @@ impl Ringer {
         started.recv().map_err(|_| "o toque não abriu".to_owned())??;
         Ok(Self { stop: Some(stop) })
     }
+}
+
+/// Quantos sons curtos (entrada e saída da sala) tocam ao mesmo tempo, no máximo.
+const MAX_SHORT: usize = 3;
+static SHORT_PLAYING: AtomicUsize = AtomicUsize::new(0);
+
+/// Toca `clip` uma vez, com o ganho `gain`, numa thread própria que fecha a saída no fim. Com
+/// [`MAX_SHORT`] já tocando, o som é descartado.
+pub fn play_once(output: Option<String>, clip: Arc<Clip>, gain: f32) {
+    if SHORT_PLAYING.fetch_add(1, Ordering::SeqCst) >= MAX_SHORT {
+        SHORT_PLAYING.fetch_sub(1, Ordering::SeqCst);
+        return;
+    }
+    #[allow(clippy::cast_precision_loss)] // poucos segundos
+    let secs = clip.samples.len() as f32 / clip.rate.max(1) as f32;
+    std::thread::spawn(move || {
+        match open(output.as_deref(), |rate| Source::once(clip, rate, gain)) {
+            // Um respiro depois do fim, para o buffer da saída esvaziar antes de fechar.
+            Ok(_stream) => std::thread::sleep(Duration::from_secs_f32(secs + 0.2)),
+            Err(err) => log::warn!("som curto: {err}"),
+        }
+        SHORT_PLAYING.fetch_sub(1, Ordering::SeqCst);
+    });
 }
 
 impl Drop for Ringer {
@@ -202,6 +234,13 @@ enum Source {
         pos: f64,
         step: f64,
     },
+    /// Como o `Clip`, mas uma vez só, com ganho: no fim, silêncio.
+    Once {
+        clip: Arc<Clip>,
+        pos: f64,
+        step: f64,
+        gain: f32,
+    },
 }
 
 impl Source {
@@ -219,6 +258,11 @@ impl Source {
                 Self::Tone { frame: 0, cycle: cycle.max(1), rate }
             }
         }
+    }
+
+    fn once(clip: Arc<Clip>, out_rate: u32, gain: f32) -> Self {
+        let step = f64::from(clip.rate) / f64::from(out_rate.max(1));
+        Self::Once { clip, pos: 0.0, step, gain }
     }
 
     fn next(&mut self) -> f32 {
@@ -242,18 +286,25 @@ impl Source {
                 *pos = (*pos + *step) % wrap;
                 a + (b - a) * frac
             }
+            Self::Once { clip, pos, step, gain } => {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let i = *pos as usize;
+                let Some(&a) = clip.samples.get(i) else { return 0.0 };
+                *pos += *step;
+                a * *gain
+            }
         }
     }
 }
 
-fn open(output: Option<&str>, clip: Option<Arc<Clip>>) -> Result<cpal::Stream, String> {
+fn open(output: Option<&str>, source: impl FnOnce(u32) -> Source) -> Result<cpal::Stream, String> {
     let host = cpal::default_host();
     let saved = output
         .and_then(|id| host.output_devices().ok()?.find(|d| d.id().is_ok_and(|d| d.id() == id)));
     let device = saved.or_else(|| host.default_output_device()).ok_or("nenhuma saída")?;
     let config = device.default_output_config().map_err(|e| e.to_string())?;
     let channels = usize::from(config.channels());
-    let source = Source::new(clip, config.sample_rate());
+    let source = source(config.sample_rate());
     let stream = match config.sample_format() {
         SampleFormat::F32 => stream::<f32>(&device, &config.config(), channels, source),
         SampleFormat::I16 => stream::<i16>(&device, &config.config(), channels, source),
