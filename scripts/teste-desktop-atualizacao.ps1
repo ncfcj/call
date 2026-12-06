@@ -51,7 +51,7 @@ try {
     Write-Host "  1. Abre a tela 'Atualizando o Call', com 'Versão <a atual> → v9.9.9' e as duas novidades."
     Write-Host "  2. Logo depois, mostra que a atualização falhou, com 'Tentar de novo' e 'Continuar sem atualizar'."
     Write-Host "  3. 'Continuar sem atualizar' leva ao app, com a faixa 'A versão v9.9.9 ... está disponível' no topo."
-    Write-Host "  4. 'Ver novidades' na faixa abre a lista; 'Ok', Esc ou um clique fora fecha."
+    Write-Host "  4. 'Ver novidades' na faixa abre a lista; 'Ok' ou Esc fecha."
     $env:CALL_API_URL = $Api
     $env:CALL_UPDATE_URL = "${base}latest.json"
     cargo run -q -p call-desktop
@@ -64,7 +64,7 @@ $itens = @(
     "a tela de atualização mostrou a versão nova e as duas novidades",
     "a falha mostrou o erro com 'Tentar de novo' e 'Continuar sem atualizar'",
     "'Continuar sem atualizar' levou ao app com a faixa no topo",
-    "'Ver novidades' abriu a lista, e 'Ok', Esc e o clique fora a fecharam"
+    "'Ver novidades' abriu a lista, e 'Ok' e Esc a fecharam"
 )
 foreach ($item in $itens) {
     $resposta = Read-Host "Confere: $($item)? (s/n)"

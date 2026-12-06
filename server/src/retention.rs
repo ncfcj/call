@@ -1,4 +1,5 @@
-//! Retenção: apaga de vez as mensagens mais velhas que `MESSAGE_TTL_DAYS`.
+//! Retenção: apaga de vez as mensagens mais velhas que `MESSAGE_TTL_DAYS` e os convites que não
+//! dão mais entrada.
 
 use std::time::Duration;
 
@@ -19,6 +20,10 @@ pub async fn run(db: PgPool, ttl_days: u32) {
         match purge(&db, ttl_days, Utc::now()).await {
             Ok(deleted) => tracing::info!(deleted, ttl_days, "expurgo de mensagens"),
             Err(err) => tracing::error!(error = ?err, "falha no expurgo de mensagens"),
+        }
+        match purge_invites(&db).await {
+            Ok(deleted) => tracing::info!(deleted, "expurgo de convites"),
+            Err(err) => tracing::error!(error = ?err, "falha no expurgo de convites"),
         }
     }
 }
@@ -42,6 +47,15 @@ pub async fn purge(db: &PgPool, ttl_days: u32, now: DateTime<Utc>) -> sqlx::Resu
         }
         deleted += batch;
     }
+}
+
+/// Apaga os convites vencidos há mais de 30 dias: até lá, ficam no histórico do diálogo de
+/// convite. Devolve quantos apagou.
+pub async fn purge_invites(db: &PgPool) -> sqlx::Result<u64> {
+    sqlx::query("DELETE FROM guild_invites WHERE expires_at <= now() - interval '30 days'")
+        .execute(db)
+        .await
+        .map(|r| r.rows_affected())
 }
 
 /// Menor UUIDv7 possível em `at`: os 48 bits mais altos são o tempo em milissegundos.

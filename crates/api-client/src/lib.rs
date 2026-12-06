@@ -249,6 +249,17 @@ impl ApiClient {
         self.json(Method::POST, &format!("/guilds/{guild}/invites"), Some(req)).await
     }
 
+    /// `GET /guilds/{id}/invites`: os convites que ainda valem (só o dono e os moderadores).
+    pub async fn invites(&self, guild: GuildId) -> ApiResult<Vec<Invite>> {
+        self.get(&format!("/guilds/{guild}/invites")).await
+    }
+
+    /// `DELETE /guilds/{id}/invites/{code}`: revoga um convite (só o dono e os moderadores).
+    pub async fn revoke_invite(&self, guild: GuildId, code: &str) -> ApiResult<()> {
+        let path = format!("/guilds/{guild}/invites/{code}");
+        self.send(Method::DELETE, &path, None::<&()>).await.map(drop)
+    }
+
     /// `DELETE /guilds/{id}`: apaga o servidor (só o dono).
     pub async fn delete_guild(&self, guild: GuildId) -> ApiResult<()> {
         self.send(Method::DELETE, &format!("/guilds/{guild}"), None::<&()>).await.map(drop)

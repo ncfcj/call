@@ -25,30 +25,22 @@ Write-Host "   Clique no + da barra dos servidores."
 Confirm-Step "o diálogo abriu por cima do app, com a sombra, e a engrenagem e os servidores não respondem ao clique"
 Write-Host "   Clique no campo 'Nome do servidor', digite algo e aperte Esc."
 Confirm-Step "o diálogo fechou já no primeiro Esc"
-Write-Host "   Abra de novo e clique na sombra, fora do diálogo."
-Confirm-Step "o diálogo fechou"
 
 Write-Host "2. Restrições do canal." -ForegroundColor Cyan
 Write-Host "   Botão direito num canal de texto do seu servidor > Restrições."
 Confirm-Step "as restrições abriram como modal, por cima do chat, e o app atrás não responde ao clique"
 Write-Host "   Marque uma caixa e aperte Esc. Abra de novo."
 Confirm-Step "fechou sem salvar: a caixa voltou como estava"
-Write-Host "   Clique na sombra, fora do diálogo."
-Confirm-Step "o diálogo fechou"
 
 Write-Host "3. Um diálogo por cima do outro." -ForegroundColor Cyan
 Write-Host "   Abra a engrenagem > Servidor > Excluir servidor (o 'tem certeza?'), e aperte Esc uma vez."
 Confirm-Step "só o 'tem certeza?' fechou; as Configurações continuam abertas"
-Write-Host "   Abra o 'tem certeza?' de novo e clique na sombra, fora dele."
-Confirm-Step "só o 'tem certeza?' fechou de novo"
 Write-Host "   Aperte Esc."
 Confirm-Step "as Configurações fecharam"
 
 Write-Host "4. Os outros diálogos." -ForegroundColor Cyan
 Write-Host "   Abra e feche com Esc, um de cada vez: Convite, Moderação, adicionar amigo (+ ao lado de Amigos)."
 Confirm-Step "cada um fechou com um Esc"
-Write-Host "   Abra os mesmos e feche clicando na sombra, fora do diálogo."
-Confirm-Step "cada um fechou com o clique fora"
 Write-Host "   Botão direito num membro ou num servidor (o menu) e Esc."
 Confirm-Step "o menu fechou"
 

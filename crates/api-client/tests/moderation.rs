@@ -88,7 +88,8 @@ async fn moderation_routes_send_the_right_requests() {
     api.remove_from_voice(CHANNEL, USER).await.unwrap();
     assert_eq!(api.transfer_ownership(GUILD, USER).await.unwrap().id, GUILD);
     api.delete_guild(GUILD).await.unwrap();
-    let req = CreateInviteRequest { expires_in: InviteDuration::OneHour, max_uses: Some(5) };
+    let req =
+        CreateInviteRequest { expires_in: InviteDuration::OneHour, max_uses: Some(5), note: None };
     let invite = api.create_invite(GUILD, &req).await.unwrap();
     assert_eq!((invite.code.as_str(), invite.max_uses, invite.uses), ("hCXDYXjN", Some(5), 0));
     let got = api.restrictions(CHANNEL).await.unwrap();
