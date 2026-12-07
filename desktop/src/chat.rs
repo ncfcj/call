@@ -2880,7 +2880,7 @@ impl Chat {
             layers.push(modal(share_dialog(picker)));
         }
         if let Some(share) = self.quality_open.then(|| self.call.as_ref()?.share()).flatten() {
-            layers.push(modal(quality_dialog(share.quality)));
+            layers.push(modal(quality_dialog(share.quality, share.source_size)));
         }
         // Atendido aqui, o diálogo some enquanto a sala conecta.
         if let Some(call) = self.dm_call.as_ref().filter(|c| c.ringing_me() && !c.mine) {
@@ -5551,12 +5551,15 @@ fn share_dialog<'a>(picker: &'a SharePicker) -> Element<'a, Msg> {
             border: Border { radius: 6.0.into(), ..Border::default() },
             ..panel(iced::Color::BLACK)
         });
-        button(column![preview, one_line_label(&s.title)].spacing(6))
-            .width(Length::FillPortion(1))
-            .padding(8)
-            .on_press(Msg::Share(s.clone()))
-            .style(|t, st| row_button(t, st, false))
-            .into()
+        button(
+            column![preview, one_line(s.title.clone(), &s.title, 13.0, Font::DEFAULT, None)]
+                .spacing(6),
+        )
+        .width(Length::FillPortion(1))
+        .padding(8)
+        .on_press(Msg::Share(s.clone()))
+        .style(|t, st| row_button(t, st, false))
+        .into()
     };
     let shown: Vec<&screen::Source> =
         picker.sources.iter().filter(|s| s.window == picker.windows).collect();
@@ -5612,27 +5615,35 @@ fn share_dialog<'a>(picker: &'a SharePicker) -> Element<'a, Msg> {
     )
 }
 
-/// A qualidade da transmissão no ar: escolher uma recomeça a transmissão nela.
-fn quality_dialog<'a>(now: screen::Quality) -> Element<'a, Msg> {
+/// A qualidade da transmissão no ar: escolher uma recomeça a transmissão nela. As que passam
+/// da fonte (`source`, quando medida) ficam desligadas: dariam a mesma imagem.
+fn quality_dialog<'a>(now: screen::Quality, source: Option<(u32, u32)>) -> Element<'a, Msg> {
     let mut list = Column::new().spacing(4);
     for quality in screen::QUALITIES {
         let selected = quality == now;
+        let above = source.is_some_and(|s| quality.capped(s) != quality);
         list = list.push(
             button(text(quality.to_string()).size(14))
                 .width(Length::Fill)
                 .padding([8, 12])
-                .on_press(Msg::Restream(quality))
+                .on_press_maybe((!above).then_some(Msg::Restream(quality)))
                 .style(move |t, st| row_button(t, st, selected)),
         );
     }
+    let hint = match source {
+        Some((w, h)) => format!(
+            "A fonte é {w}x{h}: as qualidades acima dela ficam desligadas. Mais alta pesa mais na rede de todos."
+        ),
+        None => {
+            "A resolução nunca passa a da tela. Mais alta pesa mais na rede de todos.".to_owned()
+        }
+    };
     dialog_card(
         360,
         500,
         column![
             text("Qualidade da transmissão").size(20).font(bold()),
-            text("A resolução nunca passa a da tela. Mais alta pesa mais na rede de todos.")
-                .size(13)
-                .color(theme::MUTED),
+            text(hint).size(13).color(theme::MUTED),
             scrollable(list).height(Length::Fill),
             row![
                 space().width(Length::Fill),
@@ -5657,11 +5668,6 @@ fn volume_slider<'a>(key: String, volume: u16) -> Element<'a, Msg> {
     .spacing(8)
     .align_y(iced::Alignment::Center)
     .into()
-}
-
-/// O nome de uma tela ou janela embaixo da miniatura, numa linha só.
-fn one_line_label(title: &str) -> Element<'_, Msg> {
-    text(title).size(13).wrapping(text::Wrapping::None).into()
 }
 
 /// Item de menu com ícone. `color` pinta o texto (vermelho no que é perigoso).

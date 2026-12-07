@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.21.2
+
+- Compartilhar a tela nunca transmite acima da resolução dela: uma tela 1440p em "4K" sai em 1440p, sem gastar a rede de um 4K.
+- No diálogo de compartilhar, os nomes compridos das janelas terminam em "..." e aparecem inteiros ao passar o mouse.
+
 ## 0.21.1
 
 - A chamada passa a tocar em qualquer saída de som do Windows, inclusive as configuradas em 192 kHz, que antes ficavam mudas.
