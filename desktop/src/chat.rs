@@ -22,6 +22,7 @@ use iced::{
         text_editor, text_input, tooltip,
     },
 };
+use livekit::{prelude::TrackDimension, track::VideoQuality};
 use proto::{
     Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
     CreateInviteRequest, Dm, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
@@ -282,6 +283,10 @@ pub enum Msg {
     Watch(Option<String>),
     /// "Assistir à transmissão" no menu de alguém: entra no canal dele, se precisar, e assiste.
     WatchUser(GuildId, UserId),
+    /// O botão da resolução da tela assistida: abre o menu das camadas no cursor.
+    WatchMenu,
+    /// A camada pedida da tela assistida (o índice em `screen::layers`), ou a automática (`None`).
+    WatchLayer(Option<usize>),
     /// Um quadro da tela assistida ou da sua prévia.
     ScreenFrame(Feed, iced::widget::image::Handle),
     /// O quadro já está na GPU: pode trocar o que aparece sem piscar.
@@ -582,6 +587,10 @@ pub struct Chat {
     pending_watch: Option<String>,
     /// O menu de opções da sua transmissão, aberto neste ponto.
     share_menu: Option<Point>,
+    /// O menu da resolução da tela assistida, aberto neste ponto.
+    watch_menu: Option<Point>,
+    /// A camada pedida e a faixa (sid) em que vale: outra transmissão volta à automática.
+    watch_layer: Option<(String, usize)>,
     /// O diálogo de qualidade da transmissão no ar.
     quality_open: bool,
     /// Na tela cheia, o mouse está na faixa dos controles; fora dela, eles ficam até `hud_until`.
@@ -693,6 +702,8 @@ impl Chat {
             fullscreen: false,
             pending_watch: None,
             share_menu: None,
+            watch_menu: None,
+            watch_layer: None,
             quality_open: false,
             hud_hover: false,
             hud_until: Instant::now(),
@@ -1419,6 +1430,8 @@ impl Chat {
             Msg::Watch(who) => {
                 self.watched_frames = Frames::default();
                 self.pending_watch = None;
+                self.watch_menu = None;
+                self.watch_layer = None;
                 if let Some(call) = &mut self.call {
                     call.watching = who;
                     call.refresh(self.controls.deafened, &self.volumes);
@@ -1445,6 +1458,20 @@ impl Chat {
                     // Assiste quando a sala conectar e a tela dele aparecer.
                     self.pending_watch = Some(identity);
                     return join;
+                }
+            }
+            Msg::WatchMenu => {
+                let _ = self.handle(Msg::CloseMenu);
+                self.watch_menu = Some(self.cursor);
+            }
+            Msg::WatchLayer(choice) => {
+                self.watch_menu = None;
+                if let Some(publication) = self.call.as_ref().and_then(Call::watched_publication) {
+                    // A automática pede a maior: o servidor desce sozinho se a banda não der.
+                    let quality = choice.map_or(VideoQuality::High, screen::layer_quality);
+                    publication.set_video_quality(quality);
+                    self.watch_layer = choice.map(|i| (publication.sid().to_string(), i));
+                    log::info!("tela: pedindo a camada {quality:?}");
                 }
             }
             Msg::ScreenFrame(feed, frame) => {
@@ -1893,6 +1920,7 @@ impl Chat {
             }
             Msg::CloseMenu => {
                 self.share_menu = None;
+                self.watch_menu = None;
                 self.guild_menu = None;
                 self.volume_open = None;
                 self.member_menu = None;
@@ -2892,7 +2920,8 @@ impl Chat {
             .or_else(|| self.channel_menu_view())
             .or_else(|| self.friend_menu_view())
             .or_else(|| self.volume_menu())
-            .or_else(|| self.share_menu_view());
+            .or_else(|| self.share_menu_view())
+            .or_else(|| self.watch_menu_view());
         if layers.len() == 1
             && let Some(menu) = menu
         {
@@ -3042,6 +3071,64 @@ impl Chat {
             .spacing(2)
             .into()
         }))
+    }
+
+    /// O menu da resolução da tela assistida: a que chega, a do host e as camadas dele.
+    fn watch_menu_view(&self) -> Option<Element<'_, Msg>> {
+        let at = self.watch_menu?;
+        let publication = self.call.as_ref()?.watched_publication()?;
+        let TrackDimension(w, h) = publication.dimension();
+        let sid = publication.sid().to_string();
+        let chosen = self.watch_layer.as_ref().filter(|(s, _)| *s == sid).map(|(_, i)| *i);
+        let label = screen::watching_label(self.watched_size(), (w, h));
+        let layers = screen::layers((w, h));
+        #[allow(clippy::cast_precision_loss)]
+        let height = 60.0 + 32.0 * (layers.len() + 1) as f32;
+        Some(menu_at(at, height, move || {
+            let entry = |name: String, choice: Option<usize>| {
+                button(text(name).size(13))
+                    .width(Length::Fill)
+                    .padding([6, 8])
+                    .on_press(Msg::WatchLayer(choice))
+                    .style(move |t, st| row_button(t, st, chosen == choice))
+            };
+            let mut list = column![
+                text("Resolução").font(bold()),
+                text(label.clone()).size(12).color(theme::MUTED),
+                entry("Automática".to_owned(), None),
+            ]
+            .spacing(2);
+            for (i, (_, lh)) in layers.iter().enumerate().rev() {
+                list = list.push(entry(format!("{lh}p"), Some(i)));
+            }
+            list.into()
+        }))
+    }
+
+    /// O tamanho do quadro da tela assistida que está na tela.
+    fn watched_size(&self) -> Option<(u32, u32)> {
+        let size = self.watched_frames.shown.as_ref()?.size();
+        Some((size.width, size.height))
+    }
+
+    /// O botão com a resolução que chega da tela assistida. Desligado quando o host não manda
+    /// camadas (uma versão antiga do app).
+    fn watch_quality_button<'a>(&self, call: &Call) -> Element<'a, Msg> {
+        let label = self.watched_size().map_or("...".to_owned(), |(_, h)| format!("{h}p"));
+        let layered = call.watched_publication().is_some_and(|p| p.simulcasted());
+        let tip = if layered {
+            "Resolução que você vê"
+        } else {
+            "Quem transmite usa uma versão sem escolha de resolução"
+        };
+        bar_tip(
+            button(center(text(label).size(13).font(bold())))
+                .height(44)
+                .padding([0, 14])
+                .on_press_maybe(layered.then_some(Msg::WatchMenu))
+                .style(theme::secondary_button),
+            tip,
+        )
     }
 
     /// O menu do botão direito num membro da lista: as ações de moderação que você pode fazer,
@@ -3568,8 +3655,9 @@ impl Chat {
         let sharing = call.is_some_and(Call::sharing);
         let share = share_button(sharing, call.is_some_and(|c| c.room().is_some()), 44.0);
         let mut controls = row![mic, sound, share].spacing(8);
-        if call.is_some_and(|c| c.watching.is_some()) {
+        if let Some(call) = call.filter(|c| c.watching.is_some()) {
             controls = controls
+                .push(self.watch_quality_button(call))
                 .push(round_button(
                     SCREEN_OFF,
                     "Parar de assistir",

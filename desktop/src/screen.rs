@@ -18,8 +18,9 @@ use iced::{
     widget::image,
 };
 use livekit::{
-    options::{TrackPublishOptions, VideoEncoding},
+    options::{TrackPublishOptions, VideoEncoding, VideoPreset},
     prelude::{LocalAudioTrack, LocalTrack, LocalVideoTrack, Room, TrackSource},
+    track::VideoQuality,
     webrtc::{
         audio_frame::AudioFrame,
         audio_source::{AudioSourceOptions, RtcAudioSource, native::NativeAudioSource},
@@ -120,6 +121,42 @@ impl Quality {
 /// Uns 0,05 bit por pixel por quadro: 1080p 60 fps dá uns 6 Mbps.
 fn bitrate((w, h): (u32, u32), fps: u32) -> u64 {
     u64::from(w) * u64::from(h) * u64::from(fps) / 20
+}
+
+/// As camadas do simulcast de uma transmissão publicada em `size`, da menor para a maior, como
+/// o SDK as monta: com o lado maior a partir de 960 px, três (um quarto, metade e a inteira); de
+/// 480 a 959, duas; abaixo, só a inteira.
+pub fn layers(size: (u32, u32)) -> Vec<(u32, u32)> {
+    let (w, h) = size;
+    let part = |d: u32| fit(w, h, (w / d, h / d));
+    match w.max(h) {
+        960.. => vec![part(4), part(2), size],
+        480.. => vec![part(2), size],
+        _ => vec![size],
+    }
+}
+
+/// As camadas menores (sem a inteira), no fps da principal até 30 e o bitrate pela mesma regra.
+fn simulcast_presets(size: (u32, u32), fps: u32) -> Vec<VideoPreset> {
+    let fps = fps.min(30);
+    let mut all = layers(size);
+    all.pop();
+    all.into_iter()
+        .map(|(w, h)| VideoPreset::new(w, h, bitrate((w, h), fps), f64::from(fps)))
+        .collect()
+}
+
+/// A qualidade do LiveKit da camada `index` de `layers`: a de baixo é a `Low`, e assim por diante.
+pub fn layer_quality(index: usize) -> VideoQuality {
+    [VideoQuality::Low, VideoQuality::Medium, VideoQuality::High][index.min(2)]
+}
+
+/// O texto de quem assiste: a resolução que chega e a do host.
+pub fn watching_label(received: Option<(u32, u32)>, host: (u32, u32)) -> String {
+    match received {
+        Some((_, h)) => format!("Vendo em {h}p · host em {}p", host.1),
+        None => format!("Host em {}p", host.1),
+    }
 }
 
 fn kind(window: bool) -> DesktopCaptureSourceType {
@@ -252,8 +289,9 @@ pub async fn start(
             max_bitrate: bitrate(size, quality.fps),
             max_framerate: f64::from(quality.fps),
         }),
-        // Grupos pequenos: uma camada só basta.
-        simulcast: false,
+        // Quem assiste escolhe entre as camadas; sem declarar, a menor da tela sai a 3 fps.
+        simulcast: true,
+        simulcast_layers: Some(simulcast_presets(size, quality.fps)),
         ..Default::default()
     };
     let published =
@@ -529,7 +567,10 @@ impl std::hash::Hash for Feed {
 
 #[cfg(test)]
 mod tests {
-    use super::{PREVIEW, QUALITIES, Quality, bitrate, fit};
+    use super::{
+        PREVIEW, QUALITIES, Quality, VideoQuality, bitrate, fit, layer_quality, layers,
+        simulcast_presets, watching_label,
+    };
 
     #[test]
     fn fit_keeps_small_sizes_and_shrinks_big_ones_without_distortion() {
@@ -584,5 +625,37 @@ mod tests {
         // O bitrate segue o publicado: 4K numa tela 1440p gasta o de 1440p.
         let asked = q(2160, 60);
         assert_eq!(bitrate(asked.size((2560, 1440)), 60), bitrate(q(1440, 60).max(), 60));
+    }
+
+    #[test]
+    fn layers_follow_the_published_size_like_the_sdk() {
+        assert_eq!(layers((3840, 2160)), [(960, 540), (1920, 1080), (3840, 2160)]);
+        assert_eq!(layers((2560, 1440)), [(640, 360), (1280, 720), (2560, 1440)]);
+        assert_eq!(layers((3440, 1440)), [(860, 360), (1720, 720), (3440, 1440)]);
+        assert_eq!(layers((800, 600)), [(400, 300), (800, 600)]);
+        assert_eq!(layers((400, 300)), [(400, 300)]);
+        // Nunca acima do host: a maior é a publicada.
+        for size in [(3840, 2160), (1920, 1080), (800, 600), (400, 300)] {
+            assert_eq!(layers(size).last(), Some(&size));
+            assert!(layers(size).windows(2).all(|w| w[0].1 < w[1].1));
+        }
+        // As menores vão ao SDK sem a inteira, a no máximo 30 fps.
+        let presets = simulcast_presets((3840, 2160), 60);
+        let sizes: Vec<_> = presets.iter().map(|p| (p.width, p.height)).collect();
+        assert_eq!(sizes, [(960, 540), (1920, 1080)]);
+        assert!(presets.iter().all(|p| p.encoding.max_framerate == 30.0));
+        assert_eq!(presets[1].encoding.max_bitrate, bitrate((1920, 1080), 30));
+        assert!(simulcast_presets((400, 300), 30).is_empty());
+        assert_eq!(layer_quality(0), VideoQuality::Low);
+        assert_eq!(layer_quality(2), VideoQuality::High);
+    }
+
+    #[test]
+    fn watching_label_says_what_arrives_and_what_the_host_sends() {
+        assert_eq!(
+            watching_label(Some((1280, 720)), (2560, 1440)),
+            "Vendo em 720p · host em 1440p"
+        );
+        assert_eq!(watching_label(None, (2560, 1440)), "Host em 1440p");
     }
 }
