@@ -7,12 +7,12 @@
 # dados móveis, para a chamada passar por redes diferentes. No fim, o script pergunta o que
 # você viu e ouviu.
 
-param([string]$Api = "https://call-70hr.onrender.com")
+param([string]$Api = "https://callserver.com.br")
 
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\comum.ps1"
 
-Write-Host "Acordando a API (o Render free pode levar um minuto)..."
+Write-Host "Conferindo a API..."
 $health = Invoke-Api GET "/health"
 if ($health.Status -ne 200) { throw "API fora do ar em $Api" }
 Write-Host "Compilando o app (a primeira vez demora: baixa o libwebrtc)..."

@@ -3,7 +3,7 @@
 #
 # Uso (com a API rodando; por padrão a local):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-log.ps1
-#   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-log.ps1 -Api https://call-70hr.onrender.com
+#   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-log.ps1 -Api https://callserver.com.br
 
 param([string]$Api = "http://127.0.0.1:3000")
 
