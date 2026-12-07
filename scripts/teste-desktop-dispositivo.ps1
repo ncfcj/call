@@ -7,7 +7,7 @@
 # Precisa de alguém no mesmo canal de voz (a web no celular, ou outra pessoa) para ouvir você e
 # falar com você.
 
-param([string]$Api = "https://call-70hr.onrender.com")
+param([string]$Api = "https://callserver.com.br")
 
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\comum.ps1"
@@ -15,7 +15,7 @@ $ErrorActionPreference = "Stop"
 $log = Join-Path $env:APPDATA "Call\log.txt"
 $antes = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
 
-Write-Host "Acordando a API (o Render free pode levar um minuto)..."
+Write-Host "Conferindo a API..."
 $health = Invoke-Api GET "/health"
 if ($health.Status -ne 200) { throw "API fora do ar em $Api" }
 Write-Host "Compilando o app..."

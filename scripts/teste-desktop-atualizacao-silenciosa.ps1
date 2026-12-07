@@ -8,7 +8,7 @@
 # Uso (com o Call instalado e fechado; por padrão contra a API de produção):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-atualizacao-silenciosa.ps1
 
-param([string]$Api = "https://call-70hr.onrender.com", [int]$Porta = 8765)
+param([string]$Api = "https://callserver.com.br", [int]$Porta = 8765)
 
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\comum.ps1"

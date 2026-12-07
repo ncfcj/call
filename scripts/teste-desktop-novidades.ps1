@@ -6,7 +6,7 @@
 # Uso (com a API rodando; por padrão a de produção):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-novidades.ps1
 
-param([string]$Api = "https://call-70hr.onrender.com")
+param([string]$Api = "https://callserver.com.br")
 
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\comum.ps1"

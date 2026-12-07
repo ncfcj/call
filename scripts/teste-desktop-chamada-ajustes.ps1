@@ -9,7 +9,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-chamada-ajustes.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-chamada-ajustes.ps1 -Api https://outra-api
 
-param([string]$Api = "https://call-70hr.onrender.com")
+param([string]$Api = "https://callserver.com.br")
 
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\comum.ps1"

@@ -6,7 +6,7 @@
 use std::{
     fmt,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -100,11 +100,26 @@ impl Quality {
         (self.height * 16 / 9, self.height)
     }
 
-    /// Uns 0,05 bit por pixel por quadro: 1080p 60 fps dá uns 6 Mbps.
-    fn bitrate(self) -> u64 {
-        let (w, h) = self.max();
-        u64::from(w) * u64::from(h) * u64::from(self.fps) / 20
+    /// O tamanho publicado de uma fonte `source` nesta qualidade: nunca maior que a fonte.
+    fn size(self, source: (u32, u32)) -> (u32, u32) {
+        fit(source.0, source.1, self.max())
     }
+
+    /// A qualidade mais baixa, no mesmo fps, que publica `source` do mesmo tamanho que esta:
+    /// "4K 60fps" numa tela 2560x1440 é "2K 60fps".
+    pub fn capped(self, source: (u32, u32)) -> Self {
+        let size = self.size(source);
+        QUALITIES
+            .into_iter()
+            .filter(|q| q.fps == self.fps && q.height <= self.height && q.size(source) == size)
+            .min_by_key(|q| q.height)
+            .unwrap_or(self)
+    }
+}
+
+/// Uns 0,05 bit por pixel por quadro: 1080p 60 fps dá uns 6 Mbps.
+fn bitrate((w, h): (u32, u32), fps: u32) -> u64 {
+    u64::from(w) * u64::from(h) * u64::from(fps) / 20
 }
 
 fn kind(window: bool) -> DesktopCaptureSourceType {
@@ -184,6 +199,8 @@ pub struct Share {
     /// O que está no ar e como: trocar a qualidade recomeça com a mesma fonte.
     pub source: Source,
     pub quality: Quality,
+    /// O tamanho da fonte, medido no primeiro quadro (`None`: não veio a tempo).
+    pub source_size: Option<(u32, u32)>,
 }
 
 impl fmt::Debug for Share {
@@ -211,28 +228,28 @@ pub async fn start(
     audio: bool,
     quality: Quality,
 ) -> Result<Share, String> {
-    let (width, height) = quality.max();
-    let video = NativeVideoSource::new(VideoResolution { width, height }, true);
     let stop = Arc::new(AtomicBool::new(false));
     let sids = Arc::new(Mutex::new(Vec::new()));
     let (ready_tx, ready_rx) = mpsc::channel();
     let rt = tokio::runtime::Handle::current();
     {
-        let (video, stop, sids, room, source, rt) =
-            (video.clone(), stop.clone(), sids.clone(), room.clone(), source.clone(), rt.clone());
+        let (stop, sids, room, source, rt) =
+            (stop.clone(), sids.clone(), room.clone(), source.clone(), rt.clone());
         std::thread::spawn(move || {
-            capture(&source, quality, &video, &stop, &ready_tx, &rt, &room, &sids);
+            capture(&source, quality, &stop, &ready_tx, &rt, &room, &sids);
         });
     }
-    tokio::task::spawn_blocking(move || ready_rx.recv())
+    let (video, source_size) = tokio::task::spawn_blocking(move || ready_rx.recv())
         .await
         .map_err(|err| err.to_string())?
         .map_err(|_| "a captura não começou".to_owned())??;
+    let size = source_size.map_or(quality.max(), |s| quality.size(s));
+    let quality = source_size.map_or(quality, |s| quality.capped(s));
     let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(video));
     let options = TrackPublishOptions {
         source: TrackSource::Screenshare,
         video_encoding: Some(VideoEncoding {
-            max_bitrate: quality.bitrate(),
+            max_bitrate: bitrate(size, quality.fps),
             max_framerate: f64::from(quality.fps),
         }),
         // Grupos pequenos: uma camada só basta.
@@ -249,7 +266,8 @@ pub async fn start(
         }
     };
     sids.lock().unwrap().push(sid.clone());
-    let mut share = Share { stop, sids, preview: track, sid, audio: false, source, quality };
+    let mut share =
+        Share { stop, sids, preview: track, sid, audio: false, source, quality, source_size };
     // A janela fechou enquanto publicava: a thread já saiu sem ver a faixa.
     if !share.live() {
         unpublish(&room, &share.sids).await;
@@ -261,7 +279,8 @@ pub async fn start(
             Err(err) => log::warn!("tela: sem o som da janela ({err})"),
         }
     }
-    log::info!("tela: compartilhando em {quality}");
+    let from = source_size.map_or("desconhecida".to_owned(), |(w, h)| format!("{w}x{h}"));
+    log::info!("tela: fonte {from}, compartilhando em {}x{} ({quality})", size.0, size.1);
     Ok(share)
 }
 
@@ -336,15 +355,19 @@ async fn unpublish(room: &Room, sids: &Mutex<Vec<String>>) {
     }
 }
 
-/// A thread da captura: pede um quadro a cada 1/fps s até mandarem parar ou a fonte sumir
-/// (janela fechada), e aí tira as faixas da sala.
+/// O que a thread da captura entrega ao começar: a fonte de vídeo, já do tamanho publicado, e o
+/// tamanho medido da tela ou janela.
+type Ready = Result<(NativeVideoSource, Option<(u32, u32)>), String>;
+
+/// A thread da captura: mede a fonte no primeiro quadro, cria a fonte de vídeo do tamanho que
+/// cabe nela e pede um quadro a cada 1/fps s até mandarem parar ou a fonte sumir (janela
+/// fechada), e aí tira as faixas da sala.
 #[allow(clippy::too_many_arguments)]
 fn capture(
     source: &Source,
     quality: Quality,
-    video: &NativeVideoSource,
     stop: &Arc<AtomicBool>,
-    ready: &mpsc::Sender<Result<(), String>>,
+    ready: &mpsc::Sender<Ready>,
     rt: &tokio::runtime::Handle,
     room: &Room,
     sids: &Mutex<Vec<String>>,
@@ -359,13 +382,40 @@ fn capture(
         let _ = ready.send(Err("a janela não está mais aberta".into()));
         return;
     };
-    let (video, ended) = (video.clone(), stop.clone());
+    // Até a fonte de vídeo existir, os quadros só dizem o tamanho da tela ou janela.
+    let target: Arc<OnceLock<(NativeVideoSource, (u32, u32))>> = Arc::default();
+    let seen = Arc::new(Mutex::new(None));
+    let (slot, measured, ended) = (target.clone(), seen.clone(), stop.clone());
     capturer.start_capture(Some(found), move |res| match res {
-        Ok(frame) => push(&video, &frame, quality.max()),
+        Ok(frame) => match slot.get() {
+            Some((video, max)) => push(video, &frame, *max),
+            None if frame.width() > 0 && frame.height() > 0 => {
+                *measured.lock().unwrap() =
+                    Some((frame.width().unsigned_abs(), frame.height().unsigned_abs()));
+            }
+            None => {}
+        },
         Err(CaptureError::Permanent) => ended.store(true, Ordering::Relaxed),
         Err(CaptureError::Temporary) => {}
     });
-    let _ = ready.send(Ok(()));
+    // A primeira volta da captura de janela costuma vir vazia; sem quadro em meio segundo
+    // (janela minimizada), fica o tamanho da qualidade.
+    for _ in 0..20 {
+        capturer.capture_frame();
+        if seen.lock().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let source_size = *seen.lock().unwrap();
+    let max = source_size.map_or(quality.max(), |s| quality.size(s));
+    // A fonte de vídeo do SDK cria uma tarefa do tokio: fora do runtime, entra em pânico.
+    let video = {
+        let _runtime = rt.enter();
+        NativeVideoSource::new(VideoResolution { width: max.0, height: max.1 }, true)
+    };
+    let _ = target.set((video.clone(), max));
+    let _ = ready.send(Ok((video, source_size)));
     let step = Duration::from_secs(1) / quality.fps;
     let mut next = std::time::Instant::now();
     let mut tick = 0;
@@ -479,7 +529,7 @@ impl std::hash::Hash for Feed {
 
 #[cfg(test)]
 mod tests {
-    use super::{PREVIEW, QUALITIES, Quality, fit};
+    use super::{PREVIEW, QUALITIES, Quality, bitrate, fit};
 
     #[test]
     fn fit_keeps_small_sizes_and_shrinks_big_ones_without_distortion() {
@@ -506,7 +556,33 @@ mod tests {
         assert_eq!(QUALITIES[3].to_string(), "2K 30fps");
         assert_eq!(QUALITIES[4].to_string(), "1080p 60fps");
         assert!(QUALITIES.windows(2).all(|w| w[0].height >= w[1].height));
-        let full_hd = Quality { height: 1080, fps: 60 }.bitrate();
+        let full_hd = bitrate((1920, 1080), 60);
         assert!((5_000_000..8_000_000).contains(&full_hd), "{full_hd}");
+    }
+
+    #[test]
+    fn the_source_caps_the_published_size_and_the_quality() {
+        let q = |height, fps| Quality { height, fps };
+        // (fonte, qualidade pedida, tamanho publicado, qualidade guardada)
+        let cases = [
+            ((3840, 2160), q(2160, 60), (3840, 2160), q(2160, 60)),
+            ((3840, 2160), q(1080, 30), (1920, 1080), q(1080, 30)),
+            ((2560, 1440), q(2160, 60), (2560, 1440), q(1440, 60)),
+            ((2560, 1440), q(1080, 60), (1920, 1080), q(1080, 60)),
+            ((1920, 1080), q(2160, 30), (1920, 1080), q(1080, 30)),
+            // Ultrawide: o 4K publica a largura toda; o 2K já reduz.
+            ((3440, 1440), q(2160, 60), (3440, 1440), q(2160, 60)),
+            ((3440, 1440), q(1440, 60), (2560, 1070), q(1440, 60)),
+            ((800, 600), q(2160, 60), (800, 600), q(720, 60)),
+            ((800, 600), q(480, 30), (640, 480), q(480, 30)),
+        ];
+        for (source, asked, size, kept) in cases {
+            assert_eq!(asked.size(source), size, "{source:?} em {asked}");
+            assert_eq!(asked.capped(source), kept, "{source:?} em {asked}");
+            assert_eq!(kept.size(source), size);
+        }
+        // O bitrate segue o publicado: 4K numa tela 1440p gasta o de 1440p.
+        let asked = q(2160, 60);
+        assert_eq!(bitrate(asked.size((2560, 1440)), 60), bitrate(q(1440, 60).max(), 60));
     }
 }

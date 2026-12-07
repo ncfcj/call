@@ -2,7 +2,7 @@
 #
 # Uso (com a API rodando; por padrão a local):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop.ps1
-#   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop.ps1 -Api https://call-70hr.onrender.com
+#   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop.ps1 -Api https://callserver.com.br
 #
 # O script abre o app três vezes e confere o Cofre de Credenciais do Windows entre uma e outra.
 

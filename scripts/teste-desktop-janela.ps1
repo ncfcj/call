@@ -4,7 +4,7 @@
 # Uso (por padrão contra a produção, que tem o LiveKit):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-janela.ps1
 
-param([string]$Api = "https://call-70hr.onrender.com")
+param([string]$Api = "https://callserver.com.br")
 
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\comum.ps1"

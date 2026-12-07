@@ -5,7 +5,7 @@
 #
 # Precisa de alguém no mesmo canal de voz (a web no celular, ou outra pessoa), para comparar.
 
-param([string]$Api = "https://call-70hr.onrender.com")
+param([string]$Api = "https://callserver.com.br")
 
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\comum.ps1"
