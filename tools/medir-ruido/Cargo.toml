@@ -1,0 +1,17 @@
+# Ferramenta da investigação do cancelamento de ruído (.scratch/cancelamento-de-ruido): passa
+# gravações fixas pelo RNNoise e pelo DeepFilterNet, fora da chamada, e mede CPU, atraso e
+# qualidade. Fica fora do workspace (o [workspace] vazio abaixo), para as dependências não
+# entrarem no app nem no CI. Rode por scripts/medir-ruido.ps1.
+[package]
+name = "medir-ruido"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+deep-filter-rt = "0.2"
+hound = "3"
+ndarray = "0.17"
+nnnoiseless = { version = "0.5", default-features = false }

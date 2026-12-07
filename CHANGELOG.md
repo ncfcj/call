@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.21.0
+
+- Cancelamento de ruído em Configurações > Áudio: o Avançado, ligado por padrão, tira do seu microfone o teclado, o ventilador e outros ruídos; o Padrão é o filtro de antes.
+- Se o computador não der conta do Avançado, o app volta sozinho para o Padrão e avisa.
+
 ## 0.20.0
 
 - Um som curto toca quando alguém entra ou sai da sua sala de voz: o padrão de entrada sobe, e o de saída desce.

@@ -1,0 +1,283 @@
+diff --git a/libwebrtc/src/lib.rs b/libwebrtc/src/lib.rs
+index 8aa7931..a920408 100644
+--- a/libwebrtc/src/lib.rs
++++ b/libwebrtc/src/lib.rs
+@@ -72,6 +72,8 @@ pub mod native {
+     pub use webrtc_sys::audio_device_controller::ffi::{
+         capture_level_db, set_capture_gated, set_capture_threshold_db,
+     };
++    pub use webrtc_sys::capture_denoise::ffi::set_noise_suppression;
++    pub use webrtc_sys::capture_denoise::{capture_denoise_slow_frames, set_capture_denoise};
+     pub use webrtc_sys::webrtc::ffi::create_random_uuid;
+ 
+     pub use crate::imp::{
+diff --git a/webrtc-sys/Cargo.toml b/webrtc-sys/Cargo.toml
+index 98d492e..11dc14a 100644
+--- a/webrtc-sys/Cargo.toml
++++ b/webrtc-sys/Cargo.toml
+@@ -38,6 +38,10 @@ path = "src/lib.rs"
+ [dependencies.cxx]
+ version = "1.0"
+ 
++[dependencies.nnnoiseless]
++version = "0.5"
++default-features = false
++
+ [dependencies.log]
+ version = "0.4"
+ 
+diff --git a/webrtc-sys/build.rs b/webrtc-sys/build.rs
+index 3791253..0a461e0 100644
+--- a/webrtc-sys/build.rs
++++ b/webrtc-sys/build.rs
+@@ -56,6 +56,7 @@ fn main() {
+         "src/apm.rs",
+         "src/audio_mixer.rs",
+         "src/packet_trailer.rs",
++        "src/capture_denoise.rs",
+     ];
+ 
+     if is_desktop {
+@@ -99,6 +100,7 @@ fn main() {
+         "src/av1_bitstream.cpp",
+         "src/packet_trailer.cpp",
+         "src/packet_trailer_av1.cpp",
++        "src/capture_denoise.cpp",
+     ]);
+ 
+     if is_desktop {
+diff --git a/webrtc-sys/include/livekit/capture_denoise.h b/webrtc-sys/include/livekit/capture_denoise.h
+new file mode 100644
+index 0000000..57d7357
+--- /dev/null
++++ b/webrtc-sys/include/livekit/capture_denoise.h
+@@ -0,0 +1,21 @@
++// Patch do Call (cancelamento de ruído): o APM é montado com um processamento de pós-captura,
++// que passa cada quadro de 10 ms a 48 kHz pelo RNNoise (em Rust, src/capture_denoise.rs) quando o
++// modo Avançado está ligado. Roda depois do cancelamento de eco e antes do Opus.
++
++#pragma once
++
++#include <memory>
++
++#include "api/audio/audio_processing.h"
++
++namespace livekit_ffi {
++
++// O construtor do APM que o PeerConnectionFactory usa: o padrão do WebRTC com o gancho, e guarda
++// o APM montado para set_noise_suppression.
++std::unique_ptr<webrtc::AudioProcessingBuilderInterface> create_call_apm_builder();
++
++// Liga ou desliga a supressão de ruído clássica do APM, ao vivo. O WebRTC regrava a configuração
++// quando publica o microfone: chame de novo depois disso.
++void set_noise_suppression(bool enabled);
++
++}  // namespace livekit_ffi
+diff --git a/webrtc-sys/src/capture_denoise.cpp b/webrtc-sys/src/capture_denoise.cpp
+new file mode 100644
+index 0000000..7942fa5
+--- /dev/null
++++ b/webrtc-sys/src/capture_denoise.cpp
+@@ -0,0 +1,89 @@
++// Patch do Call (cancelamento de ruído). Veja include/livekit/capture_denoise.h.
++
++#include "livekit/capture_denoise.h"
++
++#include <atomic>
++#include <cstring>
++#include <mutex>
++#include <string>
++
++#include "api/audio/builtin_audio_processing_builder.h"
++#include "api/scoped_refptr.h"
++#include "modules/audio_processing/audio_buffer.h"
++#include "rust/cxx.h"
++#include "webrtc-sys/src/capture_denoise.rs.h"
++
++namespace livekit_ffi {
++
++namespace {
++
++constexpr size_t kFrame = 480;  // 10 ms a 48 kHz, o quadro do RNNoise
++
++std::atomic<bool> g_noise_suppression{true};
++std::mutex g_apm_mutex;
++webrtc::scoped_refptr<webrtc::AudioProcessing> g_apm;
++
++void apply_noise_suppression(webrtc::AudioProcessing* apm, bool enabled) {
++  webrtc::AudioProcessing::Config config = apm->GetConfig();
++  if (config.noise_suppression.enabled != enabled) {
++    config.noise_suppression.enabled = enabled;
++    apm->ApplyConfig(config);
++  }
++}
++
++// Na thread de áudio: o quadro já sem eco vai para o Rust, que decide se filtra.
++class DenoiseProcessing : public webrtc::CustomProcessing {
++ public:
++  void Initialize(int, int) override {}
++
++  void Process(webrtc::AudioBuffer* audio) override {
++    // Outra taxa (o APM processando abaixo de 48 kHz) passa sem filtro.
++    if (audio->num_channels() == 0 || audio->num_frames() != kFrame) {
++      return;
++    }
++    float* const* channels = audio->channels();
++    capture_denoise_process(rust::Slice<float>(channels[0], kFrame));
++    for (size_t ch = 1; ch < audio->num_channels(); ++ch) {
++      std::memcpy(channels[ch], channels[0], kFrame * sizeof(float));
++    }
++  }
++
++  std::string ToString() const override { return "CallDenoise"; }
++
++  void SetRuntimeSetting(webrtc::AudioProcessing::RuntimeSetting) override {}
++};
++
++class CallApmBuilder : public webrtc::AudioProcessingBuilderInterface {
++ public:
++  webrtc::scoped_refptr<webrtc::AudioProcessing> Build(
++      const webrtc::Environment& env) override {
++    // O padrão deste libwebrtc processa a 32 kHz, e o RNNoise só trata quadros de 48 kHz.
++    webrtc::AudioProcessing::Config config;
++    config.pipeline.maximum_internal_processing_rate = 48000;
++    auto apm = webrtc::BuiltinAudioProcessingBuilder(config)
++                   .SetCapturePostProcessing(std::make_unique<DenoiseProcessing>())
++                   .Build(env);
++    if (apm) {
++      std::lock_guard<std::mutex> lock(g_apm_mutex);
++      g_apm = apm;
++      apply_noise_suppression(apm.get(), g_noise_suppression.load());
++    }
++    return apm;
++  }
++};
++
++}  // namespace
++
++std::unique_ptr<webrtc::AudioProcessingBuilderInterface> create_call_apm_builder() {
++  return std::make_unique<CallApmBuilder>();
++}
++
++void set_noise_suppression(bool enabled) {
++  g_noise_suppression.store(enabled);
++  std::lock_guard<std::mutex> lock(g_apm_mutex);
++  if (g_apm) {
++    apply_noise_suppression(g_apm.get(), enabled);
++  }
++}
++
++}  // namespace livekit_ffi
+diff --git a/webrtc-sys/src/capture_denoise.rs b/webrtc-sys/src/capture_denoise.rs
+new file mode 100644
+index 0000000..c7d991d
+--- /dev/null
++++ b/webrtc-sys/src/capture_denoise.rs
+@@ -0,0 +1,73 @@
++//! Patch do Call (cancelamento de ruído): o RNNoise no quadro do microfone, depois do
++//! cancelamento de eco. O C++ (`src/capture_denoise.cpp`) chama [`capture_denoise_process`] na
++//! thread de áudio a cada 10 ms; o app liga e desliga com [`set_capture_denoise`].
++
++use std::sync::{
++    Mutex,
++    atomic::{AtomicBool, AtomicU32, Ordering},
++};
++use std::time::{Duration, Instant};
++
++use nnnoiseless::DenoiseState;
++
++#[cxx::bridge(namespace = "livekit_ffi")]
++pub mod ffi {
++    extern "Rust" {
++        fn capture_denoise_process(frame: &mut [f32]);
++    }
++
++    unsafe extern "C++" {
++        include!("livekit/capture_denoise.h");
++
++        /// Liga ou desliga a supressão de ruído clássica do APM, ao vivo. O WebRTC a regrava ao
++        /// publicar o microfone: chame de novo depois disso.
++        fn set_noise_suppression(enabled: bool);
++    }
++}
++
++const FRAME: usize = nnnoiseless::FRAME_SIZE;
++/// Metade do tempo de um quadro: acima disso o filtro está atrasando a thread de áudio.
++const SLOW: Duration = Duration::from_millis(5);
++
++static ENABLED: AtomicBool = AtomicBool::new(false);
++static SLOW_FRAMES: AtomicU32 = AtomicU32::new(0);
++/// Só a thread de áudio usa o estado; quem liga e desliga só o troca. A thread de áudio nunca
++/// espera por ele (`try_lock`): na troca, um quadro passa sem filtro.
++static STATE: Mutex<Option<Box<DenoiseState<'static>>>> = Mutex::new(None);
++
++/// Liga ou desliga o RNNoise. Cria e solta o estado fora da thread de áudio.
++pub fn set_capture_denoise(enabled: bool) {
++    // Sem mudança, nem toca no estado: o app chama isto a cada segundo na chamada, e a trava
++    // faria a thread de áudio pular o filtro num quadro.
++    if ENABLED.load(Ordering::Acquire) == enabled {
++        return;
++    }
++    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
++    if enabled && state.is_none() {
++        *state = Some(DenoiseState::new());
++    } else if !enabled {
++        *state = None;
++    }
++    ENABLED.store(enabled, Ordering::Release);
++}
++
++/// Quantos quadros passaram de 5 ms no filtro desde que o app abriu.
++pub fn capture_denoise_slow_frames() -> u32 {
++    SLOW_FRAMES.load(Ordering::Relaxed)
++}
++
++fn capture_denoise_process(frame: &mut [f32]) {
++    if !ENABLED.load(Ordering::Acquire) || frame.len() != FRAME {
++        return;
++    }
++    let Ok(mut state) = STATE.try_lock() else { return };
++    let Some(state) = state.as_mut() else { return };
++    let start = Instant::now();
++    // O APM e o RNNoise usam a mesma escala (a do i16, em f32).
++    let mut out = [0.0_f32; FRAME];
++    state.process_frame(&mut out, frame);
++    frame.copy_from_slice(&out);
++    if start.elapsed() > SLOW {
++        SLOW_FRAMES.fetch_add(1, Ordering::Relaxed);
++    }
++}
+diff --git a/webrtc-sys/src/lib.rs b/webrtc-sys/src/lib.rs
+index d33322f..7e05cfa 100644
+--- a/webrtc-sys/src/lib.rs
++++ b/webrtc-sys/src/lib.rs
+@@ -20,6 +20,7 @@ pub mod audio_mixer;
+ pub mod audio_resampler;
+ pub mod audio_track;
+ pub mod candidate;
++pub mod capture_denoise;
+ pub mod data_channel;
+ #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+ pub mod desktop_capturer;
+diff --git a/webrtc-sys/src/peer_connection_factory.cpp b/webrtc-sys/src/peer_connection_factory.cpp
+index 059d302..52c46f5 100644
+--- a/webrtc-sys/src/peer_connection_factory.cpp
++++ b/webrtc-sys/src/peer_connection_factory.cpp
+@@ -37,6 +37,7 @@
+ #include "api/audio_options.h"
+ #include "livekit/adm_proxy.h"
+ #include "livekit/audio_track.h"
++#include "livekit/capture_denoise.h"
+ #include "livekit/peer_connection.h"
+ #include "livekit/rtc_error.h"
+ #include "livekit/rtp_parameters.h"
+@@ -194,7 +195,8 @@ PeerConnectionFactory::PeerConnectionFactory(
+       std::move(std::make_unique<livekit_ffi::VideoDecoderFactory>());
+   dependencies.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
+   dependencies.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
+-  dependencies.audio_processing_builder = std::make_unique<webrtc::BuiltinAudioProcessingBuilder>();
++  // Patch do Call (cancelamento de ruído): o APM com o RNNoise na pós-captura.
++  dependencies.audio_processing_builder = livekit_ffi::create_call_apm_builder();
+ 
+   webrtc::EnableMedia(dependencies);
+   peer_factory_ =

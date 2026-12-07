@@ -1,6 +1,6 @@
 # Cancelamento de ruído no microfone, no estilo do Krisp
 
-Status: needs-triage
+Status: ready-for-human
 Prioridade: média (12) — ganho grande, mas mexe no patch do WebRTC e a solução ainda está em discussão
 Depende de: nada. Mexe no patch do `vendor/webrtc-sys`, como a porta do microfone.
 

@@ -38,6 +38,10 @@ path = "src/lib.rs"
 [dependencies.cxx]
 version = "1.0"
 
+[dependencies.nnnoiseless]
+version = "0.5"
+default-features = false
+
 [dependencies.log]
 version = "0.4"
 
