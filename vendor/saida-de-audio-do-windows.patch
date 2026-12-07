@@ -1,0 +1,4240 @@
+diff --git a/webrtc-sys/build.rs b/webrtc-sys/build.rs
+index 0a461e0..7f9edeb 100644
+--- a/webrtc-sys/build.rs
++++ b/webrtc-sys/build.rs
+@@ -153,6 +153,17 @@ fn main() {
+             println!("cargo:rustc-link-lib=dylib=dxgi");
+             println!("cargo:rustc-link-lib=dylib=dwmapi");
+             println!("cargo:rustc-link-lib=dylib=shcore");
++            // Patch do Call (saída de áudio do Windows): o módulo de áudio novo do WebRTC.
++            println!("cargo:rustc-link-lib=dylib=avrt");
++            builder.files(&[
++                "src/core_audio_win/audio_device_factory.cc",
++                "src/core_audio_win/audio_device_name.cc",
++                "src/core_audio_win/audio_device_module_win.cc",
++                "src/core_audio_win/core_audio_base_win.cc",
++                "src/core_audio_win/core_audio_input_win.cc",
++                "src/core_audio_win/core_audio_output_win.cc",
++                "src/core_audio_win/core_audio_utility_win.cc",
++            ]);
+ 
+             //let path = env::current_dir().unwrap();
+             //println!("cargo:rustc-link-search=native={}/vaapi-windows/x64/lib", path.display());
+diff --git a/webrtc-sys/include/livekit/adm_proxy.h b/webrtc-sys/include/livekit/adm_proxy.h
+index 1940150..11284b8 100644
+--- a/webrtc-sys/include/livekit/adm_proxy.h
++++ b/webrtc-sys/include/livekit/adm_proxy.h
+@@ -356,6 +356,11 @@ class AdmProxy : public webrtc::AudioDeviceModule {
+   // Reference count for Platform ADM users (PlatformAudio instances)
+   int platform_adm_ref_count_ RTC_GUARDED_BY(worker_thread_) = 0;
+ 
++  // Patch do Call (saída de áudio do Windows): o módulo novo lista primeiro o "Default - " e o
++  // "Communication - ", com o mesmo id do dispositivo de verdade. O proxy os esconde, e o índice
++  // de fora é o de dentro menos este deslocamento (2 com o módulo novo, 0 com o antigo).
++  std::atomic<uint16_t> device_offset_{0};
++
+   // Audio transport callback (registered by WebRTC)
+   webrtc::AudioTransport* audio_transport_ RTC_GUARDED_BY(worker_thread_) =
+       nullptr;
+diff --git a/webrtc-sys/src/adm_proxy.cpp b/webrtc-sys/src/adm_proxy.cpp
+index 75f0d3c..3ba7843 100644
+--- a/webrtc-sys/src/adm_proxy.cpp
++++ b/webrtc-sys/src/adm_proxy.cpp
+@@ -23,6 +23,10 @@
+ 
+ #include "api/audio/audio_device.h"
+ #include "api/audio/create_audio_device_module.h"
++#if defined(WEBRTC_WIN)
++#include "modules/audio_device/include/audio_device_factory.h"
++#include "rtc_base/win/scoped_com_initializer.h"
++#endif
+ #include "api/make_ref_counted.h"
+ #include "rtc_base/checks.h"
+ #include "rtc_base/logging.h"
+@@ -262,9 +266,28 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
+                       << "Ensure ContextUtils.initialize() was called.";
+     return false;
+   }
++#else
++#if defined(WEBRTC_WIN)
++  // Patch do Call (saída de áudio do Windows): o módulo novo do WebRTC abre o dispositivo no
++  // formato que o Windows usa (o antigo falhava com a saída em 192 kHz, sem som na chamada) e se
++  // recupera sozinho quando o dispositivo some ou muda de formato. Ele pede o COM na thread que o
++  // usa: esta, a worker, que vive o processo todo.
++  static webrtc::ScopedCOMInitializer* worker_com =
++      new webrtc::ScopedCOMInitializer(webrtc::ScopedCOMInitializer::kMTA);
++  if (worker_com->Succeeded()) {
++    platform_adm_ = webrtc::CreateWindowsCoreAudioAudioDeviceModule(
++        env_, /*automatic_restart=*/true);
++    device_offset_.store(platform_adm_ ? 2 : 0);
++  }
++  if (!platform_adm_) {
++    RTC_LOG(LS_WARNING) << "AdmProxy: o módulo novo do Windows não abriu; fica o antigo";
++    platform_adm_ = webrtc::CreateAudioDeviceModule(
++        env_, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
++  }
+ #else
+   platform_adm_ = webrtc::CreateAudioDeviceModule(
+       env_, webrtc::AudioDeviceModule::kPlatformDefaultAudio);
++#endif
+ 
+   if (!platform_adm_) {
+     RTC_LOG(LS_ERROR) << "AdmProxy: CreateAudioDeviceModule returned nullptr";
+@@ -289,7 +312,7 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
+   // Re-apply any device selection made before the ADM existed
+   if (selected_playout_device_.has_value()) {
+     if (auto* index = std::get_if<uint16_t>(&*selected_playout_device_)) {
+-      platform_adm_->SetPlayoutDevice(*index);
++      platform_adm_->SetPlayoutDevice(*index + device_offset_.load());
+     } else {
+       platform_adm_->SetPlayoutDevice(
+           std::get<WindowsDeviceType>(*selected_playout_device_));
+@@ -297,7 +320,7 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
+   }
+   if (selected_recording_device_.has_value()) {
+     if (auto* index = std::get_if<uint16_t>(&*selected_recording_device_)) {
+-      platform_adm_->SetRecordingDevice(*index);
++      platform_adm_->SetRecordingDevice(*index + device_offset_.load());
+     } else {
+       platform_adm_->SetRecordingDevice(
+           std::get<WindowsDeviceType>(*selected_recording_device_));
+@@ -529,15 +552,15 @@ bool AdmProxy::Initialized() const {
+ 
+ int16_t AdmProxy::PlayoutDevices() {
+   // In synthetic mode, there are no platform devices
+-  return WithPlatformAdm<int16_t>(0, [](webrtc::AudioDeviceModule& adm) {
+-    return adm.PlayoutDevices();
++  return WithPlatformAdm<int16_t>(0, [this](webrtc::AudioDeviceModule& adm) {
++    return static_cast<int16_t>(std::max(0, adm.PlayoutDevices() - device_offset_.load()));
+   });
+ }
+ 
+ int16_t AdmProxy::RecordingDevices() {
+   // In synthetic mode, there are no platform devices
+-  return WithPlatformAdm<int16_t>(0, [](webrtc::AudioDeviceModule& adm) {
+-    return adm.RecordingDevices();
++  return WithPlatformAdm<int16_t>(0, [this](webrtc::AudioDeviceModule& adm) {
++    return static_cast<int16_t>(std::max(0, adm.RecordingDevices() - device_offset_.load()));
+   });
+ }
+ 
+@@ -545,7 +568,7 @@ int32_t AdmProxy::PlayoutDeviceName(uint16_t index,
+                                     char name[webrtc::kAdmMaxDeviceNameSize],
+                                     char guid[webrtc::kAdmMaxGuidSize]) {
+   return WithPlatformAdm<int32_t>(-1, [&](webrtc::AudioDeviceModule& adm) {
+-    return adm.PlayoutDeviceName(index, name, guid);
++    return adm.PlayoutDeviceName(index + device_offset_.load(), name, guid);
+   });
+ }
+ 
+@@ -553,7 +576,7 @@ int32_t AdmProxy::RecordingDeviceName(uint16_t index,
+                                       char name[webrtc::kAdmMaxDeviceNameSize],
+                                       char guid[webrtc::kAdmMaxGuidSize]) {
+   return WithPlatformAdm<int32_t>(-1, [&](webrtc::AudioDeviceModule& adm) {
+-    return adm.RecordingDeviceName(index, name, guid);
++    return adm.RecordingDeviceName(index + device_offset_.load(), name, guid);
+   });
+ }
+ 
+@@ -562,7 +585,7 @@ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
+     RTC_DCHECK_RUN_ON(worker_thread_);
+     selected_playout_device_ = DeviceSelection(index);
+     if (platform_adm_) {
+-      return platform_adm_->SetPlayoutDevice(index);
++      return platform_adm_->SetPlayoutDevice(index + device_offset_.load());
+     }
+     return 0;
+   });
+@@ -584,7 +607,7 @@ int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
+     RTC_DCHECK_RUN_ON(worker_thread_);
+     selected_recording_device_ = DeviceSelection(index);
+     if (platform_adm_) {
+-      return platform_adm_->SetRecordingDevice(index);
++      return platform_adm_->SetRecordingDevice(index + device_offset_.load());
+     }
+     return 0;
+   });
+diff --git a/webrtc-sys/src/core_audio_win/LICENSE b/webrtc-sys/src/core_audio_win/LICENSE
+new file mode 100644
+index 0000000..4c41b7b
+--- /dev/null
++++ b/webrtc-sys/src/core_audio_win/LICENSE
+@@ -0,0 +1,29 @@
++Copyright (c) 2011, The WebRTC project authors. All rights reserved.
++
++Redistribution and use in source and binary forms, with or without
++modification, are permitted provided that the following conditions are
++met:
++
++  * Redistributions of source code must retain the above copyright
++    notice, this list of conditions and the following disclaimer.
++
++  * Redistributions in binary form must reproduce the above copyright
++    notice, this list of conditions and the following disclaimer in
++    the documentation and/or other materials provided with the
++    distribution.
++
++  * Neither the name of Google nor the names of its contributors may
++    be used to endorse or promote products derived from this software
++    without specific prior written permission.
++
++THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
++A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
++HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
++SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
++LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
++DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
++THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+diff --git a/webrtc-sys/src/core_audio_win/PATENTS b/webrtc-sys/src/core_audio_win/PATENTS
+new file mode 100644
+index 0000000..190607a
+--- /dev/null
++++ b/webrtc-sys/src/core_audio_win/PATENTS
+@@ -0,0 +1,24 @@
++Additional IP Rights Grant (Patents)
++
++"This implementation" means the copyrightable works distributed by
++Google as part of the WebRTC code package.
++
++Google hereby grants to you a perpetual, worldwide, non-exclusive,
++no-charge, irrevocable (except as stated in this section) patent
++license to make, have made, use, offer to sell, sell, import,
++transfer, and otherwise run, modify and propagate the contents of this
++implementation of the WebRTC code package, where such license applies
++only to those patent claims, both currently owned by Google and
++acquired in the future, licensable by Google that are necessarily
++infringed by this implementation of the WebRTC code package. This
++grant does not include claims that would be infringed only as a
++consequence of further modification of this implementation. If you or
++your agent or exclusive licensee institute or order or agree to the
++institution of patent litigation against any entity (including a
++cross-claim or counterclaim in a lawsuit) alleging that this
++implementation of the WebRTC code package or any code incorporated
++within this implementation of the WebRTC code package constitutes
++direct or contributory patent infringement, or inducement of patent
++infringement, then any patent rights granted to you under this License
++for this implementation of the WebRTC code package shall terminate as
++of the date such litigation is filed.
+diff --git a/webrtc-sys/src/core_audio_win/audio_device_factory.cc b/webrtc-sys/src/core_audio_win/audio_device_factory.cc
+new file mode 100644
+index 0000000..fac3d16
+--- /dev/null
++++ b/webrtc-sys/src/core_audio_win/audio_device_factory.cc
+@@ -0,0 +1,52 @@
++/*
++ *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
++ *
++ *  Use of this source code is governed by a BSD-style license
++ *  that can be found in the LICENSE file in the root of the source
++ *  tree. An additional intellectual property rights grant can be found
++ *  in the file PATENTS.  All contributing project authors may
++ *  be found in the AUTHORS file in the root of the source tree.
++ */
++
++#include "modules/audio_device/include/audio_device_factory.h"
++
++#include <memory>
++
++#include "api/audio/audio_device.h"
++#include "api/environment/environment.h"
++#include "api/scoped_refptr.h"
++#include "rtc_base/logging.h"
++
++#if defined(WEBRTC_WIN)
++#include "modules/audio_device/win/audio_device_module_win.h"
++#include "modules/audio_device/win/core_audio_input_win.h"
++#include "modules/audio_device/win/core_audio_output_win.h"
++#include "modules/audio_device/win/core_audio_utility_win.h"
++#endif
++
++namespace webrtc {
++
++webrtc::scoped_refptr<AudioDeviceModule>
++CreateWindowsCoreAudioAudioDeviceModule(const Environment& env,
++                                        bool automatic_restart) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  return CreateWindowsCoreAudioAudioDeviceModuleForTest(env, automatic_restart);
++}
++
++webrtc::scoped_refptr<AudioDeviceModuleForTest>
++CreateWindowsCoreAudioAudioDeviceModuleForTest(const Environment& env,
++                                               bool automatic_restart) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  // Returns NULL if Core Audio is not supported or if COM has not been
++  // initialized correctly using ScopedCOMInitializer.
++  if (!webrtc_win::core_audio_utility::IsSupported()) {
++    RTC_LOG(LS_ERROR)
++        << "Unable to create ADM since Core Audio is not supported";
++    return nullptr;
++  }
++  return CreateWindowsCoreAudioAudioDeviceModuleFromInputAndOutput(
++      env, std::make_unique<webrtc_win::CoreAudioInput>(env, automatic_restart),
++      std::make_unique<webrtc_win::CoreAudioOutput>(env, automatic_restart));
++}
++
++}  // namespace webrtc
+diff --git a/webrtc-sys/src/core_audio_win/audio_device_module_win.cc b/webrtc-sys/src/core_audio_win/audio_device_module_win.cc
+new file mode 100644
+index 0000000..7fd3a9f
+--- /dev/null
++++ b/webrtc-sys/src/core_audio_win/audio_device_module_win.cc
+@@ -0,0 +1,522 @@
++/*
++ *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
++ *
++ *  Use of this source code is governed by a BSD-style license
++ *  that can be found in the LICENSE file in the root of the source
++ *  tree. An additional intellectual property rights grant can be found
++ *  in the file PATENTS.  All contributing project authors may
++ *  be found in the AUTHORS file in the root of the source tree.
++ */
++
++#include "modules/audio_device/win/audio_device_module_win.h"
++
++#include <memory>
++#include <utility>
++
++#include "api/audio/audio_device.h"
++#include "api/environment/environment.h"
++#include "api/make_ref_counted.h"
++#include "api/sequence_checker.h"
++#include "modules/audio_device/audio_device_buffer.h"
++#include "rtc_base/checks.h"
++#include "rtc_base/logging.h"
++#include "rtc_base/string_utils.h"
++
++namespace webrtc {
++namespace webrtc_win {
++namespace {
++
++#define RETURN_IF_OUTPUT_RESTARTS(...) \
++  do {                                 \
++    if (output_->Restarting()) {       \
++      return __VA_ARGS__;              \
++    }                                  \
++  } while (0)
++
++#define RETURN_IF_INPUT_RESTARTS(...) \
++  do {                                \
++    if (input_->Restarting()) {       \
++      return __VA_ARGS__;             \
++    }                                 \
++  } while (0)
++
++#define RETURN_IF_OUTPUT_IS_INITIALIZED(...) \
++  do {                                       \
++    if (output_->PlayoutIsInitialized()) {   \
++      return __VA_ARGS__;                    \
++    }                                        \
++  } while (0)
++
++#define RETURN_IF_INPUT_IS_INITIALIZED(...) \
++  do {                                      \
++    if (input_->RecordingIsInitialized()) { \
++      return __VA_ARGS__;                   \
++    }                                       \
++  } while (0)
++
++#define RETURN_IF_OUTPUT_IS_ACTIVE(...) \
++  do {                                  \
++    if (output_->Playing()) {           \
++      return __VA_ARGS__;               \
++    }                                   \
++  } while (0)
++
++#define RETURN_IF_INPUT_IS_ACTIVE(...) \
++  do {                                 \
++    if (input_->Recording()) {         \
++      return __VA_ARGS__;              \
++    }                                  \
++  } while (0)
++
++// This class combines a generic instance of an AudioInput and a generic
++// instance of an AudioOutput to create an AudioDeviceModule. This is mostly
++// done by delegating to the audio input/output with some glue code. This class
++// also directly implements some of the AudioDeviceModule methods with dummy
++// implementations.
++//
++// An instance must be created, destroyed and used on one and the same thread,
++// i.e., all public methods must also be called on the same thread. A thread
++// checker will RTC_DCHECK if any method is called on an invalid thread.
++// TODO(henrika): is thread checking needed in AudioInput and AudioOutput?
++class WindowsAudioDeviceModule : public AudioDeviceModuleForTest {
++ public:
++  enum class InitStatus {
++    OK = 0,
++    PLAYOUT_ERROR = 1,
++    RECORDING_ERROR = 2,
++    OTHER_ERROR = 3,
++    NUM_STATUSES = 4
++  };
++
++  WindowsAudioDeviceModule(const Environment& env,
++                           std::unique_ptr<AudioInput> audio_input,
++                           std::unique_ptr<AudioOutput> audio_output)
++      : env_(env),
++        input_(std::move(audio_input)),
++        output_(std::move(audio_output)) {
++    RTC_CHECK(input_);
++    RTC_CHECK(output_);
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++  }
++
++  ~WindowsAudioDeviceModule() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    Terminate();
++  }
++
++  WindowsAudioDeviceModule(const WindowsAudioDeviceModule&) = delete;
++  WindowsAudioDeviceModule& operator=(const WindowsAudioDeviceModule&) = delete;
++
++  int32_t ActiveAudioLayer(
++      AudioDeviceModule::AudioLayer* audioLayer) const override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    // TODO(henrika): it might be possible to remove this unique signature.
++    *audioLayer = AudioDeviceModule::kWindowsCoreAudio2;
++    return 0;
++  }
++
++  int32_t RegisterAudioCallback(AudioTransport* audioCallback) override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK(audio_device_buffer_);
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    return audio_device_buffer_->RegisterAudioCallback(audioCallback);
++  }
++
++  int32_t Init() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(0);
++    RETURN_IF_INPUT_RESTARTS(0);
++    if (initialized_) {
++      return 0;
++    }
++    audio_device_buffer_ = std::make_unique<AudioDeviceBuffer>(env_);
++    AttachAudioBuffer();
++    InitStatus status;
++    if (output_->Init() != 0) {
++      status = InitStatus::PLAYOUT_ERROR;
++    } else if (input_->Init() != 0) {
++      output_->Terminate();
++      status = InitStatus::RECORDING_ERROR;
++    } else {
++      initialized_ = true;
++      status = InitStatus::OK;
++    }
++    if (status != InitStatus::OK) {
++      RTC_LOG(LS_ERROR) << "Audio device initialization failed";
++      return -1;
++    }
++    return 0;
++  }
++
++  int32_t Terminate() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(0);
++    RETURN_IF_INPUT_RESTARTS(0);
++    if (!initialized_)
++      return 0;
++    int32_t err = input_->Terminate();
++    err |= output_->Terminate();
++    initialized_ = false;
++    RTC_DCHECK_EQ(err, 0);
++    return err;
++  }
++
++  bool Initialized() const override {
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    return initialized_;
++  }
++
++  int16_t PlayoutDevices() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(0);
++    return output_->NumDevices();
++  }
++
++  int16_t RecordingDevices() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_INPUT_RESTARTS(0);
++    return input_->NumDevices();
++  }
++
++  int32_t PlayoutDeviceName(uint16_t index,
++                            char name[kAdmMaxDeviceNameSize],
++                            char guid[kAdmMaxGuidSize]) override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(0);
++    std::string name_str, guid_str;
++    int ret = -1;
++    if (guid != nullptr) {
++      ret = output_->DeviceName(index, &name_str, &guid_str);
++      webrtc::strcpyn(guid, kAdmMaxGuidSize, guid_str.c_str());
++    } else {
++      ret = output_->DeviceName(index, &name_str, nullptr);
++    }
++    webrtc::strcpyn(name, kAdmMaxDeviceNameSize, name_str.c_str());
++    return ret;
++  }
++  int32_t RecordingDeviceName(uint16_t index,
++                              char name[kAdmMaxDeviceNameSize],
++                              char guid[kAdmMaxGuidSize]) override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_INPUT_RESTARTS(0);
++    std::string name_str, guid_str;
++    int ret = -1;
++    if (guid != nullptr) {
++      ret = input_->DeviceName(index, &name_str, &guid_str);
++      webrtc::strcpyn(guid, kAdmMaxGuidSize, guid_str.c_str());
++    } else {
++      ret = input_->DeviceName(index, &name_str, nullptr);
++    }
++    webrtc::strcpyn(name, kAdmMaxDeviceNameSize, name_str.c_str());
++    return ret;
++  }
++
++  int32_t SetPlayoutDevice(uint16_t index) override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(0);
++    return output_->SetDevice(index);
++  }
++
++  int32_t SetPlayoutDevice(
++      AudioDeviceModule::WindowsDeviceType device) override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(0);
++    return output_->SetDevice(device);
++  }
++  int32_t SetRecordingDevice(uint16_t index) override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    return input_->SetDevice(index);
++  }
++
++  int32_t SetRecordingDevice(
++      AudioDeviceModule::WindowsDeviceType device) override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    return input_->SetDevice(device);
++  }
++
++  int32_t PlayoutIsAvailable(bool* available) override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    *available = true;
++    return 0;
++  }
++
++  int32_t InitPlayout() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(0);
++    RETURN_IF_OUTPUT_IS_INITIALIZED(0);
++    return output_->InitPlayout();
++  }
++
++  bool PlayoutIsInitialized() const override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(true);
++    return output_->PlayoutIsInitialized();
++  }
++
++  int32_t RecordingIsAvailable(bool* available) override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    *available = true;
++    return 0;
++  }
++
++  int32_t InitRecording() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_INPUT_RESTARTS(0);
++    RETURN_IF_INPUT_IS_INITIALIZED(0);
++    return input_->InitRecording();
++  }
++
++  bool RecordingIsInitialized() const override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_INPUT_RESTARTS(true);
++    return input_->RecordingIsInitialized();
++  }
++
++  int32_t StartPlayout() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(0);
++    RETURN_IF_OUTPUT_IS_ACTIVE(0);
++    return output_->StartPlayout();
++  }
++
++  int32_t StopPlayout() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(-1);
++    return output_->StopPlayout();
++  }
++
++  bool Playing() const override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(true);
++    return output_->Playing();
++  }
++
++  int32_t StartRecording() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_INPUT_RESTARTS(0);
++    RETURN_IF_INPUT_IS_ACTIVE(0);
++    return input_->StartRecording();
++  }
++
++  int32_t StopRecording() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_INPUT_RESTARTS(-1);
++    return input_->StopRecording();
++  }
++
++  bool Recording() const override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RETURN_IF_INPUT_RESTARTS(true);
++    return input_->Recording();
++  }
++
++  int32_t InitSpeaker() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RTC_DLOG(LS_WARNING) << "This method has no effect";
++    return initialized_ ? 0 : -1;
++  }
++
++  bool SpeakerIsInitialized() const override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RTC_DLOG(LS_WARNING) << "This method has no effect";
++    return initialized_;
++  }
++
++  int32_t InitMicrophone() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RTC_DLOG(LS_WARNING) << "This method has no effect";
++    return initialized_ ? 0 : -1;
++  }
++
++  bool MicrophoneIsInitialized() const override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RTC_DLOG(LS_WARNING) << "This method has no effect";
++    return initialized_;
++  }
++
++  int32_t SpeakerVolumeIsAvailable(bool* available) override {
++    // TODO(henrika): improve support.
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    *available = false;
++    return 0;
++  }
++
++  int32_t SetSpeakerVolume(uint32_t volume) override { return 0; }
++  int32_t SpeakerVolume(uint32_t* volume) const override { return 0; }
++  int32_t MaxSpeakerVolume(uint32_t* maxVolume) const override { return 0; }
++  int32_t MinSpeakerVolume(uint32_t* minVolume) const override { return 0; }
++
++  int32_t MicrophoneVolumeIsAvailable(bool* available) override {
++    // TODO(henrika): improve support.
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    *available = false;
++    return 0;
++  }
++
++  int32_t SetMicrophoneVolume(uint32_t volume) override { return 0; }
++  int32_t MicrophoneVolume(uint32_t* volume) const override { return 0; }
++  int32_t MaxMicrophoneVolume(uint32_t* maxVolume) const override { return 0; }
++  int32_t MinMicrophoneVolume(uint32_t* minVolume) const override { return 0; }
++
++  int32_t SpeakerMuteIsAvailable(bool* available) override { return 0; }
++  int32_t SetSpeakerMute(bool enable) override { return 0; }
++  int32_t SpeakerMute(bool* enabled) const override { return 0; }
++
++  int32_t MicrophoneMuteIsAvailable(bool* available) override { return 0; }
++  int32_t SetMicrophoneMute(bool enable) override { return 0; }
++  int32_t MicrophoneMute(bool* enabled) const override { return 0; }
++
++  int32_t StereoPlayoutIsAvailable(bool* available) const override {
++    // TODO(henrika): improve support.
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    *available = true;
++    return 0;
++  }
++
++  int32_t SetStereoPlayout(bool enable) override {
++    // TODO(henrika): improve support.
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    return 0;
++  }
++
++  int32_t StereoPlayout(bool* enabled) const override {
++    // TODO(henrika): improve support.
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    *enabled = true;
++    return 0;
++  }
++
++  int32_t StereoRecordingIsAvailable(bool* available) const override {
++    // TODO(henrika): improve support.
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    *available = true;
++    return 0;
++  }
++
++  int32_t SetStereoRecording(bool enable) override {
++    // TODO(henrika): improve support.
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    return 0;
++  }
++
++  int32_t StereoRecording(bool* enabled) const override {
++    // TODO(henrika): improve support.
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    *enabled = true;
++    return 0;
++  }
++
++  int32_t PlayoutDelay(uint16_t* delayMS) const override { return 0; }
++
++  bool BuiltInAECIsAvailable() const override { return false; }
++  bool BuiltInAGCIsAvailable() const override { return false; }
++  bool BuiltInNSIsAvailable() const override { return false; }
++
++  int32_t EnableBuiltInAEC(bool enable) override { return -1; }
++  int32_t EnableBuiltInAGC(bool enable) override { return -1; }
++  int32_t EnableBuiltInNS(bool enable) override { return -1; }
++
++  int32_t AttachAudioBuffer() {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    output_->AttachAudioBuffer(audio_device_buffer_.get());
++    input_->AttachAudioBuffer(audio_device_buffer_.get());
++    return 0;
++  }
++
++  int RestartPlayoutInternally() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    RETURN_IF_OUTPUT_RESTARTS(0);
++    return output_->RestartPlayout();
++  }
++
++  int RestartRecordingInternally() override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    return input_->RestartRecording();
++  }
++
++  int SetPlayoutSampleRate(uint32_t sample_rate) override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    return output_->SetSampleRate(sample_rate);
++  }
++
++  int SetRecordingSampleRate(uint32_t sample_rate) override {
++    RTC_DLOG(LS_INFO) << __FUNCTION__;
++    RTC_DCHECK_RUN_ON(&thread_checker_);
++    return input_->SetSampleRate(sample_rate);
++  }
++
++ private:
++  const Environment env_;
++
++  // Ensures that the class is used on the same thread as it is constructed
++  // and destroyed on.
++  SequenceChecker thread_checker_;
++
++  // Implements the AudioInput interface and deals with audio capturing parts.
++  const std::unique_ptr<AudioInput> input_;
++
++  // Implements the AudioOutput interface and deals with audio rendering parts.
++  const std::unique_ptr<AudioOutput> output_;
++
++  // The AudioDeviceBuffer (ADB) instance is needed for sending/receiving audio
++  // to/from the WebRTC layer. Created and owned by this object. Used by
++  // both `input_` and `output_` but they use orthogonal parts of the ADB.
++  std::unique_ptr<AudioDeviceBuffer> audio_device_buffer_;
++
++  // Set to true after a successful call to Init(). Cleared by Terminate().
++  bool initialized_ = false;
++};
++
++}  // namespace
++
++webrtc::scoped_refptr<AudioDeviceModuleForTest>
++CreateWindowsCoreAudioAudioDeviceModuleFromInputAndOutput(
++    const Environment& env,
++    std::unique_ptr<AudioInput> audio_input,
++    std::unique_ptr<AudioOutput> audio_output) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  return make_ref_counted<WindowsAudioDeviceModule>(env, std::move(audio_input),
++                                                    std::move(audio_output));
++}
++
++}  // namespace webrtc_win
++}  // namespace webrtc
+diff --git a/webrtc-sys/src/core_audio_win/audio_device_name.cc b/webrtc-sys/src/core_audio_win/audio_device_name.cc
+new file mode 100644
+index 0000000..5318496
+--- /dev/null
++++ b/webrtc-sys/src/core_audio_win/audio_device_name.cc
+@@ -0,0 +1,27 @@
++/*
++ *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
++ *
++ *  Use of this source code is governed by a BSD-style license
++ *  that can be found in the LICENSE file in the root of the source
++ *  tree. An additional intellectual property rights grant can be found
++ *  in the file PATENTS.  All contributing project authors may
++ *  be found in the AUTHORS file in the root of the source tree.
++ */
++
++#include "modules/audio_device/audio_device_name.h"
++
++#include "absl/strings/string_view.h"
++
++namespace webrtc {
++
++const char AudioDeviceName::kDefaultDeviceId[] = "default";
++
++AudioDeviceName::AudioDeviceName(absl::string_view device_name,
++                                 absl::string_view unique_id)
++    : device_name(device_name), unique_id(unique_id) {}
++
++bool AudioDeviceName::IsValid() {
++  return !device_name.empty() && !unique_id.empty();
++}
++
++}  // namespace webrtc
+diff --git a/webrtc-sys/src/core_audio_win/core_audio_base_win.cc b/webrtc-sys/src/core_audio_win/core_audio_base_win.cc
+new file mode 100644
+index 0000000..be90bb4
+--- /dev/null
++++ b/webrtc-sys/src/core_audio_win/core_audio_base_win.cc
+@@ -0,0 +1,955 @@
++/*
++ *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
++ *
++ *  Use of this source code is governed by a BSD-style license
++ *  that can be found in the LICENSE file in the root of the source
++ *  tree. An additional intellectual property rights grant can be found
++ *  in the file PATENTS.  All contributing project authors may
++ *  be found in the AUTHORS file in the root of the source tree.
++ */
++
++#include "modules/audio_device/win/core_audio_base_win.h"
++
++#include <cstdint>
++#include <iterator>
++#include <string>
++
++#include "absl/strings/string_view.h"
++#include "api/audio/audio_device_defines.h"
++#include "api/environment/environment.h"
++#include "api/sequence_checker.h"
++#include "modules/audio_device/audio_device_name.h"
++#include "modules/audio_device/win/core_audio_utility_win.h"
++#include "rtc_base/checks.h"
++#include "rtc_base/logging.h"
++#include "rtc_base/numerics/safe_conversions.h"
++#include "rtc_base/platform_thread.h"
++#include "rtc_base/win/scoped_com_initializer.h"
++#include "rtc_base/win/windows_version.h"
++
++using Microsoft::WRL::ComPtr;
++
++namespace webrtc {
++namespace webrtc_win {
++namespace {
++
++// Even if the device supports low latency and even if IAudioClient3 can be
++// used (requires Win10 or higher), we currently disable any attempts to
++// initialize the client for low-latency.
++// TODO(henrika): more research is needed before we can enable low-latency.
++const bool kEnableLowLatencyIfSupported = false;
++
++// Each unit of reference time is 100 nanoseconds, hence `kReftimesPerSec`
++// corresponds to one second.
++// TODO(henrika): possibly add usage in Init().
++// const REFERENCE_TIME kReferenceTimesPerSecond = 10000000;
++
++enum DefaultDeviceType {
++  kUndefined = -1,
++  kDefault = 0,
++  kDefaultCommunications = 1,
++  kDefaultDeviceTypeMaxCount = kDefaultCommunications + 1,
++};
++
++const char* DirectionToString(CoreAudioBase::Direction direction) {
++  switch (direction) {
++    case CoreAudioBase::Direction::kOutput:
++      return "Output";
++    case CoreAudioBase::Direction::kInput:
++      return "Input";
++    default:
++      return "Unkown";
++  }
++}
++
++const char* RoleToString(const ERole role) {
++  switch (role) {
++    case eConsole:
++      return "Console";
++    case eMultimedia:
++      return "Multimedia";
++    case eCommunications:
++      return "Communications";
++    default:
++      return "Unsupported";
++  }
++}
++
++std::string IndexToString(int index) {
++  std::string ss = std::to_string(index);
++  switch (index) {
++    case kDefault:
++      ss += " (Default)";
++      break;
++    case kDefaultCommunications:
++      ss += " (Communications)";
++      break;
++    default:
++      break;
++  }
++  return ss;
++}
++
++const char* SessionStateToString(AudioSessionState state) {
++  switch (state) {
++    case AudioSessionStateActive:
++      return "Active";
++    case AudioSessionStateInactive:
++      return "Inactive";
++    case AudioSessionStateExpired:
++      return "Expired";
++    default:
++      return "Invalid";
++  }
++}
++
++const char* SessionDisconnectReasonToString(
++    AudioSessionDisconnectReason reason) {
++  switch (reason) {
++    case DisconnectReasonDeviceRemoval:
++      return "DeviceRemoval";
++    case DisconnectReasonServerShutdown:
++      return "ServerShutdown";
++    case DisconnectReasonFormatChanged:
++      return "FormatChanged";
++    case DisconnectReasonSessionLogoff:
++      return "SessionLogoff";
++    case DisconnectReasonSessionDisconnected:
++      return "Disconnected";
++    case DisconnectReasonExclusiveModeOverride:
++      return "ExclusiveModeOverride";
++    default:
++      return "Invalid";
++  }
++}
++
++// Returns true if the selected audio device supports low latency, i.e, if it
++// is possible to initialize the engine using periods less than the default
++// period (10ms).
++bool IsLowLatencySupported(IAudioClient3* client3,
++                           const WAVEFORMATEXTENSIBLE* format,
++                           uint32_t* min_period_in_frames) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++
++  // Get the range of periodicities supported by the engine for the specified
++  // stream format.
++  uint32_t default_period = 0;
++  uint32_t fundamental_period = 0;
++  uint32_t min_period = 0;
++  uint32_t max_period = 0;
++  if (FAILED(core_audio_utility::GetSharedModeEnginePeriod(
++          client3, format, &default_period, &fundamental_period, &min_period,
++          &max_period))) {
++    return false;
++  }
++
++  // Low latency is supported if the shortest allowed period is less than the
++  // default engine period.
++  // TODO(henrika): verify that this assumption is correct.
++  const bool low_latency = min_period < default_period;
++  RTC_LOG(LS_INFO) << "low_latency: " << low_latency;
++  *min_period_in_frames = low_latency ? min_period : 0;
++  return low_latency;
++}
++
++}  // namespace
++
++CoreAudioBase::CoreAudioBase(const Environment& env,
++                             Direction direction,
++                             bool automatic_restart,
++                             OnDataCallback data_callback,
++                             OnErrorCallback error_callback)
++    : env_(env),
++      format_(),
++      direction_(direction),
++      automatic_restart_(automatic_restart),
++      on_data_callback_(data_callback),
++      on_error_callback_(error_callback),
++      device_index_(kUndefined),
++      is_restarting_(false) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << "[" << DirectionToString(direction)
++                    << "]";
++  RTC_DLOG(LS_INFO) << "Automatic restart: " << automatic_restart;
++  RTC_DLOG(LS_INFO) << "Windows version: " << webrtc::rtc_win::GetVersion();
++
++  // Create the event which the audio engine will signal each time a buffer
++  // becomes ready to be processed by the client.
++  audio_samples_event_.Set(CreateEvent(nullptr, false, false, nullptr));
++  RTC_DCHECK(audio_samples_event_.IsValid());
++
++  // Event to be set in Stop() when rendering/capturing shall stop.
++  stop_event_.Set(CreateEvent(nullptr, false, false, nullptr));
++  RTC_DCHECK(stop_event_.IsValid());
++
++  // Event to be set when it has been detected that an active device has been
++  // invalidated or the stream format has changed.
++  restart_event_.Set(CreateEvent(nullptr, false, false, nullptr));
++  RTC_DCHECK(restart_event_.IsValid());
++}
++
++CoreAudioBase::~CoreAudioBase() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_EQ(ref_count_, 1);
++}
++
++EDataFlow CoreAudioBase::GetDataFlow() const {
++  return direction_ == CoreAudioBase::Direction::kOutput ? eRender : eCapture;
++}
++
++bool CoreAudioBase::IsRestarting() const {
++  return is_restarting_;
++}
++
++int64_t CoreAudioBase::TimeSinceStartMs() const {
++  return env_.clock().TimeInMilliseconds() - start_time_;
++}
++
++int CoreAudioBase::NumberOfActiveDevices() const {
++  return core_audio_utility::NumberOfActiveDevices(GetDataFlow());
++}
++
++int CoreAudioBase::NumberOfEnumeratedDevices() const {
++  const int num_active = NumberOfActiveDevices();
++  return num_active > 0 ? num_active + kDefaultDeviceTypeMaxCount : 0;
++}
++
++void CoreAudioBase::ReleaseCOMObjects() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  // ComPtr::Reset() sets the ComPtr to nullptr releasing any previous
++  // reference.
++  if (audio_client_) {
++    audio_client_.Reset();
++  }
++  if (audio_clock_.Get()) {
++    audio_clock_.Reset();
++  }
++  if (audio_session_control_.Get()) {
++    audio_session_control_.Reset();
++  }
++}
++
++bool CoreAudioBase::IsDefaultDevice(int index) const {
++  return index == kDefault;
++}
++
++bool CoreAudioBase::IsDefaultCommunicationsDevice(int index) const {
++  return index == kDefaultCommunications;
++}
++
++bool CoreAudioBase::IsDefaultDeviceId(absl::string_view device_id) const {
++  // Returns true if `device_id` corresponds to the id of the default
++  // device. Note that, if only one device is available (or if the user has not
++  // explicitly set a default device), `device_id` will also math
++  // IsDefaultCommunicationsDeviceId().
++  return (IsInput() &&
++          (device_id == core_audio_utility::GetDefaultInputDeviceID())) ||
++         (IsOutput() &&
++          (device_id == core_audio_utility::GetDefaultOutputDeviceID()));
++}
++
++bool CoreAudioBase::IsDefaultCommunicationsDeviceId(
++    absl::string_view device_id) const {
++  // Returns true if `device_id` corresponds to the id of the default
++  // communication device. Note that, if only one device is available (or if
++  // the user has not explicitly set a communication device), `device_id` will
++  // also math IsDefaultDeviceId().
++  return (IsInput() &&
++          (device_id ==
++           core_audio_utility::GetCommunicationsInputDeviceID())) ||
++         (IsOutput() &&
++          (device_id == core_audio_utility::GetCommunicationsOutputDeviceID()));
++}
++
++bool CoreAudioBase::IsInput() const {
++  return direction_ == CoreAudioBase::Direction::kInput;
++}
++
++bool CoreAudioBase::IsOutput() const {
++  return direction_ == CoreAudioBase::Direction::kOutput;
++}
++
++std::string CoreAudioBase::GetDeviceID(int index) const {
++  if (index >= NumberOfEnumeratedDevices()) {
++    RTC_LOG(LS_ERROR) << "Invalid device index";
++    return std::string();
++  }
++
++  std::string device_id;
++  if (IsDefaultDevice(index)) {
++    device_id = IsInput() ? core_audio_utility::GetDefaultInputDeviceID()
++                          : core_audio_utility::GetDefaultOutputDeviceID();
++  } else if (IsDefaultCommunicationsDevice(index)) {
++    device_id = IsInput()
++                    ? core_audio_utility::GetCommunicationsInputDeviceID()
++                    : core_audio_utility::GetCommunicationsOutputDeviceID();
++  } else {
++    AudioDeviceNames device_names;
++    bool ok = IsInput()
++                  ? core_audio_utility::GetInputDeviceNames(&device_names)
++                  : core_audio_utility::GetOutputDeviceNames(&device_names);
++    if (ok) {
++      device_id = device_names[index].unique_id;
++    }
++  }
++  return device_id;
++}
++
++int CoreAudioBase::SetDevice(int index) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << "[" << DirectionToString(direction())
++                    << "]: index=" << IndexToString(index);
++  if (initialized_) {
++    return -1;
++  }
++
++  std::string device_id = GetDeviceID(index);
++  RTC_DLOG(LS_INFO) << "index=" << IndexToString(index)
++                    << " => device_id: " << device_id;
++  device_index_ = index;
++  device_id_ = device_id;
++
++  return device_id_.empty() ? -1 : 0;
++}
++
++int CoreAudioBase::DeviceName(int index,
++                              std::string* name,
++                              std::string* guid) const {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << "[" << DirectionToString(direction())
++                    << "]: index=" << IndexToString(index);
++  if (index > NumberOfEnumeratedDevices() - 1) {
++    RTC_LOG(LS_ERROR) << "Invalid device index";
++    return -1;
++  }
++
++  AudioDeviceNames device_names;
++  bool ok = IsInput() ? core_audio_utility::GetInputDeviceNames(&device_names)
++                      : core_audio_utility::GetOutputDeviceNames(&device_names);
++  // Validate the index one extra time in-case the size of the generated list
++  // did not match NumberOfEnumeratedDevices().
++  if (!ok || static_cast<int>(device_names.size()) <= index) {
++    RTC_LOG(LS_ERROR) << "Failed to get the device name";
++    return -1;
++  }
++
++  *name = device_names[index].device_name;
++  RTC_DLOG(LS_INFO) << "name: " << *name;
++  if (guid != nullptr) {
++    *guid = device_names[index].unique_id;
++    RTC_DLOG(LS_INFO) << "guid: " << *guid;
++  }
++  return 0;
++}
++
++bool CoreAudioBase::Init() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << "[" << DirectionToString(direction())
++                    << "]";
++  RTC_DCHECK_GE(device_index_, 0);
++  RTC_DCHECK(!device_id_.empty());
++  RTC_DCHECK(audio_device_buffer_);
++  RTC_DCHECK(!audio_client_);
++  RTC_DCHECK(!audio_session_control_.Get());
++
++  // Use an existing combination of `device_index_` and `device_id_` to set
++  // parameters which are required to create an audio client. It is up to the
++  // parent class to set `device_index_` and `device_id_`.
++  std::string device_id = AudioDeviceName::kDefaultDeviceId;
++  ERole role = ERole();
++  if (IsDefaultDevice(device_index_)) {
++    role = eConsole;
++  } else if (IsDefaultCommunicationsDevice(device_index_)) {
++    role = eCommunications;
++  } else {
++    device_id = device_id_;
++  }
++  RTC_LOG(LS_INFO) << "Unique device identifier: device_id=" << device_id
++                   << ", role=" << RoleToString(role);
++
++  // Create an IAudioClient interface which enables us to create and initialize
++  // an audio stream between an audio application and the audio engine.
++  ComPtr<IAudioClient> audio_client;
++  if (core_audio_utility::GetAudioClientVersion() == 3) {
++    RTC_DLOG(LS_INFO) << "Using IAudioClient3";
++    audio_client =
++        core_audio_utility::CreateClient3(device_id, GetDataFlow(), role);
++  } else if (core_audio_utility::GetAudioClientVersion() == 2) {
++    RTC_DLOG(LS_INFO) << "Using IAudioClient2";
++    audio_client =
++        core_audio_utility::CreateClient2(device_id, GetDataFlow(), role);
++  } else {
++    RTC_DLOG(LS_INFO) << "Using IAudioClient";
++    audio_client =
++        core_audio_utility::CreateClient(device_id, GetDataFlow(), role);
++  }
++  if (!audio_client) {
++    return false;
++  }
++
++  // Set extra client properties before initialization if the audio client
++  // supports it.
++  // TODO(henrika): evaluate effect(s) of making these changes. Also, perhaps
++  // these types of settings belongs to the client and not the utility parts.
++  if (core_audio_utility::GetAudioClientVersion() >= 2) {
++    if (FAILED(core_audio_utility::SetClientProperties(
++            static_cast<IAudioClient2*>(audio_client.Get())))) {
++      return false;
++    }
++  }
++
++  // Retrieve preferred audio input or output parameters for the given client
++  // and the specified client properties. Override the preferred rate if sample
++  // rate has been defined by the user. Rate conversion will be performed by
++  // the audio engine to match the client if needed.
++  AudioParameters params;
++  HRESULT res = sample_rate_ ? core_audio_utility::GetPreferredAudioParameters(
++                                   audio_client.Get(), &params, *sample_rate_)
++                             : core_audio_utility::GetPreferredAudioParameters(
++                                   audio_client.Get(), &params);
++  if (FAILED(res)) {
++    return false;
++  }
++
++  // Define the output WAVEFORMATEXTENSIBLE format in `format_`.
++  WAVEFORMATEX* format = &format_.Format;
++  format->wFormatTag = WAVE_FORMAT_EXTENSIBLE;
++  // Check the preferred channel configuration and request implicit channel
++  // upmixing (audio engine extends from 2 to N channels internally) if the
++  // preferred number of channels is larger than two; i.e., initialize the
++  // stream in stereo even if the preferred configuration is multi-channel.
++  if (params.channels() <= 2) {
++    format->nChannels = webrtc::dchecked_cast<WORD>(params.channels());
++  } else {
++    // TODO(henrika): ensure that this approach works on different multi-channel
++    // devices. Verified on:
++    // - Corsair VOID PRO Surround USB Adapter (supports 7.1)
++    RTC_LOG(LS_WARNING)
++        << "Using channel upmixing in WASAPI audio engine (2 => "
++        << params.channels() << ")";
++    format->nChannels = 2;
++  }
++  format->nSamplesPerSec = params.sample_rate();
++  format->wBitsPerSample =
++      webrtc::dchecked_cast<WORD>(params.bits_per_sample());
++  format->nBlockAlign = (format->wBitsPerSample / 8) * format->nChannels;
++  format->nAvgBytesPerSec = format->nSamplesPerSec * format->nBlockAlign;
++  format->cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
++  // Add the parts which are unique for the WAVE_FORMAT_EXTENSIBLE structure.
++  format_.Samples.wValidBitsPerSample =
++      webrtc::dchecked_cast<WORD>(params.bits_per_sample());
++  format_.dwChannelMask =
++      format->nChannels == 1 ? KSAUDIO_SPEAKER_MONO : KSAUDIO_SPEAKER_STEREO;
++  format_.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
++  RTC_DLOG(LS_INFO) << core_audio_utility::WaveFormatToString(&format_);
++
++  // Verify that the format is supported but exclude the test if the default
++  // sample rate has been overridden. If so, the WASAPI audio engine will do
++  // any necessary conversions between the client format we have given it and
++  // the playback mix format or recording split format.
++  if (!sample_rate_) {
++    if (!core_audio_utility::IsFormatSupported(
++            audio_client.Get(), AUDCLNT_SHAREMODE_SHARED, &format_)) {
++      return false;
++    }
++  }
++
++  // Check if low-latency is supported and use special initialization if it is.
++  // Low-latency initialization requires these things:
++  // - IAudioClient3 (>= Win10)
++  // - HDAudio driver
++  // - kEnableLowLatencyIfSupported changed from false (default) to true.
++  // TODO(henrika): IsLowLatencySupported() returns AUDCLNT_E_UNSUPPORTED_FORMAT
++  // when `sample_rate_.has_value()` returns true if rate conversion is
++  // actually required (i.e., client asks for other than the default rate).
++  bool low_latency_support = false;
++  uint32_t min_period_in_frames = 0;
++  if (kEnableLowLatencyIfSupported &&
++      core_audio_utility::GetAudioClientVersion() >= 3) {
++    low_latency_support =
++        IsLowLatencySupported(static_cast<IAudioClient3*>(audio_client.Get()),
++                              &format_, &min_period_in_frames);
++  }
++
++  if (low_latency_support) {
++    RTC_DCHECK_GE(core_audio_utility::GetAudioClientVersion(), 3);
++    // Use IAudioClient3::InitializeSharedAudioStream() API to initialize a
++    // low-latency event-driven client. Request the smallest possible
++    // periodicity.
++    // TODO(henrika): evaluate this scheme in terms of CPU etc.
++    if (FAILED(core_audio_utility::SharedModeInitializeLowLatency(
++            static_cast<IAudioClient3*>(audio_client.Get()), &format_,
++            audio_samples_event_, min_period_in_frames,
++            sample_rate_.has_value(), &endpoint_buffer_size_frames_))) {
++      return false;
++    }
++  } else {
++    // Initialize the audio stream between the client and the device in shared
++    // mode using event-driven buffer handling. Also, using 0 as requested
++    // buffer size results in a default (minimum) endpoint buffer size.
++    // TODO(henrika): possibly increase `requested_buffer_size` to add
++    // robustness.
++    const REFERENCE_TIME requested_buffer_size = 0;
++    if (FAILED(core_audio_utility::SharedModeInitialize(
++            audio_client.Get(), &format_, audio_samples_event_,
++            requested_buffer_size, sample_rate_.has_value(),
++            &endpoint_buffer_size_frames_))) {
++      return false;
++    }
++  }
++
++  // Check device period and the preferred buffer size and log a warning if
++  // WebRTC's buffer size is not an even divisor of the preferred buffer size
++  // in Core Audio.
++  // TODO(henrika): sort out if a non-perfect match really is an issue.
++  // TODO(henrika): compare with IAudioClient3::GetSharedModeEnginePeriod().
++  REFERENCE_TIME device_period;
++  if (FAILED(core_audio_utility::GetDevicePeriod(
++          audio_client.Get(), AUDCLNT_SHAREMODE_SHARED, &device_period))) {
++    return false;
++  }
++  const double device_period_in_seconds =
++      static_cast<double>(
++          core_audio_utility::ReferenceTimeToTimeDelta(device_period).ms()) /
++      1000.0L;
++  const int preferred_frames_per_buffer =
++      static_cast<int>(params.sample_rate() * device_period_in_seconds + 0.5);
++  RTC_DLOG(LS_INFO) << "preferred_frames_per_buffer: "
++                    << preferred_frames_per_buffer;
++  if (preferred_frames_per_buffer % params.frames_per_buffer()) {
++    RTC_LOG(LS_WARNING) << "Buffer size of " << params.frames_per_buffer()
++                        << " is not an even divisor of "
++                        << preferred_frames_per_buffer;
++  }
++
++  // Create an AudioSessionControl interface given the initialized client.
++  // The IAudioControl interface enables a client to configure the control
++  // parameters for an audio session and to monitor events in the session.
++  ComPtr<IAudioSessionControl> audio_session_control =
++      core_audio_utility::CreateAudioSessionControl(audio_client.Get());
++  if (!audio_session_control.Get()) {
++    return false;
++  }
++
++  // The Sndvol program displays volume and mute controls for sessions that
++  // are in the active and inactive states.
++  AudioSessionState state;
++  if (FAILED(audio_session_control->GetState(&state))) {
++    return false;
++  }
++  RTC_DLOG(LS_INFO) << "audio session state: " << SessionStateToString(state);
++  RTC_DCHECK_EQ(state, AudioSessionStateInactive);
++
++  // Register the client to receive notifications of session events, including
++  // changes in the stream state.
++  if (FAILED(audio_session_control->RegisterAudioSessionNotification(this))) {
++    return false;
++  }
++
++  // Store valid COM interfaces.
++  audio_client_ = audio_client;
++  audio_session_control_ = audio_session_control;
++
++  return true;
++}
++
++bool CoreAudioBase::Start() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << "[" << DirectionToString(direction())
++                    << "]";
++  if (IsRestarting()) {
++    // Audio thread should be alive during internal restart since the restart
++    // callback is triggered on that thread and it also makes the restart
++    // sequence less complex.
++    RTC_DCHECK(!audio_thread_.empty());
++  }
++
++  // Start an audio thread but only if one does not already exist (which is the
++  // case during restart).
++  if (audio_thread_.empty()) {
++    const absl::string_view name =
++        IsInput() ? "wasapi_capture_thread" : "wasapi_render_thread";
++    audio_thread_ = webrtc::PlatformThread::SpawnJoinable(
++        [this] { ThreadRun(); }, name,
++        webrtc::ThreadAttributes().SetPriority(
++            webrtc::ThreadPriority::kRealtime));
++    RTC_DLOG(LS_INFO) << "Started thread with name: " << name
++                      << " and handle: " << *audio_thread_.GetHandle();
++  }
++
++  // Start streaming data between the endpoint buffer and the audio engine.
++  _com_error error = audio_client_->Start();
++  if (FAILED(error.Error())) {
++    StopThread();
++    RTC_LOG(LS_ERROR) << "IAudioClient::Start failed: "
++                      << core_audio_utility::ErrorToString(error);
++    return false;
++  }
++
++  start_time_ = env_.clock().TimeInMilliseconds();
++  num_data_callbacks_ = 0;
++
++  return true;
++}
++
++bool CoreAudioBase::Stop() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << "[" << DirectionToString(direction())
++                    << "]";
++  RTC_DLOG(LS_INFO) << "total activity time: " << TimeSinceStartMs();
++
++  // Stop audio streaming.
++  _com_error error = audio_client_->Stop();
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::Stop failed: "
++                      << core_audio_utility::ErrorToString(error);
++  }
++  // Stop and destroy the audio thread but only when a restart attempt is not
++  // ongoing.
++  if (!IsRestarting()) {
++    StopThread();
++  }
++
++  // Flush all pending data and reset the audio clock stream position to 0.
++  error = audio_client_->Reset();
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::Reset failed: "
++                      << core_audio_utility::ErrorToString(error);
++  }
++
++  if (IsOutput()) {
++    // Extra safety check to ensure that the buffers are cleared.
++    // If the buffers are not cleared correctly, the next call to Start()
++    // would fail with AUDCLNT_E_BUFFER_ERROR at
++    // IAudioRenderClient::GetBuffer().
++    UINT32 num_queued_frames = 0;
++    audio_client_->GetCurrentPadding(&num_queued_frames);
++    RTC_DCHECK_EQ(0u, num_queued_frames);
++  }
++
++  // Delete the previous registration by the client to receive notifications
++  // about audio session events.
++  RTC_DLOG(LS_INFO) << "audio session state: "
++                    << SessionStateToString(GetAudioSessionState());
++  error = audio_session_control_->UnregisterAudioSessionNotification(this);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR)
++        << "IAudioSessionControl::UnregisterAudioSessionNotification failed: "
++        << core_audio_utility::ErrorToString(error);
++  }
++
++  // To ensure that the restart process is as simple as possible, the audio
++  // thread is not destroyed during restart attempts triggered by internal
++  // error callbacks.
++  if (!IsRestarting()) {
++    thread_checker_audio_.Detach();
++  }
++
++  // Release all allocated COM interfaces to allow for a restart without
++  // intermediate destruction.
++  ReleaseCOMObjects();
++
++  return true;
++}
++
++bool CoreAudioBase::IsVolumeControlAvailable(bool* available) const {
++  // A valid IAudioClient is required to access the ISimpleAudioVolume interface
++  // properly. It is possible to use IAudioSessionManager::GetSimpleAudioVolume
++  // as well but we use the audio client here to ensure that the initialized
++  // audio session is visible under group box labeled "Applications" in
++  // Sndvol.exe.
++  if (!audio_client_) {
++    return false;
++  }
++
++  // Try to create an ISimpleAudioVolume instance.
++  ComPtr<ISimpleAudioVolume> audio_volume =
++      core_audio_utility::CreateSimpleAudioVolume(audio_client_.Get());
++  if (!audio_volume.Get()) {
++    RTC_DLOG(LS_ERROR) << "Volume control is not supported";
++    return false;
++  }
++
++  // Try to use the valid volume control.
++  float volume = 0.0;
++  _com_error error = audio_volume->GetMasterVolume(&volume);
++  if (error.Error() != S_OK) {
++    RTC_LOG(LS_ERROR) << "ISimpleAudioVolume::GetMasterVolume failed: "
++                      << core_audio_utility::ErrorToString(error);
++    *available = false;
++  }
++  RTC_DLOG(LS_INFO) << "master volume for output audio session: " << volume;
++
++  *available = true;
++  return false;
++}
++
++// Internal test method which can be used in tests to emulate a restart signal.
++// It simply sets the same event which is normally triggered by session and
++// device notifications. Hence, the emulated restart sequence covers most parts
++// of a real sequence expect the actual device switch.
++bool CoreAudioBase::Restart() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << "[" << DirectionToString(direction())
++                    << "]";
++  if (!automatic_restart()) {
++    return false;
++  }
++  is_restarting_ = true;
++  SetEvent(restart_event_.Get());
++  return true;
++}
++
++void CoreAudioBase::StopThread() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK(!IsRestarting());
++  if (!audio_thread_.empty()) {
++    RTC_DLOG(LS_INFO) << "Sets stop_event...";
++    SetEvent(stop_event_.Get());
++    RTC_DLOG(LS_INFO) << "PlatformThread::Finalize...";
++    audio_thread_.Finalize();
++
++    // Ensure that we don't quit the main thread loop immediately next
++    // time Start() is called.
++    ResetEvent(stop_event_.Get());
++    ResetEvent(restart_event_.Get());
++  }
++}
++
++bool CoreAudioBase::HandleRestartEvent() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << "[" << DirectionToString(direction())
++                    << "]";
++  RTC_DCHECK_RUN_ON(&thread_checker_audio_);
++  RTC_DCHECK(!audio_thread_.empty());
++  RTC_DCHECK(IsRestarting());
++  // Let each client (input and/or output) take care of its own restart
++  // sequence since each side might need unique actions.
++  // TODO(henrika): revisit and investigate if one common base implementation
++  // is possible
++  bool restart_ok = on_error_callback_(ErrorType::kStreamDisconnected);
++  is_restarting_ = false;
++  return restart_ok;
++}
++
++bool CoreAudioBase::SwitchDeviceIfNeeded() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << "[" << DirectionToString(direction())
++                    << "]";
++  RTC_DCHECK_RUN_ON(&thread_checker_audio_);
++  RTC_DCHECK(IsRestarting());
++
++  RTC_DLOG(LS_INFO) << "device_index=" << device_index_
++                    << " => device_id: " << device_id_;
++
++  // Ensure that at least one device exists and can be utilized. The most
++  // probable cause for ending up here is that a device has been removed.
++  if (core_audio_utility::NumberOfActiveDevices(IsInput() ? eCapture
++                                                          : eRender) < 1) {
++    RTC_DLOG(LS_ERROR) << "All devices are disabled or removed";
++    return false;
++  }
++
++  // Get the unique device ID for the index which is currently used. It seems
++  // safe to assume that if the ID is the same as the existing device ID, then
++  // the device configuration is the same as before.
++  std::string device_id = GetDeviceID(device_index_);
++  if (device_id != device_id_) {
++    RTC_LOG(LS_WARNING)
++        << "Device configuration has changed => changing device selection...";
++    // TODO(henrika): depending on the current state and how we got here, we
++    // must select a new device here.
++    if (SetDevice(kDefault) == -1) {
++      RTC_LOG(LS_WARNING) << "Failed to set new audio device";
++      return false;
++    }
++  } else {
++    RTC_LOG(LS_INFO)
++        << "Device configuration has not changed => keeping selected device";
++  }
++  return true;
++}
++
++AudioSessionState CoreAudioBase::GetAudioSessionState() const {
++  AudioSessionState state = AudioSessionStateInactive;
++  RTC_DCHECK(audio_session_control_.Get());
++  _com_error error = audio_session_control_->GetState(&state);
++  if (FAILED(error.Error())) {
++    RTC_DLOG(LS_ERROR) << "IAudioSessionControl::GetState failed: "
++                       << core_audio_utility::ErrorToString(error);
++  }
++  return state;
++}
++
++// TODO(henrika): only used for debugging purposes currently.
++ULONG CoreAudioBase::AddRef() {
++  ULONG new_ref = InterlockedIncrement(&ref_count_);
++  // RTC_DLOG(LS_INFO) << "__AddRef => " << new_ref;
++  return new_ref;
++}
++
++// TODO(henrika): does not call delete this.
++ULONG CoreAudioBase::Release() {
++  ULONG new_ref = InterlockedDecrement(&ref_count_);
++  // RTC_DLOG(LS_INFO) << "__Release => " << new_ref;
++  return new_ref;
++}
++
++// TODO(henrika): can probably be replaced by "return S_OK" only.
++HRESULT CoreAudioBase::QueryInterface(REFIID iid, void** object) {
++  if (object == nullptr) {
++    return E_POINTER;
++  }
++  if (iid == IID_IUnknown || iid == __uuidof(IAudioSessionEvents)) {
++    *object = static_cast<IAudioSessionEvents*>(this);
++    return S_OK;
++  }
++  *object = nullptr;
++  return E_NOINTERFACE;
++}
++
++// IAudioSessionEvents::OnStateChanged.
++HRESULT CoreAudioBase::OnStateChanged(AudioSessionState new_state) {
++  RTC_DLOG(LS_INFO) << "___" << __FUNCTION__ << "["
++                    << DirectionToString(direction())
++                    << "] new_state: " << SessionStateToString(new_state);
++  return S_OK;
++}
++
++// When a session is disconnected because of a device removal or format change
++// event, we want to inform the audio thread about the lost audio session and
++// trigger an attempt to restart audio using a new (default) device.
++// This method is called on separate threads owned by the session manager and
++// it can happen that the same type of callback is called more than once for the
++// same event.
++HRESULT CoreAudioBase::OnSessionDisconnected(
++    AudioSessionDisconnectReason disconnect_reason) {
++  RTC_DLOG(LS_INFO) << "___" << __FUNCTION__ << "["
++                    << DirectionToString(direction()) << "] reason: "
++                    << SessionDisconnectReasonToString(disconnect_reason);
++  // Ignore changes in the audio session (don't try to restart) if the user
++  // has explicitly asked for this type of ADM during construction.
++  if (!automatic_restart()) {
++    RTC_DLOG(LS_WARNING) << "___Automatic restart is disabled";
++    return S_OK;
++  }
++
++  if (IsRestarting()) {
++    RTC_DLOG(LS_WARNING) << "___Ignoring since restart is already active";
++    return S_OK;
++  }
++
++  // By default, automatic restart is enabled and the restart event will be set
++  // below if the device was removed or the format was changed.
++  if (disconnect_reason == DisconnectReasonDeviceRemoval ||
++      disconnect_reason == DisconnectReasonFormatChanged) {
++    is_restarting_ = true;
++    SetEvent(restart_event_.Get());
++  }
++  return S_OK;
++}
++
++// IAudioSessionEvents::OnDisplayNameChanged
++HRESULT CoreAudioBase::OnDisplayNameChanged(LPCWSTR new_display_name,
++                                            LPCGUID event_context) {
++  return S_OK;
++}
++
++// IAudioSessionEvents::OnIconPathChanged
++HRESULT CoreAudioBase::OnIconPathChanged(LPCWSTR new_icon_path,
++                                         LPCGUID event_context) {
++  return S_OK;
++}
++
++// IAudioSessionEvents::OnSimpleVolumeChanged
++HRESULT CoreAudioBase::OnSimpleVolumeChanged(float new_simple_volume,
++                                             BOOL new_mute,
++                                             LPCGUID event_context) {
++  return S_OK;
++}
++
++// IAudioSessionEvents::OnChannelVolumeChanged
++HRESULT CoreAudioBase::OnChannelVolumeChanged(DWORD channel_count,
++                                              float new_channel_volumes[],
++                                              DWORD changed_channel,
++                                              LPCGUID event_context) {
++  return S_OK;
++}
++
++// IAudioSessionEvents::OnGroupingParamChanged
++HRESULT CoreAudioBase::OnGroupingParamChanged(LPCGUID new_grouping_param,
++                                              LPCGUID event_context) {
++  return S_OK;
++}
++
++void CoreAudioBase::ThreadRun() {
++  if (!core_audio_utility::IsMMCSSSupported()) {
++    RTC_LOG(LS_ERROR) << "MMCSS is not supported";
++    return;
++  }
++  RTC_DLOG(LS_INFO) << "[" << DirectionToString(direction())
++                    << "] ThreadRun starts...";
++  // TODO(henrika): difference between "Pro Audio" and "Audio"?
++  ScopedMMCSSRegistration mmcss_registration(L"Pro Audio");
++  ScopedCOMInitializer com_initializer(ScopedCOMInitializer::kMTA);
++  RTC_DCHECK(mmcss_registration.Succeeded());
++  RTC_DCHECK(com_initializer.Succeeded());
++  RTC_DCHECK(stop_event_.IsValid());
++  RTC_DCHECK(audio_samples_event_.IsValid());
++
++  bool streaming = true;
++  bool error = false;
++  HANDLE wait_array[] = {stop_event_.Get(), restart_event_.Get(),
++                         audio_samples_event_.Get()};
++
++  // The device frequency is the frequency generated by the hardware clock in
++  // the audio device. The GetFrequency() method reports a constant frequency.
++  UINT64 device_frequency = 0;
++  _com_error result(S_FALSE);
++  if (audio_clock_) {
++    RTC_DCHECK(IsOutput());
++    result = audio_clock_->GetFrequency(&device_frequency);
++    if (FAILED(result.Error())) {
++      RTC_LOG(LS_ERROR) << "IAudioClock::GetFrequency failed: "
++                        << core_audio_utility::ErrorToString(result);
++    }
++  }
++
++  // Keep streaming audio until the stop event or the stream-switch event
++  // is signaled. An error event can also break the main thread loop.
++  while (streaming && !error) {
++    // Wait for a close-down event, stream-switch event or a new render event.
++    DWORD wait_result = WaitForMultipleObjects(std::size(wait_array),
++                                               wait_array, false, INFINITE);
++    switch (wait_result) {
++      case WAIT_OBJECT_0 + 0:
++        // `stop_event_` has been set.
++        streaming = false;
++        break;
++      case WAIT_OBJECT_0 + 1:
++        // `restart_event_` has been set.
++        error = !HandleRestartEvent();
++        break;
++      case WAIT_OBJECT_0 + 2:
++        // `audio_samples_event_` has been set.
++        error = !on_data_callback_(device_frequency);
++        break;
++      default:
++        error = true;
++        break;
++    }
++  }
++
++  if (streaming && error) {
++    RTC_LOG(LS_ERROR) << "[" << DirectionToString(direction())
++                      << "] WASAPI streaming failed.";
++    // Stop audio streaming since something has gone wrong in our main thread
++    // loop. Note that, we are still in a "started" state, hence a Stop() call
++    // is required to join the thread properly.
++    result = audio_client_->Stop();
++    if (FAILED(result.Error())) {
++      RTC_LOG(LS_ERROR) << "IAudioClient::Stop failed: "
++                        << core_audio_utility::ErrorToString(result);
++    }
++
++    // TODO(henrika): notify clients that something has gone wrong and that
++    // this stream should be destroyed instead of reused in the future.
++  }
++
++  RTC_DLOG(LS_INFO) << "[" << DirectionToString(direction())
++                    << "] ...ThreadRun stops";
++}
++
++}  // namespace webrtc_win
++}  // namespace webrtc
+diff --git a/webrtc-sys/src/core_audio_win/core_audio_input_win.cc b/webrtc-sys/src/core_audio_win/core_audio_input_win.cc
+new file mode 100644
+index 0000000..3b92e58
+--- /dev/null
++++ b/webrtc-sys/src/core_audio_win/core_audio_input_win.cc
+@@ -0,0 +1,465 @@
++/*
++ *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
++ *
++ *  Use of this source code is governed by a BSD-style license
++ *  that can be found in the LICENSE file in the root of the source
++ *  tree. An additional intellectual property rights grant can be found
++ *  in the file PATENTS.  All contributing project authors may
++ *  be found in the AUTHORS file in the root of the source tree.
++ */
++
++#include "modules/audio_device/win/core_audio_input_win.h"
++
++#include <cstdint>
++#include <memory>
++#include <optional>
++#include <span>
++#include <string>
++
++#include "api/audio/audio_device.h"
++#include "api/environment/environment.h"
++#include "api/sequence_checker.h"
++#include "api/units/time_delta.h"
++#include "modules/audio_device/audio_device_buffer.h"
++#include "modules/audio_device/fine_audio_buffer.h"
++#include "modules/audio_device/win/core_audio_base_win.h"
++#include "modules/audio_device/win/core_audio_utility_win.h"
++#include "rtc_base/checks.h"
++#include "rtc_base/logging.h"
++#include "rtc_base/numerics/safe_conversions.h"
++#include "rtc_base/zero_memory.h"
++
++using Microsoft::WRL::ComPtr;
++
++namespace webrtc {
++namespace webrtc_win {
++
++enum AudioDeviceMessageType : uint32_t {
++  kMessageInputStreamDisconnected,
++};
++
++CoreAudioInput::CoreAudioInput(const Environment& env, bool automatic_restart)
++    : CoreAudioBase(
++          env,
++          CoreAudioBase::Direction::kInput,
++          automatic_restart,
++          [this](uint64_t freq) { return OnDataCallback(freq); },
++          [this](ErrorType err) { return OnErrorCallback(err); }) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  thread_checker_audio_.Detach();
++}
++
++CoreAudioInput::~CoreAudioInput() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++}
++
++int CoreAudioInput::Init() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return 0;
++}
++
++int CoreAudioInput::Terminate() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  StopRecording();
++  return 0;
++}
++
++int CoreAudioInput::NumDevices() const {
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return core_audio_utility::NumberOfActiveDevices(eCapture);
++}
++
++int CoreAudioInput::SetDevice(int index) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << index;
++  RTC_DCHECK_GE(index, 0);
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return CoreAudioBase::SetDevice(index);
++}
++
++int CoreAudioInput::SetDevice(AudioDeviceModule::WindowsDeviceType device) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": "
++                    << ((device == AudioDeviceModule::kDefaultDevice)
++                            ? "Default"
++                            : "DefaultCommunication");
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return SetDevice((device == AudioDeviceModule::kDefaultDevice) ? 0 : 1);
++}
++
++int CoreAudioInput::DeviceName(int index,
++                               std::string* name,
++                               std::string* guid) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << index;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  RTC_DCHECK(name);
++  return CoreAudioBase::DeviceName(index, name, guid);
++}
++
++void CoreAudioInput::AttachAudioBuffer(AudioDeviceBuffer* audio_buffer) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  audio_device_buffer_ = audio_buffer;
++}
++
++bool CoreAudioInput::RecordingIsInitialized() const {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << initialized_;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return initialized_;
++}
++
++int CoreAudioInput::InitRecording() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK(!initialized_);
++  RTC_DCHECK(!Recording());
++  RTC_DCHECK(!audio_capture_client_);
++
++  // Creates an IAudioClient instance and stores the valid interface pointer in
++  // `audio_client3_`, `audio_client2_`, or `audio_client_` depending on
++  // platform support. The base class will use optimal input parameters and do
++  // an event driven shared mode initialization. The utilized format will be
++  // stored in `format_` and can be used for configuration and allocation of
++  // audio buffers.
++  if (!CoreAudioBase::Init()) {
++    return -1;
++  }
++  RTC_DCHECK(audio_client_);
++
++  // Configure the recording side of the audio device buffer using `format_`
++  // after a trivial sanity check of the format structure.
++  RTC_DCHECK(audio_device_buffer_);
++  WAVEFORMATEX* format = &format_.Format;
++  RTC_DCHECK_EQ(format->wFormatTag, WAVE_FORMAT_EXTENSIBLE);
++  audio_device_buffer_->SetRecordingSampleRate(format->nSamplesPerSec);
++  audio_device_buffer_->SetRecordingChannels(format->nChannels);
++
++  // Create a modified audio buffer class which allows us to supply any number
++  // of samples (and not only multiple of 10ms) to match the optimal buffer
++  // size per callback used by Core Audio.
++  // TODO(henrika): can we share one FineAudioBuffer with the output side?
++  fine_audio_buffer_ = std::make_unique<FineAudioBuffer>(audio_device_buffer_);
++
++  // Create an IAudioCaptureClient for an initialized IAudioClient.
++  // The IAudioCaptureClient interface enables a client to read input data from
++  // a capture endpoint buffer.
++  ComPtr<IAudioCaptureClient> audio_capture_client =
++      core_audio_utility::CreateCaptureClient(audio_client_.Get());
++  if (!audio_capture_client) {
++    return -1;
++  }
++
++  // Query performance frequency.
++  LARGE_INTEGER ticks_per_sec = {};
++  qpc_to_100ns_.reset();
++  if (::QueryPerformanceFrequency(&ticks_per_sec)) {
++    double qpc_ticks_per_second =
++        webrtc::dchecked_cast<double>(ticks_per_sec.QuadPart);
++    qpc_to_100ns_ = 10000000.0 / qpc_ticks_per_second;
++  }
++
++  // Store valid COM interfaces.
++  audio_capture_client_ = audio_capture_client;
++
++  initialized_ = true;
++  return 0;
++}
++
++int CoreAudioInput::StartRecording() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK(!Recording());
++  RTC_DCHECK(fine_audio_buffer_);
++  RTC_DCHECK(audio_device_buffer_);
++  if (!initialized_) {
++    RTC_DLOG(LS_WARNING)
++        << "Recording can not start since InitRecording must succeed first";
++    return 0;
++  }
++
++  fine_audio_buffer_->ResetRecord();
++  if (!IsRestarting()) {
++    audio_device_buffer_->StartRecording();
++  }
++
++  if (!Start()) {
++    return -1;
++  }
++
++  is_active_ = true;
++  return 0;
++}
++
++int CoreAudioInput::StopRecording() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  if (!initialized_) {
++    return 0;
++  }
++
++  // Release resources allocated in InitRecording() and then return if this
++  // method is called without any active input audio.
++  if (!Recording()) {
++    RTC_DLOG(LS_WARNING) << "No input stream is active";
++    ReleaseCOMObjects();
++    initialized_ = false;
++    return 0;
++  }
++
++  if (!Stop()) {
++    RTC_LOG(LS_ERROR) << "StopRecording failed";
++    return -1;
++  }
++
++  if (!IsRestarting()) {
++    RTC_DCHECK(audio_device_buffer_);
++    audio_device_buffer_->StopRecording();
++  }
++
++  // Release all allocated resources to allow for a restart without
++  // intermediate destruction.
++  ReleaseCOMObjects();
++  qpc_to_100ns_.reset();
++
++  initialized_ = false;
++  is_active_ = false;
++  return 0;
++}
++
++bool CoreAudioInput::Recording() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << is_active_;
++  return is_active_;
++}
++
++// TODO(henrika): finalize support of audio session volume control. As is, we
++// are not compatible with the old ADM implementation since it allows accessing
++// the volume control with any active audio output stream.
++int CoreAudioInput::VolumeIsAvailable(bool* available) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return IsVolumeControlAvailable(available) ? 0 : -1;
++}
++
++// Triggers the restart sequence. Only used for testing purposes to emulate
++// a real event where e.g. an active input device is removed.
++int CoreAudioInput::RestartRecording() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  if (!Recording()) {
++    return 0;
++  }
++
++  if (!Restart()) {
++    RTC_LOG(LS_ERROR) << "RestartRecording failed";
++    return -1;
++  }
++  return 0;
++}
++
++bool CoreAudioInput::Restarting() const {
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return IsRestarting();
++}
++
++int CoreAudioInput::SetSampleRate(uint32_t sample_rate) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  sample_rate_ = sample_rate;
++  return 0;
++}
++
++void CoreAudioInput::ReleaseCOMObjects() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  CoreAudioBase::ReleaseCOMObjects();
++  if (audio_capture_client_.Get()) {
++    audio_capture_client_.Reset();
++  }
++}
++
++bool CoreAudioInput::OnDataCallback(uint64_t device_frequency) {
++  RTC_DCHECK_RUN_ON(&thread_checker_audio_);
++
++  if (!initialized_ || !is_active_) {
++    // This is concurrent examination of state across multiple threads so will
++    // be somewhat error prone, but we should still be defensive and not use
++    // audio_capture_client_ if we know it's not there.
++    return false;
++  }
++  if (num_data_callbacks_ == 0) {
++    RTC_LOG(LS_INFO) << "--- Input audio stream is alive ---";
++  }
++  UINT32 num_frames_in_next_packet = 0;
++  _com_error error =
++      audio_capture_client_->GetNextPacketSize(&num_frames_in_next_packet);
++  if (error.Error() == AUDCLNT_E_DEVICE_INVALIDATED) {
++    // Avoid breaking the thread loop implicitly by returning false and return
++    // true instead for AUDCLNT_E_DEVICE_INVALIDATED even it is a valid error
++    // message. We will use notifications about device changes instead to stop
++    // data callbacks and attempt to restart streaming .
++    RTC_DLOG(LS_ERROR) << "AUDCLNT_E_DEVICE_INVALIDATED";
++    return true;
++  }
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioCaptureClient::GetNextPacketSize failed: "
++                      << core_audio_utility::ErrorToString(error);
++    return false;
++  }
++
++  // Drain the WASAPI capture buffer fully if audio has been recorded.
++  while (num_frames_in_next_packet > 0) {
++    uint8_t* audio_data;
++    UINT32 num_frames_to_read = 0;
++    DWORD flags = 0;
++    UINT64 device_position_frames = 0;
++    UINT64 capture_time_100ns = 0;
++    error = audio_capture_client_->GetBuffer(&audio_data, &num_frames_to_read,
++                                             &flags, &device_position_frames,
++                                             &capture_time_100ns);
++    if (error.Error() == AUDCLNT_S_BUFFER_EMPTY) {
++      // The call succeeded but no capture data is available to be read.
++      // Return and start waiting for new capture event
++      RTC_DCHECK_EQ(num_frames_to_read, 0u);
++      return true;
++    }
++    if (FAILED(error.Error())) {
++      RTC_LOG(LS_ERROR) << "IAudioCaptureClient::GetBuffer failed: "
++                        << core_audio_utility::ErrorToString(error);
++      return false;
++    }
++
++    // Update input delay estimate but only about once per second to save
++    // resources. The estimate is usually stable.
++    if (num_data_callbacks_ % 100 == 0) {
++      std::optional<int> opt_record_delay_ms;
++      // TODO(henrika): note that FineAudioBuffer adds latency as well.
++      opt_record_delay_ms = EstimateLatencyMillis(capture_time_100ns);
++      if (opt_record_delay_ms) {
++        latency_ms_ = *opt_record_delay_ms;
++      } else {
++        RTC_DLOG(LS_WARNING) << "Input latency is set to fixed value";
++        latency_ms_ = 20;
++      }
++    }
++    if (num_data_callbacks_ % 500 == 0) {
++      RTC_DLOG(LS_INFO) << "latency: " << latency_ms_;
++    }
++
++    // The data in the packet is not correlated with the previous packet's
++    // device position; possibly due to a stream state transition or timing
++    // glitch. The behavior of the AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY flag
++    // is undefined on the application's first call to GetBuffer after Start.
++    if (device_position_frames != 0 &&
++        flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) {
++      RTC_DLOG(LS_WARNING) << "AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY";
++    }
++    // The time at which the device's stream position was recorded is uncertain.
++    // Thus, the client might be unable to accurately set a time stamp for the
++    // current data packet.
++    if (flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) {
++      RTC_DLOG(LS_WARNING) << "AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR";
++    }
++
++    // Treat all of the data in the packet as silence and ignore the actual
++    // data values when AUDCLNT_BUFFERFLAGS_SILENT is set.
++    if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
++      webrtc::ExplicitZeroMemory(
++          audio_data, format_.Format.nBlockAlign * num_frames_to_read);
++      RTC_DLOG(LS_WARNING) << "Captured audio is replaced by silence";
++    } else {
++      // Copy recorded audio in `audio_data` to the WebRTC sink using the
++      // FineAudioBuffer object.
++      fine_audio_buffer_->DeliverRecordedData(
++          std::span(reinterpret_cast<const int16_t*>(audio_data),
++                    format_.Format.nChannels * num_frames_to_read),
++
++          latency_ms_);
++    }
++
++    error = audio_capture_client_->ReleaseBuffer(num_frames_to_read);
++    if (FAILED(error.Error())) {
++      RTC_LOG(LS_ERROR) << "IAudioCaptureClient::ReleaseBuffer failed: "
++                        << core_audio_utility::ErrorToString(error);
++      return false;
++    }
++
++    error =
++        audio_capture_client_->GetNextPacketSize(&num_frames_in_next_packet);
++    if (FAILED(error.Error())) {
++      RTC_LOG(LS_ERROR) << "IAudioCaptureClient::GetNextPacketSize failed: "
++                        << core_audio_utility::ErrorToString(error);
++      return false;
++    }
++  }
++  ++num_data_callbacks_;
++  return true;
++}
++
++bool CoreAudioInput::OnErrorCallback(ErrorType error) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << as_integer(error);
++  RTC_DCHECK_RUN_ON(&thread_checker_audio_);
++  if (error == CoreAudioBase::ErrorType::kStreamDisconnected) {
++    HandleStreamDisconnected();
++  } else {
++    RTC_DLOG(LS_WARNING) << "Unsupported error type";
++  }
++  return true;
++}
++
++std::optional<int> CoreAudioInput::EstimateLatencyMillis(
++    uint64_t capture_time_100ns) {
++  if (!qpc_to_100ns_) {
++    return std::nullopt;
++  }
++  // Input parameter `capture_time_100ns` contains the performance counter at
++  // the time that the audio endpoint device recorded the device position of
++  // the first audio frame in the data packet converted into 100ns units.
++  // We derive a delay estimate by:
++  // - sampling the current performance counter (qpc_now_raw),
++  // - converting it into 100ns time units (now_time_100ns), and
++  // - subtracting `capture_time_100ns` from now_time_100ns.
++  LARGE_INTEGER perf_counter_now = {};
++  if (!::QueryPerformanceCounter(&perf_counter_now)) {
++    return std::nullopt;
++  }
++  uint64_t qpc_now_raw = perf_counter_now.QuadPart;
++  uint64_t now_time_100ns = qpc_now_raw * (*qpc_to_100ns_);
++  webrtc::TimeDelta delay_us = webrtc::TimeDelta::Micros(
++      0.1 * (now_time_100ns - capture_time_100ns) + 0.5);
++  return delay_us.ms();
++}
++
++// Called from OnErrorCallback() when error type is kStreamDisconnected.
++// Note that this method is called on the audio thread and the internal restart
++// sequence is also executed on that same thread. The audio thread is therefore
++// not stopped during restart. Such a scheme also makes the restart process less
++// complex.
++// Note that, none of the called methods are thread checked since they can also
++// be called on the main thread. Thread checkers are instead added on one layer
++// above (in audio_device_module.cc) which ensures that the public API is thread
++// safe.
++// TODO(henrika): add more details.
++bool CoreAudioInput::HandleStreamDisconnected() {
++  RTC_DLOG(LS_INFO) << "<<<--- " << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_audio_);
++  RTC_DCHECK(automatic_restart());
++
++  if (StopRecording() != 0) {
++    return false;
++  }
++
++  if (!SwitchDeviceIfNeeded()) {
++    return false;
++  }
++
++  if (InitRecording() != 0) {
++    return false;
++  }
++  if (StartRecording() != 0) {
++    return false;
++  }
++
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << " --->>>";
++  return true;
++}
++
++}  // namespace webrtc_win
++}  // namespace webrtc
+diff --git a/webrtc-sys/src/core_audio_win/core_audio_output_win.cc b/webrtc-sys/src/core_audio_win/core_audio_output_win.cc
+new file mode 100644
+index 0000000..f373c40
+--- /dev/null
++++ b/webrtc-sys/src/core_audio_win/core_audio_output_win.cc
+@@ -0,0 +1,432 @@
++/*
++ *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
++ *
++ *  Use of this source code is governed by a BSD-style license
++ *  that can be found in the LICENSE file in the root of the source
++ *  tree. An additional intellectual property rights grant can be found
++ *  in the file PATENTS.  All contributing project authors may
++ *  be found in the AUTHORS file in the root of the source tree.
++ */
++
++#include "modules/audio_device/win/core_audio_output_win.h"
++
++#include <cstdint>
++#include <memory>
++#include <span>
++#include <string>
++
++#include "api/audio/audio_device.h"
++#include "api/environment/environment.h"
++#include "api/sequence_checker.h"
++#include "api/units/time_delta.h"
++#include "modules/audio_device/audio_device_buffer.h"
++#include "modules/audio_device/fine_audio_buffer.h"
++#include "modules/audio_device/win/core_audio_base_win.h"
++#include "modules/audio_device/win/core_audio_utility_win.h"
++#include "rtc_base/checks.h"
++#include "rtc_base/logging.h"
++#include "rtc_base/time_utils.h"
++
++using Microsoft::WRL::ComPtr;
++
++namespace webrtc {
++namespace webrtc_win {
++
++CoreAudioOutput::CoreAudioOutput(const Environment& env, bool automatic_restart)
++    : CoreAudioBase(
++          env,
++          CoreAudioBase::Direction::kOutput,
++          automatic_restart,
++          [this](uint64_t freq) { return OnDataCallback(freq); },
++          [this](ErrorType err) { return OnErrorCallback(err); }) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  thread_checker_audio_.Detach();
++}
++
++CoreAudioOutput::~CoreAudioOutput() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  Terminate();
++}
++
++int CoreAudioOutput::Init() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return 0;
++}
++
++int CoreAudioOutput::Terminate() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  StopPlayout();
++  return 0;
++}
++
++int CoreAudioOutput::NumDevices() const {
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return core_audio_utility::NumberOfActiveDevices(eRender);
++}
++
++int CoreAudioOutput::SetDevice(int index) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << index;
++  RTC_DCHECK_GE(index, 0);
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return CoreAudioBase::SetDevice(index);
++}
++
++int CoreAudioOutput::SetDevice(AudioDeviceModule::WindowsDeviceType device) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": "
++                    << ((device == AudioDeviceModule::kDefaultDevice)
++                            ? "Default"
++                            : "DefaultCommunication");
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return SetDevice((device == AudioDeviceModule::kDefaultDevice) ? 0 : 1);
++}
++
++int CoreAudioOutput::DeviceName(int index,
++                                std::string* name,
++                                std::string* guid) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << index;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  RTC_DCHECK(name);
++  return CoreAudioBase::DeviceName(index, name, guid);
++}
++
++void CoreAudioOutput::AttachAudioBuffer(AudioDeviceBuffer* audio_buffer) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  audio_device_buffer_ = audio_buffer;
++}
++
++bool CoreAudioOutput::PlayoutIsInitialized() const {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return initialized_;
++}
++
++int CoreAudioOutput::InitPlayout() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << IsRestarting();
++  RTC_DCHECK(!initialized_);
++  RTC_DCHECK(!Playing());
++  RTC_DCHECK(!audio_render_client_);
++
++  // Creates an IAudioClient instance and stores the valid interface pointer in
++  // `audio_client3_`, `audio_client2_`, or `audio_client_` depending on
++  // platform support. The base class will use optimal output parameters and do
++  // an event driven shared mode initialization. The utilized format will be
++  // stored in `format_` and can be used for configuration and allocation of
++  // audio buffers.
++  if (!CoreAudioBase::Init()) {
++    return -1;
++  }
++  RTC_DCHECK(audio_client_);
++
++  // Configure the playout side of the audio device buffer using `format_`
++  // after a trivial sanity check of the format structure.
++  RTC_DCHECK(audio_device_buffer_);
++  WAVEFORMATEX* format = &format_.Format;
++  RTC_DCHECK_EQ(format->wFormatTag, WAVE_FORMAT_EXTENSIBLE);
++  audio_device_buffer_->SetPlayoutSampleRate(format->nSamplesPerSec);
++  audio_device_buffer_->SetPlayoutChannels(format->nChannels);
++
++  // Create a modified audio buffer class which allows us to ask for any number
++  // of samples (and not only multiple of 10ms) to match the optimal
++  // buffer size per callback used by Core Audio.
++  // TODO(henrika): can we share one FineAudioBuffer with the input side?
++  fine_audio_buffer_ = std::make_unique<FineAudioBuffer>(audio_device_buffer_);
++
++  // Create an IAudioRenderClient for an initialized IAudioClient.
++  // The IAudioRenderClient interface enables us to write output data to
++  // a rendering endpoint buffer.
++  ComPtr<IAudioRenderClient> audio_render_client =
++      core_audio_utility::CreateRenderClient(audio_client_.Get());
++  if (!audio_render_client.Get()) {
++    return -1;
++  }
++
++  ComPtr<IAudioClock> audio_clock =
++      core_audio_utility::CreateAudioClock(audio_client_.Get());
++  if (!audio_clock.Get()) {
++    return -1;
++  }
++
++  // Store valid COM interfaces.
++  audio_render_client_ = audio_render_client;
++  audio_clock_ = audio_clock;
++
++  initialized_ = true;
++  return 0;
++}
++
++int CoreAudioOutput::StartPlayout() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << IsRestarting();
++  RTC_DCHECK(!Playing());
++  RTC_DCHECK(fine_audio_buffer_);
++  RTC_DCHECK(audio_device_buffer_);
++  if (!initialized_) {
++    RTC_DLOG(LS_WARNING)
++        << "Playout can not start since InitPlayout must succeed first";
++  }
++
++  fine_audio_buffer_->ResetPlayout();
++  if (!IsRestarting()) {
++    audio_device_buffer_->StartPlayout();
++  }
++
++  if (!core_audio_utility::FillRenderEndpointBufferWithSilence(
++          audio_client_.Get(), audio_render_client_.Get())) {
++    RTC_LOG(LS_WARNING) << "Failed to prepare output endpoint with silence";
++  }
++
++  num_frames_written_ = endpoint_buffer_size_frames_;
++
++  if (!Start()) {
++    return -1;
++  }
++
++  is_active_ = true;
++  return 0;
++}
++
++int CoreAudioOutput::StopPlayout() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << IsRestarting();
++  if (!initialized_) {
++    return 0;
++  }
++
++  // Release resources allocated in InitPlayout() and then return if this
++  // method is called without any active output audio.
++  if (!Playing()) {
++    RTC_DLOG(LS_WARNING) << "No output stream is active";
++    ReleaseCOMObjects();
++    initialized_ = false;
++    return 0;
++  }
++
++  if (!Stop()) {
++    RTC_LOG(LS_ERROR) << "StopPlayout failed";
++    return -1;
++  }
++
++  if (!IsRestarting()) {
++    RTC_DCHECK(audio_device_buffer_);
++    audio_device_buffer_->StopPlayout();
++  }
++
++  // Release all allocated resources to allow for a restart without
++  // intermediate destruction.
++  ReleaseCOMObjects();
++
++  initialized_ = false;
++  is_active_ = false;
++  return 0;
++}
++
++bool CoreAudioOutput::Playing() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << is_active_;
++  return is_active_;
++}
++
++// TODO(henrika): finalize support of audio session volume control. As is, we
++// are not compatible with the old ADM implementation since it allows accessing
++// the volume control with any active audio output stream.
++int CoreAudioOutput::VolumeIsAvailable(bool* available) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return IsVolumeControlAvailable(available) ? 0 : -1;
++}
++
++// Triggers the restart sequence. Only used for testing purposes to emulate
++// a real event where e.g. an active output device is removed.
++int CoreAudioOutput::RestartPlayout() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  if (!Playing()) {
++    return 0;
++  }
++  if (!Restart()) {
++    RTC_LOG(LS_ERROR) << "RestartPlayout failed";
++    return -1;
++  }
++  return 0;
++}
++
++bool CoreAudioOutput::Restarting() const {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  return IsRestarting();
++}
++
++int CoreAudioOutput::SetSampleRate(uint32_t sample_rate) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_);
++  sample_rate_ = sample_rate;
++  return 0;
++}
++
++void CoreAudioOutput::ReleaseCOMObjects() {
++  RTC_DLOG(LS_INFO) << __FUNCTION__;
++  CoreAudioBase::ReleaseCOMObjects();
++  if (audio_render_client_.Get()) {
++    audio_render_client_.Reset();
++  }
++}
++
++bool CoreAudioOutput::OnErrorCallback(ErrorType error) {
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << ": " << as_integer(error);
++  RTC_DCHECK_RUN_ON(&thread_checker_audio_);
++  if (!initialized_ || !Playing()) {
++    return true;
++  }
++
++  if (error == CoreAudioBase::ErrorType::kStreamDisconnected) {
++    HandleStreamDisconnected();
++  } else {
++    RTC_DLOG(LS_WARNING) << "Unsupported error type";
++  }
++  return true;
++}
++
++bool CoreAudioOutput::OnDataCallback(uint64_t device_frequency) {
++  RTC_DCHECK_RUN_ON(&thread_checker_audio_);
++  if (num_data_callbacks_ == 0) {
++    RTC_LOG(LS_INFO) << "--- Output audio stream is alive ---";
++  }
++  // Get the padding value which indicates the amount of valid unread data that
++  // the endpoint buffer currently contains.
++  UINT32 num_unread_frames = 0;
++  _com_error error = audio_client_->GetCurrentPadding(&num_unread_frames);
++  if (error.Error() == AUDCLNT_E_DEVICE_INVALIDATED) {
++    // Avoid breaking the thread loop implicitly by returning false and return
++    // true instead for AUDCLNT_E_DEVICE_INVALIDATED even it is a valid error
++    // message. We will use notifications about device changes instead to stop
++    // data callbacks and attempt to restart streaming .
++    RTC_DLOG(LS_ERROR) << "AUDCLNT_E_DEVICE_INVALIDATED";
++    return true;
++  }
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::GetCurrentPadding failed: "
++                      << core_audio_utility::ErrorToString(error);
++    return false;
++  }
++
++  // Contains how much new data we can write to the buffer without the risk of
++  // overwriting previously written data that the audio engine has not yet read
++  // from the buffer. I.e., it is the maximum buffer size we can request when
++  // calling IAudioRenderClient::GetBuffer().
++  UINT32 num_requested_frames =
++      endpoint_buffer_size_frames_ - num_unread_frames;
++  if (num_requested_frames == 0) {
++    RTC_DLOG(LS_WARNING)
++        << "Audio thread is signaled but no new audio samples are needed";
++    return true;
++  }
++
++  // Request all available space in the rendering endpoint buffer into which the
++  // client can later write an audio packet.
++  uint8_t* audio_data;
++  error = audio_render_client_->GetBuffer(num_requested_frames, &audio_data);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioRenderClient::GetBuffer failed: "
++                      << core_audio_utility::ErrorToString(error);
++    return false;
++  }
++
++  // Update output delay estimate but only about once per second to save
++  // resources. The estimate is usually stable.
++  if (num_data_callbacks_ % 100 == 0) {
++    // TODO(henrika): note that FineAudioBuffer adds latency as well.
++    latency_ms_ = EstimateOutputLatencyMillis(device_frequency);
++    if (num_data_callbacks_ % 500 == 0) {
++      RTC_DLOG(LS_INFO) << "latency: " << latency_ms_;
++    }
++  }
++
++  // Get audio data from WebRTC and write it to the allocated buffer in
++  // `audio_data`. The playout latency is not updated for each callback.
++  fine_audio_buffer_->GetPlayoutData(
++      std::span(reinterpret_cast<int16_t*>(audio_data),
++                num_requested_frames * format_.Format.nChannels),
++      latency_ms_);
++
++  // Release the buffer space acquired in IAudioRenderClient::GetBuffer.
++  error = audio_render_client_->ReleaseBuffer(num_requested_frames, 0);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioRenderClient::ReleaseBuffer failed: "
++                      << core_audio_utility::ErrorToString(error);
++    return false;
++  }
++
++  num_frames_written_ += num_requested_frames;
++  ++num_data_callbacks_;
++
++  return true;
++}
++
++// TODO(henrika): IAudioClock2::GetDevicePosition could perhaps be used here
++// instead. Tried it once, but it crashed for capture devices.
++int CoreAudioOutput::EstimateOutputLatencyMillis(uint64_t device_frequency) {
++  UINT64 position = 0;
++  UINT64 qpc_position = 0;
++  int delay_ms = 0;
++  // Get the device position through output parameter `position`. This is the
++  // stream position of the sample that is currently playing through the
++  // speakers.
++  _com_error error = audio_clock_->GetPosition(&position, &qpc_position);
++  if (error.Error() == S_OK) {
++    // Number of frames already played out through the speaker.
++    const uint64_t num_played_out_frames =
++        format_.Format.nSamplesPerSec * position / device_frequency;
++
++    // Number of frames that have been written to the buffer but not yet
++    // played out corresponding to the estimated latency measured in number
++    // of audio frames.
++    const uint64_t delay_frames = num_frames_written_ - num_played_out_frames;
++
++    // Convert latency in number of frames into milliseconds.
++    webrtc::TimeDelta delay =
++        webrtc::TimeDelta::Micros(delay_frames * webrtc::kNumMicrosecsPerSec /
++                                  format_.Format.nSamplesPerSec);
++    delay_ms = delay.ms();
++  }
++  return delay_ms;
++}
++
++// Called from OnErrorCallback() when error type is kStreamDisconnected.
++// Note that this method is called on the audio thread and the internal restart
++// sequence is also executed on that same thread. The audio thread is therefore
++// not stopped during restart. Such a scheme also makes the restart process less
++// complex.
++// Note that, none of the called methods are thread checked since they can also
++// be called on the main thread. Thread checkers are instead added on one layer
++// above (in audio_device_module.cc) which ensures that the public API is thread
++// safe.
++// TODO(henrika): add more details.
++bool CoreAudioOutput::HandleStreamDisconnected() {
++  RTC_DLOG(LS_INFO) << "<<<--- " << __FUNCTION__;
++  RTC_DCHECK_RUN_ON(&thread_checker_audio_);
++  RTC_DCHECK(automatic_restart());
++
++  if (StopPlayout() != 0) {
++    return false;
++  }
++
++  if (!SwitchDeviceIfNeeded()) {
++    return false;
++  }
++
++  if (InitPlayout() != 0) {
++    return false;
++  }
++  if (StartPlayout() != 0) {
++    return false;
++  }
++
++  RTC_DLOG(LS_INFO) << __FUNCTION__ << " --->>>";
++  return true;
++}
++
++}  // namespace webrtc_win
++
++}  // namespace webrtc
+diff --git a/webrtc-sys/src/core_audio_win/core_audio_utility_win.cc b/webrtc-sys/src/core_audio_win/core_audio_utility_win.cc
+new file mode 100644
+index 0000000..38a6161
+--- /dev/null
++++ b/webrtc-sys/src/core_audio_win/core_audio_utility_win.cc
+@@ -0,0 +1,1524 @@
++/*
++ *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
++ *
++ *  Use of this source code is governed by a BSD-style license
++ *  that can be found in the LICENSE file in the root of the source
++ *  tree. An additional intellectual property rights grant can be found
++ *  in the file PATENTS.  All contributing project authors may
++ *  be found in the AUTHORS file in the root of the source tree.
++ */
++
++#include "modules/audio_device/win/core_audio_utility_win.h"
++
++#include <functiondiscoverykeys_devpkey.h>
++#include <stdio.h>
++#include <tchar.h>
++
++#include <iomanip>
++#include <iterator>
++#include <string>
++#include <utility>
++
++#include "absl/strings/string_view.h"
++#include "rtc_base/logging.h"
++#include "rtc_base/platform_thread_types.h"
++#include "rtc_base/string_utils.h"
++#include "rtc_base/strings/string_builder.h"
++#include "rtc_base/win/windows_version.h"
++
++using Microsoft::WRL::ComPtr;
++
++namespace webrtc {
++namespace webrtc_win {
++namespace {
++
++using core_audio_utility::ErrorToString;
++
++// Converts from channel mask to list of included channels.
++// Each audio data format contains channels for one or more of the positions
++// listed below. The number of channels simply equals the number of nonzero
++// flag bits in the `channel_mask`. The relative positions of the channels
++// within each block of audio data always follow the same relative ordering
++// as the flag bits in the table below. For example, if `channel_mask` contains
++// the value 0x00000033, the format defines four audio channels that are
++// assigned for playback to the front-left, front-right, back-left,
++// and back-right speakers, respectively. The channel data should be interleaved
++// in that order within each block.
++std::string ChannelMaskToString(DWORD channel_mask) {
++  std::string ss;
++  int n = 0;
++  if (channel_mask & SPEAKER_FRONT_LEFT) {
++    ss += "FRONT_LEFT | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_FRONT_RIGHT) {
++    ss += "FRONT_RIGHT | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_FRONT_CENTER) {
++    ss += "FRONT_CENTER | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_LOW_FREQUENCY) {
++    ss += "LOW_FREQUENCY | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_BACK_LEFT) {
++    ss += "BACK_LEFT | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_BACK_RIGHT) {
++    ss += "BACK_RIGHT | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_FRONT_LEFT_OF_CENTER) {
++    ss += "FRONT_LEFT_OF_CENTER | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_FRONT_RIGHT_OF_CENTER) {
++    ss += "RIGHT_OF_CENTER | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_BACK_CENTER) {
++    ss += "BACK_CENTER | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_SIDE_LEFT) {
++    ss += "SIDE_LEFT | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_SIDE_RIGHT) {
++    ss += "SIDE_RIGHT | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_TOP_CENTER) {
++    ss += "TOP_CENTER | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_TOP_FRONT_LEFT) {
++    ss += "TOP_FRONT_LEFT | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_TOP_FRONT_CENTER) {
++    ss += "TOP_FRONT_CENTER | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_TOP_FRONT_RIGHT) {
++    ss += "TOP_FRONT_RIGHT | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_TOP_BACK_LEFT) {
++    ss += "TOP_BACK_LEFT | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_TOP_BACK_CENTER) {
++    ss += "TOP_BACK_CENTER | ";
++    ++n;
++  }
++  if (channel_mask & SPEAKER_TOP_BACK_RIGHT) {
++    ss += "TOP_BACK_RIGHT | ";
++    ++n;
++  }
++
++  if (!ss.empty()) {
++    // Delete last appended " | " substring.
++    ss.erase(ss.end() - 3, ss.end());
++  }
++  ss += " (";
++  ss += std::to_string(n);
++  ss += ")";
++  return ss;
++}
++
++#if !defined(KSAUDIO_SPEAKER_1POINT1)
++// These values are only defined in ksmedia.h after a certain version, to build
++// cleanly for older windows versions this just defines the ones that are
++// missing.
++#define KSAUDIO_SPEAKER_1POINT1 (SPEAKER_FRONT_CENTER | SPEAKER_LOW_FREQUENCY)
++#define KSAUDIO_SPEAKER_2POINT1 \
++  (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT | SPEAKER_LOW_FREQUENCY)
++#define KSAUDIO_SPEAKER_3POINT0 \
++  (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT | SPEAKER_FRONT_CENTER)
++#define KSAUDIO_SPEAKER_3POINT1                                      \
++  (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT | SPEAKER_FRONT_CENTER | \
++   SPEAKER_LOW_FREQUENCY)
++#define KSAUDIO_SPEAKER_5POINT0                                      \
++  (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT | SPEAKER_FRONT_CENTER | \
++   SPEAKER_SIDE_LEFT | SPEAKER_SIDE_RIGHT)
++#define KSAUDIO_SPEAKER_7POINT0                                      \
++  (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT | SPEAKER_FRONT_CENTER | \
++   SPEAKER_BACK_LEFT | SPEAKER_BACK_RIGHT | SPEAKER_SIDE_LEFT |      \
++   SPEAKER_SIDE_RIGHT)
++#endif
++
++#if !defined(AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY)
++#define AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY 0x08000000
++#define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM 0x80000000
++#endif
++
++// Converts the most common format tags defined in mmreg.h into string
++// equivalents. Mainly intended for log messages.
++const char* WaveFormatTagToString(WORD format_tag) {
++  switch (format_tag) {
++    case WAVE_FORMAT_UNKNOWN:
++      return "WAVE_FORMAT_UNKNOWN";
++    case WAVE_FORMAT_PCM:
++      return "WAVE_FORMAT_PCM";
++    case WAVE_FORMAT_IEEE_FLOAT:
++      return "WAVE_FORMAT_IEEE_FLOAT";
++    case WAVE_FORMAT_EXTENSIBLE:
++      return "WAVE_FORMAT_EXTENSIBLE";
++    default:
++      return "UNKNOWN";
++  }
++}
++
++const char* RoleToString(const ERole role) {
++  switch (role) {
++    case eConsole:
++      return "Console";
++    case eMultimedia:
++      return "Multimedia";
++    case eCommunications:
++      return "Communications";
++    default:
++      return "Unsupported";
++  }
++}
++
++const char* FlowToString(const EDataFlow flow) {
++  switch (flow) {
++    case eRender:
++      return "Render";
++    case eCapture:
++      return "Capture";
++    case eAll:
++      return "Render or Capture";
++    default:
++      return "Unsupported";
++  }
++}
++
++bool LoadAudiosesDll() {
++  static const wchar_t* const kAudiosesDLL =
++      L"%WINDIR%\\system32\\audioses.dll";
++  wchar_t path[MAX_PATH] = {0};
++  ExpandEnvironmentStringsW(kAudiosesDLL, path, std::size(path));
++  RTC_DLOG(LS_INFO) << webrtc::ToUtf8(path);
++  return (LoadLibraryExW(path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) !=
++          nullptr);
++}
++
++bool LoadAvrtDll() {
++  static const wchar_t* const kAvrtDLL = L"%WINDIR%\\system32\\Avrt.dll";
++  wchar_t path[MAX_PATH] = {0};
++  ExpandEnvironmentStringsW(kAvrtDLL, path, std::size(path));
++  RTC_DLOG(LS_INFO) << webrtc::ToUtf8(path);
++  return (LoadLibraryExW(path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) !=
++          nullptr);
++}
++
++ComPtr<IMMDeviceEnumerator> CreateDeviceEnumeratorInternal(
++    bool allow_reinitialize) {
++  ComPtr<IMMDeviceEnumerator> device_enumerator;
++  _com_error error =
++      ::CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
++                         IID_PPV_ARGS(&device_enumerator));
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "CoCreateInstance failed: " << ErrorToString(error);
++  }
++
++  if (error.Error() == CO_E_NOTINITIALIZED && allow_reinitialize) {
++    RTC_LOG(LS_ERROR) << "CoCreateInstance failed with CO_E_NOTINITIALIZED";
++    // We have seen crashes which indicates that this method can in fact
++    // fail with CO_E_NOTINITIALIZED in combination with certain 3rd party
++    // modules. Calling CoInitializeEx() is an attempt to resolve the reported
++    // issues. See http://crbug.com/378465 for details.
++    error = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
++    if (FAILED(error.Error())) {
++      error = ::CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
++                                 CLSCTX_ALL, IID_PPV_ARGS(&device_enumerator));
++      if (FAILED(error.Error())) {
++        RTC_LOG(LS_ERROR) << "CoCreateInstance failed: "
++                          << ErrorToString(error);
++      }
++    }
++  }
++  return device_enumerator;
++}
++
++bool IsSupportedInternal() {
++  // The Core Audio APIs are implemented in the user-mode system components
++  // Audioses.dll and Mmdevapi.dll. Dependency Walker shows that it is
++  // enough to verify possibility to load the Audioses DLL since it depends
++  // on Mmdevapi.dll. See http://crbug.com/166397 why this extra step is
++  // required to guarantee Core Audio support.
++  if (!LoadAudiosesDll())
++    return false;
++
++  // Being able to load the Audioses.dll does not seem to be sufficient for
++  // all devices to guarantee Core Audio support. To be 100%, we also verify
++  // that it is possible to a create the IMMDeviceEnumerator interface. If
++  // this works as well we should be home free.
++  ComPtr<IMMDeviceEnumerator> device_enumerator =
++      CreateDeviceEnumeratorInternal(false);
++  if (!device_enumerator) {
++    RTC_LOG(LS_ERROR)
++        << "Failed to create Core Audio device enumerator on thread with ID "
++        << webrtc::CurrentThreadId();
++    return false;
++  }
++
++  return true;
++}
++
++bool IsDeviceActive(IMMDevice* device) {
++  DWORD state = DEVICE_STATE_DISABLED;
++  return SUCCEEDED(device->GetState(&state)) && (state & DEVICE_STATE_ACTIVE);
++}
++
++// Retrieve an audio device specified by `device_id` or a default device
++// specified by data-flow direction and role if `device_id` is default.
++ComPtr<IMMDevice> CreateDeviceInternal(absl::string_view device_id,
++                                       EDataFlow data_flow,
++                                       ERole role) {
++  RTC_DLOG(LS_INFO) << "CreateDeviceInternal: "
++                       "id="
++                    << device_id << ", flow=" << FlowToString(data_flow)
++                    << ", role=" << RoleToString(role);
++  ComPtr<IMMDevice> audio_endpoint_device;
++
++  // Create the IMMDeviceEnumerator interface.
++  ComPtr<IMMDeviceEnumerator> device_enum(CreateDeviceEnumeratorInternal(true));
++  if (!device_enum.Get())
++    return audio_endpoint_device;
++
++  _com_error error(S_FALSE);
++  if (device_id == AudioDeviceName::kDefaultDeviceId) {
++    // Get the default audio endpoint for the specified data-flow direction and
++    // role. Note that, if only a single rendering or capture device is
++    // available, the system always assigns all three rendering or capture roles
++    // to that device. If the method fails to find a rendering or capture device
++    // for the specified role, this means that no rendering or capture device is
++    // available at all. If no device is available, the method sets the output
++    // pointer to NULL and returns ERROR_NOT_FOUND.
++    error = device_enum->GetDefaultAudioEndpoint(
++        data_flow, role, audio_endpoint_device.GetAddressOf());
++    if (FAILED(error.Error())) {
++      RTC_LOG(LS_ERROR)
++          << "IMMDeviceEnumerator::GetDefaultAudioEndpoint failed: "
++          << ErrorToString(error);
++    }
++  } else {
++    // Ask for an audio endpoint device that is identified by an endpoint ID
++    // string.
++    error = device_enum->GetDevice(webrtc::ToUtf16(device_id).c_str(),
++                                   audio_endpoint_device.GetAddressOf());
++    if (FAILED(error.Error())) {
++      RTC_LOG(LS_ERROR) << "IMMDeviceEnumerator::GetDevice failed: "
++                        << ErrorToString(error);
++    }
++  }
++
++  // Verify that the audio endpoint device is active, i.e., that the audio
++  // adapter that connects to the endpoint device is present and enabled.
++  if (SUCCEEDED(error.Error()) && audio_endpoint_device.Get() &&
++      !IsDeviceActive(audio_endpoint_device.Get())) {
++    RTC_LOG(LS_WARNING) << "Selected endpoint device is not active";
++    audio_endpoint_device.Reset();
++  }
++
++  return audio_endpoint_device;
++}
++
++std::string GetDeviceIdInternal(IMMDevice* device) {
++  // Retrieve unique name of endpoint device.
++  // Example: "{0.0.1.00000000}.{8db6020f-18e3-4f25-b6f5-7726c9122574}".
++  LPWSTR device_id;
++  if (SUCCEEDED(device->GetId(&device_id))) {
++    std::string device_id_utf8 = webrtc::ToUtf8(device_id, wcslen(device_id));
++    CoTaskMemFree(device_id);
++    return device_id_utf8;
++  } else {
++    return std::string();
++  }
++}
++
++std::string GetDeviceFriendlyNameInternal(IMMDevice* device) {
++  // Retrieve user-friendly name of endpoint device.
++  // Example: "Microphone (Realtek High Definition Audio)".
++  ComPtr<IPropertyStore> properties;
++  HRESULT hr = device->OpenPropertyStore(STGM_READ, properties.GetAddressOf());
++  if (FAILED(hr))
++    return std::string();
++
++  ScopedPropVariant friendly_name_pv;
++  hr = properties->GetValue(PKEY_Device_FriendlyName,
++                            friendly_name_pv.Receive());
++  if (FAILED(hr))
++    return std::string();
++
++  if (friendly_name_pv.get().vt == VT_LPWSTR &&
++      friendly_name_pv.get().pwszVal) {
++    return webrtc::ToUtf8(friendly_name_pv.get().pwszVal,
++                          wcslen(friendly_name_pv.get().pwszVal));
++  } else {
++    return std::string();
++  }
++}
++
++ComPtr<IAudioSessionManager2> CreateSessionManager2Internal(
++    IMMDevice* audio_device) {
++  if (!audio_device)
++    return ComPtr<IAudioSessionManager2>();
++
++  ComPtr<IAudioSessionManager2> audio_session_manager;
++  _com_error error =
++      audio_device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL,
++                             nullptr, &audio_session_manager);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IMMDevice::Activate(IAudioSessionManager2) failed: "
++                      << ErrorToString(error);
++  }
++  return audio_session_manager;
++}
++
++ComPtr<IAudioSessionEnumerator> CreateSessionEnumeratorInternal(
++    IMMDevice* audio_device) {
++  if (!audio_device) {
++    return ComPtr<IAudioSessionEnumerator>();
++  }
++
++  ComPtr<IAudioSessionEnumerator> audio_session_enumerator;
++  ComPtr<IAudioSessionManager2> audio_session_manager =
++      CreateSessionManager2Internal(audio_device);
++  if (!audio_session_manager.Get()) {
++    return audio_session_enumerator;
++  }
++  _com_error error =
++      audio_session_manager->GetSessionEnumerator(&audio_session_enumerator);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR)
++        << "IAudioSessionEnumerator::IAudioSessionEnumerator failed: "
++        << ErrorToString(error);
++    return ComPtr<IAudioSessionEnumerator>();
++  }
++  return audio_session_enumerator;
++}
++
++// Creates and activates an IAudioClient COM object given the selected
++// endpoint device.
++ComPtr<IAudioClient> CreateClientInternal(IMMDevice* audio_device) {
++  if (!audio_device)
++    return ComPtr<IAudioClient>();
++
++  ComPtr<IAudioClient> audio_client;
++  _com_error error = audio_device->Activate(__uuidof(IAudioClient), CLSCTX_ALL,
++                                            nullptr, &audio_client);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IMMDevice::Activate(IAudioClient) failed: "
++                      << ErrorToString(error);
++  }
++  return audio_client;
++}
++
++ComPtr<IAudioClient2> CreateClient2Internal(IMMDevice* audio_device) {
++  if (!audio_device)
++    return ComPtr<IAudioClient2>();
++
++  ComPtr<IAudioClient2> audio_client;
++  _com_error error = audio_device->Activate(__uuidof(IAudioClient2), CLSCTX_ALL,
++                                            nullptr, &audio_client);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IMMDevice::Activate(IAudioClient2) failed: "
++                      << ErrorToString(error);
++  }
++  return audio_client;
++}
++
++ComPtr<IAudioClient3> CreateClient3Internal(IMMDevice* audio_device) {
++  if (!audio_device)
++    return ComPtr<IAudioClient3>();
++
++  ComPtr<IAudioClient3> audio_client;
++  _com_error error = audio_device->Activate(__uuidof(IAudioClient3), CLSCTX_ALL,
++                                            nullptr, &audio_client);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IMMDevice::Activate(IAudioClient3) failed: "
++                      << ErrorToString(error);
++  }
++  return audio_client;
++}
++
++ComPtr<IMMDeviceCollection> CreateCollectionInternal(EDataFlow data_flow) {
++  ComPtr<IMMDeviceEnumerator> device_enumerator(
++      CreateDeviceEnumeratorInternal(true));
++  if (!device_enumerator) {
++    return ComPtr<IMMDeviceCollection>();
++  }
++
++  // Generate a collection of active (present and not disabled) audio endpoint
++  // devices for the specified data-flow direction.
++  // This method will succeed even if all devices are disabled.
++  ComPtr<IMMDeviceCollection> collection;
++  _com_error error = device_enumerator->EnumAudioEndpoints(
++      data_flow, DEVICE_STATE_ACTIVE, collection.GetAddressOf());
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IMMDeviceCollection::EnumAudioEndpoints failed: "
++                      << ErrorToString(error);
++  }
++  return collection;
++}
++
++bool GetDeviceNamesInternal(EDataFlow data_flow,
++                            webrtc::AudioDeviceNames* device_names) {
++  RTC_DLOG(LS_INFO) << "GetDeviceNamesInternal: flow="
++                    << FlowToString(data_flow);
++
++  // Generate a collection of active audio endpoint devices for the specified
++  // direction.
++  ComPtr<IMMDeviceCollection> collection = CreateCollectionInternal(data_flow);
++  if (!collection.Get()) {
++    RTC_LOG(LS_ERROR) << "Failed to create a collection of active devices";
++    return false;
++  }
++
++  // Retrieve the number of active (present, not disabled and plugged in) audio
++  // devices for the specified direction.
++  UINT number_of_active_devices = 0;
++  _com_error error = collection->GetCount(&number_of_active_devices);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IMMDeviceCollection::GetCount failed: "
++                      << ErrorToString(error);
++    return false;
++  }
++
++  if (number_of_active_devices == 0) {
++    RTC_DLOG(LS_WARNING) << "Found no active devices";
++    return false;
++  }
++
++  // Loop over all active devices and add friendly name and unique id to the
++  // `device_names` queue. For now, devices are added at indexes 0, 1, ..., N-1
++  // but they will be moved to 2,3,..., N+1 at the next stage when default and
++  // default communication devices are added at index 0 and 1.
++  ComPtr<IMMDevice> audio_device;
++  for (UINT i = 0; i < number_of_active_devices; ++i) {
++    // Retrieve a pointer to the specified item in the device collection.
++    error = collection->Item(i, audio_device.GetAddressOf());
++    if (FAILED(error.Error())) {
++      // Skip this item and try to get the next item instead; will result in an
++      // incomplete list of devices.
++      RTC_LOG(LS_WARNING) << "IMMDeviceCollection::Item failed: "
++                          << ErrorToString(error);
++      continue;
++    }
++    if (!audio_device.Get()) {
++      RTC_LOG(LS_WARNING) << "Invalid audio device";
++      continue;
++    }
++
++    // Retrieve the complete device name for the given audio device endpoint.
++    AudioDeviceName device_name(
++        GetDeviceFriendlyNameInternal(audio_device.Get()),
++        GetDeviceIdInternal(audio_device.Get()));
++    // Add combination of user-friendly and unique name to the output list.
++    device_names->push_back(device_name);
++  }
++
++  // Log a warning of the list of device is not complete but let's keep on
++  // trying to add default and default communications device at the front.
++  if (device_names->size() != number_of_active_devices) {
++    RTC_DLOG(LS_WARNING)
++        << "List of device names does not contain all active devices";
++  }
++
++  // Avoid adding default and default communication devices if no active device
++  // could be added to the queue. We might as well break here and return false
++  // since no active devices were identified.
++  if (device_names->empty()) {
++    RTC_DLOG(LS_ERROR) << "List of active devices is empty";
++    return false;
++  }
++
++  // Prepend the queue with two more elements: one for the default device and
++  // one for the default communication device (can correspond to the same unique
++  // id if only one active device exists). The first element (index 0) is the
++  // default device and the second element (index 1) is the default
++  // communication device.
++  ComPtr<IMMDevice> default_device;
++  AudioDeviceName default_device_name;
++  for (ERole role : {eCommunications, eConsole}) {
++    default_device = CreateDeviceInternal(AudioDeviceName::kDefaultDeviceId,
++                                          data_flow, role);
++    if (!default_device.Get()) {
++      // Add empty strings to device name if the device could not be created.
++      RTC_DLOG(LS_WARNING) << "Failed to add device with role: "
++                           << RoleToString(role);
++      default_device_name.device_name = std::string();
++      default_device_name.unique_id = std::string();
++    } else {
++      // Populate the device name with friendly name and unique id.
++      std::string device_name;
++      device_name += (role == eConsole ? "Default - " : "Communication - ");
++      device_name += GetDeviceFriendlyNameInternal(default_device.Get());
++      std::string unique_id = GetDeviceIdInternal(default_device.Get());
++      default_device_name.device_name = std::move(device_name);
++      default_device_name.unique_id = std::move(unique_id);
++    }
++
++    // Add combination of user-friendly and unique name to the output queue.
++    // The last element (<=> eConsole) will be at the front of the queue, hence
++    // at index 0. Empty strings will be added for cases where no default
++    // devices were found.
++    device_names->push_front(default_device_name);
++  }
++
++  // Example of log output when only one device is active. Note that the queue
++  // contains two extra elements at index 0 (Default) and 1 (Communication) to
++  // allow selection of device by role instead of id. All elements corresponds
++  // the same unique id.
++  // [0] friendly name: Default - Headset Microphone (2- Arctis 7 Chat)
++  // [0] unique id    : {0.0.1.00000000}.{ff9eed76-196e-467a-b295-26986e69451c}
++  // [1] friendly name: Communication - Headset Microphone (2- Arctis 7 Chat)
++  // [1] unique id    : {0.0.1.00000000}.{ff9eed76-196e-467a-b295-26986e69451c}
++  // [2] friendly name: Headset Microphone (2- Arctis 7 Chat)
++  // [2] unique id    : {0.0.1.00000000}.{ff9eed76-196e-467a-b295-26986e69451c}
++  for (size_t i = 0; i < device_names->size(); ++i) {
++    RTC_DLOG(LS_INFO) << "[" << i
++                      << "] friendly name: " << (*device_names)[i].device_name;
++    RTC_DLOG(LS_INFO) << "[" << i
++                      << "] unique id    : " << (*device_names)[i].unique_id;
++  }
++
++  return true;
++}
++
++HRESULT GetPreferredAudioParametersInternal(IAudioClient* client,
++                                            AudioParameters* params,
++                                            int fixed_sample_rate) {
++  WAVEFORMATPCMEX mix_format;
++  HRESULT hr = core_audio_utility::GetSharedModeMixFormat(client, &mix_format);
++  if (FAILED(hr))
++    return hr;
++
++  REFERENCE_TIME default_period = 0;
++  hr = core_audio_utility::GetDevicePeriod(client, AUDCLNT_SHAREMODE_SHARED,
++                                           &default_period);
++  if (FAILED(hr))
++    return hr;
++
++  int sample_rate = mix_format.Format.nSamplesPerSec;
++  // Override default sample rate if `fixed_sample_rate` is set and different
++  // from the default rate.
++  if (fixed_sample_rate > 0 && fixed_sample_rate != sample_rate) {
++    RTC_DLOG(LS_INFO) << "Using fixed sample rate instead of the preferred: "
++                      << sample_rate << " is replaced by " << fixed_sample_rate;
++    sample_rate = fixed_sample_rate;
++  }
++  // TODO(henrika): utilize full mix_format.Format.wBitsPerSample.
++  // const size_t bits_per_sample = AudioParameters::kBitsPerSample;
++  // TODO(henrika): improve channel layout support.
++  const size_t channels = mix_format.Format.nChannels;
++
++  // Use the native device period to derive the smallest possible buffer size
++  // in shared mode.
++  double device_period_in_seconds =
++      static_cast<double>(
++          core_audio_utility::ReferenceTimeToTimeDelta(default_period).ms()) /
++      1000.0L;
++  const size_t frames_per_buffer =
++      static_cast<size_t>(sample_rate * device_period_in_seconds + 0.5);
++
++  AudioParameters audio_params(sample_rate, channels, frames_per_buffer);
++  *params = audio_params;
++  RTC_DLOG(LS_INFO) << audio_params.ToString();
++
++  return hr;
++}
++
++}  // namespace
++
++namespace core_audio_utility {
++
++// core_audio_utility::WaveFormatWrapper implementation.
++WAVEFORMATEXTENSIBLE* WaveFormatWrapper::GetExtensible() const {
++  RTC_CHECK(IsExtensible());
++  return reinterpret_cast<WAVEFORMATEXTENSIBLE*>(ptr_);
++}
++
++bool WaveFormatWrapper::IsExtensible() const {
++  return ptr_->wFormatTag == WAVE_FORMAT_EXTENSIBLE && ptr_->cbSize >= 22;
++}
++
++bool WaveFormatWrapper::IsPcm() const {
++  return IsExtensible() ? GetExtensible()->SubFormat == KSDATAFORMAT_SUBTYPE_PCM
++                        : ptr_->wFormatTag == WAVE_FORMAT_PCM;
++}
++
++bool WaveFormatWrapper::IsFloat() const {
++  return IsExtensible()
++             ? GetExtensible()->SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
++             : ptr_->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
++}
++
++size_t WaveFormatWrapper::size() const {
++  return sizeof(*ptr_) + ptr_->cbSize;
++}
++
++bool IsSupported() {
++  RTC_DLOG(LS_INFO) << "IsSupported";
++  static bool g_is_supported = IsSupportedInternal();
++  return g_is_supported;
++}
++
++bool IsMMCSSSupported() {
++  RTC_DLOG(LS_INFO) << "IsMMCSSSupported";
++  return LoadAvrtDll();
++}
++
++int NumberOfActiveDevices(EDataFlow data_flow) {
++  // Generate a collection of active audio endpoint devices for the specified
++  // data-flow direction.
++  ComPtr<IMMDeviceCollection> collection = CreateCollectionInternal(data_flow);
++  if (!collection.Get()) {
++    return 0;
++  }
++
++  // Retrieve the number of active audio devices for the specified direction.
++  UINT number_of_active_devices = 0;
++  collection->GetCount(&number_of_active_devices);
++  std::string str;
++  if (data_flow == eCapture) {
++    str = "Number of capture devices: ";
++  } else if (data_flow == eRender) {
++    str = "Number of render devices: ";
++  } else if (data_flow == eAll) {
++    str = "Total number of devices: ";
++  }
++  RTC_DLOG(LS_INFO) << str << number_of_active_devices;
++  return static_cast<int>(number_of_active_devices);
++}
++
++uint32_t GetAudioClientVersion() {
++  uint32_t version = 1;
++  if (webrtc::rtc_win::GetVersion() >= webrtc::rtc_win::VERSION_WIN10) {
++    version = 3;
++  } else if (webrtc::rtc_win::GetVersion() >= webrtc::rtc_win::VERSION_WIN8) {
++    version = 2;
++  }
++  return version;
++}
++
++ComPtr<IMMDeviceEnumerator> CreateDeviceEnumerator() {
++  RTC_DLOG(LS_INFO) << "CreateDeviceEnumerator";
++  return CreateDeviceEnumeratorInternal(true);
++}
++
++std::string GetDefaultInputDeviceID() {
++  RTC_DLOG(LS_INFO) << "GetDefaultInputDeviceID";
++  ComPtr<IMMDevice> device(
++      CreateDevice(AudioDeviceName::kDefaultDeviceId, eCapture, eConsole));
++  return device.Get() ? GetDeviceIdInternal(device.Get()) : std::string();
++}
++
++std::string GetDefaultOutputDeviceID() {
++  RTC_DLOG(LS_INFO) << "GetDefaultOutputDeviceID";
++  ComPtr<IMMDevice> device(
++      CreateDevice(AudioDeviceName::kDefaultDeviceId, eRender, eConsole));
++  return device.Get() ? GetDeviceIdInternal(device.Get()) : std::string();
++}
++
++std::string GetCommunicationsInputDeviceID() {
++  RTC_DLOG(LS_INFO) << "GetCommunicationsInputDeviceID";
++  ComPtr<IMMDevice> device(CreateDevice(AudioDeviceName::kDefaultDeviceId,
++                                        eCapture, eCommunications));
++  return device.Get() ? GetDeviceIdInternal(device.Get()) : std::string();
++}
++
++std::string GetCommunicationsOutputDeviceID() {
++  RTC_DLOG(LS_INFO) << "GetCommunicationsOutputDeviceID";
++  ComPtr<IMMDevice> device(CreateDevice(AudioDeviceName::kDefaultDeviceId,
++                                        eRender, eCommunications));
++  return device.Get() ? GetDeviceIdInternal(device.Get()) : std::string();
++}
++
++ComPtr<IMMDevice> CreateDevice(absl::string_view device_id,
++                               EDataFlow data_flow,
++                               ERole role) {
++  RTC_DLOG(LS_INFO) << "CreateDevice";
++  return CreateDeviceInternal(device_id, data_flow, role);
++}
++
++AudioDeviceName GetDeviceName(IMMDevice* device) {
++  RTC_DLOG(LS_INFO) << "GetDeviceName";
++  RTC_DCHECK(device);
++  AudioDeviceName device_name(GetDeviceFriendlyNameInternal(device),
++                              GetDeviceIdInternal(device));
++  RTC_DLOG(LS_INFO) << "friendly name: " << device_name.device_name;
++  RTC_DLOG(LS_INFO) << "unique id    : " << device_name.unique_id;
++  return device_name;
++}
++
++std::string GetFriendlyName(absl::string_view device_id,
++                            EDataFlow data_flow,
++                            ERole role) {
++  RTC_DLOG(LS_INFO) << "GetFriendlyName";
++  ComPtr<IMMDevice> audio_device = CreateDevice(device_id, data_flow, role);
++  if (!audio_device.Get())
++    return std::string();
++
++  AudioDeviceName device_name = GetDeviceName(audio_device.Get());
++  return device_name.device_name;
++}
++
++EDataFlow GetDataFlow(IMMDevice* device) {
++  RTC_DLOG(LS_INFO) << "GetDataFlow";
++  RTC_DCHECK(device);
++  ComPtr<IMMEndpoint> endpoint;
++  _com_error error = device->QueryInterface(endpoint.GetAddressOf());
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IMMDevice::QueryInterface failed: "
++                      << ErrorToString(error);
++    return eAll;
++  }
++
++  EDataFlow data_flow;
++  error = endpoint->GetDataFlow(&data_flow);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IMMEndpoint::GetDataFlow failed: "
++                      << ErrorToString(error);
++    return eAll;
++  }
++  return data_flow;
++}
++
++bool GetInputDeviceNames(webrtc::AudioDeviceNames* device_names) {
++  RTC_DLOG(LS_INFO) << "GetInputDeviceNames";
++  RTC_DCHECK(device_names);
++  RTC_DCHECK(device_names->empty());
++  return GetDeviceNamesInternal(eCapture, device_names);
++}
++
++bool GetOutputDeviceNames(webrtc::AudioDeviceNames* device_names) {
++  RTC_DLOG(LS_INFO) << "GetOutputDeviceNames";
++  RTC_DCHECK(device_names);
++  RTC_DCHECK(device_names->empty());
++  return GetDeviceNamesInternal(eRender, device_names);
++}
++
++ComPtr<IAudioSessionManager2> CreateSessionManager2(IMMDevice* device) {
++  RTC_DLOG(LS_INFO) << "CreateSessionManager2";
++  return CreateSessionManager2Internal(device);
++}
++
++Microsoft::WRL::ComPtr<IAudioSessionEnumerator> CreateSessionEnumerator(
++    IMMDevice* device) {
++  RTC_DLOG(LS_INFO) << "CreateSessionEnumerator";
++  return CreateSessionEnumeratorInternal(device);
++}
++
++int NumberOfActiveSessions(IMMDevice* device) {
++  RTC_DLOG(LS_INFO) << "NumberOfActiveSessions";
++  ComPtr<IAudioSessionEnumerator> session_enumerator =
++      CreateSessionEnumerator(device);
++
++  // Iterate over all audio sessions for the given device.
++  int session_count = 0;
++  _com_error error = session_enumerator->GetCount(&session_count);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioSessionEnumerator::GetCount failed: "
++                      << ErrorToString(error);
++    return 0;
++  }
++  RTC_DLOG(LS_INFO) << "Total number of audio sessions: " << session_count;
++
++  int num_active = 0;
++  for (int session = 0; session < session_count; session++) {
++    // Acquire the session control interface.
++    ComPtr<IAudioSessionControl> session_control;
++    error = session_enumerator->GetSession(session, &session_control);
++    if (FAILED(error.Error())) {
++      RTC_LOG(LS_ERROR) << "IAudioSessionEnumerator::GetSession failed: "
++                        << ErrorToString(error);
++      return 0;
++    }
++
++    // Log the display name of the audio session for debugging purposes.
++    LPWSTR display_name;
++    if (SUCCEEDED(session_control->GetDisplayName(&display_name))) {
++      RTC_DLOG(LS_INFO) << "display name: "
++                        << webrtc::ToUtf8(display_name, wcslen(display_name));
++      CoTaskMemFree(display_name);
++    }
++
++    // Get the current state and check if the state is active or not.
++    AudioSessionState state;
++    error = session_control->GetState(&state);
++    if (FAILED(error.Error())) {
++      RTC_LOG(LS_ERROR) << "IAudioSessionControl::GetState failed: "
++                        << ErrorToString(error);
++      return 0;
++    }
++    if (state == AudioSessionStateActive) {
++      ++num_active;
++    }
++  }
++
++  RTC_DLOG(LS_INFO) << "Number of active audio sessions: " << num_active;
++  return num_active;
++}
++
++ComPtr<IAudioClient> CreateClient(absl::string_view device_id,
++                                  EDataFlow data_flow,
++                                  ERole role) {
++  RTC_DLOG(LS_INFO) << "CreateClient";
++  ComPtr<IMMDevice> device(CreateDevice(device_id, data_flow, role));
++  return CreateClientInternal(device.Get());
++}
++
++ComPtr<IAudioClient2> CreateClient2(absl::string_view device_id,
++                                    EDataFlow data_flow,
++                                    ERole role) {
++  RTC_DLOG(LS_INFO) << "CreateClient2";
++  ComPtr<IMMDevice> device(CreateDevice(device_id, data_flow, role));
++  return CreateClient2Internal(device.Get());
++}
++
++ComPtr<IAudioClient3> CreateClient3(absl::string_view device_id,
++                                    EDataFlow data_flow,
++                                    ERole role) {
++  RTC_DLOG(LS_INFO) << "CreateClient3";
++  ComPtr<IMMDevice> device(CreateDevice(device_id, data_flow, role));
++  return CreateClient3Internal(device.Get());
++}
++
++HRESULT SetClientProperties(IAudioClient2* client) {
++  RTC_DLOG(LS_INFO) << "SetClientProperties";
++  RTC_DCHECK(client);
++  if (GetAudioClientVersion() < 2) {
++    RTC_LOG(LS_WARNING) << "Requires IAudioClient2 or higher";
++    return AUDCLNT_E_UNSUPPORTED_FORMAT;
++  }
++  AudioClientProperties props = {0};
++  props.cbSize = sizeof(AudioClientProperties);
++  // Real-time VoIP communication.
++  // TODO(henrika): other categories?
++  props.eCategory = AudioCategory_Communications;
++  // Hardware-offloaded audio processing allows the main audio processing tasks
++  // to be performed outside the computer's main CPU. Check support and log the
++  // result but hard-code `bIsOffload` to FALSE for now.
++  // TODO(henrika): evaluate hardware-offloading. Might complicate usage of
++  // IAudioClient::GetMixFormat().
++  BOOL supports_offload = FALSE;
++  _com_error error =
++      client->IsOffloadCapable(props.eCategory, &supports_offload);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient2::IsOffloadCapable failed: "
++                      << ErrorToString(error);
++  }
++  RTC_DLOG(LS_INFO) << "supports_offload: " << supports_offload;
++  props.bIsOffload = false;
++#if (NTDDI_VERSION < NTDDI_WINBLUE)
++  RTC_DLOG(LS_INFO) << "options: Not supported in this build";
++#else
++  // TODO(henrika): pros and cons compared with AUDCLNT_STREAMOPTIONS_NONE?
++  props.Options |= AUDCLNT_STREAMOPTIONS_NONE;
++  // Requires System.Devices.AudioDevice.RawProcessingSupported.
++  // The application can choose to *always ignore* the OEM AEC/AGC by setting
++  // the AUDCLNT_STREAMOPTIONS_RAW flag in the call to SetClientProperties.
++  // This flag will preserve the user experience aspect of Communications
++  // streams, but will not insert any OEM provided communications specific
++  // processing in the audio signal path.
++  // props.Options |= AUDCLNT_STREAMOPTIONS_RAW;
++
++  // If it is important to avoid resampling in the audio engine, set this flag.
++  // AUDCLNT_STREAMOPTIONS_MATCH_FORMAT (or anything in IAudioClient3) is not
++  // an appropriate interface to use for communications scenarios.
++  // This interface is mainly meant for pro audio scenarios.
++  // props.Options |= AUDCLNT_STREAMOPTIONS_MATCH_FORMAT;
++  RTC_DLOG(LS_INFO) << "options: 0x" << webrtc::ToHex(props.Options);
++#endif
++  error = client->SetClientProperties(&props);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient2::SetClientProperties failed: "
++                      << ErrorToString(error);
++  }
++  return error.Error();
++}
++
++HRESULT GetBufferSizeLimits(IAudioClient2* client,
++                            const WAVEFORMATEXTENSIBLE* format,
++                            REFERENCE_TIME* min_buffer_duration,
++                            REFERENCE_TIME* max_buffer_duration) {
++  RTC_DLOG(LS_INFO) << "GetBufferSizeLimits";
++  RTC_DCHECK(client);
++  if (GetAudioClientVersion() < 2) {
++    RTC_LOG(LS_WARNING) << "Requires IAudioClient2 or higher";
++    return AUDCLNT_E_UNSUPPORTED_FORMAT;
++  }
++  REFERENCE_TIME min_duration = 0;
++  REFERENCE_TIME max_duration = 0;
++  _com_error error =
++      client->GetBufferSizeLimits(reinterpret_cast<const WAVEFORMATEX*>(format),
++                                  TRUE, &min_duration, &max_duration);
++  if (error.Error() == AUDCLNT_E_OFFLOAD_MODE_ONLY) {
++    // This API seems to be supported in off-load mode only but it is not
++    // documented as a valid error code. Making a special note about it here.
++    RTC_LOG(LS_ERROR) << "IAudioClient2::GetBufferSizeLimits failed: "
++                         "AUDCLNT_E_OFFLOAD_MODE_ONLY";
++  } else if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient2::GetBufferSizeLimits failed: "
++                      << ErrorToString(error);
++  } else {
++    *min_buffer_duration = min_duration;
++    *max_buffer_duration = max_duration;
++    RTC_DLOG(LS_INFO) << "min_buffer_duration: " << min_buffer_duration;
++    RTC_DLOG(LS_INFO) << "max_buffer_duration: " << max_buffer_duration;
++  }
++  return error.Error();
++}
++
++HRESULT GetSharedModeMixFormat(IAudioClient* client,
++                               WAVEFORMATEXTENSIBLE* format) {
++  RTC_DLOG(LS_INFO) << "GetSharedModeMixFormat";
++  RTC_DCHECK(client);
++
++  // The GetMixFormat method retrieves the stream format that the audio engine
++  // uses for its internal processing of shared-mode streams. The method
++  // allocates the storage for the structure and this memory will be released
++  // when `mix_format` goes out of scope. The GetMixFormat method retrieves a
++  // format descriptor that is in the form of a WAVEFORMATEXTENSIBLE structure
++  // instead of a standalone WAVEFORMATEX structure. The method outputs a
++  // pointer to the WAVEFORMATEX structure that is embedded at the start of
++  // this WAVEFORMATEXTENSIBLE structure.
++  // Note that, crbug/803056 indicates that some devices can return a format
++  // where only the WAVEFORMATEX parts is initialized and we must be able to
++  // account for that.
++  ScopedCoMem<WAVEFORMATEXTENSIBLE> mix_format;
++  _com_error error =
++      client->GetMixFormat(reinterpret_cast<WAVEFORMATEX**>(&mix_format));
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::GetMixFormat failed: "
++                      << ErrorToString(error);
++    return error.Error();
++  }
++
++  // Use a wave format wrapper to make things simpler.
++  WaveFormatWrapper wrapped_format(mix_format.Get());
++
++  // Verify that the reported format can be mixed by the audio engine in
++  // shared mode.
++  if (!wrapped_format.IsPcm() && !wrapped_format.IsFloat()) {
++    RTC_DLOG(LS_ERROR)
++        << "Only pure PCM or float audio streams can be mixed in shared mode";
++    return AUDCLNT_E_UNSUPPORTED_FORMAT;
++  }
++
++  // Log a warning for the rare case where `mix_format` only contains a
++  // stand-alone WAVEFORMATEX structure but don't return.
++  if (!wrapped_format.IsExtensible()) {
++    RTC_DLOG(LS_WARNING)
++        << "The returned format contains no extended information. "
++           "The size is "
++        << wrapped_format.size() << " bytes.";
++  }
++
++  // Copy the correct number of bytes into |*format| taking into account if
++  // the returned structure is correctly extended or not.
++  RTC_CHECK_LE(wrapped_format.size(), sizeof(WAVEFORMATEXTENSIBLE));
++  memcpy(format, wrapped_format.get(), wrapped_format.size());
++  RTC_DLOG(LS_INFO) << WaveFormatToString(format);
++
++  return error.Error();
++}
++
++bool IsFormatSupported(IAudioClient* client,
++                       AUDCLNT_SHAREMODE share_mode,
++                       const WAVEFORMATEXTENSIBLE* format) {
++  RTC_DLOG(LS_INFO) << "IsFormatSupported";
++  RTC_DCHECK(client);
++  ScopedCoMem<WAVEFORMATEX> closest_match;
++  // This method provides a way for a client to determine, before calling
++  // IAudioClient::Initialize, whether the audio engine supports a particular
++  // stream format or not. In shared mode, the audio engine always supports
++  // the mix format (see GetSharedModeMixFormat).
++  // TODO(henrika): verify support for exclusive mode as well?
++  _com_error error = client->IsFormatSupported(
++      share_mode, reinterpret_cast<const WAVEFORMATEX*>(format),
++      &closest_match);
++  RTC_LOG(LS_INFO) << WaveFormatToString(
++      const_cast<WAVEFORMATEXTENSIBLE*>(format));
++  if ((error.Error() == S_OK) && (closest_match == nullptr)) {
++    RTC_DLOG(LS_INFO)
++        << "The audio endpoint device supports the specified stream format";
++  } else if ((error.Error() == S_FALSE) && (closest_match != nullptr)) {
++    // Call succeeded with a closest match to the specified format. This log can
++    // only be triggered for shared mode.
++    RTC_LOG(LS_WARNING)
++        << "Exact format is not supported, but a closest match exists";
++    RTC_LOG(LS_INFO) << WaveFormatToString(closest_match.Get());
++  } else if ((error.Error() == AUDCLNT_E_UNSUPPORTED_FORMAT) &&
++             (closest_match == nullptr)) {
++    // The audio engine does not support the caller-specified format or any
++    // similar format.
++    RTC_DLOG(LS_INFO) << "The audio endpoint device does not support the "
++                         "specified stream format";
++  } else {
++    RTC_LOG(LS_ERROR) << "IAudioClient::IsFormatSupported failed: "
++                      << ErrorToString(error);
++  }
++
++  return (error.Error() == S_OK);
++}
++
++HRESULT GetDevicePeriod(IAudioClient* client,
++                        AUDCLNT_SHAREMODE share_mode,
++                        REFERENCE_TIME* device_period) {
++  RTC_DLOG(LS_INFO) << "GetDevicePeriod";
++  RTC_DCHECK(client);
++  // The `default_period` parameter specifies the default scheduling period
++  // for a shared-mode stream. The `minimum_period` parameter specifies the
++  // minimum scheduling period for an exclusive-mode stream.
++  // The time is expressed in 100-nanosecond units.
++  REFERENCE_TIME default_period = 0;
++  REFERENCE_TIME minimum_period = 0;
++  _com_error error = client->GetDevicePeriod(&default_period, &minimum_period);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::GetDevicePeriod failed: "
++                      << ErrorToString(error);
++    return error.Error();
++  }
++
++  *device_period = (share_mode == AUDCLNT_SHAREMODE_SHARED) ? default_period
++                                                            : minimum_period;
++  RTC_LOG(LS_INFO) << "device_period: "
++                   << ReferenceTimeToTimeDelta(*device_period).ms() << " [ms]";
++  RTC_LOG(LS_INFO) << "minimum_period: "
++                   << ReferenceTimeToTimeDelta(minimum_period).ms() << " [ms]";
++  return error.Error();
++}
++
++HRESULT GetSharedModeEnginePeriod(IAudioClient3* client3,
++                                  const WAVEFORMATEXTENSIBLE* format,
++                                  uint32_t* default_period_in_frames,
++                                  uint32_t* fundamental_period_in_frames,
++                                  uint32_t* min_period_in_frames,
++                                  uint32_t* max_period_in_frames) {
++  RTC_DLOG(LS_INFO) << "GetSharedModeEnginePeriod";
++  RTC_DCHECK(client3);
++
++  UINT32 default_period = 0;
++  UINT32 fundamental_period = 0;
++  UINT32 min_period = 0;
++  UINT32 max_period = 0;
++  _com_error error = client3->GetSharedModeEnginePeriod(
++      reinterpret_cast<const WAVEFORMATEX*>(format), &default_period,
++      &fundamental_period, &min_period, &max_period);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient3::GetSharedModeEnginePeriod failed: "
++                      << ErrorToString(error);
++    return error.Error();
++  }
++
++  WAVEFORMATEX format_ex = format->Format;
++  const WORD sample_rate = format_ex.nSamplesPerSec;
++  RTC_LOG(LS_INFO) << "default_period_in_frames: " << default_period << " ("
++                   << FramesToMilliseconds(default_period, sample_rate)
++                   << " ms)";
++  RTC_LOG(LS_INFO) << "fundamental_period_in_frames: " << fundamental_period
++                   << " ("
++                   << FramesToMilliseconds(fundamental_period, sample_rate)
++                   << " ms)";
++  RTC_LOG(LS_INFO) << "min_period_in_frames: " << min_period << " ("
++                   << FramesToMilliseconds(min_period, sample_rate) << " ms)";
++  RTC_LOG(LS_INFO) << "max_period_in_frames: " << max_period << " ("
++                   << FramesToMilliseconds(max_period, sample_rate) << " ms)";
++  *default_period_in_frames = default_period;
++  *fundamental_period_in_frames = fundamental_period;
++  *min_period_in_frames = min_period;
++  *max_period_in_frames = max_period;
++  return error.Error();
++}
++
++HRESULT GetPreferredAudioParameters(IAudioClient* client,
++                                    AudioParameters* params) {
++  RTC_DLOG(LS_INFO) << "GetPreferredAudioParameters";
++  RTC_DCHECK(client);
++  return GetPreferredAudioParametersInternal(client, params, -1);
++}
++
++HRESULT GetPreferredAudioParameters(IAudioClient* client,
++                                    webrtc::AudioParameters* params,
++                                    uint32_t sample_rate) {
++  RTC_DLOG(LS_INFO) << "GetPreferredAudioParameters: " << sample_rate;
++  RTC_DCHECK(client);
++  return GetPreferredAudioParametersInternal(client, params, sample_rate);
++}
++
++HRESULT SharedModeInitialize(IAudioClient* client,
++                             const WAVEFORMATEXTENSIBLE* format,
++                             HANDLE event_handle,
++                             REFERENCE_TIME buffer_duration,
++                             bool auto_convert_pcm,
++                             uint32_t* endpoint_buffer_size) {
++  RTC_DLOG(LS_INFO) << "SharedModeInitialize: buffer_duration="
++                    << buffer_duration
++                    << ", auto_convert_pcm=" << auto_convert_pcm;
++  RTC_DCHECK(client);
++  RTC_DCHECK_GE(buffer_duration, 0);
++  if (buffer_duration != 0) {
++    RTC_DLOG(LS_WARNING) << "Non-default buffer size is used";
++  }
++  if (auto_convert_pcm) {
++    RTC_DLOG(LS_WARNING) << "Sample rate converter can be utilized";
++  }
++  // The AUDCLNT_STREAMFLAGS_NOPERSIST flag disables persistence of the volume
++  // and mute settings for a session that contains rendering streams.
++  // By default, the volume level and muting state for a rendering session are
++  // persistent across system restarts. The volume level and muting state for a
++  // capture session are never persistent.
++  DWORD stream_flags = AUDCLNT_STREAMFLAGS_NOPERSIST;
++
++  // Enable event-driven streaming if a valid event handle is provided.
++  // After the stream starts, the audio engine will signal the event handle
++  // to notify the client each time a buffer becomes ready to process.
++  // Event-driven buffering is supported for both rendering and capturing.
++  // Both shared-mode and exclusive-mode streams can use event-driven buffering.
++  bool use_event =
++      (event_handle != nullptr && event_handle != INVALID_HANDLE_VALUE);
++  if (use_event) {
++    stream_flags |= AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
++    RTC_DLOG(LS_INFO) << "The stream is initialized to be event driven";
++  }
++
++  // Check if sample-rate conversion is requested.
++  if (auto_convert_pcm) {
++    // Add channel matrixer (not utilized here) and rate converter to convert
++    // from our (the client's) format to the audio engine mix format.
++    // Currently only supported for testing, i.e., not possible to enable using
++    // public APIs.
++    RTC_DLOG(LS_INFO) << "The stream is initialized to support rate conversion";
++    stream_flags |= AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
++    stream_flags |= AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
++  }
++  RTC_DLOG(LS_INFO) << "stream_flags: 0x" << webrtc::ToHex(stream_flags);
++
++  // Initialize the shared mode client for minimal delay if `buffer_duration`
++  // is 0 or possibly a higher delay (more robust) if `buffer_duration` is
++  // larger than 0. The actual size is given by IAudioClient::GetBufferSize().
++  _com_error error = client->Initialize(
++      AUDCLNT_SHAREMODE_SHARED, stream_flags, buffer_duration, 0,
++      reinterpret_cast<const WAVEFORMATEX*>(format), nullptr);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::Initialize failed: "
++                      << ErrorToString(error);
++    return error.Error();
++  }
++
++  // If a stream is initialized to be event driven and in shared mode, the
++  // associated application must also obtain a handle by making a call to
++  // IAudioClient::SetEventHandle.
++  if (use_event) {
++    error = client->SetEventHandle(event_handle);
++    if (FAILED(error.Error())) {
++      RTC_LOG(LS_ERROR) << "IAudioClient::SetEventHandle failed: "
++                        << ErrorToString(error);
++      return error.Error();
++    }
++  }
++
++  UINT32 buffer_size_in_frames = 0;
++  // Retrieves the size (maximum capacity) of the endpoint buffer. The size is
++  // expressed as the number of audio frames the buffer can hold.
++  // For rendering clients, the buffer length determines the maximum amount of
++  // rendering data that the application can write to the endpoint buffer
++  // during a single processing pass. For capture clients, the buffer length
++  // determines the maximum amount of capture data that the audio engine can
++  // read from the endpoint buffer during a single processing pass.
++  error = client->GetBufferSize(&buffer_size_in_frames);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::GetBufferSize failed: "
++                      << ErrorToString(error);
++    return error.Error();
++  }
++
++  *endpoint_buffer_size = buffer_size_in_frames;
++  RTC_DLOG(LS_INFO) << "endpoint buffer size: " << buffer_size_in_frames
++                    << " [audio frames]";
++  const double size_in_ms = static_cast<double>(buffer_size_in_frames) /
++                            (format->Format.nSamplesPerSec / 1000.0);
++  RTC_DLOG(LS_INFO) << "endpoint buffer size: "
++                    << static_cast<int>(size_in_ms + 0.5) << " [ms]";
++  RTC_DLOG(LS_INFO) << "bytes per audio frame: " << format->Format.nBlockAlign;
++  RTC_DLOG(LS_INFO) << "endpoint buffer size: "
++                    << buffer_size_in_frames * format->Format.nChannels *
++                           (format->Format.wBitsPerSample / 8)
++                    << " [bytes]";
++
++  // TODO(henrika): utilize when delay measurements are added.
++  REFERENCE_TIME latency = 0;
++  error = client->GetStreamLatency(&latency);
++  RTC_DLOG(LS_INFO) << "stream latency: "
++                    << ReferenceTimeToTimeDelta(latency).ms() << " [ms]";
++  return error.Error();
++}
++
++HRESULT SharedModeInitializeLowLatency(IAudioClient3* client,
++                                       const WAVEFORMATEXTENSIBLE* format,
++                                       HANDLE event_handle,
++                                       uint32_t period_in_frames,
++                                       bool auto_convert_pcm,
++                                       uint32_t* endpoint_buffer_size) {
++  RTC_DLOG(LS_INFO) << "SharedModeInitializeLowLatency: period_in_frames="
++                    << period_in_frames
++                    << ", auto_convert_pcm=" << auto_convert_pcm;
++  RTC_DCHECK(client);
++  RTC_DCHECK_GT(period_in_frames, 0);
++  if (auto_convert_pcm) {
++    RTC_DLOG(LS_WARNING) << "Sample rate converter is enabled";
++  }
++
++  // Define stream flags.
++  DWORD stream_flags = AUDCLNT_STREAMFLAGS_NOPERSIST;
++  bool use_event =
++      (event_handle != nullptr && event_handle != INVALID_HANDLE_VALUE);
++  if (use_event) {
++    stream_flags |= AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
++    RTC_DLOG(LS_INFO) << "The stream is initialized to be event driven";
++  }
++  if (auto_convert_pcm) {
++    stream_flags |= AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM;
++    stream_flags |= AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
++  }
++  RTC_DLOG(LS_INFO) << "stream_flags: 0x" << webrtc::ToHex(stream_flags);
++
++  // Initialize the shared mode client for lowest possible latency.
++  // It is assumed that GetSharedModeEnginePeriod() has been used to query the
++  // smallest possible engine period and that it is given by `period_in_frames`.
++  _com_error error = client->InitializeSharedAudioStream(
++      stream_flags, period_in_frames,
++      reinterpret_cast<const WAVEFORMATEX*>(format), nullptr);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient3::InitializeSharedAudioStream failed: "
++                      << ErrorToString(error);
++    return error.Error();
++  }
++
++  // Set the event handle.
++  if (use_event) {
++    error = client->SetEventHandle(event_handle);
++    if (FAILED(error.Error())) {
++      RTC_LOG(LS_ERROR) << "IAudioClient::SetEventHandle failed: "
++                        << ErrorToString(error);
++      return error.Error();
++    }
++  }
++
++  UINT32 buffer_size_in_frames = 0;
++  // Retrieve the size (maximum capacity) of the endpoint buffer.
++  error = client->GetBufferSize(&buffer_size_in_frames);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::GetBufferSize failed: "
++                      << ErrorToString(error);
++    return error.Error();
++  }
++
++  *endpoint_buffer_size = buffer_size_in_frames;
++  RTC_DLOG(LS_INFO) << "endpoint buffer size: " << buffer_size_in_frames
++                    << " [audio frames]";
++  const double size_in_ms = static_cast<double>(buffer_size_in_frames) /
++                            (format->Format.nSamplesPerSec / 1000.0);
++  RTC_DLOG(LS_INFO) << "endpoint buffer size: "
++                    << static_cast<int>(size_in_ms + 0.5) << " [ms]";
++  RTC_DLOG(LS_INFO) << "bytes per audio frame: " << format->Format.nBlockAlign;
++  RTC_DLOG(LS_INFO) << "endpoint buffer size: "
++                    << buffer_size_in_frames * format->Format.nChannels *
++                           (format->Format.wBitsPerSample / 8)
++                    << " [bytes]";
++
++  // TODO(henrika): utilize when delay measurements are added.
++  REFERENCE_TIME latency = 0;
++  error = client->GetStreamLatency(&latency);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_WARNING) << "IAudioClient::GetStreamLatency failed: "
++                        << ErrorToString(error);
++  } else {
++    RTC_DLOG(LS_INFO) << "stream latency: "
++                      << ReferenceTimeToTimeDelta(latency).ms() << " [ms]";
++  }
++  return error.Error();
++}
++
++ComPtr<IAudioRenderClient> CreateRenderClient(IAudioClient* client) {
++  RTC_DLOG(LS_INFO) << "CreateRenderClient";
++  RTC_DCHECK(client);
++  // Get access to the IAudioRenderClient interface. This interface
++  // enables us to write output data to a rendering endpoint buffer.
++  ComPtr<IAudioRenderClient> audio_render_client;
++  _com_error error = client->GetService(IID_PPV_ARGS(&audio_render_client));
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR)
++        << "IAudioClient::GetService(IID_IAudioRenderClient) failed: "
++        << ErrorToString(error);
++    return ComPtr<IAudioRenderClient>();
++  }
++  return audio_render_client;
++}
++
++ComPtr<IAudioCaptureClient> CreateCaptureClient(IAudioClient* client) {
++  RTC_DLOG(LS_INFO) << "CreateCaptureClient";
++  RTC_DCHECK(client);
++  // Get access to the IAudioCaptureClient interface. This interface
++  // enables us to read input data from a capturing endpoint buffer.
++  ComPtr<IAudioCaptureClient> audio_capture_client;
++  _com_error error = client->GetService(IID_PPV_ARGS(&audio_capture_client));
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR)
++        << "IAudioClient::GetService(IID_IAudioCaptureClient) failed: "
++        << ErrorToString(error);
++    return ComPtr<IAudioCaptureClient>();
++  }
++  return audio_capture_client;
++}
++
++ComPtr<IAudioClock> CreateAudioClock(IAudioClient* client) {
++  RTC_DLOG(LS_INFO) << "CreateAudioClock";
++  RTC_DCHECK(client);
++  // Get access to the IAudioClock interface. This interface enables us to
++  // monitor a stream's data rate and the current position in the stream.
++  ComPtr<IAudioClock> audio_clock;
++  _com_error error = client->GetService(IID_PPV_ARGS(&audio_clock));
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::GetService(IID_IAudioClock) failed: "
++                      << ErrorToString(error);
++    return ComPtr<IAudioClock>();
++  }
++  return audio_clock;
++}
++
++ComPtr<IAudioSessionControl> CreateAudioSessionControl(IAudioClient* client) {
++  RTC_DLOG(LS_INFO) << "CreateAudioSessionControl";
++  RTC_DCHECK(client);
++  ComPtr<IAudioSessionControl> audio_session_control;
++  _com_error error = client->GetService(IID_PPV_ARGS(&audio_session_control));
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::GetService(IID_IAudioControl) failed: "
++                      << ErrorToString(error);
++    return ComPtr<IAudioSessionControl>();
++  }
++  return audio_session_control;
++}
++
++ComPtr<ISimpleAudioVolume> CreateSimpleAudioVolume(IAudioClient* client) {
++  RTC_DLOG(LS_INFO) << "CreateSimpleAudioVolume";
++  RTC_DCHECK(client);
++  // Get access to the ISimpleAudioVolume interface. This interface enables a
++  // client to control the master volume level of an audio session.
++  ComPtr<ISimpleAudioVolume> simple_audio_volume;
++  _com_error error = client->GetService(IID_PPV_ARGS(&simple_audio_volume));
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR)
++        << "IAudioClient::GetService(IID_ISimpleAudioVolume) failed: "
++        << ErrorToString(error);
++    return ComPtr<ISimpleAudioVolume>();
++  }
++  return simple_audio_volume;
++}
++
++bool FillRenderEndpointBufferWithSilence(IAudioClient* client,
++                                         IAudioRenderClient* render_client) {
++  RTC_DLOG(LS_INFO) << "FillRenderEndpointBufferWithSilence";
++  RTC_DCHECK(client);
++  RTC_DCHECK(render_client);
++  UINT32 endpoint_buffer_size = 0;
++  _com_error error = client->GetBufferSize(&endpoint_buffer_size);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::GetBufferSize failed: "
++                      << ErrorToString(error);
++    return false;
++  }
++
++  UINT32 num_queued_frames = 0;
++  // Get number of audio frames that are queued up to play in the endpoint
++  // buffer.
++  error = client->GetCurrentPadding(&num_queued_frames);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioClient::GetCurrentPadding failed: "
++                      << ErrorToString(error);
++    return false;
++  }
++  RTC_DLOG(LS_INFO) << "num_queued_frames: " << num_queued_frames;
++
++  BYTE* data = nullptr;
++  int num_frames_to_fill = endpoint_buffer_size - num_queued_frames;
++  RTC_DLOG(LS_INFO) << "num_frames_to_fill: " << num_frames_to_fill;
++  error = render_client->GetBuffer(num_frames_to_fill, &data);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioRenderClient::GetBuffer failed: "
++                      << ErrorToString(error);
++    return false;
++  }
++
++  // Using the AUDCLNT_BUFFERFLAGS_SILENT flag eliminates the need to
++  // explicitly write silence data to the rendering buffer.
++  error = render_client->ReleaseBuffer(num_frames_to_fill,
++                                       AUDCLNT_BUFFERFLAGS_SILENT);
++  if (FAILED(error.Error())) {
++    RTC_LOG(LS_ERROR) << "IAudioRenderClient::ReleaseBuffer failed: "
++                      << ErrorToString(error);
++    return false;
++  }
++
++  return true;
++}
++
++std::string WaveFormatToString(const WaveFormatWrapper format) {
++  StringBuilder ss;
++  // Start with the WAVEFORMATEX part (which always exists).
++  ss.AppendFormat("wFormatTag: %s (0x%X)",
++                  WaveFormatTagToString(format->wFormatTag),
++                  format->wFormatTag);
++  ss.AppendFormat(", nChannels: %d", format->nChannels);
++  ss.AppendFormat(", nSamplesPerSec: %d", format->nSamplesPerSec);
++  ss.AppendFormat(", nAvgBytesPerSec: %d", format->nAvgBytesPerSec);
++  ss.AppendFormat(", nBlockAlign: %d", format->nBlockAlign);
++  ss.AppendFormat(", wBitsPerSample: %d", format->wBitsPerSample);
++  ss.AppendFormat(", cbSize: %d", format->cbSize);
++  if (!format.IsExtensible())
++    return ss.Release();
++
++  // Append the WAVEFORMATEXTENSIBLE part (which we know exists).
++  ss.AppendFormat(
++      " [+] wValidBitsPerSample: %d, dwChannelMask: %s",
++      format.GetExtensible()->Samples.wValidBitsPerSample,
++      ChannelMaskToString(format.GetExtensible()->dwChannelMask).c_str());
++  if (format.IsPcm()) {
++    ss.AppendFormat("%s", ", SubFormat: KSDATAFORMAT_SUBTYPE_PCM");
++  } else if (format.IsFloat()) {
++    ss.AppendFormat("%s", ", SubFormat: KSDATAFORMAT_SUBTYPE_IEEE_FLOAT");
++  } else {
++    ss.AppendFormat("%s", ", SubFormat: NOT_SUPPORTED");
++  }
++  return ss.Release();
++}
++
++webrtc::TimeDelta ReferenceTimeToTimeDelta(REFERENCE_TIME time) {
++  // Each unit of reference time is 100 nanoseconds <=> 0.1 microsecond.
++  return webrtc::TimeDelta::Micros(0.1 * time + 0.5);
++}
++
++double FramesToMilliseconds(uint32_t num_frames, uint16_t sample_rate) {
++  // Convert the current period in frames into milliseconds.
++  return static_cast<double>(num_frames) / (sample_rate / 1000.0);
++}
++
++std::string ErrorToString(const _com_error& error) {
++  StringBuilder ss;
++  ss.AppendFormat("(HRESULT: 0x%08X)", error.Error());
++  return ss.Release();
++}
++
++}  // namespace core_audio_utility
++}  // namespace webrtc_win
++}  // namespace webrtc

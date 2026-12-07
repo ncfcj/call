@@ -356,6 +356,11 @@ class AdmProxy : public webrtc::AudioDeviceModule {
   // Reference count for Platform ADM users (PlatformAudio instances)
   int platform_adm_ref_count_ RTC_GUARDED_BY(worker_thread_) = 0;
 
+  // Patch do Call (saída de áudio do Windows): o módulo novo lista primeiro o "Default - " e o
+  // "Communication - ", com o mesmo id do dispositivo de verdade. O proxy os esconde, e o índice
+  // de fora é o de dentro menos este deslocamento (2 com o módulo novo, 0 com o antigo).
+  std::atomic<uint16_t> device_offset_{0};
+
   // Audio transport callback (registered by WebRTC)
   webrtc::AudioTransport* audio_transport_ RTC_GUARDED_BY(worker_thread_) =
       nullptr;

@@ -31,6 +31,17 @@ E um em `webrtc-sys` fora do `AdmProxy`:
   `set_capture_denoise`, `set_noise_suppression` e `capture_denoise_slow_frames` em
   `libwebrtc::native`.
 
+E o último, de novo no `AdmProxy` e no `build.rs`:
+
+- `saida-de-audio-do-windows.patch` (depois de todos): no Windows, o `AdmProxy` cria o
+  módulo de áudio novo do WebRTC (`CreateWindowsCoreAudioAudioDeviceModule`) no lugar do antigo,
+  que não abria a saída em 192 kHz (issue 11 de `.scratch/desktop-ajustes/`). O libwebrtc pronto
+  traz só os cabeçalhos dele: o código vem do `webrtc-sdk/webrtc` no commit da biblioteca
+  (`a545de4`), em `webrtc-sys/src/core_audio_win/` (licença BSD, com `LICENSE` e `PATENTS`), e
+  compila no `build.rs`. O proxy esconde as entradas "Default - " e "Communication - " que o
+  módulo novo põe no começo da lista. Ao atualizar o SDK, baixe de novo esses arquivos do commit
+  novo do libwebrtc antes de reaplicar o patch.
+
 O resto é o conteúdo publicado no crates.io, sem mudança. A licença das duas é Apache-2.0
 (veja o `Cargo.toml` e o `NOTICE.md` de cada uma).
 
@@ -56,8 +67,9 @@ processamento do WebRTC. O SDK 0.12.1 não deixa fazer isso pelo `RtpSender` (o 
    patch na raiz desta pasta: `git apply --directory=vendor vendor/volume-remoto.patch`,
    `git apply --directory=vendor vendor/aec-do-windows.patch`,
    `git apply --directory=vendor vendor/porta-do-microfone.patch`,
-   `git apply --directory=vendor vendor/limiar-do-microfone.patch` e
-   `git apply --directory=vendor vendor/cancelamento-de-ruido.patch`.
+   `git apply --directory=vendor vendor/limiar-do-microfone.patch`,
+   `git apply --directory=vendor vendor/cancelamento-de-ruido.patch` e
+   `git apply --directory=vendor vendor/saida-de-audio-do-windows.patch`.
 3. Confira o volume com `scripts\teste-desktop-volume.ps1`, o microfone e a saída com
    `scripts\teste-desktop-dispositivo.ps1` e o chiado com `scripts\teste-desktop-chiado.ps1` e o limiar com
    `scripts\teste-desktop-limiar.ps1` e o cancelamento de ruído com

@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.21.1
+
+- A chamada passa a tocar em qualquer saída de som do Windows, inclusive as configuradas em 192 kHz, que antes ficavam mudas.
+
 ## 0.21.0
 
 - Cancelamento de ruído em Configurações > Áudio: o Avançado, ligado por padrão, tira do seu microfone o teclado, o ventilador e outros ruídos; o Padrão é o filtro de antes.

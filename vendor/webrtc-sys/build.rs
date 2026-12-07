@@ -153,6 +153,17 @@ fn main() {
             println!("cargo:rustc-link-lib=dylib=dxgi");
             println!("cargo:rustc-link-lib=dylib=dwmapi");
             println!("cargo:rustc-link-lib=dylib=shcore");
+            // Patch do Call (saída de áudio do Windows): o módulo de áudio novo do WebRTC.
+            println!("cargo:rustc-link-lib=dylib=avrt");
+            builder.files(&[
+                "src/core_audio_win/audio_device_factory.cc",
+                "src/core_audio_win/audio_device_name.cc",
+                "src/core_audio_win/audio_device_module_win.cc",
+                "src/core_audio_win/core_audio_base_win.cc",
+                "src/core_audio_win/core_audio_input_win.cc",
+                "src/core_audio_win/core_audio_output_win.cc",
+                "src/core_audio_win/core_audio_utility_win.cc",
+            ]);
 
             //let path = env::current_dir().unwrap();
             //println!("cargo:rustc-link-search=native={}/vaapi-windows/x64/lib", path.display());
