@@ -57,7 +57,10 @@ class CallApmBuilder : public webrtc::AudioProcessingBuilderInterface {
  public:
   webrtc::scoped_refptr<webrtc::AudioProcessing> Build(
       const webrtc::Environment& env) override {
-    auto apm = webrtc::BuiltinAudioProcessingBuilder()
+    // O padrão deste libwebrtc processa a 32 kHz, e o RNNoise só trata quadros de 48 kHz.
+    webrtc::AudioProcessing::Config config;
+    config.pipeline.maximum_internal_processing_rate = 48000;
+    auto apm = webrtc::BuiltinAudioProcessingBuilder(config)
                    .SetCapturePostProcessing(std::make_unique<DenoiseProcessing>())
                    .Build(env);
     if (apm) {

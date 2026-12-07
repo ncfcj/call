@@ -75,10 +75,10 @@ index 0000000..57d7357
 +}  // namespace livekit_ffi
 diff --git a/webrtc-sys/src/capture_denoise.cpp b/webrtc-sys/src/capture_denoise.cpp
 new file mode 100644
-index 0000000..937af73
+index 0000000..7942fa5
 --- /dev/null
 +++ b/webrtc-sys/src/capture_denoise.cpp
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,89 @@
 +// Patch do Call (cancelamento de ruído). Veja include/livekit/capture_denoise.h.
 +
 +#include "livekit/capture_denoise.h"
@@ -138,7 +138,10 @@ index 0000000..937af73
 + public:
 +  webrtc::scoped_refptr<webrtc::AudioProcessing> Build(
 +      const webrtc::Environment& env) override {
-+    auto apm = webrtc::BuiltinAudioProcessingBuilder()
++    // O padrão deste libwebrtc processa a 32 kHz, e o RNNoise só trata quadros de 48 kHz.
++    webrtc::AudioProcessing::Config config;
++    config.pipeline.maximum_internal_processing_rate = 48000;
++    auto apm = webrtc::BuiltinAudioProcessingBuilder(config)
 +                   .SetCapturePostProcessing(std::make_unique<DenoiseProcessing>())
 +                   .Build(env);
 +    if (apm) {

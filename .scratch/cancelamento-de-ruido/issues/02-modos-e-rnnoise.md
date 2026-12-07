@@ -37,3 +37,12 @@ Depende de: 01 (a escolha do RNNoise)
   automática.
 - `scripts/teste-desktop-ruido.ps1`: duas contas na chamada; a bia ouve a ana digitando nos
   três modos, trocando no meio da chamada sem reconectar.
+
+## Comments
+
+### 06/12/2026
+
+- O APM deste libwebrtc processa a 32 kHz por padrão (`maximum_internal_processing_rate`), e
+  aí os quadros têm 320 amostras e o RNNoise nunca rodava. O construtor do APM passa a pedir
+  48 kHz. Conferido no log ao abrir o áudio: `maximum_internal_processing_rate: 48000` e
+  `Capture post processor: 1`.
