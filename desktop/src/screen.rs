@@ -409,7 +409,11 @@ fn capture(
     }
     let source_size = *seen.lock().unwrap();
     let max = source_size.map_or(quality.max(), |s| quality.size(s));
-    let video = NativeVideoSource::new(VideoResolution { width: max.0, height: max.1 }, true);
+    // A fonte de vídeo do SDK cria uma tarefa do tokio: fora do runtime, entra em pânico.
+    let video = {
+        let _runtime = rt.enter();
+        NativeVideoSource::new(VideoResolution { width: max.0, height: max.1 }, true)
+    };
     let _ = target.set((video.clone(), max));
     let _ = ready.send(Ok((video, source_size)));
     let step = Duration::from_secs(1) / quality.fps;

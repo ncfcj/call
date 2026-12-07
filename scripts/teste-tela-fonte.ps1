@@ -40,9 +40,9 @@ Write-Host ""
 Write-Host "2. Escolha a qualidade 4K 60fps e compartilhe a Tela 1." -ForegroundColor Cyan
 Read-Host "Enter quando quem assiste estiver vendo"
 $log = Join-Path $env:APPDATA "Call\log.txt"
-$linha = Get-Content $log -Tail 200 | Where-Object { $_ -match "tela: fonte" } | Select-Object -Last 1
+$linha = Get-Content $log -Tail 2000 | Where-Object { $_ -match "tela: fonte" } | Select-Object -Last 1
 Write-Host "Log: $linha"
-Test-Step "o log diz a fonte e o tamanho publicado" ($linha -match "tela: fonte \d+x\d+, compartilhando em \d+x\d+")
+Test-Step "o log diz a fonte e o tamanho publicado" ([string]$linha -match "tela: fonte \d+x\d+, compartilhando em \d+x\d+")
 $fonte = @(
     "o tamanho publicado no log não passa o da fonte",
     "quem assiste vê a tela nítida, como antes",
