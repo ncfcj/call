@@ -6,6 +6,10 @@ Depende de: um ADR de armazenamento de arquivos, sobre object storage (ver "Pont
 pipeline de imagem segue a regra do avatar da spec de perfil: se o perfil vier antes, o módulo de
 validação é reaproveitado; se não, nasce aqui e o perfil o reaproveita.
 
+> **08/12/2026:** o servidor saiu do Render e roda no PC do dono, então a proposta de object storage
+> abaixo está desatualizada. O ADR de armazenamento (issue 01 de `arquivos-no-chat`) decide para as
+> duas specs, que passam a dividir a tabela `attachments` e as rotas.
+
 ## Objetivo
 
 - **Enviar:** quem pode escrever num canal de texto também pode mandar imagens:
