@@ -18,11 +18,11 @@ use iced::{
     futures::channel::mpsc::UnboundedSender,
     widget::{
         Column, Stack, button, center, checkbox, column, container, mouse_area, opaque, pick_list,
-        pin, progress_bar, radio, responsive, row, scrollable, slider, space, svg, text,
+        pin, progress_bar, radio, responsive, row, scrollable, sensor, slider, space, svg, text,
         text_editor, text_input, tooltip,
     },
 };
-use livekit::{prelude::TrackDimension, track::VideoQuality};
+use livekit::{prelude::TrackDimension, webrtc::prelude::RtcVideoTrack};
 use proto::{
     Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
     CreateInviteRequest, Dm, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
@@ -287,10 +287,13 @@ pub enum Msg {
     WatchMenu,
     /// A camada pedida da tela assistida (o índice em `screen::layers`), ou a automática (`None`).
     WatchLayer(Option<usize>),
-    /// Um quadro da tela assistida ou da sua prévia.
-    ScreenFrame(Feed, iced::widget::image::Handle),
-    /// O quadro já está na GPU: pode trocar o que aparece sem piscar.
-    FrameReady(Feed, Option<iced::advanced::image::Allocation>),
+    /// Um quadro da tela assistida ou da sua prévia, já na GPU: pode trocar o que aparece sem
+    /// piscar. Vem com a faixa de onde saiu e o tamanho em que chegou (antes de reduzir).
+    FrameReady(Feed, String, Option<iced::advanced::image::Allocation>, (u32, u32)),
+    /// O tamanho do bloco da tela assistida, em pixels lógicos.
+    ScreenArea(iced::Size),
+    /// O mesmo, em pixels da tela.
+    ScreenPixels((u32, u32)),
     /// A tela assistida ocupa a janela inteira (`true`) ou volta.
     FullScreen(bool),
     /// Esc: fecha o diálogo de cima, o menu aberto ou a tela cheia.
@@ -319,13 +322,16 @@ pub enum Feed {
 /// Os quadros de uma tela na tela. Um quadro grande sobe para a GPU em segundo plano, e o iced
 /// não desenha nada até ele chegar: trocar a imagem a cada quadro piscava. Aqui o quadro novo só
 /// aparece depois de alocado, e o de antes fica até lá.
+///
+/// Os quadros descem numa `Task` (converte, aloca e só então vira mensagem), não numa
+/// `Subscription`: assim cada quadro custa um ciclo do iced (view, layout e redesenho), não dois.
 #[derive(Default)]
 struct Frames {
     shown: Option<iced::advanced::image::Allocation>,
-    /// Um quadro subindo.
-    busy: bool,
-    /// O mais novo que chegou enquanto outro subia (os do meio são pulados).
-    next: Option<iced::widget::image::Handle>,
+    /// O tamanho em que o quadro mostrado chegou, antes de reduzir para o bloco.
+    received: Option<(u32, u32)>,
+    /// A faixa descendo e a tarefa dela, que para quando o `Handle` cai.
+    feed: Option<(String, iced::task::Handle)>,
 }
 
 /// O diálogo de compartilhar: as telas e janelas, as miniaturas, a aba e o som.
@@ -591,6 +597,15 @@ pub struct Chat {
     watch_menu: Option<Point>,
     /// A camada pedida e a faixa (sid) em que vale: outra transmissão volta à automática.
     watch_layer: Option<(String, usize)>,
+    /// O bloco da tela assistida, em pixels da tela, e o limite dos quadros, que segue ele.
+    watch_area: Option<(u32, u32)>,
+    watch_limit: screen::Limit,
+    /// A faixa cuja camada já foi acertada (pela automática ou pela escolha). Volta a `None`
+    /// quando o bloco muda de tamanho ou a sala muda, e a automática pede de novo.
+    layer_for: Option<String>,
+    /// A última camada que a automática pediu, e em que faixa: redimensionar a janela sem mudar
+    /// de camada não pede de novo.
+    auto_sent: Option<(String, usize)>,
     /// O diálogo de qualidade da transmissão no ar.
     quality_open: bool,
     /// Na tela cheia, o mouse está na faixa dos controles; fora dela, eles ficam até `hud_until`.
@@ -704,6 +719,10 @@ impl Chat {
             share_menu: None,
             watch_menu: None,
             watch_layer: None,
+            watch_area: None,
+            watch_limit: screen::Limit::new(screen::MAX),
+            layer_for: None,
+            auto_sent: None,
             quality_open: false,
             hud_hover: false,
             hud_until: Instant::now(),
@@ -759,7 +778,9 @@ impl Chat {
         let task = self.handle(msg);
         // Quem você assistia parou (ou você saiu da voz): a tela cheia acaba junto.
         let windowed = self.set_fullscreen(self.fullscreen);
-        let task = Task::batch([task, self.sync_read(), windowed]);
+        let feeds = self.follow_screens();
+        self.auto_layer();
+        let task = Task::batch([task, self.sync_read(), windowed, feeds]);
         let messages = self
             .selected_channel
             .and_then(|c| self.logs.get(&c))
@@ -1271,6 +1292,8 @@ impl Chat {
                 let Some(call) = self.call.as_mut().filter(|c| c.session == session) else {
                     return Task::none();
                 };
+                // A sala mudou (por exemplo, o host trocou a qualidade): a automática confere.
+                self.layer_for = None;
                 match event {
                     voice::Event::Changed => {
                         let sharing = call.sharing();
@@ -1432,6 +1455,8 @@ impl Chat {
                 self.pending_watch = None;
                 self.watch_menu = None;
                 self.watch_layer = None;
+                self.layer_for = None;
+                self.auto_sent = None;
                 if let Some(call) = &mut self.call {
                     call.watching = who;
                     call.refresh(self.controls.deafened, &self.volumes);
@@ -1466,32 +1491,37 @@ impl Chat {
             }
             Msg::WatchLayer(choice) => {
                 self.watch_menu = None;
-                if let Some(publication) = self.call.as_ref().and_then(Call::watched_publication) {
-                    // A automática pede a maior: o servidor desce sozinho se a banda não der.
-                    let quality = choice.map_or(VideoQuality::High, screen::layer_quality);
+                self.watch_layer = None;
+                self.layer_for = None;
+                self.auto_sent = None;
+                // A automática fica com o `auto_layer`, no fim do ciclo.
+                if let (Some(publication), Some(i)) =
+                    (self.call.as_ref().and_then(Call::watched_publication), choice)
+                {
+                    let quality = screen::layer_quality(i);
                     publication.set_video_quality(quality);
-                    self.watch_layer = choice.map(|i| (publication.sid().to_string(), i));
+                    self.watch_layer = Some((publication.sid().to_string(), i));
                     log::info!("tela: pedindo a camada {quality:?}");
                 }
             }
-            Msg::ScreenFrame(feed, frame) => {
+            Msg::FrameReady(feed, key, allocation, received) => {
                 let frames = self.frames_mut(feed);
-                if frames.busy {
-                    frames.next = Some(frame);
-                    return Task::none();
-                }
-                frames.busy = true;
-                return iced_runtime::image::allocate(frame)
-                    .map(move |res| Msg::FrameReady(feed, res.ok()));
-            }
-            Msg::FrameReady(feed, allocation) => {
-                let frames = self.frames_mut(feed);
-                frames.busy = false;
-                if allocation.is_some() {
+                let current = frames.feed.as_ref().is_some_and(|(k, _)| *k == key);
+                if current && allocation.is_some() {
                     frames.shown = allocation;
+                    frames.received = Some(received);
                 }
-                if let Some(next) = frames.next.take() {
-                    return self.handle(Msg::ScreenFrame(feed, next));
+            }
+            Msg::ScreenArea(size) => {
+                return iced::window::latest()
+                    .and_then(iced::window::scale_factor)
+                    .map(move |scale| Msg::ScreenPixels(pixels(size, scale)));
+            }
+            Msg::ScreenPixels(area) => {
+                if area.0 >= 2 && area.1 >= 2 && self.watch_area != Some(area) {
+                    self.watch_area = Some(area);
+                    self.watch_limit.set(area);
+                    self.layer_for = None;
                 }
             }
             Msg::FullScreen(on) => return self.set_fullscreen(on),
@@ -2034,6 +2064,51 @@ impl Chat {
         }
     }
 
+    /// Liga, troca ou para a descida dos quadros da tela assistida e da sua prévia, conforme a
+    /// chamada. Roda a cada ciclo; só faz algo quando a faixa muda.
+    fn follow_screens(&mut self) -> Task<Msg> {
+        let call = self.call.as_ref();
+        let watched =
+            call.and_then(Call::watched_track).map(|(sid, track)| (sid, track.rtc_track()));
+        let own = call
+            .and_then(Call::share)
+            .map(|share| (format!("own-{}", share.sid), share.preview.rtc_track()));
+        let preview = screen::Limit::new(screen::PREVIEW);
+        Task::batch([
+            follow(&mut self.watched_frames, Feed::Watched, watched, &self.watch_limit),
+            follow(&mut self.own_frames, Feed::Own, own, &preview),
+        ])
+    }
+
+    /// A resolução "Automática": pede ao servidor a menor camada da tela assistida que enche o
+    /// bloco dela. Uma vez por faixa e por tamanho do bloco.
+    fn auto_layer(&mut self) {
+        let Some(area) = self.watch_area else { return };
+        if self.layer_for.is_some() || self.call.as_ref().is_none_or(|c| c.watching.is_none()) {
+            return;
+        }
+        let Some(publication) = self.call.as_ref().and_then(Call::watched_publication) else {
+            return;
+        };
+        let sid = publication.sid().to_string();
+        // Escolhida no menu: fica a escolha.
+        if self.watch_layer.as_ref().is_none_or(|(s, _)| *s != sid) {
+            let TrackDimension(w, h) = publication.dimension();
+            if w == 0 || h == 0 {
+                return;
+            }
+            let index = screen::auto_layer(&screen::layers((w, h)), area);
+            let sent = Some((sid.clone(), index));
+            if self.auto_sent != sent {
+                let quality = screen::layer_quality(index);
+                publication.set_video_quality(quality);
+                log::info!("tela: automática pede a camada {quality:?} para {}x{}", area.0, area.1);
+                self.auto_sent = sent;
+            }
+        }
+        self.layer_for = Some(sid);
+    }
+
     /// Liga ou desliga a tela cheia da tela assistida (a janela do app também fica cheia).
     fn set_fullscreen(&mut self, on: bool) -> Task<Msg> {
         let on = on && self.call.as_ref().is_some_and(|c| c.watching.is_some());
@@ -2288,26 +2363,12 @@ impl Chat {
             true => iced::time::every(Duration::from_millis(100)).map(|_| Msg::Meter),
             false => iced::Subscription::none(),
         };
-        let watched = match self.call.as_ref().and_then(Call::watched_track) {
-            Some((sid, track)) => screen::subscription(sid, track.rtc_track(), screen::MAX)
-                .map(|frame| Msg::ScreenFrame(Feed::Watched, frame)),
-            None => iced::Subscription::none(),
-        };
-        let own = match self.call.as_ref().and_then(Call::share) {
-            Some(share) => screen::subscription(
-                format!("own-{}", share.sid),
-                share.preview.rtc_track(),
-                screen::PREVIEW,
-            )
-            .map(|frame| Msg::ScreenFrame(Feed::Own, frame)),
-            None => iced::Subscription::none(),
-        };
         // Esperando uma tecla de atalho, o Esc é dela (tira o atalho).
         let escape = match self.capturing_key || self.capturing_call_key.is_some() {
             true => iced::Subscription::none(),
             false => iced::event::listen_with(escape_key),
         };
-        iced::Subscription::batch([call, held, capture, meter, watched, own, escape])
+        iced::Subscription::batch([call, held, capture, meter, escape])
     }
 
     // --- WebSocket --------------------------------------------------------------------------
@@ -3107,8 +3168,7 @@ impl Chat {
 
     /// O tamanho do quadro da tela assistida que está na tela.
     fn watched_size(&self) -> Option<(u32, u32)> {
-        let size = self.watched_frames.shown.as_ref()?.size();
-        Some((size.width, size.height))
+        self.watched_frames.received
     }
 
     /// O botão com a resolução que chega da tela assistida. Desligado quando o host não manda
@@ -3606,6 +3666,8 @@ impl Chat {
                 .into(),
             None => center(text("Carregando a tela...").color(theme::MUTED)).into(),
         };
+        // O tamanho do bloco: os quadros são convertidos e pedidos só até ele.
+        let body = sensor(body).on_show(Msg::ScreenArea).on_resize(Msg::ScreenArea);
         // O botão direito na transmissão abre o volume dela (e o da voz de quem transmite).
         let body: Element<'_, Msg> =
             mouse_area(body).on_right_press(Msg::VolumeOpen(who.to_owned())).into();
@@ -6251,6 +6313,40 @@ fn toast_card(message: &str) -> Element<'_, Msg> {
             ..container::Style::default()
         })
         .into()
+}
+
+/// Faz `frames` seguir a faixa `wanted` (a chave e a faixa): a mesma segue descendo; outra para a
+/// de antes e começa a nova, reduzida até `limit`. Cada quadro é convertido, alocado na GPU e só
+/// então vira um `FrameReady`; enquanto um aloca, o SDK guarda só o mais novo.
+fn follow(
+    frames: &mut Frames,
+    feed: Feed,
+    wanted: Option<(String, RtcVideoTrack)>,
+    limit: &screen::Limit,
+) -> Task<Msg> {
+    let running = frames.feed.as_ref().map(|(key, _)| key.as_str());
+    if running == wanted.as_ref().map(|(key, _)| key.as_str()) {
+        return Task::none();
+    }
+    // Largar o `Handle` para a descida de antes.
+    frames.feed = None;
+    let Some((key, track)) = wanted else { return Task::none() };
+    let tag = key.clone();
+    let (task, handle) = Task::run(screen::frames(track, limit.clone()), |frame| frame)
+        .then(|(image, received)| {
+            iced_runtime::image::allocate(image).map(move |res| (res.ok(), received))
+        })
+        .map(move |(allocation, received)| Msg::FrameReady(feed, tag.clone(), allocation, received))
+        .abortable();
+    frames.feed = Some((key, handle.abort_on_drop()));
+    task
+}
+
+/// `size` (pixels lógicos) em pixels da tela, na escala `scale` da janela.
+// Tamanhos de janela: positivos e bem abaixo do máximo de u32.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn pixels(size: iced::Size, scale: f32) -> (u32, u32) {
+    ((size.width * scale).round() as u32, (size.height * scale).round() as u32)
 }
 
 /// Acompanha o canal aberto: cria o texto das mensagens novas e solta o das que saíram.

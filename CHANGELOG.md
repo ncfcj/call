@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.23.1
+
+- Assistir à tela de alguém gasta menos o seu computador: na resolução "Automática", chega a do tamanho em que a tela aparece na sua janela, e a maior só na tela cheia.
+
 ## 0.23.0
 
 - O nome de login agora é separado do seu @: só você sabe o login, e os outros veem o nome de usuário.
