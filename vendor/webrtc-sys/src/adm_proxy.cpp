@@ -552,15 +552,19 @@ bool AdmProxy::Initialized() const {
 
 int16_t AdmProxy::PlayoutDevices() {
   // In synthetic mode, there are no platform devices
-  return WithPlatformAdm<int16_t>(0, [this](webrtc::AudioDeviceModule& adm) {
-    return static_cast<int16_t>(std::max(0, adm.PlayoutDevices() - device_offset_.load()));
+  // Patch do Call (saída de áudio do Windows): o módulo novo conta só os dispositivos de
+  // verdade, sem o "Default - " e o "Communication - "; a contagem não desconta o deslocamento.
+  return WithPlatformAdm<int16_t>(0, [](webrtc::AudioDeviceModule& adm) {
+    return adm.PlayoutDevices();
   });
 }
 
 int16_t AdmProxy::RecordingDevices() {
   // In synthetic mode, there are no platform devices
-  return WithPlatformAdm<int16_t>(0, [this](webrtc::AudioDeviceModule& adm) {
-    return static_cast<int16_t>(std::max(0, adm.RecordingDevices() - device_offset_.load()));
+  // Patch do Call (saída de áudio do Windows): o módulo novo conta só os dispositivos de
+  // verdade, sem o "Default - " e o "Communication - "; a contagem não desconta o deslocamento.
+  return WithPlatformAdm<int16_t>(0, [](webrtc::AudioDeviceModule& adm) {
+    return adm.RecordingDevices();
   });
 }
 

@@ -21,23 +21,24 @@ index 0a461e0..7f9edeb 100644
              //let path = env::current_dir().unwrap();
              //println!("cargo:rustc-link-search=native={}/vaapi-windows/x64/lib", path.display());
 diff --git a/webrtc-sys/include/livekit/adm_proxy.h b/webrtc-sys/include/livekit/adm_proxy.h
-index 1940150..11284b8 100644
+index 1940150..c705434 100644
 --- a/webrtc-sys/include/livekit/adm_proxy.h
 +++ b/webrtc-sys/include/livekit/adm_proxy.h
-@@ -356,6 +356,11 @@ class AdmProxy : public webrtc::AudioDeviceModule {
+@@ -356,6 +356,12 @@ class AdmProxy : public webrtc::AudioDeviceModule {
    // Reference count for Platform ADM users (PlatformAudio instances)
    int platform_adm_ref_count_ RTC_GUARDED_BY(worker_thread_) = 0;
  
 +  // Patch do Call (saída de áudio do Windows): o módulo novo lista primeiro o "Default - " e o
 +  // "Communication - ", com o mesmo id do dispositivo de verdade. O proxy os esconde, e o índice
-+  // de fora é o de dentro menos este deslocamento (2 com o módulo novo, 0 com o antigo).
++  // de fora é o de dentro menos este deslocamento (2 com o módulo novo, 0 com o antigo). A contagem
++  // do módulo novo já vem sem eles (issue 12 de desktop-ajustes).
 +  std::atomic<uint16_t> device_offset_{0};
 +
    // Audio transport callback (registered by WebRTC)
    webrtc::AudioTransport* audio_transport_ RTC_GUARDED_BY(worker_thread_) =
        nullptr;
 diff --git a/webrtc-sys/src/adm_proxy.cpp b/webrtc-sys/src/adm_proxy.cpp
-index 75f0d3c..3ba7843 100644
+index 75f0d3c..ffff05c 100644
 --- a/webrtc-sys/src/adm_proxy.cpp
 +++ b/webrtc-sys/src/adm_proxy.cpp
 @@ -23,6 +23,10 @@
@@ -98,27 +99,25 @@ index 75f0d3c..3ba7843 100644
      } else {
        platform_adm_->SetRecordingDevice(
            std::get<WindowsDeviceType>(*selected_recording_device_));
-@@ -529,15 +552,15 @@ bool AdmProxy::Initialized() const {
+@@ -529,6 +552,8 @@ bool AdmProxy::Initialized() const {
  
  int16_t AdmProxy::PlayoutDevices() {
    // In synthetic mode, there are no platform devices
--  return WithPlatformAdm<int16_t>(0, [](webrtc::AudioDeviceModule& adm) {
--    return adm.PlayoutDevices();
-+  return WithPlatformAdm<int16_t>(0, [this](webrtc::AudioDeviceModule& adm) {
-+    return static_cast<int16_t>(std::max(0, adm.PlayoutDevices() - device_offset_.load()));
++  // Patch do Call (saída de áudio do Windows): o módulo novo conta só os dispositivos de
++  // verdade, sem o "Default - " e o "Communication - "; a contagem não desconta o deslocamento.
+   return WithPlatformAdm<int16_t>(0, [](webrtc::AudioDeviceModule& adm) {
+     return adm.PlayoutDevices();
    });
- }
+@@ -536,6 +561,8 @@ int16_t AdmProxy::PlayoutDevices() {
  
  int16_t AdmProxy::RecordingDevices() {
    // In synthetic mode, there are no platform devices
--  return WithPlatformAdm<int16_t>(0, [](webrtc::AudioDeviceModule& adm) {
--    return adm.RecordingDevices();
-+  return WithPlatformAdm<int16_t>(0, [this](webrtc::AudioDeviceModule& adm) {
-+    return static_cast<int16_t>(std::max(0, adm.RecordingDevices() - device_offset_.load()));
++  // Patch do Call (saída de áudio do Windows): o módulo novo conta só os dispositivos de
++  // verdade, sem o "Default - " e o "Communication - "; a contagem não desconta o deslocamento.
+   return WithPlatformAdm<int16_t>(0, [](webrtc::AudioDeviceModule& adm) {
+     return adm.RecordingDevices();
    });
- }
- 
-@@ -545,7 +568,7 @@ int32_t AdmProxy::PlayoutDeviceName(uint16_t index,
+@@ -545,7 +572,7 @@ int32_t AdmProxy::PlayoutDeviceName(uint16_t index,
                                      char name[webrtc::kAdmMaxDeviceNameSize],
                                      char guid[webrtc::kAdmMaxGuidSize]) {
    return WithPlatformAdm<int32_t>(-1, [&](webrtc::AudioDeviceModule& adm) {
@@ -127,7 +126,7 @@ index 75f0d3c..3ba7843 100644
    });
  }
  
-@@ -553,7 +576,7 @@ int32_t AdmProxy::RecordingDeviceName(uint16_t index,
+@@ -553,7 +580,7 @@ int32_t AdmProxy::RecordingDeviceName(uint16_t index,
                                        char name[webrtc::kAdmMaxDeviceNameSize],
                                        char guid[webrtc::kAdmMaxGuidSize]) {
    return WithPlatformAdm<int32_t>(-1, [&](webrtc::AudioDeviceModule& adm) {
@@ -136,7 +135,7 @@ index 75f0d3c..3ba7843 100644
    });
  }
  
-@@ -562,7 +585,7 @@ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
+@@ -562,7 +589,7 @@ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
      RTC_DCHECK_RUN_ON(worker_thread_);
      selected_playout_device_ = DeviceSelection(index);
      if (platform_adm_) {
@@ -145,7 +144,7 @@ index 75f0d3c..3ba7843 100644
      }
      return 0;
    });
-@@ -584,7 +607,7 @@ int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
+@@ -584,7 +611,7 @@ int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
      RTC_DCHECK_RUN_ON(worker_thread_);
      selected_recording_device_ = DeviceSelection(index);
      if (platform_adm_) {

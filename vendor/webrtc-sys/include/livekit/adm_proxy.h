@@ -358,7 +358,8 @@ class AdmProxy : public webrtc::AudioDeviceModule {
 
   // Patch do Call (saída de áudio do Windows): o módulo novo lista primeiro o "Default - " e o
   // "Communication - ", com o mesmo id do dispositivo de verdade. O proxy os esconde, e o índice
-  // de fora é o de dentro menos este deslocamento (2 com o módulo novo, 0 com o antigo).
+  // de fora é o de dentro menos este deslocamento (2 com o módulo novo, 0 com o antigo). A contagem
+  // do módulo novo já vem sem eles (issue 12 de desktop-ajustes).
   std::atomic<uint16_t> device_offset_{0};
 
   // Audio transport callback (registered by WebRTC)
