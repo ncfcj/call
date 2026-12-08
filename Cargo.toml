@@ -72,6 +72,12 @@ wasm-bindgen = "0.2"
 webrtc-sys = { path = "vendor/webrtc-sys" }
 libwebrtc = { path = "vendor/libwebrtc" }
 
+# As dependências no build de desenvolvimento, sem informação de depuração: o cache de build cai
+# bem (cada versão e cada branch deixam uma cópia dele). O código do workspace continua com ela,
+# para o backtrace e o depurador mostrarem as linhas.
+[profile.dev.package."*"]
+debug = false
+
 # Argon2 sem otimização leva segundos por hash; otimiza só ele no perfil de dev.
 [profile.dev.package.argon2]
 opt-level = 3
