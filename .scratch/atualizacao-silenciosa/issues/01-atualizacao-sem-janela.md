@@ -1,6 +1,6 @@
 # Atualização sem a janela do instalador, baixada antes e instalada ao fechar
 
-Status: ready-for-human
+Status: resolved
 Prioridade: média (8)
 Depende de: nada
 

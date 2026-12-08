@@ -1,6 +1,6 @@
 # A virada para o PC, de uma vez
 
-Status: needs-triage
+Status: resolved
 Tipo: humano (roteiro executado pelo dono), com a release da issue 08
 Blocked by: 01, 04, 05, 06, 07, 08, 09
 

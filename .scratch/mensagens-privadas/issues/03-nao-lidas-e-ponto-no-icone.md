@@ -1,6 +1,6 @@
 # Não lidas nas conversas e o ponto no ícone do app
 
-Status: ready-for-human
+Status: resolved
 Prioridade: alta (4)
 Depende de: 02 (conversas privadas).
 

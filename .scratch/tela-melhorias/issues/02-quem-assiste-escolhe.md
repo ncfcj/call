@@ -1,6 +1,6 @@
 # Quem assiste escolhe a resolução (simulcast)
 
-Status: ready-for-agent
+Status: resolved
 Prioridade: média
 Depende de: 01
 

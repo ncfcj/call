@@ -1,6 +1,6 @@
 # Convites ativos, histórico, observação e revogar
 
-Status: ready-for-human
+Status: resolved
 Prioridade: média (13)
 Depende de: convites 01
 

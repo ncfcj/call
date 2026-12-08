@@ -1,6 +1,6 @@
 # O compose de produção: banco e call-server, com atualização e rollback
 
-Status: ready-for-human
+Status: resolved
 Tipo: código e scripts (`deploy/wsl/`); execução pelo dono no PC
 Blocked by: 02, 03
 
