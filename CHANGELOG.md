@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.22.1
+
+- Todos os microfones e saídas do Windows voltam a aparecer na aba Áudio: desde a 0.21.1, os últimos da lista sumiam, e com um ou dois dispositivos não sobrava nenhum.
+
 ## 0.22.0
 
 - Assistindo à tela de alguém, escolha a resolução no botão ao lado de "Parar de assistir": a do host ou uma menor, que pesa menos na sua rede. "Automática" deixa a melhor que a conexão aguentar.

@@ -54,7 +54,7 @@ copiar o texto das mensagens) , `scripts\teste-desktop-volume.ps1` (volume de ca
 chamada, de 0% a 200%) , `scripts\teste-desktop-configuracoes.ps1` (engrenagem de Configurações,
 no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste-desktop-log.ps1`
 (log em `%APPDATA%\Call\log.txt` e aviso quando o áudio não sai),
-`scripts\teste-desktop-dispositivo.ps1` (o microfone e a saída salvos funcionam ao entrar na voz),
+`scripts\teste-desktop-dispositivo.ps1` (a aba Áudio lista todos os dispositivos do Windows, e o microfone e a saída salvos funcionam ao entrar na voz),
 `scripts\teste-desktop-chiado.ps1` (sem chiado ao desmutar ou apertar o Push-to-Talk),
 `scripts\teste-desktop-atualizacao.ps1` (a tela de atualização na abertura, com as novidades),
 `scripts\teste-desktop-janela.ps1` (tamanho mínimo da janela, com tudo visível),
