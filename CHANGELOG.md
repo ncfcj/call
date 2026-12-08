@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.22.2
+
+- Na chamada, o som do jogo e dos outros apps não fica mais baixo: desde a 0.21.1, o Windows os abaixava em 80% enquanto o Call estava aberto na voz.
+
 ## 0.22.1
 
 - Todos os microfones e saídas do Windows voltam a aparecer na aba Áudio: desde a 0.21.1, os últimos da lista sumiam, e com um ou dois dispositivos não sobrava nenhum.

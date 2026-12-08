@@ -1,5 +1,5 @@
 diff --git a/webrtc-sys/build.rs b/webrtc-sys/build.rs
-index 0a461e0..7f9edeb 100644
+index 0a461e0..4a2c35d 100644
 --- a/webrtc-sys/build.rs
 +++ b/webrtc-sys/build.rs
 @@ -153,6 +153,17 @@ fn main() {
@@ -20,6 +20,18 @@ index 0a461e0..7f9edeb 100644
  
              //let path = env::current_dir().unwrap();
              //println!("cargo:rustc-link-search=native={}/vaapi-windows/x64/lib", path.display());
+@@ -406,6 +417,11 @@ fn main() {
+         println!("cargo:rerun-if-changed={}", entry.unwrap().display());
+     }
+ 
++    // Patch do Call (saída de áudio do Windows): o módulo novo é em `.cc`.
++    for entry in glob::glob("./src/**/*.cc").unwrap() {
++        println!("cargo:rerun-if-changed={}", entry.unwrap().display());
++    }
++
+     for entry in glob::glob("./src/**/*.mm").unwrap() {
+         println!("cargo:rerun-if-changed={}", entry.unwrap().display());
+     }
 diff --git a/webrtc-sys/include/livekit/adm_proxy.h b/webrtc-sys/include/livekit/adm_proxy.h
 index 1940150..c705434 100644
 --- a/webrtc-sys/include/livekit/adm_proxy.h
@@ -839,10 +851,10 @@ index 0000000..5318496
 +}  // namespace webrtc
 diff --git a/webrtc-sys/src/core_audio_win/core_audio_base_win.cc b/webrtc-sys/src/core_audio_win/core_audio_base_win.cc
 new file mode 100644
-index 0000000..be90bb4
+index 0000000..4d4c91c
 --- /dev/null
 +++ b/webrtc-sys/src/core_audio_win/core_audio_base_win.cc
-@@ -0,0 +1,955 @@
+@@ -0,0 +1,963 @@
 +/*
 + *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
 + *
@@ -1380,6 +1392,14 @@ index 0000000..be90bb4
 +  }
 +  RTC_DLOG(LS_INFO) << "audio session state: " << SessionStateToString(state);
 +  RTC_DCHECK_EQ(state, AudioSessionStateInactive);
++
++  // Patch do Call (som dos outros apps): o fluxo é de comunicação, e o Windows, no padrão, abaixa
++  // os outros sons em 80% enquanto ele toca (o jogo ficava baixo na chamada). Sai desse ducking.
++  ComPtr<IAudioSessionControl2> session_control2;
++  if (FAILED(audio_session_control.As(&session_control2)) ||
++      FAILED(session_control2->SetDuckingPreference(TRUE))) {
++    RTC_LOG(LS_WARNING) << "SetDuckingPreference failed";
++  }
 +
 +  // Register the client to receive notifications of session events, including
 +  // changes in the stream state.

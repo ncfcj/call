@@ -417,6 +417,11 @@ fn main() {
         println!("cargo:rerun-if-changed={}", entry.unwrap().display());
     }
 
+    // Patch do Call (saída de áudio do Windows): o módulo novo é em `.cc`.
+    for entry in glob::glob("./src/**/*.cc").unwrap() {
+        println!("cargo:rerun-if-changed={}", entry.unwrap().display());
+    }
+
     for entry in glob::glob("./src/**/*.mm").unwrap() {
         println!("cargo:rerun-if-changed={}", entry.unwrap().display());
     }
