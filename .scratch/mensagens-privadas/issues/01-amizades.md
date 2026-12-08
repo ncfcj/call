@@ -1,6 +1,6 @@
 # Amizades: pedidos, lista de amigos e a tela inicial
 
-Status: ready-for-human
+Status: resolved
 Prioridade: alta (4)
 Depende de: nada. Spec: `.scratch/mensagens-privadas/spec.md`; ADR `docs/adr/0001`.
 

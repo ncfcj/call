@@ -1,7 +1,8 @@
 # Backlog priorizado
 
-Levantamento de 02/12/2026, depois da v0.8.0; atualizado em 03/12, depois da v0.11.0. O número é a ordem sugerida para atacar. A
-prioridade também está na linha `Prioridade:` de cada spec ou issue.
+Levantamento de 02/12/2026, depois da v0.8.0; atualizado em 03/12, depois da v0.11.0, e em 08/12,
+depois da v0.22.2. O número é a ordem sugerida para atacar (os números dos itens entregues não foram
+reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec ou issue.
 
 - **Alta:** segurança, qualidade da voz ou base de outras funcionalidades.
 - **Média:** melhora clara, sem urgência.
@@ -11,33 +12,37 @@ prioridade também está na linha `Prioridade:` de cada spec ou issue.
 
 | # | Prioridade | O quê | Onde | Observação |
 | --- | --- | --- | --- | --- |
-| 4 | Alta | Amizades e mensagens privadas | `mensagens-privadas/issues/01` a `03` | Triada em 03/12: só entre amigos (ADR 0001), tela de Amigos e ponto no ícone |
 | 5 | Alta | Teste de aceite com cinco pessoas por 30 min (5c) | Plano de MVP, Fase 5 | Fora do código; com você |
-| 6 | Média | Teclado e foco (6d): Esc fecha os diálogos; restrições do canal como modal; adicionar servidor fecha na engrenagem | Plano de MVP, Fase 6 | Pendências do handoff. Sem issue ainda |
 | 7 | Média | Instalador assinado | `assinatura-do-instalador/spec.md` | Custo do certificado |
 | 9 | Média | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | |
 | 10 | Média | Imagens no chat | `imagens-no-chat/spec.md` | Antes, o ADR de armazenamento de arquivos |
-| 11 | Média | Chamada privada | `chamada-privada/spec.md` | Depois do 4 |
-| 12 | Média | Cancelamento de ruído | `cancelamento-de-ruido/spec.md` | Solução em discussão na spec |
-| 13 | Média | Convites: listar, revogar e limpar os vencidos | `convites/spec.md` | Sem issue ainda |
-| 14 | Média | `/health` conferindo o Postgres e o LiveKit | Plano de MVP, Fase 3 | |
-| 15 | Média | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | |
+| 11 | Média | Chamada privada: a duração no registro da chamada atendida | `chamada-privada/issues/03` | O resto da 03 saiu na v0.16.0 |
+| 14 | Média | `/health` conferindo o LiveKit | Plano de MVP, Fase 3 | O Postgres já é conferido |
+| 15 | Média | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | A parte do 6d que estava no handoff saiu na v0.18.1 |
 | 16 | Média | Decidir o nível de criptografia (Fase 7) | Plano de MVP, Fase 7 | Decisão sua |
 | 17 | Baixa | Chamada de vídeo | `chamada-de-video/spec.md` | |
-| 18 | Baixa | Compartilhamento de tela | `compartilhamento-de-tela/issues/01` a `03` | Triada em 05/12: vem antes do 17 |
+| 18 | Baixa | Compartilhamento de tela: som do computador; perfis, miniaturas e atalho | `compartilhamento-de-tela/issues/02` e `03` | needs-triage; a 01 saiu na v0.18.0 |
 | 19 | Baixa | Mensagens de voz | `mensagens-de-voz/spec.md` | Depois do 10 |
 | 20 | Baixa | Sons do servidor | `sons-do-servidor/spec.md` | |
-| 21 | Baixa | Sons de entrada e saída | `sons-de-entrada-e-saida/spec.md` | Depois do 20 |
 | 22 | Baixa | Clipes de áudio | `clipes-de-audio/spec.md` | |
 | 23 | Baixa | Aparência | `aparencia/spec.md` | Depois do tema da Fase 6 |
 | 24 | Baixa | Seleção de idioma | `selecao-de-idioma/spec.md` | Depois da Fase 6 |
 | 25 | Baixa | Acesso à tela compartilhada | `acesso-a-tela-compartilhada/spec.md` | Depois do 18 |
 | 26 | Baixa | Jogo remoto | `jogo-remoto/spec.md` | Depois do 25 |
-| 27 | Baixa | Métricas, alertas e painel; trocar o `chrono` | Plano de MVP, Fase 3 e "Pendências conhecidas" | |
+| 27 | Baixa | Métricas, alertas e painel; trocar o `chrono` | Plano de MVP, Fase 3 e "Pendências conhecidas" | O painel da voz (Grafana) já existe no PC |
+| — | Média | Medidor do microfone fora da chamada | `limiar-do-microfone/issues/03` | needs-triage |
+| — | A definir | Chamada privada: o toque que quem liga escolhe | `chamada-privada/issues/04` | needs-triage |
+| — | A definir | Nome de login separado do nome público | `nome-de-login/spec.md` | needs-triage; a spec diz alta (segurança) |
+| — | A definir | App na bandeja do sistema | `bandeja-do-sistema/spec.md` | needs-triage |
+| — | A definir | Links no chat | `links-no-chat/spec.md` | needs-triage; a spec sugere média |
+| — | A definir | Chamada privada direta (P2P) | `chamada-p2p/spec.md` | needs-triage |
 | — | A definir | Avaliar um API gateway (ou proxy com WAF) contra ataques | `api-gateway/spec.md` | Avaliação que termina num ADR; needs-triage |
+| — | A definir | Repositório privado | `repo-privado/spec.md` | Decisão sua, sem pressa |
+| — | A definir | Servidor em casa: o que falta com você | `servidor-em-casa/issues/` | Domínio (01), compose (04), backup (06), monitor (07, needs-info), migração (09), virada (10), Elastic (11) e LiveKit no PC (12) |
 
-Esperando informação: o amigo sem áudio (issue 06 de `desktop-ajustes`) espera o
-`%APPDATA%\Call\log.txt` dele.
+Esperando você: o clique fora do lugar ao trocar a resolução (issue 10 de `desktop-ajustes`) não
+reproduz desde a v0.14.1; falta você fechar. O amigo sem áudio (issue 06 de `desktop-ajustes`)
+esperava o `%APPDATA%\Call\log.txt` dele.
 
 ## Feito
 
@@ -51,6 +56,25 @@ Esperando informação: o amigo sem áudio (issue 06 de `desktop-ajustes`) esper
 - **Convites 01:** convites gerados de uso único ou com prazo (v0.8.0).
 - **Convites 02:** o código fixo de cada servidor aposentado (v0.9.0).
 - **Limites 01:** limite de frequência nos eventos do WebSocket (v0.9.1).
-- **Limiar do microfone (01 a 03):** modo de entrada, sensibilidade e teste do microfone (v0.10.0).
+- **Limiar do microfone (01 e 02):** modo de entrada, sensibilidade e teste do microfone (v0.10.0).
 - **Atualização silenciosa 01:** sem a janela do instalador, baixada antes e instalada ao fechar
   (v0.11.0).
+- **Amizades e mensagens privadas (01 a 03):** pedidos e lista de amigos (v0.12.0), conversas
+  privadas (v0.13.0) e não lidas com o ponto no ícone (v0.14.0).
+- **Chamada privada (01 e 02):** no servidor (v0.15.0) e no desktop (v0.16.0); volume, faixa
+  redimensionável e atalhos para a voz (v0.17.0). Da 03, a chamada perdida e a atendida.
+- **Servidor em casa (02, 03, 05 e 08):** cadastro fechado fora do Render (v0.17.1), WSL e Docker,
+  túnel do Cloudflare e o app apontando para `callserver.com.br` (v0.17.2). No git também: compose
+  de produção, backup diário, script da migração, LiveKit no PC com painel e deploy pelo GitHub.
+- **Compartilhamento de tela 01:** a tela, sem som (v0.18.0).
+- **Teclado e foco 01 (6d):** Esc e clique fora fecham os diálogos; restrições e adicionar servidor
+  como modais (v0.18.1).
+- **Convites 03:** ativos, histórico, observação e revogar (v0.19.0).
+- **Sons de entrada e saída 01:** o padrão e o de cada pessoa (v0.20.0).
+- **Cancelamento de ruído (01 e 02):** investigação e os três modos, com o RNNoise no Avançado
+  (v0.21.0).
+- **Melhorias na tela (01 e 02):** teto na resolução da fonte e nomes no diálogo (v0.21.2); quem
+  assiste escolhe a resolução (v0.22.0).
+- **Ajustes do desktop (11 a 13):** saída do Windows pelo módulo novo do WebRTC (v0.21.1),
+  dispositivos de volta na aba Áudio (v0.22.1) e o som dos outros apps sem baixar na chamada
+  (v0.22.2).

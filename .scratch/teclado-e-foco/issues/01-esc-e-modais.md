@@ -1,6 +1,6 @@
 # Esc fecha os diálogos; restrições e adicionar servidor como modais
 
-Status: ready-for-human
+Status: resolved
 Prioridade: média (6)
 Depende de: nada
 

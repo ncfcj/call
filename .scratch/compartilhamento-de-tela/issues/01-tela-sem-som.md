@@ -1,6 +1,6 @@
 # Compartilhar a tela ou uma janela, e assistir à dos outros
 
-Status: ready-for-human
+Status: resolved
 Prioridade: baixa (18)
 Depende de: nada. Vem antes da `chamada-de-video` (a ordem do backlog mudou em 05/12): a
 publicação e a exibição de vídeo que a câmera vai reusar nascem aqui.

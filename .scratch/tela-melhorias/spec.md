@@ -1,6 +1,6 @@
 # Melhorias no compartilhamento de tela
 
-Status: ready-for-agent (triada em 06/12/2026: issues 01 e 02)
+Status: resolved
 Prioridade: média
 Depende de: `compartilhamento-de-tela` 01 (v0.18.0)
 Bloqueia: nada

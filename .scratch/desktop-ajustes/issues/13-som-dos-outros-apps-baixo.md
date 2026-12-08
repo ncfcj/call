@@ -1,6 +1,6 @@
 # O som do jogo fica baixo durante a chamada
 
-Status: ready-for-human
+Status: resolved
 
 ## O problema
 

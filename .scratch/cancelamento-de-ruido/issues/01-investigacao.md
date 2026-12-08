@@ -1,6 +1,6 @@
 # Investigação: como o áudio está hoje e quanto custam o RNNoise e o DeepFilterNet
 
-Status: ready-for-human
+Status: resolved
 Prioridade: média (12)
 Depende de: nada
 

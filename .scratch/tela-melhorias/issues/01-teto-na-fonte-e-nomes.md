@@ -1,6 +1,6 @@
 # Transmissão limitada à resolução da fonte e nomes cortados no diálogo
 
-Status: ready-for-agent
+Status: resolved
 Prioridade: média
 Depende de: `compartilhamento-de-tela` 01 (v0.18.0)
 

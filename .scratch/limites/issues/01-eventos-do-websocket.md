@@ -1,6 +1,6 @@
 # Limite de frequência nos eventos do WebSocket
 
-Status: ready-for-human
+Status: resolved
 Prioridade: alta (2) — uma conexão pode fazer o servidor consultar o banco sem parar
 
 ## O problema

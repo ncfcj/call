@@ -1,6 +1,6 @@
 # A chamada privada no servidor: tocar, atender e a sala de voz
 
-Status: ready-for-agent
+Status: resolved
 Prioridade: média (11)
 Depende de: `mensagens-privadas` (a conversa privada e as amizades). ADR `docs/adr/0001`.
 

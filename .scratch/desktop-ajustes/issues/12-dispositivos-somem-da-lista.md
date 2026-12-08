@@ -1,6 +1,6 @@
 # Microfones e saídas somem da lista na aba Áudio
 
-Status: ready-for-human
+Status: resolved
 
 ## O problema
 

@@ -1,6 +1,6 @@
 # Conversas privadas entre amigos
 
-Status: ready-for-human
+Status: resolved
 Prioridade: alta (4)
 Depende de: 01 (amizades). ADR `docs/adr/0001`.
 
