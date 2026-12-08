@@ -64,7 +64,7 @@ $r = Invoke-Api POST "/channels/$texto/messages" @{ content = "de volta" } $ana
 Test-Step "depois de esperar, volta a enviar" ($r.Status -eq 201) "(status $($r.Status))"
 
 Write-Host "`nLimite de login (por IP)"
-$login = '{"username":"ninguem","password":"errada"}'
+$login = '{"login":"ninguem","password":"errada"}'
 $respostas = 1..15 | ForEach-Object { Invoke-Raw POST "/auth/login" $login }
 $barrado = $respostas | Where-Object { $_.Status -eq 429 } | Select-Object -First 1
 Test-Step "logins seguidos são barrados (429)" ($null -ne $barrado)

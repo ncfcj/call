@@ -1,6 +1,6 @@
 # A chamada privada no app desktop: ligar, tocar e atender
 
-Status: ready-for-agent
+Status: resolved
 Prioridade: média (11)
 Depende de: 01 (a chamada no servidor).
 

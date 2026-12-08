@@ -1,6 +1,6 @@
 # O app desktop passa a usar o domínio, com a release na virada
 
-Status: needs-triage
+Status: resolved
 Tipo: código (`desktop/src/main.rs`); a release é pedida pelo dono durante a virada
 Blocked by: 01
 

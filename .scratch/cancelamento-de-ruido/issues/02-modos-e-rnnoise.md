@@ -1,6 +1,6 @@
 # Os três modos de cancelamento de ruído, com o RNNoise no Avançado
 
-Status: ready-for-human
+Status: resolved
 Prioridade: média (12)
 Depende de: 01 (a escolha do RNNoise)
 

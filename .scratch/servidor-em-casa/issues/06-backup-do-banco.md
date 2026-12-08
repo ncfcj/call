@@ -1,6 +1,6 @@
 # Backup diário do banco, fora do disco do WSL, com teste de restauração
 
-Status: ready-for-human
+Status: resolved
 Tipo: script (`deploy/wsl/backup.sh`) e timer do systemd no Ubuntu
 Blocked by: 04
 

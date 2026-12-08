@@ -1,6 +1,6 @@
 # Sons de entrada e saída da sala de voz, escolhidos por cada pessoa
 
-Status: needs-triage
+Status: resolved
 Prioridade: baixa (21) — depende dos sons do servidor
 Depende de: sons do servidor, as issues 1 (mixagem local na saída de áudio) e 2 (pipeline de
 validação do arquivo). Esta spec reaproveita as duas sem mudar nada nelas, só com limites menores.

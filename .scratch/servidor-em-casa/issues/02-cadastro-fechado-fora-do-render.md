@@ -1,6 +1,6 @@
 # Cadastro fechado fora do Render
 
-Status: ready-for-human
+Status: resolved
 Tipo: código (`server/src/config.rs`)
 Blocked by: nenhuma
 

@@ -1,6 +1,6 @@
 # Porta do microfone com limiar e soltura, e o estimador automático
 
-Status: ready-for-human
+Status: resolved
 Prioridade: alta (3)
 Depende de: nada. Spec: `.scratch/limiar-do-microfone/spec.md`
 

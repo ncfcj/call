@@ -1,6 +1,6 @@
 # O LiveKit no PC, no lugar do LiveKit Cloud
 
-Status: ready-for-human
+Status: resolved
 Tipo: código no git (o serviço `livekit` do `compose.yaml`, `livekit.yaml`, `livekit.sh`, o teste)
 e execução pelo dono (roteador, WSL, túnel)
 Blocked by: 10 (entra depois da virada)

@@ -22,7 +22,7 @@ function Confirm-Step([string]$Pergunta) {
 
 # Token novo do robô `$Nome`: o access token dura 15 minutos, menos que este teste.
 function Get-Token([string]$Nome) {
-    (Invoke-Api POST "/auth/login" @{ username = $Nome; password = "senha-forte-1" }).Body.access_token
+    (Invoke-Api POST "/auth/login" @{ login = (Get-LoginName $Nome); password = "senha-forte-1" }).Body.access_token
 }
 
 # A relação do robô `$Nome` com `$Com` (nome de usuário), ou "none".

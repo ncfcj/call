@@ -1,6 +1,6 @@
 # Domínio próprio com o DNS no Cloudflare
 
-Status: ready-for-human
+Status: resolved
 Tipo: humano (compra e painel; nada no git)
 Blocked by: nenhuma
 
