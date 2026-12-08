@@ -1,7 +1,7 @@
 # O nome de login separado do nome público
 
-Status: needs-triage
-Prioridade: alta (segurança). Posição no backlog a definir na triagem.
+Status: resolved (triada e entregue em 08/12/2026, v0.23.0)
+Prioridade: alta (segurança).
 Depende de: nada
 Mexe com: `mensagens-privadas` (pedir amizade pelo nome), `perfil` (o `@username` no mini-perfil).
 
@@ -59,3 +59,24 @@ Dois nomes, com papéis separados:
 - A migration nas contas que já existem, com um banco de teste com usuários antigos.
 - Funcional (`scripts/teste-nome-de-login.ps1`): cadastrar, entrar pelo login, pedir amizade pelo
   nome público e conferir que o login não aparece para o amigo.
+
+## Comments
+
+**Triagem (08/12/2026):**
+
+- **Contas que já existem:** o `username` de hoje vira o login, e o nome público passa a ser o
+  antigo com 4 algarismos (ex.: `nilton4821`, cortando o nome em 28 caracteres). Escolha do
+  Nilton. Ninguém precisa fazer nada para continuar entrando.
+- **Os nomes antigos ficam reservados** (tabela `retired_usernames`): ninguém novo os usa como
+  nome público, para não se passar por quem os tinha. O login dessas contas continua sendo um
+  nome que todos já viram; quem quiser fechar isso troca o login quando houver a tela para isso.
+- **Sem login por e-mail** por enquanto: pede guardar e-mail e um serviço de envio.
+- **Trocar o nome público (e o login)** fica para a feature `perfil`.
+- **Pedido de amizade continua dizendo "não encontrado":** com o login separado, o nome público
+  não é mais metade da credencial, e o aviso ajuda quem digitou errado.
+- O login não pode ser igual ao próprio nome público. O cadastro com um login já usado responde
+  409 (`conflict`), o que confirma que o login existe; o limite de cadastros por IP segura a
+  enumeração.
+- **Apps antigos:** o `POST /auth/login` aceita o campo `username` como login, então quem ainda
+  não atualizou continua entrando. O cadastro pede o `login` e recusa o app antigo (422).
+- **Web (congelada):** recebeu só o mínimo, o campo Login e o nome público no cadastro.

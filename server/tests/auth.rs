@@ -43,11 +43,18 @@ async fn duplicate_username_is_rejected_case_insensitively(db: PgPool) {
 #[sqlx::test(migrations = "../migrations")]
 async fn invalid_input_is_a_validation_error(db: PgPool) {
     let app = app(db);
+    let body = |login: &str, username: &str, display_name: &str, password: &str| json!({"login": login, "username": username, "display_name": display_name, "password": password});
     let cases = [
-        json!({"username": "a", "display_name": "X", "password": "senha-forte-1"}),
-        json!({"username": "com espaco", "display_name": "X", "password": "senha-forte-1"}),
-        json!({"username": "fulano", "display_name": "  ", "password": "senha-forte-1"}),
-        json!({"username": "fulano", "display_name": "X", "password": "curta"}),
+        body("entra", "a", "X", "senha-forte-1"),
+        body("entra", "com espaco", "X", "senha-forte-1"),
+        body("entra", "fulano", "  ", "senha-forte-1"),
+        body("entra", "fulano", "X", "curta"),
+        body("e", "fulano", "X", "senha-forte-1"),
+        body("com espaco", "fulano", "X", "senha-forte-1"),
+        // Sem o login (o app de antes do login separado).
+        json!({"username": "fulano", "display_name": "X", "password": "senha-forte-1"}),
+        // O login igual ao nome público seria a credencial à vista de todos.
+        body("Fulano", "fulano", "X", "senha-forte-1"),
     ];
     for body in cases {
         let r = call(&app, "POST", "/auth/register", Some(body.clone()), None, None).await;
@@ -61,15 +68,17 @@ async fn login_checks_the_password(db: PgPool) {
     let app = app(db);
     register(&app, "fulano").await;
 
-    let ok = json!({"username": "Fulano", "password": "senha-forte-1"});
+    let ok = json!({"login": "Login_Fulano", "password": "senha-forte-1"});
     let r = call(&app, "POST", "/auth/login", Some(ok), None, None).await;
     assert_eq!(r.status, StatusCode::OK);
     assert!(r.refresh_cookie.is_some());
+    assert_eq!(r.body["user"]["username"], "fulano");
 
-    // Senha errada e usuário inexistente dão a mesma resposta.
+    // Senha errada, usuário inexistente e o nome público no lugar do login dão a mesma resposta.
     for body in [
-        json!({"username": "fulano", "password": "senha-errada"}),
-        json!({"username": "ninguem", "password": "senha-forte-1"}),
+        json!({"login": "login_fulano", "password": "senha-errada"}),
+        json!({"login": "ninguem", "password": "senha-forte-1"}),
+        json!({"login": "fulano", "password": "senha-forte-1"}),
     ] {
         let r = call(&app, "POST", "/auth/login", Some(body), None, None).await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED);
@@ -168,8 +177,8 @@ async fn signup_needs_the_invite_code_when_there_is_one(db: PgPool) {
     let app = common::router(state);
     let signup = async |code: Value| {
         let body = json!({
-            "username": "ana", "display_name": "Ana", "password": "senha-forte-1",
-            "invite_code": code,
+            "login": "login_ana", "username": "ana", "display_name": "Ana",
+            "password": "senha-forte-1", "invite_code": code,
         });
         call(&app, "POST", "/auth/register", Some(body), None, None).await
     };
@@ -183,7 +192,63 @@ async fn signup_needs_the_invite_code_when_there_is_one(db: PgPool) {
     assert_eq!(signup(json!(" codigo-com-16-ab ")).await.status, StatusCode::CREATED);
 
     // Quem já tem conta entra sem código.
-    let body = json!({"username": "ana", "password": "senha-forte-1"});
+    let body = json!({"login": "login_ana", "password": "senha-forte-1"});
     let login = call(&app, "POST", "/auth/login", Some(body), None, None).await;
     assert_eq!(login.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn old_apps_log_in_sending_the_login_as_username(db: PgPool) {
+    let app = app(db);
+    register(&app, "fulano").await;
+    let body = json!({"username": "login_fulano", "password": "senha-forte-1"});
+    let r = call(&app, "POST", "/auth/login", Some(body), None, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn duplicate_login_is_rejected(db: PgPool) {
+    let app = app(db);
+    assert_eq!(register(&app, "fulano").await.status, StatusCode::CREATED);
+    let body = json!({
+        "login": "LOGIN_FULANO", "username": "outro", "display_name": "X",
+        "password": "senha-forte-1",
+    });
+    let r = call(&app, "POST", "/auth/register", Some(body), None, None).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(r.body["code"], "conflict");
+    assert_eq!(r.body["message"], "esse login já está em uso");
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn no_route_shows_the_login(db: PgPool) {
+    let app = app(db);
+    let ana = register(&app, "ana").await;
+    let bia = register(&app, "bia").await;
+    let ana_token = ana.body["access_token"].as_str().unwrap();
+    let bia_token = bia.body["access_token"].as_str().unwrap();
+    assert!(!ana.body.to_string().contains("login_ana"), "{}", ana.body);
+
+    // Amizade pelo nome público; pelo login, a pessoa não é achada.
+    let by_login = json!({"username": "login_bia"});
+    let r = call(&app, "POST", "/friends/requests", Some(by_login), Some(ana_token), None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let by_name = json!({"username": "bia"});
+    let r = call(&app, "POST", "/friends/requests", Some(by_name), Some(ana_token), None).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.body);
+
+    let guild =
+        call(&app, "POST", "/guilds", Some(json!({"name": "G"})), Some(ana_token), None).await.body;
+    let join = common::invite_path(&app, ana_token, &guild).await;
+    call(&app, "POST", &join, None, Some(bia_token), None).await;
+
+    let members = format!("/guilds/{}/members", guild["id"].as_str().unwrap());
+    let seen = [
+        call(&app, "GET", "/friends", None, Some(bia_token), None).await.body,
+        call(&app, "GET", &members, None, Some(bia_token), None).await.body,
+        call(&app, "GET", "/users/@me", None, Some(ana_token), None).await.body,
+    ];
+    for body in seen {
+        assert!(!body.to_string().contains("login_ana"), "{body}");
+    }
 }

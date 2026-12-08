@@ -100,7 +100,7 @@ Test-Step "eve não tem servidores" (@($r.Body).Count -eq 0)
 Write-Host ""
 if ($script:falhas -eq 0) {
     Write-Host "Tudo certo." -ForegroundColor Green
-    Write-Host "Login para inspecionar: ana$sufixo / senha-forte-1, servidor $g"
+    Write-Host "Login para inspecionar: ana$sufixo.l / senha-forte-1, servidor $g"
 } else {
     Write-Host "$($script:falhas) passo(s) falharam." -ForegroundColor Red
     exit 1

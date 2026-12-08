@@ -2,7 +2,10 @@ use axum::{Json, extract::State, http::StatusCode};
 use axum_extra::extract::cookie::CookieJar;
 use proto::{
     AuthResponse, LoginRequest, RegisterRequest, User, UserId,
-    auth::{normalize_username, validate_display_name, validate_password, validate_username},
+    auth::{
+        normalize_username, validate_display_name, validate_login, validate_password,
+        validate_username,
+    },
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -42,28 +45,46 @@ pub async fn register(
             return Err(AppError::Forbidden("código de convite inválido"));
         }
     }
+    let login = normalize_username(&req.login);
     let username = normalize_username(&req.username);
     let display_name = req.display_name.trim().to_owned();
     validate_username(&username).map_err(AppError::Validation)?;
+    validate_login(&login, &username).map_err(AppError::Validation)?;
     validate_display_name(&display_name).map_err(AppError::Validation)?;
     validate_password(&req.password).map_err(AppError::Validation)?;
 
+    // O nome público antigo de uma conta virou o login dela: ninguém novo o usa como `@`.
+    let retired: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM retired_usernames WHERE username = $1)")
+            .bind(&username)
+            .fetch_one(&state.db)
+            .await?;
+    if retired {
+        return Err(AppError::UsernameTaken);
+    }
+
     let password_hash = password::hash(req.password).await?;
     let id = UserId(Uuid::now_v7());
-    // O id é novo, então o único conflito possível é o do nome de usuário.
+    // O id é novo, então os conflitos possíveis são o do nome público e o do login.
     let inserted = sqlx::query(
-        "INSERT INTO users (id, username, display_name, password_hash) VALUES ($1, $2, $3, $4)
-         ON CONFLICT DO NOTHING",
+        "INSERT INTO users (id, login, username, display_name, password_hash)
+         VALUES ($1, $2, $3, $4, $5)",
     )
     .bind(id.0)
+    .bind(&login)
     .bind(&username)
     .bind(&display_name)
     .bind(password_hash)
     .execute(&state.db)
-    .await?;
-    if inserted.rows_affected() == 0 {
-        return Err(AppError::UsernameTaken);
+    .await;
+    if let Err(sqlx::Error::Database(err)) = &inserted {
+        match err.constraint() {
+            Some("users_username_key") => return Err(AppError::UsernameTaken),
+            Some("users_login_key") => return Err(AppError::Conflict("esse login já está em uso")),
+            _ => {}
+        }
     }
+    inserted?;
 
     let (jar, body) = open_session(&state, jar, User { id, username, display_name }).await?;
     Ok((StatusCode::CREATED, jar, body))
@@ -86,9 +107,9 @@ pub async fn login(
 ) -> AppResult<AuthReply> {
     state.limits.login.check(ip)?;
     let row: Option<LoginRow> = sqlx::query_as(
-        "SELECT id, username, display_name, password_hash FROM users WHERE username = $1",
+        "SELECT id, username, display_name, password_hash FROM users WHERE login = $1",
     )
-    .bind(normalize_username(&req.username))
+    .bind(normalize_username(&req.login))
     .fetch_optional(&state.db)
     .await?;
 

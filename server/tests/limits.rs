@@ -40,7 +40,7 @@ async fn public_routes_are_limited_per_ip(db: PgPool) {
     let cases = [
         ("/auth/register", 10, json!({"username": "", "display_name": "", "password": ""})),
         ("/auth/refresh", 30, Value::Null),
-        ("/auth/login", 10, json!({"username": "ninguem", "password": "x"})),
+        ("/auth/login", 10, json!({"login": "ninguem", "password": "x"})),
     ];
     for (uri, burst, body) in cases {
         let mut seen = Vec::new();

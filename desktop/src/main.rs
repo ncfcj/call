@@ -138,6 +138,9 @@ enum Mode {
 
 #[derive(Default)]
 struct Form {
+    /// O nome de login, privado.
+    login: String,
+    /// O nome público (`@nome`), só no cadastro.
     username: String,
     display_name: String,
     password: String,
@@ -172,6 +175,7 @@ enum Message {
     /// Tenta de novo abrir a sessão salva, depois de uma falha de rede.
     Restore,
     Mode(Mode),
+    Login(String),
     Username(String),
     DisplayName(String),
     Password(String),
@@ -601,6 +605,7 @@ fn edit_auth(api: &ApiClient, auth: &mut Auth, message: Message) -> Task<Message
             auth.mode = mode;
             auth.error = None;
         }
+        Message::Login(v) => form.login = v,
         Message::Username(v) => form.username = v,
         Message::DisplayName(v) => form.display_name = v,
         Message::Password(v) => form.password = v,
@@ -609,15 +614,16 @@ fn edit_auth(api: &ApiClient, auth: &mut Auth, message: Message) -> Task<Message
             auth.busy = true;
             auth.error = None;
             let api = api.clone();
-            let username = form.username.trim().to_owned();
+            let login = form.login.trim().to_owned();
             let password = form.password.clone();
             if auth.mode == Mode::Login {
-                let req = LoginRequest { username, password };
+                let req = LoginRequest { login, password };
                 return Task::perform(async move { api.login(&req).await }, authed);
             }
             let invite = form.invite_code.trim();
             let req = RegisterRequest {
-                username,
+                login,
+                username: form.username.trim().to_owned(),
                 display_name: form.display_name.trim().to_owned(),
                 password,
                 invite_code: (!invite.is_empty()).then(|| invite.to_owned()),
@@ -880,9 +886,17 @@ fn auth_view(auth: &Auth) -> Element<'_, Message> {
     };
     let form = &auth.form;
     let register = auth.mode == Mode::Register;
-    let mut fields = column![field("Usuário", &form.username, Message::Username)].spacing(10);
+    let mut fields = column![field("Login", &form.login, Message::Login)].spacing(10);
     if register {
-        fields = fields.push(field("Nome de exibição", &form.display_name, Message::DisplayName));
+        let hint = "Só você sabe o login. Os outros veem o nome de usuário.";
+        fields = fields
+            .push(text(hint).size(13).color(theme::MUTED))
+            .push(field(
+                "Nome de usuário (o @ que os outros veem)",
+                &form.username,
+                Message::Username,
+            ))
+            .push(field("Nome de exibição", &form.display_name, Message::DisplayName));
     }
     fields = fields.push(field("Senha", &form.password, Message::Password).secure(true));
     if register {
