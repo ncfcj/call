@@ -1,0 +1,30 @@
+# Exe portátil de teste do app desktop, para quem reportou um bug conferir a correção antes da
+# release. Roda num push com "[exe-de-teste]" na mensagem do último commit (em qualquer branch)
+# ou à mão (workflow_dispatch). O call-desktop.exe sai como artefato do run, por 7 dias: não é
+# assinado nem passa pelo atualizador.
+name: Exe de teste
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[exe-de-teste]')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --release --locked -p call-desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: call-desktop-${{ github.sha }}
+          path: target/release/call-desktop.exe
+          retention-days: 7
