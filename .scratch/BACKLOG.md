@@ -34,6 +34,7 @@ reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec 
 | — | A definir | Chamada privada: o toque que quem liga escolhe | `chamada-privada/issues/04` | needs-triage |
 | — | A definir | Nome de login separado do nome público | `nome-de-login/spec.md` | needs-triage; a spec diz alta (segurança) |
 | — | A definir | App na bandeja do sistema | `bandeja-do-sistema/spec.md` | needs-triage |
+| — | A definir | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | needs-triage; a spec sugere média, junto do 10. Divide com o 10 o ADR de armazenamento, agora no disco de casa |
 | — | A definir | Links no chat | `links-no-chat/spec.md` | needs-triage; a spec sugere média |
 | — | A definir | Chamada privada direta (P2P) | `chamada-p2p/spec.md` | needs-triage |
 | — | A definir | Avaliar um API gateway (ou proxy com WAF) contra ataques | `api-gateway/spec.md` | Avaliação que termina num ADR; needs-triage |
