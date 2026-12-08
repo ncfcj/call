@@ -27,7 +27,7 @@ iced_runtime = "0.14"
 # Voz: o libwebrtc nativo, com o microfone e a saída pelo WASAPI e o processamento de áudio dele.
 livekit = { version = "0.12", features = ["rustls-tls-webpki-roots"] }
 # Push-to-Talk: tecla global, que funciona com o app em segundo plano.
-global-hotkey = "0.10"
+global-hotkey = "0.11"
 cpal = "0.18.2"
 # Desenha o assets/dot.svg do ponto da barra de tarefas (o iced já traz o resvg).
 resvg = { version = "0.50", default-features = false, features = ["text"] }
