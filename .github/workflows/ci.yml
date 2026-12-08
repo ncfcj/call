@@ -110,9 +110,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
+      # Direto no runner: o contêiner do cargo-deny-action não instala a toolchain que o
+      # rust-toolchain.toml pede e falhava antes de checar qualquer coisa.
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
-          command: check advisories bans licenses sources
+          tool: cargo-deny
+      - run: cargo deny check advisories bans licenses sources
 
   # Teste de mutação: muda o código de propósito e exige que algum teste falhe.
   # Em PRs, só nas linhas alteradas; no agendamento semanal, no workspace inteiro.
