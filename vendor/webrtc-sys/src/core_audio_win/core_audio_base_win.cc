@@ -536,6 +536,14 @@ bool CoreAudioBase::Init() {
   RTC_DLOG(LS_INFO) << "audio session state: " << SessionStateToString(state);
   RTC_DCHECK_EQ(state, AudioSessionStateInactive);
 
+  // Patch do Call (som dos outros apps): o fluxo é de comunicação, e o Windows, no padrão, abaixa
+  // os outros sons em 80% enquanto ele toca (o jogo ficava baixo na chamada). Sai desse ducking.
+  ComPtr<IAudioSessionControl2> session_control2;
+  if (FAILED(audio_session_control.As(&session_control2)) ||
+      FAILED(session_control2->SetDuckingPreference(TRUE))) {
+    RTC_LOG(LS_WARNING) << "SetDuckingPreference failed";
+  }
+
   // Register the client to receive notifications of session events, including
   // changes in the stream state.
   if (FAILED(audio_session_control->RegisterAudioSessionNotification(this))) {

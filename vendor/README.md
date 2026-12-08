@@ -39,7 +39,9 @@ E o último, de novo no `AdmProxy` e no `build.rs`:
   traz só os cabeçalhos dele: o código vem do `webrtc-sdk/webrtc` no commit da biblioteca
   (`a545de4`), em `webrtc-sys/src/core_audio_win/` (licença BSD, com `LICENSE` e `PATENTS`), e
   compila no `build.rs`. O proxy esconde as entradas "Default - " e "Communication - " que o
-  módulo novo põe no começo da lista. Ao atualizar o SDK, baixe de novo esses arquivos do commit
+  módulo novo põe no começo da lista, e cada fluxo sai do ducking do Windows
+  (`SetDuckingPreference`, issue 13), que abaixava os outros apps em 80% na chamada. O `build.rs`
+  observa os `.cc`, para uma mudança neles recompilar. Ao atualizar o SDK, baixe de novo esses arquivos do commit
   novo do libwebrtc antes de reaplicar o patch.
 
 O resto é o conteúdo publicado no crates.io, sem mudança. A licença das duas é Apache-2.0
