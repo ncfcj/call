@@ -38,7 +38,7 @@ reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec 
 | — | A definir | Chamada privada direta (P2P) | `chamada-p2p/spec.md` | needs-triage |
 | — | A definir | Avaliar um API gateway (ou proxy com WAF) contra ataques | `api-gateway/spec.md` | Avaliação que termina num ADR; needs-triage |
 | — | A definir | Repositório privado | `repo-privado/spec.md` | Decisão sua, sem pressa |
-| — | A definir | Servidor em casa: o que falta com você | `servidor-em-casa/issues/` | Domínio (01), compose (04), backup (06), monitor (07, needs-info), migração (09), virada (10), Elastic (11) e LiveKit no PC (12) |
+| — | A definir | Servidor em casa: monitor do `/health` e destino dos erros; observabilidade com o Elastic | `servidor-em-casa/issues/07` e `11` | 07 espera você escolher o monitor (needs-info); 11 needs-triage |
 
 Esperando você: o clique fora do lugar ao trocar a resolução (issue 10 de `desktop-ajustes`) não
 reproduz desde a v0.14.1; falta você fechar. O amigo sem áudio (issue 06 de `desktop-ajustes`)
@@ -63,9 +63,10 @@ esperava o `%APPDATA%\Call\log.txt` dele.
   privadas (v0.13.0) e não lidas com o ponto no ícone (v0.14.0).
 - **Chamada privada (01 e 02):** no servidor (v0.15.0) e no desktop (v0.16.0); volume, faixa
   redimensionável e atalhos para a voz (v0.17.0). Da 03, a chamada perdida e a atendida.
-- **Servidor em casa (02, 03, 05 e 08):** cadastro fechado fora do Render (v0.17.1), WSL e Docker,
-  túnel do Cloudflare e o app apontando para `callserver.com.br` (v0.17.2). No git também: compose
-  de produção, backup diário, script da migração, LiveKit no PC com painel e deploy pelo GitHub.
+- **Servidor em casa (01 a 06, 08 a 10 e 12):** domínio no Cloudflare, cadastro fechado fora do
+  Render (v0.17.1), WSL e Docker, compose de produção, túnel, backup diário, o app apontando para
+  `callserver.com.br` (v0.17.2), a migração e a virada: o servidor saiu da nuvem e roda no PC do
+  dono, com o LiveKit e o painel da voz. O deploy vem pelo GitHub.
 - **Compartilhamento de tela 01:** a tela, sem som (v0.18.0).
 - **Teclado e foco 01 (6d):** Esc e clique fora fecham os diálogos; restrições e adicionar servidor
   como modais (v0.18.1).
