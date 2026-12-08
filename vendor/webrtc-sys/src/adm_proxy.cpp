@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
 #include "api/audio/audio_device.h"
@@ -274,7 +275,11 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
   // usa: esta, a worker, que vive o processo todo.
   static webrtc::ScopedCOMInitializer* worker_com =
       new webrtc::ScopedCOMInitializer(webrtc::ScopedCOMInitializer::kMTA);
-  if (worker_com->Succeeded()) {
+  // Diagnóstico (issue 14 de desktop-ajustes): CALL_TESTE_ADM=antigo força o módulo antigo, para
+  // comparar se o Windows abaixa os outros sons com ele também.
+  const char* teste_adm = std::getenv("CALL_TESTE_ADM");
+  const bool force_old = teste_adm && std::string(teste_adm) == "antigo";
+  if (!force_old && worker_com->Succeeded()) {
     platform_adm_ = webrtc::CreateWindowsCoreAudioAudioDeviceModule(
         env_, /*automatic_restart=*/true);
     device_offset_.store(platform_adm_ ? 2 : 0);

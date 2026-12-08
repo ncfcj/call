@@ -23,8 +23,15 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release --locked -p call-desktop
+      # O exe e os atalhos e instruções de scripts/exe-de-teste/ (para quem vai testar).
+      - name: Pasta do teste
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/call-desktop.exe dist/
+          Copy-Item scripts/exe-de-teste/* dist/
       - uses: actions/upload-artifact@v7
         with:
-          name: call-desktop-${{ github.sha }}
-          path: target/release/call-desktop.exe
+          name: call-teste-${{ github.sha }}
+          path: dist/
           retention-days: 7

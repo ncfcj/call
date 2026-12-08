@@ -6,6 +6,7 @@
 mod chat;
 mod chime;
 mod dm_call;
+mod ducking;
 mod friends;
 mod gateway;
 mod loopback;
@@ -57,6 +58,7 @@ fn main() -> iced::Result {
         log::error!("pânico: {info}\n{}", std::backtrace::Backtrace::force_capture());
         report(info);
     }));
+    ducking::start();
     // Sem isso, o rustls entra em pânico ao abrir a primeira conexão TLS do LiveKit.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     iced::application(boot, update, view)
