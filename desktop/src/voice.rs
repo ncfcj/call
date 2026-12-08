@@ -15,8 +15,8 @@ use iced::{Subscription, futures::stream};
 use livekit::{
     PlatformAudio,
     prelude::{
-        LocalAudioTrack, LocalTrack, RemoteTrack, RemoteVideoTrack, Room, RoomEvent, RoomOptions,
-        TrackPublishOptions, TrackSource,
+        LocalAudioTrack, LocalTrack, RemoteTrack, RemoteTrackPublication, RemoteVideoTrack, Room,
+        RoomEvent, RoomOptions, TrackPublishOptions, TrackSource,
     },
     webrtc::{
         native::{
@@ -288,6 +288,15 @@ impl Call {
     /// A tela que você assiste, quando já chegou: a identidade da faixa (a subscription muda com
     /// ela) e a faixa.
     pub fn watched_track(&self) -> Option<(String, RemoteVideoTrack)> {
+        let publication = self.watched_publication()?;
+        match publication.track()? {
+            RemoteTrack::Video(track) => Some((publication.sid().to_string(), track)),
+            RemoteTrack::Audio(_) => None,
+        }
+    }
+
+    /// A publicação da tela que você assiste: o tamanho que o host manda e a escolha da camada.
+    pub fn watched_publication(&self) -> Option<RemoteTrackPublication> {
         let who = self.watching.as_deref()?;
         let handle = self.handle.as_ref()?;
         let remote = handle
@@ -295,11 +304,9 @@ impl Call {
             .remote_participants()
             .into_values()
             .find(|p| p.identity().as_str() == who)?;
-        remote.track_publications().into_values().find_map(|p| match p.track() {
-            Some(RemoteTrack::Video(track)) if p.source() == TrackSource::Screenshare => {
-                Some((p.sid().to_string(), track))
-            }
-            _ => None,
+        remote.track_publications().into_values().find(|p| {
+            p.source() == TrackSource::Screenshare
+                && matches!(p.track(), Some(RemoteTrack::Video(_)))
         })
     }
 
@@ -487,10 +494,12 @@ pub async fn connect(
     set_capture_gated(!mic_open);
     let mic = LocalAudioTrack::create_audio_track("microphone", audio.rtc_source());
     log::info!("voz: entrando na sala em {}", token.url);
-    let (room, events) =
-        timeout(Box::pin(Room::connect(&token.url, &token.token, RoomOptions::default())))
-            .await?
-            .map_err(|err| err.to_string())?;
+    // O dynacast para no host as camadas da tela que ninguém está pedindo.
+    let mut options = RoomOptions::default();
+    options.dynacast = true;
+    let (room, events) = timeout(Box::pin(Room::connect(&token.url, &token.token, options)))
+        .await?
+        .map_err(|err| err.to_string())?;
     log::info!("voz: na sala; publicando o microfone");
     let publish = TrackPublishOptions { source: TrackSource::Microphone, ..Default::default() };
     let published =

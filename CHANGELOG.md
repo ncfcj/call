@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.22.0
+
+- Assistindo à tela de alguém, escolha a resolução no botão ao lado de "Parar de assistir": a do host ou uma menor, que pesa menos na sua rede. "Automática" deixa a melhor que a conexão aguentar.
+- O botão mostra a resolução que está chegando de verdade.
+
 ## 0.21.2
 
 - Compartilhar a tela nunca transmite acima da resolução dela: uma tela 1440p em "4K" sai em 1440p, sem gastar a rede de um 4K.
