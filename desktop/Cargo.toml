@@ -43,7 +43,7 @@ ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
 keyring = "4"
 # O ponto de mensagem não lida no ícone da barra de tarefas (ITaskbarList3).
 # O som da janela compartilhada (loopback de processo do WASAPI) e a captura sem a borda amarela.
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
   "Foundation",
   "Graphics_Capture",
   "Security_Authorization_AppCapabilityAccess",
