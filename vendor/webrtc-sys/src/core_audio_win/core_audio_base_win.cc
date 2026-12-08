@@ -536,8 +536,9 @@ bool CoreAudioBase::Init() {
   RTC_DLOG(LS_INFO) << "audio session state: " << SessionStateToString(state);
   RTC_DCHECK_EQ(state, AudioSessionStateInactive);
 
-  // Patch do Call (som dos outros apps): o fluxo é de comunicação, e o Windows, no padrão, abaixa
-  // os outros sons em 80% enquanto ele toca (o jogo ficava baixo na chamada). Sai desse ducking.
+  // Patch do Call: a sessão do Call não é abaixada quando outro app abre uma chamada (Teams,
+  // Discord). Isso não impede o Call de abaixar os outros: quem fazia isso era a categoria
+  // Communications, trocada em SetClientProperties (core_audio_utility_win.cc).
   ComPtr<IAudioSessionControl2> session_control2;
   if (FAILED(audio_session_control.As(&session_control2)) ||
       FAILED(session_control2->SetDuckingPreference(TRUE))) {

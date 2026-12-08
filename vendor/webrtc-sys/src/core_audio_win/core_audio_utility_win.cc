@@ -902,9 +902,12 @@ HRESULT SetClientProperties(IAudioClient2* client) {
   }
   AudioClientProperties props = {0};
   props.cbSize = sizeof(AudioClientProperties);
-  // Real-time VoIP communication.
-  // TODO(henrika): other categories?
-  props.eCategory = AudioCategory_Communications;
+  // Patch do Call (som dos outros apps): AudioCategory_Communications fazia o Windows tratar a
+  // chamada como "atividade de comunicação" e abaixar os outros apps em 80% (no padrão do
+  // mmsys.cpl) assim que a saída começava a tocar, ou seja, com outra pessoa na chamada. O
+  // módulo antigo não pedia categoria nenhuma (AudioCategory_Other), e é o que volta a valer.
+  // O cancelamento de eco continua sendo o do WebRTC (aec-do-windows.patch).
+  props.eCategory = AudioCategory_Other;
   // Hardware-offloaded audio processing allows the main audio processing tasks
   // to be performed outside the computer's main CPU. Check support and log the
   // result but hard-code `bIsOffload` to FALSE for now.

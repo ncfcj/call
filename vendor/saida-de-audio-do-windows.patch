@@ -851,10 +851,10 @@ index 0000000..5318496
 +}  // namespace webrtc
 diff --git a/webrtc-sys/src/core_audio_win/core_audio_base_win.cc b/webrtc-sys/src/core_audio_win/core_audio_base_win.cc
 new file mode 100644
-index 0000000..4d4c91c
+index 0000000..10956d1
 --- /dev/null
 +++ b/webrtc-sys/src/core_audio_win/core_audio_base_win.cc
-@@ -0,0 +1,963 @@
+@@ -0,0 +1,964 @@
 +/*
 + *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
 + *
@@ -1393,8 +1393,9 @@ index 0000000..4d4c91c
 +  RTC_DLOG(LS_INFO) << "audio session state: " << SessionStateToString(state);
 +  RTC_DCHECK_EQ(state, AudioSessionStateInactive);
 +
-+  // Patch do Call (som dos outros apps): o fluxo é de comunicação, e o Windows, no padrão, abaixa
-+  // os outros sons em 80% enquanto ele toca (o jogo ficava baixo na chamada). Sai desse ducking.
++  // Patch do Call: a sessão do Call não é abaixada quando outro app abre uma chamada (Teams,
++  // Discord). Isso não impede o Call de abaixar os outros: quem fazia isso era a categoria
++  // Communications, trocada em SetClientProperties (core_audio_utility_win.cc).
 +  ComPtr<IAudioSessionControl2> session_control2;
 +  if (FAILED(audio_session_control.As(&session_control2)) ||
 +      FAILED(session_control2->SetDuckingPreference(TRUE))) {
@@ -2729,10 +2730,10 @@ index 0000000..f373c40
 +}  // namespace webrtc
 diff --git a/webrtc-sys/src/core_audio_win/core_audio_utility_win.cc b/webrtc-sys/src/core_audio_win/core_audio_utility_win.cc
 new file mode 100644
-index 0000000..38a6161
+index 0000000..ba6a2d2
 --- /dev/null
 +++ b/webrtc-sys/src/core_audio_win/core_audio_utility_win.cc
-@@ -0,0 +1,1524 @@
+@@ -0,0 +1,1527 @@
 +/*
 + *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
 + *
@@ -3637,9 +3638,12 @@ index 0000000..38a6161
 +  }
 +  AudioClientProperties props = {0};
 +  props.cbSize = sizeof(AudioClientProperties);
-+  // Real-time VoIP communication.
-+  // TODO(henrika): other categories?
-+  props.eCategory = AudioCategory_Communications;
++  // Patch do Call (som dos outros apps): AudioCategory_Communications fazia o Windows tratar a
++  // chamada como "atividade de comunicação" e abaixar os outros apps em 80% (no padrão do
++  // mmsys.cpl) assim que a saída começava a tocar, ou seja, com outra pessoa na chamada. O
++  // módulo antigo não pedia categoria nenhuma (AudioCategory_Other), e é o que volta a valer.
++  // O cancelamento de eco continua sendo o do WebRTC (aec-do-windows.patch).
++  props.eCategory = AudioCategory_Other;
 +  // Hardware-offloaded audio processing allows the main audio processing tasks
 +  // to be performed outside the computer's main CPU. Check support and log the
 +  // result but hard-code `bIsOffload` to FALSE for now.

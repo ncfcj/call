@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.23.2
+
+- Na chamada com outras pessoas, o som do jogo e dos outros apps não fica mais baixo. A 0.22.2 só resolvia com você sozinho na voz.
+
 ## 0.23.1
 
 - Assistir à tela de alguém gasta menos o seu computador: na resolução "Automática", chega a do tamanho em que a tela aparece na sua janela, e a maior só na tela cheia.

@@ -1,4 +1,4 @@
-﻿# Teste do som dos outros apps (issue 13 de .scratch\desktop-ajustes): na chamada, o Windows não
+﻿# Teste do som dos outros apps (issues 13 e 14 de .scratch\desktop-ajustes): na chamada, o Windows não
 # abaixa o jogo e a música, mesmo com "Atividade de comunicação" no padrão (reduzir 80%).
 #
 # Uso (por padrão contra a produção, que tem o LiveKit):
@@ -40,6 +40,7 @@ Read-Host "Enter quando estiverem os dois na chamada"
 $itens = @(
     "a música ou o jogo continua no mesmo volume de antes de entrar na chamada",
     "continua igual enquanto a outra pessoa fala e enquanto você fala",
+    "no Mixer de volume do Windows (botão direito no ícone de som), o slider do jogo ou da música não desceu",
     "vocês se ouvem normalmente",
     "saindo e entrando de novo na chamada, a música não abaixa"
 )
