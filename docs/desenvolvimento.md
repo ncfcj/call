@@ -60,6 +60,7 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-desktop-janela.ps1` (tamanho mínimo da janela, com tudo visível),
 `scripts\teste-compartilhamento-de-tela.ps1` (compartilhar a tela ou uma janela e assistir à dos
 outros, com duas janelas do app),
+`scripts\teste-desktop-cpu-tela.ps1` (quem assiste recebe a camada do tamanho do bloco, e a CPU medida no bloco e na tela cheia),
 `scripts\teste-desktop-bolinhas.ps1` (quem está na voz com a bolinha de foto, como na web),
 `scripts\teste-desktop-novidades.ps1` (as novidades da versão na primeira abertura depois de atualizar),
 `scripts\teste-cargos.ps1` (o dono nomeia e destitui moderadores e liga os interruptores de moderação),

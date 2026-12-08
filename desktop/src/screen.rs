@@ -7,7 +7,7 @@ use std::{
     fmt,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::Duration,
@@ -538,38 +538,65 @@ fn fit(w: u32, h: u32, max: (u32, u32)) -> (u32, u32) {
     (even(f64::from(w) * scale), even(f64::from(h) * scale))
 }
 
-/// Os quadros de uma faixa de tela, já como imagem para o iced, reduzidos até `max`. A fila do
-/// SDK guarda só o último: se a tela atrasa, pula quadros em vez de acumular.
-fn frames(track: RtcVideoTrack, max: (u32, u32)) -> impl Stream<Item = image::Handle> {
-    NativeVideoStream::new(track).map(move |frame| rgba(&shrink(frame.buffer.to_i420(), max)))
-}
+/// O maior tamanho em que os quadros de uma faixa viram imagem. Pode mudar com a faixa no ar: o
+/// bloco da tela assistida cresce e diminui com a janela, e converter maior que ele é CPU jogada
+/// fora (um quadro 4K em RGBA tem 33 MB).
+#[derive(Debug, Clone)]
+pub struct Limit(Arc<AtomicU64>);
 
-/// Os quadros da faixa `key` (o sid: trocar de faixa troca a subscription), até `max`.
-pub fn subscription(
-    key: String,
-    track: RtcVideoTrack,
-    max: (u32, u32),
-) -> iced::Subscription<image::Handle> {
-    iced::Subscription::run_with(Feed { key, track, max }, |f| frames(f.track.clone(), f.max))
-}
-
-struct Feed {
-    key: String,
-    track: RtcVideoTrack,
-    max: (u32, u32),
-}
-
-impl std::hash::Hash for Feed {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.key.hash(state);
+impl Limit {
+    pub fn new(max: (u32, u32)) -> Self {
+        Self(Arc::new(AtomicU64::new(pack(max))))
     }
+
+    pub fn set(&self, max: (u32, u32)) {
+        self.0.store(pack(max), Ordering::Relaxed);
+    }
+
+    pub fn get(&self) -> (u32, u32) {
+        let v = self.0.load(Ordering::Relaxed);
+        // As duas metades de 32 bits do `pack`.
+        #[allow(clippy::cast_possible_truncation)]
+        ((v >> 32) as u32, v as u32)
+    }
+}
+
+fn pack((w, h): (u32, u32)) -> u64 {
+    (u64::from(w) << 32) | u64::from(h)
+}
+
+/// Os quadros de uma faixa de tela, já como imagem para o iced, reduzidos até `limit`, com o
+/// tamanho em que chegaram. A fila do SDK guarda só o último: se a tela atrasa, pula quadros em
+/// vez de acumular.
+pub fn frames(
+    track: RtcVideoTrack,
+    limit: Limit,
+) -> impl Stream<Item = (image::Handle, (u32, u32))> + Send + 'static {
+    NativeVideoStream::new(track).map(move |frame| {
+        let i420 = frame.buffer.to_i420();
+        let received = (i420.width(), i420.height());
+        (rgba(&shrink(i420, limit.get())), received)
+    })
+}
+
+/// A camada que a "Automática" pede: a menor de `layers` (da menor para a maior, a última é a do
+/// host) que ainda enche `area`, o bloco na tela em pixels, sem esticar. Sem nenhuma que encha,
+/// a maior.
+pub fn auto_layer(layers: &[(u32, u32)], area: (u32, u32)) -> usize {
+    let Some(&(w, h)) = layers.last() else { return 0 };
+    let shown = fit(w, h, area);
+    // O `fit` arredonda para par: 2 px de folga.
+    layers
+        .iter()
+        .position(|&(lw, lh)| lw + 2 >= shown.0 && lh + 2 >= shown.1)
+        .unwrap_or(layers.len() - 1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        PREVIEW, QUALITIES, Quality, VideoQuality, bitrate, fit, layer_quality, layers,
-        simulcast_presets, watching_label,
+        Limit, PREVIEW, QUALITIES, Quality, VideoQuality, auto_layer, bitrate, fit, layer_quality,
+        layers, simulcast_presets, watching_label,
     };
 
     #[test]
@@ -657,5 +684,31 @@ mod tests {
             "Vendo em 720p · host em 1440p"
         );
         assert_eq!(watching_label(None, (2560, 1440)), "Host em 1440p");
+    }
+
+    #[test]
+    fn auto_layer_picks_the_smallest_that_fills_the_block() {
+        let host = layers((1920, 1080));
+        assert_eq!(host, [(480, 270), (960, 540), (1920, 1080)]);
+        // Um bloco pequeno não precisa da 1080p.
+        assert_eq!(auto_layer(&host, (400, 225)), 0);
+        assert_eq!(auto_layer(&host, (800, 450)), 1);
+        assert_eq!(auto_layer(&host, (960, 540)), 1);
+        assert_eq!(auto_layer(&host, (1200, 675)), 2);
+        // Maior que o host (tela cheia em 4K): a maior, sem esticar.
+        assert_eq!(auto_layer(&host, (3840, 2160)), 2);
+        // Um bloco alto e estreito: quem manda é a largura.
+        assert_eq!(auto_layer(&host, (900, 2000)), 1);
+        assert_eq!(auto_layer(&[(1280, 720)], (300, 200)), 0);
+    }
+
+    #[test]
+    fn limit_keeps_both_sides() {
+        let limit = Limit::new((3840, 2160));
+        assert_eq!(limit.get(), (3840, 2160));
+        // Quem converte guarda um clone: a mudança chega nele.
+        let feed = limit.clone();
+        limit.set((1366, 700));
+        assert_eq!(feed.get(), (1366, 700));
     }
 }
