@@ -20,7 +20,7 @@ function Confirm-Step([string]$Pergunta) {
 
 # Põe o robô no canal `$Canal`, ou tira da voz com `$null`.
 function Get-Token([string]$Nome) {
-    (Invoke-Api POST "/auth/login" @{ username = $Nome; password = "senha-forte-1" }).Body.access_token
+    (Invoke-Api POST "/auth/login" @{ login = (Get-LoginName $Nome); password = "senha-forte-1" }).Body.access_token
 }
 
 function Set-Voz($Ws, $Canal) {

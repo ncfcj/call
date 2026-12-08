@@ -137,7 +137,13 @@ pub async fn invite_path(app: &Router, token: &str, guild: &Value) -> String {
     format!("/invites/{}", r.body["code"].as_str().unwrap())
 }
 
+/// Cadastra `username` (o nome público) com o login `login_{username}`.
 pub async fn register(app: &Router, username: &str) -> Reply {
-    let body = json!({"username": username, "display_name": "Fulano", "password": "senha-forte-1"});
+    let body = json!({
+        "login": format!("login_{}", username.trim()),
+        "username": username,
+        "display_name": "Fulano",
+        "password": "senha-forte-1",
+    });
     call(app, "POST", "/auth/register", Some(body), None, None).await
 }

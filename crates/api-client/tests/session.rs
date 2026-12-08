@@ -114,7 +114,7 @@ async fn refresh_cookie_survives_a_new_client() {
 }
 
 async fn sign_in(api: &ApiClient) {
-    let req = LoginRequest { username: "ana".into(), password: "senha-forte-1".into() };
+    let req = LoginRequest { login: "ana".into(), password: "senha-forte-1".into() };
     assert_eq!(api.login(&req).await.unwrap().username, "ana");
 }
 

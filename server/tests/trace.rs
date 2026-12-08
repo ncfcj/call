@@ -53,7 +53,7 @@ async fn requests_are_logged_with_context_and_without_secrets(db: PgPool) {
     post(&format!("/channels/{channel_id}/messages"), json!({"content": "texto-secreto"})).await;
     post("/invites/convite-secreto", Value::Null).await;
     call(&app, "GET", "/ws?ticket=ticket-secreto", None, None, None).await;
-    let wrong = json!({"username": "usuario-secreto", "password": "senha-secreta"});
+    let wrong = json!({"login": "usuario-secreto", "password": "senha-secreta"});
     let login = call(&app, "POST", "/auth/login", Some(wrong), None, None).await;
     assert_eq!(login.status, StatusCode::UNAUTHORIZED);
 
