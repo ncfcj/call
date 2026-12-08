@@ -1,6 +1,6 @@
 # Modo de entrada na aba Áudio, com a barra e o medidor na chamada
 
-Status: ready-for-human
+Status: resolved
 Prioridade: alta (3)
 Depende de: 01
 

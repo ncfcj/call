@@ -1,6 +1,6 @@
 # Script da migração do Neon e o ensaio
 
-Status: ready-for-human
+Status: resolved
 Tipo: script (`deploy/wsl/migrar-banco.sh`) e ensaio pelo dono, sem congelar nada
 Blocked by: 04
 

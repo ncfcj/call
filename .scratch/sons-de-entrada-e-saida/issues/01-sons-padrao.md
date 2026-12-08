@@ -1,6 +1,6 @@
 # Sons de entrada e saída: o padrão e o de cada pessoa
 
-Status: ready-for-human
+Status: resolved
 Prioridade: próxima (21)
 Depende de: nada (a mixagem dos sons do servidor fica para quando eles existirem)
 

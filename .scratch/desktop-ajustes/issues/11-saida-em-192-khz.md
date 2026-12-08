@@ -1,6 +1,6 @@
 # Sem som na chamada com a saída do Windows em 192 kHz
 
-Status: ready-for-human
+Status: resolved
 
 ## O problema
 
