@@ -3,7 +3,10 @@
 use leptos::{ev::SubmitEvent, prelude::*, task::spawn_local};
 use proto::{
     LoginRequest, RegisterRequest,
-    auth::{normalize_username, validate_display_name, validate_password, validate_username},
+    auth::{
+        normalize_username, validate_display_name, validate_login, validate_password,
+        validate_username,
+    },
 };
 
 use crate::store::Store;
@@ -12,6 +15,7 @@ use crate::store::Store;
 pub fn AuthPage() -> impl IntoView {
     let store = expect_context::<Store>();
     let registering = RwSignal::new(false);
+    let login = RwSignal::new(String::new());
     let username = RwSignal::new(String::new());
     let display_name = RwSignal::new(String::new());
     let password = RwSignal::new(String::new());
@@ -22,6 +26,7 @@ pub fn AuthPage() -> impl IntoView {
     let submit = move |ev: SubmitEvent| {
         ev.prevent_default();
         error.set(None);
+        let login_name = normalize_username(&login.get_untracked());
         let user = normalize_username(&username.get_untracked());
         let pass = password.get_untracked();
         let name = display_name.get_untracked().trim().to_owned();
@@ -30,7 +35,8 @@ pub fn AuthPage() -> impl IntoView {
 
         // As mesmas regras do servidor, para errar antes de ir à rede.
         let invalid = if register {
-            validate_username(&user)
+            validate_login(&login_name, &user)
+                .and_then(|()| validate_username(&user))
                 .and_then(|()| validate_display_name(&name))
                 .and_then(|()| validate_password(&pass))
                 .err()
@@ -47,6 +53,7 @@ pub fn AuthPage() -> impl IntoView {
             let api = store.api();
             let result = if register {
                 api.register(&RegisterRequest {
+                    login: login_name,
                     username: user,
                     display_name: name,
                     password: pass,
@@ -54,7 +61,7 @@ pub fn AuthPage() -> impl IntoView {
                 })
                 .await
             } else {
-                api.login(&LoginRequest { username: user, password: pass }).await
+                api.login(&LoginRequest { login: login_name, password: pass }).await
             };
             busy.set(false);
             match result {
@@ -85,10 +92,15 @@ pub fn AuthPage() -> impl IntoView {
                     </button>
                 </div>
                 <label>
-                    "Usuário"
-                    <input bind:value=username autocomplete="username" required />
+                    "Login"
+                    <input bind:value=login autocomplete="username" required />
                 </label>
                 <Show when=move || registering.get()>
+                    <p class="form-hint">"Só você sabe o login. Os outros veem o nome de usuário."</p>
+                    <label>
+                        "Nome de usuário (o @ que os outros veem)"
+                        <input bind:value=username autocomplete="off" />
+                    </label>
                     <label>
                         "Nome de exibição"
                         <input bind:value=display_name autocomplete="nickname" />

@@ -27,7 +27,7 @@ $script:tokens = @{}
 function Get-Token([string]$Nome) {
     $guardado = $script:tokens[$Nome]
     if ($guardado -and $guardado.Ate -gt (Get-Date)) { return $guardado.Token }
-    $r = Invoke-Api POST "/auth/login" @{ username = $Nome; password = "senha-forte-1" }
+    $r = Invoke-Api POST "/auth/login" @{ login = (Get-LoginName $Nome); password = "senha-forte-1" }
     if ($r.Status -ne 200) { throw "login do $Nome falhou (status $($r.Status))" }
     $script:tokens[$Nome] = @{ Token = $r.Body.access_token; Ate = (Get-Date).AddMinutes(10) }
     $r.Body.access_token

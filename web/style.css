@@ -80,6 +80,7 @@ code { font-family: ui-monospace, Consolas, monospace; }
 .tabs button { background: none; border: 0; border-radius: 4px; padding: 0.45rem; color: var(--muted); }
 .tabs button.active { background: var(--bg-3); color: var(--text); }
 .form-error { margin: 0; color: var(--danger); font-size: 0.9rem; }
+.form-hint { margin: 0; color: var(--muted); font-size: 0.85rem; }
 
 /* --- Layout principal ---------------------------------------------------------------- */
 .layout {

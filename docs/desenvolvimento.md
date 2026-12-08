@@ -172,10 +172,12 @@ powershell -ExecutionPolicy Bypass -File scripts\teste-servidores.ps1
 | `teste-voz-token.ps1` | Token de voz: emissão, validação no próprio LiveKit e recusas |
 | `teste-chamada-servidor.ps1` | Chamada privada no servidor, com robôs: tocar ao conectar, atender e o token da sala no LiveKit, recusar, cancelar, ligações cruzadas, ocupado, perdida (30 s) e a amizade desfeita |
 | `teste-rate-limit.ps1` | Limite de tentativas (429), tamanho do corpo (413) e formato dos erros |
+| `teste-nome-de-login.ps1` | Login separado do nome público: entra pelo login, pede amizade pelo nome público e o login não aparece para os outros |
 | (manual) | Retenção de mensagens (veja abaixo) |
 | (manual) | Chamada de voz entre duas janelas (veja abaixo) |
 
 Os dados criados ficam no banco local, e o script mostra no fim o login de um usuário de teste.
+O login de um robô é o nome público com `.l` no fim (`Get-LoginName` no `scripts/comum.ps1`).
 
 **Retenção de mensagens:** este comando põe uma mensagem de 40 dias atrás em cada canal de texto.
 Recarregue a página para vê-la; depois reinicie o servidor (ele expurga na subida) e recarregue de
@@ -229,8 +231,8 @@ LiveKit avisa o servidor de quem entra e sai pelo webhook `POST /livekit/webhook
 | Rota | Auth | O que faz |
 | --- | --- | --- |
 | `GET /health` | | Status da API e do banco |
-| `POST /auth/register` | | Cria a conta e abre a sessão (201) |
-| `POST /auth/login` | | Abre a sessão |
+| `POST /auth/register` | | Cria a conta e abre a sessão (201). Pede o `login` (privado) e o `username` (o `@` público), diferentes |
+| `POST /auth/login` | | Abre a sessão pelo `login` (os apps antigos mandam `username`, aceito como login) |
 | `POST /auth/refresh` | cookie | Troca o refresh token (rotação) e emite um access token novo |
 | `POST /auth/logout` | cookie | Revoga a sessão e apaga o cookie (204) |
 | `GET /users/@me` | Bearer | Usuário logado |
