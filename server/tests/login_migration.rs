@@ -4,7 +4,7 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{app, call};
+use common::{app, call, register};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -28,16 +28,14 @@ async fn migrate(db: &PgPool, before: bool) {
 #[sqlx::test(migrations = false)]
 async fn old_accounts_keep_logging_in_and_get_a_new_public_name(db: PgPool) {
     migrate(&db, true).await;
-    // Contas de antes, com o hash de "senha-forte-1" de uma conta criada pelo app.
-    let hash = call_server::auth::password::hash("senha-forte-1".to_owned()).await.unwrap();
+    // Contas de antes, ainda sem senha que sirva; a da ana vem depois, de uma conta nova.
     let long = "a".repeat(32);
     for name in ["ana", "bia", long.as_str()] {
         sqlx::query(
             "INSERT INTO users (id, username, display_name, password_hash)
-             VALUES (gen_random_uuid(), $1, 'X', $2)",
+             VALUES (gen_random_uuid(), $1, 'X', 'sem-hash')",
         )
         .bind(name)
-        .bind(&hash)
         .execute(&db)
         .await
         .unwrap();
@@ -52,11 +50,21 @@ async fn old_accounts_keep_logging_in_and_get_a_new_public_name(db: PgPool) {
     for (login, username) in &rows {
         let prefix: String = login.chars().take(28).collect();
         let digits = username.strip_prefix(&prefix).unwrap_or_default();
-        assert!(digits.len() == 4 && digits.chars().all(|c| c.is_ascii_digit()), "{username}");
+        assert!(digits.len() == 4 && digits.chars().all(|c| c.is_ascii_digit()));
         assert!(username.chars().count() <= 32);
     }
 
-    let app = app(db);
+    let app = app(db.clone());
+    // A ana fica com a senha de uma conta criada pelo app.
+    assert_eq!(register(&app, "nova").await.status, StatusCode::CREATED);
+    sqlx::query(
+        "UPDATE users SET password_hash = (SELECT password_hash FROM users WHERE login = 'login_nova')
+         WHERE login = 'ana'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
     // Entra igual, pelo nome de antes, que agora é o login.
     let body = json!({"login": "ana", "password": "senha-forte-1"});
     let r = call(&app, "POST", "/auth/login", Some(body), None, None).await;
