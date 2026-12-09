@@ -1,6 +1,7 @@
 # Monitor do /health e destino dos erros
 
 Status: needs-info
+Prioridade: alta (38; urgente e importante) — o servidor roda no PC de casa e hoje ninguém avisa se ele cair; falta só escolher o serviço
 Tipo: configuração (painéis externos) e documentação
 Blocked by: 05
 

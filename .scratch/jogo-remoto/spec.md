@@ -1,7 +1,7 @@
 # Jogo remoto com controle (estilo Parsec e Steam Remote Play)
 
 Status: needs-triage
-Prioridade: baixa (26) — depende do acesso à tela; o maior de todos
+Prioridade: baixa (26; nem urgente nem importante) — depende do acesso à tela; o maior de todos
 Depende de: `acesso-a-tela-compartilhada` (permissão, canal de comandos e mouse e teclado) e,
 por ela, `compartilhamento-de-tela`
 

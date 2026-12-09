@@ -1,7 +1,7 @@
 # Servidor em casa: o Call num PC com Windows 11
 
 Status: needs-triage
-Prioridade: a definir na triagem.
+Prioridade: alta (38) para a issue 07, o monitor; baixa (39) para a 11, o Elastic. O resto foi entregue
 Depende de: nada no código. Pede um domínio próprio (decisão do dono, veja "Decisões").
 Mexe com: `deploy/`, `render.yaml`, `server/src/config.rs` (o `SIGNUP_CODE`), `desktop/src/main.rs`
 (o `DEFAULT_API_URL`), `api-gateway` (o túnel do Cloudflare cobre parte da opção B de lá).

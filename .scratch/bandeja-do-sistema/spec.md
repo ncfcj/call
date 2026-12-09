@@ -1,7 +1,7 @@
 # O app na bandeja do sistema
 
 Status: needs-triage
-Prioridade: média (a definir na triagem; pedido do dono em 09/12/2026)
+Prioridade: média (32; importante, não urgente) — pedido seu; sem ela, fechar a janela perde mensagens e chamadas
 Depende de: nada. Conversa com a spec de sessão e 2FA do login, que está sendo escrita em paralelo
 (ver "Sair da conta e a sessão").
 Ajuda: `chamada-privada` (com o app na bandeja, a chamada toca mesmo com a janela fechada).

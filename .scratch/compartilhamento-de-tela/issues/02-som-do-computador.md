@@ -1,7 +1,7 @@
 # O som do computador junto com a tela
 
 Status: needs-triage
-Prioridade: baixa (18)
+Prioridade: baixa (18; nem urgente nem importante)
 Depende de: 01.
 
 ## O que fazer

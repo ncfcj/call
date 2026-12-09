@@ -1,7 +1,7 @@
 # O toque que quem liga escolhe
 
 Status: needs-triage
-Prioridade: a definir na triagem
+Prioridade: baixa (31; nem urgente nem importante) — pede upload de áudio e moderação para um ganho pequeno
 Depende de: 02 (a chamada no desktop e o toque personalizado de quem recebe).
 
 ## Ideia

@@ -1,8 +1,7 @@
 # API gateway na frente do servidor
 
 Status: needs-triage
-Prioridade: a definir na triagem (proposta: média; sobe para alta se o app abrir para fora do
-grupo de amigos ou se houver um ataque de verdade).
+Prioridade: média (36; importante, não urgente) — o túnel do Cloudflare já cobre parte; sobe para alta se o app abrir para fora do grupo de amigos ou se houver um ataque de verdade
 Depende de: nada. O resultado é um ADR em `docs/adr/`, e não código.
 Mexe com: `limites` (os limites de hoje), o deploy (`render.yaml` e `deploy/`), `nome-de-login`
 (ataque à senha).

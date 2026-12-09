@@ -1,8 +1,7 @@
 # Refatoração visual: um visual próprio, longe do Discord
 
 Status: needs-info (direção a discutir com o Nilton: tema, ordem na tela, fontes e vocabulário)
-Prioridade: média (sugerida) — é a 6b e a 6c da Fase 6 (item 15 da backlog), mais as decisões que a
-`visual-dos-canais` e a `aparencia` esperam
+Prioridade: alta (28; urgente e importante) — são decisões suas, não código, e travam a Fase 6, a `visual-dos-canais` e a `aparencia` [palpite]
 Depende de: nada para decidir. Para implementar, a issue 01 da `visual-dos-canais` (tokens no
 `theme.rs`) vem antes
 Bloqueia: a issue 05 da `visual-dos-canais` (aplicar o tema), a `aparencia` (os temas prontos

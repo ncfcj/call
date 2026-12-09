@@ -1,7 +1,7 @@
 # Repositório privado
 
 Status: needs-triage
-Prioridade: a definir (decisão sua, sem pressa)
+Prioridade: baixa (37; nem urgente nem importante) — decisão sua, sem pressa; quebra a atualização do app se for feita sem preparo
 Depende de: nada
 Bloqueia: nada
 

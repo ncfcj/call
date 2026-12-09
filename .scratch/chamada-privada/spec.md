@@ -1,7 +1,7 @@
 # Chamadas de áudio privadas, fora de servidores
 
 Status: ready-for-agent
-Prioridade: média (11) — depende das mensagens privadas
+Prioridade: média (11; rápido, de passagem) — o que falta é só a duração no registro da chamada atendida (issue 03)
 Depende de: `mensagens-privadas` (a chamada nasce de uma conversa privada; só entre amigos, ADR 0001)
 Bloqueia: a parte privada de `chamada-de-video`
 

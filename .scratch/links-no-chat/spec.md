@@ -1,7 +1,7 @@
 # Links no chat
 
 Status: needs-triage
-Prioridade: média (a definir na triagem)
+Prioridade: média (34; importante, não urgente) — pequena e esperada em qualquer chat
 Depende de: nada
 Bloqueia: nada
 

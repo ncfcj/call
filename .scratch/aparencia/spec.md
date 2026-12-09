@@ -1,7 +1,7 @@
 # Aparência: cores e fontes do app, só para você
 
 Status: needs-triage
-Prioridade: baixa (23) — só cosmético; melhor depois do tema da Fase 6
+Prioridade: baixa (23; nem urgente nem importante) — só cosmético; depois das escolhas da refatoração visual (28)
 Depende de: `refatoracao-visual` para os temas prontos e a lista de fontes (o estilo do nome, que
 os outros veem, está em `.scratch/perfil/`)
 
