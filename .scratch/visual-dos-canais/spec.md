@@ -82,6 +82,11 @@ decide nada disso: ela arruma a seção dos canais por dentro (tokens, contraste
 formato do bloco da pessoa), e as cores e fontes novas entram depois, pelos tokens, sem mexer de
 novo no `chat.rs`.
 
+A spec maior é `.scratch/refatoracao-visual/spec.md`. Onde ela decidir a forma do avatar (ela
+propõe quadrado com raio 8) ou a ordem das seções na coluna (ela propõe as salas de voz antes dos
+canais de texto), vale a dela; esta spec descreve o conteúdo de cada linha e de cada bloco, não a
+ordem nem a forma.
+
 O que esta spec fixa, por ser estrutura e não estilo:
 
 - **Escala de texto** (tamanhos, não a fonte): 11 (selos), 12 (hora, estado), 13 (cabeçalhos de
