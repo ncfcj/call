@@ -170,7 +170,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "api-client"
-version = "0.23.1"
+version = "0.23.2"
 dependencies = [
  "axum",
  "futures",
@@ -751,7 +751,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "call-core"
-version = "0.23.1"
+version = "0.23.2"
 dependencies = [
  "chrono",
  "proto",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "call-desktop"
-version = "0.23.1"
+version = "0.23.2"
 dependencies = [
  "api-client",
  "call-core",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "call-server"
-version = "0.23.1"
+version = "0.23.2"
 dependencies = [
  "anyhow",
  "argon2",
@@ -5705,7 +5705,7 @@ dependencies = [
 
 [[package]]
 name = "proto"
-version = "0.23.1"
+version = "0.23.2"
 dependencies = [
  "chrono",
  "serde",
@@ -6795,9 +6795,9 @@ dependencies = [
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -6805,18 +6805,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -8641,7 +8641,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voice"
-version = "0.23.1"
+version = "0.23.2"
 dependencies = [
  "js-sys",
  "serde",
@@ -8945,7 +8945,7 @@ dependencies = [
 
 [[package]]
 name = "web"
-version = "0.23.1"
+version = "0.23.2"
 dependencies = [
  "api-client",
  "call-core",
