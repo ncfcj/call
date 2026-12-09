@@ -34,6 +34,7 @@ reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec 
 | — | Média (sugerida) | Visual dos canais de texto e de voz (revisão pelas regras do Hallmark) | `visual-dos-canais/spec.md` | needs-triage; parte da Fase 6 (15). O tema e as fontes vêm da spec da refatoração visual |
 | — | Média | Medidor do microfone fora da chamada | `limiar-do-microfone/issues/03` | needs-triage |
 | — | A definir | Chamada privada: o toque que quem liga escolhe | `chamada-privada/issues/04` | needs-triage |
+| — | Alta | E-mail na conta, código por e-mail na entrada e sessões que não caem sozinhas | `email-e-2fa/spec.md` | ready-for-agent (triada em 09/12). Ordem: 02 (sessões, sem depender do e-mail), 01 (conta no Resend e DNS, com você), 03 a 07 |
 | — | Média (sugerida) | App na bandeja do sistema: abrir o Call e sair da conta pelo ícone perto do relógio | `bandeja-do-sistema/spec.md` | needs-triage; ampliada em 09/12 a pedido seu. Fase 1 só o ícone e o menu; o X esconder na bandeja é palpite (Fase 2). O sair da conta segue a spec de sessão e 2FA |
 | — | A definir | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | needs-triage; a spec sugere média, junto do 10. Divide com o 10 o ADR de armazenamento, agora no disco de casa |
 | — | A definir | Links no chat | `links-no-chat/spec.md` | needs-triage; a spec sugere média |
