@@ -45,6 +45,8 @@ poucos KB; arquivo pesa MB. Sem um prazo curto, o disco enche com o tempo.
 - **Vale para as imagens também [palpite]:** a spec `imagens-no-chat` dizia que os anexos expiram
   com a mensagem. Com o disco de casa, faz mais sentido um prazo só para todo anexo. Se o Nilton
   preferir imagens com o prazo das mensagens, basta a faxina olhar o tipo do anexo.
+  A spec de imagens, reescrita em 09/12, propõe o contrário **[palpite]**: a imagem dura o mesmo
+  que a mensagem, porque é re-codificada e pesa pouco. A decisão fica no ADR 0003.
 - **Depois do prazo:**
   - os bytes somem do disco e a linha do anexo fica marcada `expired_at`, sem `storage_key`;
   - a mensagem continua, e o anexo aparece como "arquivo expirado" com o nome e o tamanho;

@@ -15,7 +15,7 @@ reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec 
 | 5 | Alta | Teste de aceite com cinco pessoas por 30 min (5c) | Plano de MVP, Fase 5 | Fora do código; com você |
 | 7 | Média | Instalador assinado | `assinatura-do-instalador/spec.md` | Custo do certificado |
 | 9 | Média | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | |
-| 10 | Média | Imagens no chat | `imagens-no-chat/spec.md` | Antes, o ADR de armazenamento de arquivos |
+| 10 | Média | Imagens no chat | `imagens-no-chat/spec.md` | Reescrita em 09/12 para o disco de casa; antes, o ADR 0003 de armazenamento (o mesmo dos arquivos) |
 | 11 | Média | Chamada privada: a duração no registro da chamada atendida | `chamada-privada/issues/03` | O resto da 03 saiu na v0.16.0 |
 | 14 | Média | `/health` conferindo o LiveKit | Plano de MVP, Fase 3 | O Postgres já é conferido |
 | 15 | Média | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | A parte do 6d que estava no handoff saiu na v0.18.1 |
