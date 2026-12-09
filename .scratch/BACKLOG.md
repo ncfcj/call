@@ -20,7 +20,7 @@ reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec 
 | 14 | Média | `/health` conferindo o LiveKit | Plano de MVP, Fase 3 | O Postgres já é conferido |
 | 15 | Média | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | A parte do 6d que estava no handoff saiu na v0.18.1 |
 | 16 | Média | Decidir o nível de criptografia (Fase 7) | Plano de MVP, Fase 7 | Decisão sua |
-| 17 | Baixa | Chamada de vídeo | `chamada-de-video/spec.md` | |
+| 17 | Baixa | Chamada de vídeo: câmera nos canais de voz e na chamada privada | `chamada-de-video/spec.md` | needs-triage; reescrita em 08/12 sobre a tela (simulcast, camada pelo bloco). Falta medir a subida do servidor de casa |
 | 18 | Baixa | Compartilhamento de tela: som do computador; perfis, miniaturas e atalho | `compartilhamento-de-tela/issues/02` e `03` | needs-triage; a 01 saiu na v0.18.0 |
 | 19 | Baixa | Mensagens de voz | `mensagens-de-voz/spec.md` | Depois do 10 |
 | 20 | Baixa | Sons do servidor | `sons-do-servidor/spec.md` | |
