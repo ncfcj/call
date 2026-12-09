@@ -1,7 +1,7 @@
 # E-mail na conta, código por e-mail no login e sessões que não caem sozinhas
 
 Status: ready-for-agent (triada em 09/12/2026; a issue 01 tem passos do Nilton)
-Prioridade: alta (segurança)
+Prioridade: alta (41; urgente e importante) — segurança da conta, e você pediu alta
 Depende de: o ADR 0004 do envio de e-mail (issue 01 abaixo) e uma conta num serviço de envio.
 Vai junto de: `nome-exibido/spec.md` (o cadastro e a aba Conta), `perfil/spec.md` (a aba Conta),
 `nome-de-login/spec.md` (já entregue na v0.23.0; esta spec fecha o "sem login por e-mail" de lá).

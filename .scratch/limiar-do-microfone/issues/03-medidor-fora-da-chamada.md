@@ -1,7 +1,7 @@
 # Medidor do microfone fora da chamada
 
 Status: needs-triage
-Prioridade: média
+Prioridade: média (30; rápido, de passagem) — o "Testar microfone" já cobre quase tudo; decidir na triagem se ainda vale ou se fecha [palpite]
 Depende de: 02
 
 ## O que fazer

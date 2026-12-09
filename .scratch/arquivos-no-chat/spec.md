@@ -1,7 +1,7 @@
 # Envio de arquivos nos canais de texto
 
 Status: needs-triage
-Prioridade: média (a definir na triagem; sugestão: logo depois do 10, imagens no chat, ou junto)
+Prioridade: média (33; importante, não urgente) — divide a tabela, as rotas e o ADR 0003 com o 10; sai logo depois dele, ou junto
 Depende de: o ADR 0003 de armazenamento de arquivos (issue 01 abaixo). É o mesmo ADR que a spec
 `imagens-no-chat` pede, agora com o servidor em casa.
 Mexe com: `imagens-no-chat` (mesma tabela, mesmas rotas e a mesma faxina), `server/src/retention.rs`,

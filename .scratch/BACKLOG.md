@@ -1,52 +1,82 @@
 # Backlog priorizado
 
 Levantamento de 02/12/2026, depois da v0.8.0; atualizado em 03/12, depois da v0.11.0, e em 08/12,
-depois da v0.22.2. O número é a ordem sugerida para atacar (os números dos itens entregues não foram
-reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec ou issue.
+depois da v0.22.2. Reorganizado em 09/12, depois da v0.23.2, por urgência e importância.
 
-- **Alta:** segurança, qualidade da voz ou base de outras funcionalidades.
-- **Média:** melhora clara, sem urgência.
-- **Baixa:** grande demais para o ganho agora, ou depende de outra coisa.
+Cada item cai num de quatro quadrantes, e o quadrante dá a linha `Prioridade:` da spec ou issue:
 
-## Pendente
+| Quadrante | Prioridade | O que fazer |
+| --- | --- | --- |
+| 1. Urgente e importante | Alta | Agora, antes de tudo |
+| 2. Importante, não urgente | Média | Planejar; é onde fica a maior parte do trabalho |
+| 3. Urgente, pouco importante | Média | Rápido: resolver de passagem, entre os itens grandes |
+| 4. Nem urgente nem importante | Baixa | Depois, ou quando sobrar tempo |
 
-| # | Prioridade | O quê | Onde | Observação |
-| --- | --- | --- | --- | --- |
-| 5 | Alta | Teste de aceite com cinco pessoas por 30 min (5c) | Plano de MVP, Fase 5 | Fora do código; com você |
-| 7 | Média | Instalador assinado | `assinatura-do-instalador/spec.md` | Custo do certificado |
-| 9 | Média | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | Sai junto do nome exibido editável (`nome-exibido/spec.md`) |
-| 9 | Média | Nome exibido editável nas Configurações; cadastro sem ele; trocar o `@` e o login | `nome-exibido/spec.md` | needs-triage; junto do perfil. O cadastro com login e `@` já saiu na v0.23.0 |
-| 10 | Média | Imagens no chat | `imagens-no-chat/spec.md` | Reescrita em 09/12 para o disco de casa; antes, o ADR 0003 de armazenamento (o mesmo dos arquivos) |
-| 11 | Média | Chamada privada: a duração no registro da chamada atendida | `chamada-privada/issues/03` | O resto da 03 saiu na v0.16.0 |
-| 14 | Média | `/health` conferindo o LiveKit | Plano de MVP, Fase 3 | O Postgres já é conferido |
-| 15 | Média | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | A parte do 6d que estava no handoff saiu na v0.18.1 |
-| 16 | Média | Decidir o nível de criptografia (Fase 7) | Plano de MVP, Fase 7 | Decisão sua |
-| 17 | Baixa | Chamada de vídeo: câmera nos canais de voz e na chamada privada | `chamada-de-video/spec.md` | needs-triage; reescrita em 08/12 sobre a tela (simulcast, camada pelo bloco). Falta medir a subida do servidor de casa |
-| 18 | Baixa | Compartilhamento de tela: som do computador; perfis, miniaturas e atalho | `compartilhamento-de-tela/issues/02` e `03` | needs-triage; a 01 saiu na v0.18.0 |
-| 19 | Baixa | Mensagens de voz | `mensagens-de-voz/spec.md` | Depois do 10 |
-| 20 | Baixa | Sons do servidor | `sons-do-servidor/spec.md` | |
-| 22 | Baixa | Clipes de áudio | `clipes-de-audio/spec.md` | |
-| 23 | Baixa | Aparência | `aparencia/spec.md` | Depois do tema da Fase 6 |
-| 24 | Baixa | Seleção de idioma | `selecao-de-idioma/spec.md` | Depois da Fase 6 |
-| 25 | Baixa | Acesso à tela compartilhada | `acesso-a-tela-compartilhada/spec.md` | Depois do 18 |
-| 26 | Baixa | Jogo remoto | `jogo-remoto/spec.md` | Depois do 25 |
-| 27 | Baixa | Métricas, alertas e painel; trocar o `chrono` | Plano de MVP, Fase 3 e "Pendências conhecidas" | O painel da voz (Grafana) já existe no PC |
-| — | Média (sugerida) | Visual dos canais de texto e de voz (revisão pelas regras do Hallmark) | `visual-dos-canais/spec.md` | needs-triage; parte da Fase 6 (15). O tema e as fontes vêm da spec da refatoração visual |
-| — | Média | Medidor do microfone fora da chamada | `limiar-do-microfone/issues/03` | needs-triage |
-| — | A definir | Chamada privada: o toque que quem liga escolhe | `chamada-privada/issues/04` | needs-triage |
-| — | Alta | E-mail na conta, código por e-mail na entrada e sessões que não caem sozinhas | `email-e-2fa/spec.md` | ready-for-agent (triada em 09/12). Ordem: 02 (sessões, sem depender do e-mail), 01 (conta no Resend e DNS, com você), 03 a 07 |
-| — | Média (sugerida) | App na bandeja do sistema: abrir o Call e sair da conta pelo ícone perto do relógio | `bandeja-do-sistema/spec.md` | needs-triage; ampliada em 09/12 a pedido seu. Fase 1 só o ícone e o menu; o X esconder na bandeja é palpite (Fase 2). O sair da conta segue a spec de sessão e 2FA |
-| — | A definir | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | needs-triage; a spec sugere média, junto do 10. Divide com o 10 o ADR de armazenamento, agora no disco de casa |
-| — | A definir | Links no chat | `links-no-chat/spec.md` | needs-triage; a spec sugere média |
-| — | A definir | Chamada privada direta (P2P) | `chamada-p2p/spec.md` | needs-triage |
-| — | A definir | Avaliar um API gateway (ou proxy com WAF) contra ataques | `api-gateway/spec.md` | Avaliação que termina num ADR; needs-triage |
-| — | A definir | Refatoração visual: tema, ordem na tela, fontes; notas de HTML em perfis e grupos com proteção contra XSS | `refatoracao-visual/spec.md` | needs-info: opções com recomendação, esperando você escolher. É a direção da Fase 6 (15); a issue 05 de `visual-dos-canais` e a `aparencia` dependem dela |
-| — | A definir | Repositório privado | `repo-privado/spec.md` | Decisão sua, sem pressa |
-| — | A definir | Servidor em casa: monitor do `/health` e destino dos erros; observabilidade com o Elastic | `servidor-em-casa/issues/07` e `11` | 07 espera você escolher o monitor (needs-info); 11 needs-triage |
+- **Urgente:** já machuca alguém hoje, ou trava outros itens.
+- **Importante:** segurança, qualidade da voz, o que se espera de um chat, ou base de outras
+  funcionalidades.
 
-Esperando você: o clique fora do lugar ao trocar a resolução (issue 10 de `desktop-ajustes`) não
-reproduz desde a v0.14.1; falta você fechar. O amigo sem áudio (issue 06 de `desktop-ajustes`)
-esperava o `%APPDATA%\Call\log.txt` dele.
+Dentro de cada quadrante, a ordem é a ordem de ataque. O número só identifica o item (os
+entregues não são reaproveitados). O que está como **[palpite]** é julgamento meu, para você
+confirmar ou trocar.
+
+## 1. Urgente e importante (Alta)
+
+| # | O quê | Onde | Por que aqui |
+| --- | --- | --- | --- |
+| 40 | O som dos outros apps abaixa na chamada com outra pessoa | `desktop-ajustes/issues/14` | Bug que quem usa sente em toda chamada a dois. needs-info: espera as linhas "Ducking:" do log.txt de quem reportou |
+| 38 | Monitor externo do `/health`, com alerta | `servidor-em-casa/issues/07` | O servidor roda no PC de casa e hoje ninguém avisa se ele cair. needs-info: falta você escolher o serviço |
+| 41 | E-mail na conta, código por e-mail na entrada e sessões que não caem sozinhas | `email-e-2fa/spec.md` | Segurança da conta, e você pediu alta. ready-for-agent; ordem: 02 (sessões), 01 (Resend e DNS, com você), 03 a 07 |
+| 14 | `/health` conferindo o LiveKit | Plano de MVP, Fase 3 | Sem isso, o monitor do 38 não vê a voz caída; é pequeno [palpite] |
+| 28 | Refatoração visual: as suas escolhas (tema, ordem na tela, fontes, "servidor" ou "grupo", HTML) | `refatoracao-visual/spec.md` | São decisões, não código, e travam a Fase 6 (15), o 29 e a aparência (23). needs-info [palpite] |
+| 29 | Visual dos canais: contraste e textos (issue 2 da proposta) | `visual-dos-canais/spec.md` | Texto que hoje reprova no contraste (botão verde a 3,18:1); pequena e não espera a paleta [palpite] |
+| 5 | Teste de aceite com cinco pessoas por 30 min (5c) | Plano de MVP, Fase 5 | Com o servidor em casa, é o que mostra se a subida aguenta; o vídeo (17) precisa desse número. Fora do código; com você |
+
+## 2. Importante, não urgente (Média)
+
+| # | O quê | Onde | Por que aqui |
+| --- | --- | --- | --- |
+| 10 | Imagens no chat | `imagens-no-chat/spec.md` | A mais pedida num chat. Começa pelo ADR 0003 de armazenamento, no disco de casa, que também serve ao 33 |
+| 33 | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | Divide a tabela, as rotas e o ADR com o 10; sai logo depois dele, ou junto. needs-triage |
+| 9 | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | Reaproveita o pipeline seguro de imagem do 10; sai junto do nome exibido |
+| 9 | Nome exibido editável nas Configurações; cadastro sem ele; trocar o `@` e o login | `nome-exibido/spec.md` | Junto do perfil; o login separado já saiu na v0.23.0. needs-triage |
+| 32 | App na bandeja do sistema: abrir o Call e sair da conta pelo ícone perto do relógio | `bandeja-do-sistema/spec.md` | Pedido seu; sem ela, fechar a janela perde mensagens e chamadas. needs-triage; fase 1 só o ícone e o menu. O sair da conta segue o 41 |
+| 34 | Links no chat | `links-no-chat/spec.md` | Pequena e esperada em qualquer chat. needs-triage |
+| 29 | Visual dos canais: o resto (tokens, estados, ícones, o bloco da chamada) | `visual-dos-canais/spec.md` | Depois das escolhas do 28; o bloco já nasce pronto para o vídeo. needs-triage |
+| 15 | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | Segue as escolhas do 28, que é a 6b e a 6c |
+| 7 | Instalador assinado | `assinatura-do-instalador/spec.md` | Tira o aviso do SmartScreen de quem instala; tem o custo do certificado |
+| 16 | Decidir o nível de criptografia (Fase 7) | Plano de MVP, Fase 7 | Decisão sua; pesa mais quando imagens e arquivos estiverem guardados no seu disco |
+| 36 | Avaliar um API gateway (ou proxy com WAF) | `api-gateway/spec.md` | O túnel do Cloudflare já cobre parte; sobe para alta se o app abrir para fora do grupo. Termina num ADR |
+
+## 3. Urgente, pouco importante: rápido, de passagem (Média)
+
+| # | O quê | Onde | Por que aqui |
+| --- | --- | --- | --- |
+| — | Fechar o clique fora do lugar ao trocar a resolução | `desktop-ajustes/issues/10` | Não reproduz desde a v0.14.1; só falta você fechar |
+| 11 | Chamada privada: a duração no registro da chamada atendida | `chamada-privada/issues/03` | Sobra pequena e pronta para o agente; o resto da 03 saiu na v0.16.0 |
+| 30 | Medidor do microfone fora da chamada | `limiar-do-microfone/issues/03` | O "Testar microfone" já cobre quase tudo; decidir se ainda vale ou se fecha [palpite] |
+
+## 4. Nem urgente nem importante (Baixa)
+
+| # | O quê | Onde | Por que aqui |
+| --- | --- | --- | --- |
+| 17 | Chamada de vídeo: câmera nos canais de voz e na chamada privada | `chamada-de-video/spec.md` | Trabalho grande; espera o número da subida de casa (5). needs-triage |
+| 18 | Compartilhamento de tela: som do computador; perfis, miniaturas e atalho | `compartilhamento-de-tela/issues/02` e `03` | A tela já funciona; são extras. needs-triage |
+| 27 | Métricas, alertas e painel; trocar o `chrono` | Plano de MVP, Fase 3 e "Pendências conhecidas" | O 38 cobre o alerta que importa; o painel da voz (Grafana) já existe no PC |
+| 39 | Observabilidade com o Elastic | `servidor-em-casa/issues/11` | Anda junto do 27; o monitor do 38 basta até lá. needs-triage |
+| 19 | Mensagens de voz | `mensagens-de-voz/spec.md` | Depende do armazenamento e dos anexos (10 e 33) |
+| 35 | Chamada privada direta (P2P) | `chamada-p2p/spec.md` | Com o LiveKit em casa, a chamada a dois já não custa nada a mais; o ganho é privacidade. needs-triage |
+| 20 | Sons do servidor | `sons-do-servidor/spec.md` | Diversão; mexe na mixagem local |
+| 22 | Clipes de áudio | `clipes-de-audio/spec.md` | Opcional e desligado por padrão |
+| 23 | Aparência | `aparencia/spec.md` | Só cosmético; depois do 28 |
+| 24 | Seleção de idioma | `selecao-de-idioma/spec.md` | Depois da Fase 6, para não traduzir texto que vai mudar |
+| 31 | Chamada privada: o toque que quem liga escolhe | `chamada-privada/issues/04` | Pede upload de áudio e moderação para um ganho pequeno. needs-triage |
+| 25 | Acesso à tela compartilhada | `acesso-a-tela-compartilhada/spec.md` | Depois do 18; risco de segurança alto |
+| 26 | Jogo remoto | `jogo-remoto/spec.md` | Depois do 25; o maior de todos |
+| 37 | Repositório privado | `repo-privado/spec.md` | Decisão sua, sem pressa; quebra a atualização do app se for feita sem preparo |
+
+Esperando você: o amigo sem áudio (issue 06 de `desktop-ajustes`) esperava o
+`%APPDATA%\Call\log.txt` dele.
 
 ## Feito
 
@@ -83,4 +113,5 @@ esperava o `%APPDATA%\Call\log.txt` dele.
 - **Ajustes do desktop (11 a 13):** saída do Windows pelo módulo novo do WebRTC (v0.21.1),
   dispositivos de volta na aba Áudio (v0.22.1) e o som dos outros apps sem baixar na chamada
   (v0.22.2).
+- **Melhorias na tela 03:** menos CPU para assistir, com a camada pelo tamanho do bloco (v0.22.3).
 - **Nome de login:** o login separado do `@` público, com o `@` novo nas contas antigas (v0.23.0).

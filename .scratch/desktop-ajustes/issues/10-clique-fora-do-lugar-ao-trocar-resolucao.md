@@ -1,7 +1,7 @@
 # Clique fora do lugar ao trocar a resolução da tela
 
 Status: ready-for-human
-Prioridade: alta
+Prioridade: média (rápido, de passagem) — não reproduz desde a v0.14.1; só falta você fechar
 Tipo: bug
 
 ## O que foi reportado

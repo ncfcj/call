@@ -1,7 +1,7 @@
 # Instalador assinado, sem o aviso de "Editor desconhecido" do SmartScreen
 
 Status: needs-triage
-Prioridade: média (7) — tira o aviso do SmartScreen e ajuda o teste de aceite; tem custo de certificado
+Prioridade: média (7; importante, não urgente) — tira o aviso do SmartScreen de quem instala; tem o custo do certificado
 Depende de: nada (independente das funcionalidades; pode vir antes da Fase 6)
 Bloqueia: nada, mas facilita o teste de aceite da 5c (cinco pessoas instalando)
 

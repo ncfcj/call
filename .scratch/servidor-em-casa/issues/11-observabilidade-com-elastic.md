@@ -1,6 +1,7 @@
 # Observabilidade e monitoramento com o Elastic
 
 Status: needs-triage
+Prioridade: baixa (39; nem urgente nem importante) — o monitor da 07 cobre o essencial; anda junto do item 27 (métricas)
 Tipo: configuração no git (`deploy/wsl/elastic/`, sem segredos) e execução pelo dono
 Blocked by: 04, 05, 06
 Não bloqueia a virada (issue 10): pode entrar depois, com o monitor da issue 07 cobrindo até lá.

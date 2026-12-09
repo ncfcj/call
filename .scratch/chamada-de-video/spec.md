@@ -1,7 +1,7 @@
 # Chamadas de vídeo, privadas e em servidores
 
 Status: needs-triage
-Prioridade: baixa (17) — trabalho grande. Reaproveita quase tudo do compartilhamento de tela
+Prioridade: baixa (17; nem urgente nem importante) — trabalho grande; espera o número da subida de casa, que o teste de aceite (5) mede
 Depende de: `compartilhamento-de-tela` 01 e `tela-melhorias` 01 a 03 (entregues até a v0.22). Nada
 novo do lado do LiveKit.
 Bloqueia: nada

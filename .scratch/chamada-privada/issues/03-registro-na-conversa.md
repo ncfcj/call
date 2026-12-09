@@ -1,7 +1,7 @@
 # O registro da chamada na conversa
 
 Status: ready-for-agent
-Prioridade: média (11)
+Prioridade: média (11; rápido, de passagem) — sobra pequena e pronta para o agente: a duração da chamada atendida
 Depende de: 01 (a chamada no servidor) e 02 (a chamada no desktop).
 
 ## O que fazer

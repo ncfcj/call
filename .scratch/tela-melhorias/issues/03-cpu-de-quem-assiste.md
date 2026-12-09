@@ -1,6 +1,6 @@
 # Menos CPU para assistir a uma tela
 
-Status: ready-for-human
+Status: resolved
 Prioridade: média
 Depende de: 02
 

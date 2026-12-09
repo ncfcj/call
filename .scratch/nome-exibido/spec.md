@@ -1,7 +1,7 @@
 # Nome exibido personalizável
 
 Status: needs-triage
-Prioridade: média (9), junto do `perfil`
+Prioridade: média (9; importante, não urgente) — junto do `perfil`, com a mesma rota, o mesmo evento e a mesma aba
 Depende de: nada. O login separado do `@` já saiu na v0.23.0 (`nome-de-login/spec.md`).
 Vai junto de: `perfil/spec.md`. Usa a mesma rota de edição, o mesmo evento `USER_UPDATE` e a
 mesma aba das Configurações; o estilo do nome do perfil é aplicado sobre o nome exibido.

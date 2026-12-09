@@ -1,7 +1,7 @@
 # Envio de imagens nos canais de texto
 
 Status: needs-triage
-Prioridade: média (10) — muito pedida num chat; vem depois do ADR 0003 de armazenamento
+Prioridade: média (10; importante, não urgente) — a mais pedida num chat; o ADR 0003 de armazenamento abre também os arquivos (33)
 Depende de: o ADR 0003 de armazenamento de arquivos (issue 01 de `arquivos-no-chat`), que decide
 para as duas specs. O pipeline de imagem segue a regra do avatar da spec `perfil`: se o perfil vier
 antes, o módulo de validação é reaproveitado; se não, nasce aqui e o perfil o reaproveita.
