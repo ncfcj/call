@@ -119,7 +119,7 @@ impl Quality {
 }
 
 /// Uns 0,05 bit por pixel por quadro: 1080p 60 fps dá uns 6 Mbps.
-fn bitrate((w, h): (u32, u32), fps: u32) -> u64 {
+pub(crate) fn bitrate((w, h): (u32, u32), fps: u32) -> u64 {
     u64::from(w) * u64::from(h) * u64::from(fps) / 20
 }
 
@@ -137,7 +137,7 @@ pub fn layers(size: (u32, u32)) -> Vec<(u32, u32)> {
 }
 
 /// As camadas menores (sem a inteira), no fps da principal até 30 e o bitrate pela mesma regra.
-fn simulcast_presets(size: (u32, u32), fps: u32) -> Vec<VideoPreset> {
+pub(crate) fn simulcast_presets(size: (u32, u32), fps: u32) -> Vec<VideoPreset> {
     let fps = fps.min(30);
     let mut all = layers(size);
     all.pop();
@@ -379,7 +379,7 @@ async fn start_audio(
 }
 
 /// Tira da sala as faixas deste compartilhamento (a tela e o som dela, se houver).
-async fn unpublish(room: &Room, sids: &Mutex<Vec<String>>) {
+pub(crate) async fn unpublish(room: &Room, sids: &Mutex<Vec<String>>) {
     let local = room.local_participant();
     let mine: Vec<String> = std::mem::take(&mut *sids.lock().unwrap());
     let found: Vec<_> = local

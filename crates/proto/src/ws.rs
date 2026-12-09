@@ -170,6 +170,9 @@ pub enum ClientEvent {
         /// Compartilhando a tela. Ausente num client antigo: não.
         #[serde(default)]
         screen: bool,
+        /// Com a câmera ligada. Ausente num client antigo: não.
+        #[serde(default)]
+        camera: bool,
     },
 }
 
@@ -220,9 +223,15 @@ mod tests {
                 channel_id: None,
                 muted: true,
                 deafened: false,
-                screen: false
+                screen: false,
+                camera: false
             }
         );
+        let json = r#"{"t":"VOICE_STATE_UPDATE","d":{"channel_id":null,"muted":false,"deafened":false,"screen":false,"camera":true}}"#;
+        assert!(matches!(
+            serde_json::from_str::<ClientEvent>(json).unwrap(),
+            ClientEvent::VoiceStateUpdate { camera: true, .. }
+        ));
         // Um SUBSCRIBED de um servidor antigo, sem `voice`, ainda é lido.
         let json = r#"{"t":"SUBSCRIBED","d":{"guild_id":"00000000-0000-0000-0000-000000000000","online":[]}}"#;
         assert!(matches!(

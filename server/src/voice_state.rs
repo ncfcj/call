@@ -22,6 +22,7 @@ pub struct VoiceFlags {
     pub muted: bool,
     pub deafened: bool,
     pub screen: bool,
+    pub camera: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +53,7 @@ impl Inner {
             muted: flags.muted,
             deafened: flags.deafened,
             screen: flags.screen,
+            camera: flags.camera,
             join_sound: sounds.join,
             leave_sound: sounds.leave,
         }
@@ -251,6 +253,9 @@ mod tests {
         assert!(v.set_flags(u, deaf).is_none(), "sem mudança não publica");
         let update = v.set_flags(u, VoiceFlags::default()).unwrap();
         assert!(!update.deafened && update.channel_id == Some(c));
+        let camera = VoiceFlags { camera: true, ..VoiceFlags::default() };
+        assert!(v.set_flags(u, camera).unwrap().camera, "ligar a câmera publica");
+        assert!(!v.set_flags(u, VoiceFlags::default()).unwrap().camera);
     }
 
     #[test]

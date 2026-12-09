@@ -1,7 +1,8 @@
 # Chamadas de vídeo, privadas e em servidores
 
-Status: needs-triage
-Prioridade: baixa (17; nem urgente nem importante) — trabalho grande; espera o número da subida de casa, que o teste de aceite (5) mede
+Status: ready-for-agent
+Prioridade: alta (17) — o foco pedido pelo Nilton em 09/12/2026. Trabalho grande, em quatro
+issues (`issues/01` a `04`); o limite de câmeras por sala ainda espera a subida de casa
 Depende de: `compartilhamento-de-tela` 01 e `tela-melhorias` 01 a 03 (entregues até a v0.22). Nada
 novo do lado do LiveKit.
 Bloqueia: nada
@@ -139,7 +140,10 @@ A subida da internet de casa é o limite.
   tela; as Configurações ganham a seção de vídeo.
 - Versão: MINOR.
 
-## Proposta de issues
+## Issues
+
+Em `issues/`, na ordem de ataque. A 01 decidiu a captura: Media Foundation direto, pelo crate
+`windows` que o app já usa, sem o `nokhwa`.
 
 1. **Captura da câmera** (protótipo): listar as câmeras, abrir uma, entregar I420 ao
    `NativeVideoSource` e publicar como `Camera`, com o token novo. Decide Media Foundation direto
