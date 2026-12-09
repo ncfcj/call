@@ -14,7 +14,8 @@ reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec 
 | --- | --- | --- | --- | --- |
 | 5 | Alta | Teste de aceite com cinco pessoas por 30 min (5c) | Plano de MVP, Fase 5 | Fora do código; com você |
 | 7 | Média | Instalador assinado | `assinatura-do-instalador/spec.md` | Custo do certificado |
-| 9 | Média | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | |
+| 9 | Média | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | Sai junto do nome exibido editável (`nome-exibido/spec.md`) |
+| 9 | Média | Nome exibido editável nas Configurações; cadastro sem ele; trocar o `@` e o login | `nome-exibido/spec.md` | needs-triage; junto do perfil. O cadastro com login e `@` já saiu na v0.23.0 |
 | 10 | Média | Imagens no chat | `imagens-no-chat/spec.md` | Reescrita em 09/12 para o disco de casa; antes, o ADR 0003 de armazenamento (o mesmo dos arquivos) |
 | 11 | Média | Chamada privada: a duração no registro da chamada atendida | `chamada-privada/issues/03` | O resto da 03 saiu na v0.16.0 |
 | 14 | Média | `/health` conferindo o LiveKit | Plano de MVP, Fase 3 | O Postgres já é conferido |
@@ -33,7 +34,6 @@ reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec 
 | — | Média (sugerida) | Visual dos canais de texto e de voz (revisão pelas regras do Hallmark) | `visual-dos-canais/spec.md` | needs-triage; parte da Fase 6 (15). O tema e as fontes vêm da spec da refatoração visual |
 | — | Média | Medidor do microfone fora da chamada | `limiar-do-microfone/issues/03` | needs-triage |
 | — | A definir | Chamada privada: o toque que quem liga escolhe | `chamada-privada/issues/04` | needs-triage |
-| — | A definir | Nome de login separado do nome público | `nome-de-login/spec.md` | needs-triage; a spec diz alta (segurança) |
 | — | A definir | App na bandeja do sistema | `bandeja-do-sistema/spec.md` | needs-triage |
 | — | A definir | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | needs-triage; a spec sugere média, junto do 10. Divide com o 10 o ADR de armazenamento, agora no disco de casa |
 | — | A definir | Links no chat | `links-no-chat/spec.md` | needs-triage; a spec sugere média |
@@ -82,3 +82,4 @@ esperava o `%APPDATA%\Call\log.txt` dele.
 - **Ajustes do desktop (11 a 13):** saída do Windows pelo módulo novo do WebRTC (v0.21.1),
   dispositivos de volta na aba Áudio (v0.22.1) e o som dos outros apps sem baixar na chamada
   (v0.22.2).
+- **Nome de login:** o login separado do `@` público, com o `@` novo nas contas antigas (v0.23.0).

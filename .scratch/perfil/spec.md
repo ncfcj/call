@@ -5,6 +5,8 @@ Prioridade: média (9) — avatar e sobre; o pipeline seguro de imagem é reapro
 Depende de: nada
 Bloqueia: nada. A `aparencia` (customização local) é independente; só a aba das Configurações é
 compartilhada.
+Vai junto de: `nome-exibido/spec.md` (o nome exibido editável e a troca do `@` e do login). As duas
+usam o mesmo `PATCH /users/@me/profile` e o mesmo `USER_UPDATE`, e podem sair na mesma versão.
 
 ## Objetivo
 
@@ -13,7 +15,8 @@ Cada pessoa tem um perfil que os outros veem:
 - **Sobre:** texto livre de até 250 caracteres.
 - **Avatar:** imagem enviada pela própria pessoa, mostrada no lugar da bolinha cinza de hoje (na
   voz, na lista de membros e nas mensagens).
-- **Estilo do nome:** fonte, cor e sublinhado do nome de exibição. Vale para todos que veem o
+- **Estilo do nome:** fonte, cor e sublinhado do nome exibido (que a pessoa edita conforme a spec
+  `nome-exibido`). Vale para todos que veem o
   nome, diferente da `aparencia`, que é só local.
 - **Mini-perfil:** abre com o clique esquerdo no nome de alguém, na lista de membros do servidor
   e na lista de quem está num canal de voz. Mostra o avatar, o nome com o estilo, o `@username` e
@@ -27,7 +30,7 @@ Edição numa aba nova "Perfil" das Configurações (engrenagem), com uma prévi
   novos.
 - **Servidor:**
   - colunas novas no usuário;
-  - `PATCH /users/@me/profile` (sobre e estilo do nome);
+  - `PATCH /users/@me/profile` (sobre, estilo do nome e, da spec `nome-exibido`, o nome exibido);
   - `PUT /users/@me/avatar` e `DELETE /users/@me/avatar`;
   - `GET /avatars/{id}`, a imagem servida pelo próprio servidor;
   - evento `USER_UPDATE` no WebSocket para os servidores em comum.
@@ -194,7 +197,7 @@ o código de erro certo, e nada é gravado:
 ## Issues (a quebrar depois da triagem)
 
 1. Servidor: colunas e `PATCH /users/@me/profile` (sobre e estilo do nome), `USER_UPDATE`, com os
-   testes do sobre e do estilo.
+   testes do sobre e do estilo. Divide a rota e o evento com a issue 1 do `nome-exibido`.
 2. Servidor: o pipeline do avatar (validação, re-codificação, guarda e entrega), com todos os
    testes de segurança, mais o alvo de fuzzing e o ADR do acesso.
 3. Desktop: a aba Perfil nas Configurações, com prévia, envio do avatar e edição do sobre e do
