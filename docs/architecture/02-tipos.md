@@ -102,7 +102,7 @@ classDiagram
     main ..> AppState : cria com o PgPool
     main ..> routes : router(state)
     routes ..> health : GET /health
-    health ..> AppState : usa state.db
+    health ..> AppState : usa state.db, state.rooms e state.livekit_health
     health ..> HealthResponse : devolve
     routes ..> auth : /auth/* e /users/@me
     class guilds_channels_messages {

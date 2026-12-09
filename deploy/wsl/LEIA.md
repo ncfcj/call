@@ -632,3 +632,59 @@ New-NetFirewallHyperVRule -Name CallGrafana -DisplayName "Call Grafana" -Directi
 ```
 
 Teste do outro PC: neste aqui, o IP da rede não alcança o WSL (só o `localhost`).
+
+## 7. O monitor de fora (issue 07)
+
+Um serviço na internet chama o `https://callserver.com.br/health` a cada 3 minutos e manda um
+e-mail quando o Call cai. Ele vê o PC desligado, o WSL parado, o túnel fora, o banco fora e a voz
+fora: o `/health` só diz `"status":"ok"` quando o banco e o LiveKit respondem.
+
+O escolhido é o **Better Stack**, no plano grátis (escolha de 09/12/2026): 10 monitores e
+heartbeats, checagem a cada 3 minutos, alerta por e-mail, e o heartbeat cobre o ping do backup
+(4.2). O UptimeRobot grátis tem mais monitores, mas checa a cada 5 minutos e não tem heartbeat.
+
+### 7.1 O monitor do `/health`
+
+1. Crie a conta em **betterstack.com** (plano Free, sem cartão), com o e-mail que deve receber
+   os alertas.
+2. **Uptime → Monitors → Create monitor**:
+   - **Alert us when:** "URL doesn't contain a keyword" (a URL não contém a palavra-chave);
+   - **URL:** `https://callserver.com.br/health`;
+   - **Keyword:** `"status":"ok"` (com as aspas);
+   - **Check frequency:** 3 minutos (o menor do plano grátis);
+   - **On-call escalation:** e-mail.
+3. Salve. Em poucos minutos o monitor fica verde (**Up**).
+
+Por que a palavra-chave, e não só "a página responde": o `/health` responde 200 mesmo com o banco
+ou a voz fora (com `"status":"degraded"`), para mostrar o que caiu. Abra o endereço no navegador
+para ver: `"database":false` é o banco, `"livekit":false` é a voz.
+
+### 7.2 O heartbeat do backup
+
+1. **Uptime → Heartbeats → Create heartbeat**: nome `backup do Call`, **Expect a heartbeat every**
+   1 dia, **with a grace period of** 6 horas (o backup das 4h roda mais tarde se o PC estava
+   desligado), alerta por e-mail.
+2. Copie a URL do heartbeat e, no Ubuntu, cole no `~/call-env/backup.env`, tirando o `#` da linha:
+
+   ```bash
+   nano ~/call-env/backup.env   # CALL_BACKUP_PING_URL=https://uptime.betterstack.com/api/v1/heartbeat/...
+   sudo systemctl start call-backup
+   ```
+
+3. O heartbeat fica verde. Se um dia o backup falhar ou não rodar, chega o e-mail.
+
+A URL do heartbeat é um segredo pequeno (quem a tem marca o backup como feito): não a ponha no git.
+
+### 7.3 Conferir
+
+No Ubuntu, pare a API e espere o e-mail (entre 3 e 6 minutos); depois suba de novo e espere o
+e-mail de volta:
+
+```bash
+cd ~/call/deploy/wsl && docker compose stop server
+# espere o alerta
+docker compose start server
+```
+
+Para a voz: `docker compose stop livekit` (ou `livekit.sh`), o mesmo alerta, e `start` de novo.
+O `/health` guarda a resposta do LiveKit por 30 segundos.

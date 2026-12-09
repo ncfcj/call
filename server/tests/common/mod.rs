@@ -6,7 +6,10 @@ use std::{
     future::Future,
     net::SocketAddr,
     pin::Pin,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use axum::{
@@ -48,6 +51,10 @@ pub fn router(state: AppState) -> Router {
 #[derive(Default)]
 pub struct FakeRooms {
     pub removed: Mutex<Vec<(String, String)>>,
+    /// Liga para o `ping` falhar, como um LiveKit fora do ar.
+    pub down: AtomicBool,
+    /// Quantas vezes o `ping` foi chamado.
+    pub pings: Mutex<u32>,
 }
 
 impl FakeRooms {
@@ -64,6 +71,12 @@ impl RoomAdmin for FakeRooms {
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> {
         self.removed.lock().unwrap().push((channel.to_string(), user.to_string()));
         Box::pin(async { Ok(()) })
+    }
+
+    fn ping(&self) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> {
+        *self.pings.lock().unwrap() += 1;
+        let down = self.down.load(Ordering::Relaxed);
+        Box::pin(async move { if down { anyhow::bail!("fora do ar") } else { Ok(()) } })
     }
 }
 

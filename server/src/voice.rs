@@ -1,7 +1,11 @@
 //! LiveKit: tokens e webhooks, assinados e conferidos aqui com a chave da API, e a remoção de
 //! alguém de uma sala, a única chamada à API do LiveKit.
 
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{
+    future::Future,
+    pin::Pin,
+    time::{Duration, Instant},
+};
 
 use livekit_api::{
     access_token::{AccessToken, TokenVerifier, VideoGrants},
@@ -95,6 +99,49 @@ pub trait RoomAdmin: Send + Sync {
         channel: ChannelId,
         user: UserId,
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
+
+    /// Confere se o LiveKit responde e aceita a chave: lista as salas, uma chamada autenticada.
+    fn ping(&self) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
+}
+
+/// Quanto o `/health` espera o LiveKit responder.
+pub const LIVEKIT_PING_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Por quanto tempo o `/health` reaproveita a última resposta do LiveKit. O `/health` é público:
+/// sem isso, cada chamada de fora viraria uma chamada ao LiveKit.
+pub const LIVEKIT_PING_CACHE: Duration = Duration::from_secs(30);
+
+/// A última conferência do LiveKit, para o `/health`.
+#[derive(Default)]
+pub struct LiveKitHealth {
+    /// O lock do tokio segura quem chega durante uma conferência: uma chamada ao LiveKit por vez.
+    last: tokio::sync::Mutex<Option<(Instant, bool)>>,
+}
+
+impl LiveKitHealth {
+    /// `true` quando o LiveKit respondeu dentro do prazo, conferido no máximo a cada
+    /// [`LIVEKIT_PING_CACHE`].
+    pub async fn up(&self, rooms: &dyn RoomAdmin) -> bool {
+        let mut last = self.last.lock().await;
+        if let Some((at, up)) = *last
+            && at.elapsed() < LIVEKIT_PING_CACHE
+        {
+            return up;
+        }
+        let up = match tokio::time::timeout(LIVEKIT_PING_TIMEOUT, rooms.ping()).await {
+            Ok(Ok(())) => true,
+            Ok(Err(err)) => {
+                tracing::warn!(error = %err, "o LiveKit não respondeu ao /health");
+                false
+            }
+            Err(_) => {
+                tracing::warn!("o LiveKit passou do prazo do /health");
+                false
+            }
+        };
+        *last = Some((Instant::now(), up));
+        up
+    }
 }
 
 impl RoomAdmin for LiveKit {
@@ -108,6 +155,17 @@ impl RoomAdmin for LiveKit {
         Box::pin(async move {
             let res = rooms.remove_participant(&channel.to_string(), &user.to_string()).await;
             removal_outcome(res.map_err(|err| err.to_string()))
+        })
+    }
+
+    fn ping(&self) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> {
+        let rooms = RoomClient::with_api_key(&self.url, &self.api_key, &self.api_secret);
+        Box::pin(async move {
+            rooms
+                .list_rooms(Vec::new())
+                .await
+                .map(drop)
+                .map_err(|err| anyhow::anyhow!("o LiveKit não listou as salas: {err}"))
         })
     }
 }
