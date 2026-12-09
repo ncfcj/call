@@ -39,7 +39,7 @@ confirmar ou trocar.
 | 10 | Imagens no chat | `imagens-no-chat/spec.md` | A mais pedida num chat. Começa pelo ADR 0003 de armazenamento, no disco de casa, que também serve ao 33 |
 | 33 | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | Divide a tabela, as rotas e o ADR com o 10; sai logo depois dele, ou junto. needs-triage |
 | 9 | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | Reaproveita o pipeline seguro de imagem do 10; sai junto do nome exibido |
-| 9 | Nome exibido editável nas Configurações; cadastro sem ele; trocar o `@` e o login | `nome-exibido/spec.md` (PR 109) | Junto do perfil; o login separado já saiu na v0.23.0. needs-triage |
+| 9 | Nome exibido editável nas Configurações; cadastro sem ele; trocar o `@` e o login | `nome-exibido/spec.md` | Junto do perfil; o login separado já saiu na v0.23.0. needs-triage |
 | 32 | App na bandeja do sistema: abrir o Call e sair da conta pelo ícone perto do relógio | `bandeja-do-sistema/spec.md` | Pedido seu; sem ela, fechar a janela perde mensagens e chamadas. needs-triage; fase 1 só o ícone e o menu. O sair da conta segue o 41 |
 | 34 | Links no chat | `links-no-chat/spec.md` | Pequena e esperada em qualquer chat. needs-triage |
 | 29 | Visual dos canais: o resto (tokens, estados, ícones, o bloco da chamada) | `visual-dos-canais/spec.md` | Depois das escolhas do 28; o bloco já nasce pronto para o vídeo. needs-triage |
