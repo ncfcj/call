@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <tchar.h>
 
+#include <cstdlib>
 #include <iomanip>
 #include <iterator>
 #include <string>
@@ -902,9 +903,24 @@ HRESULT SetClientProperties(IAudioClient2* client) {
   }
   AudioClientProperties props = {0};
   props.cbSize = sizeof(AudioClientProperties);
-  // Real-time VoIP communication.
-  // TODO(henrika): other categories?
-  props.eCategory = AudioCategory_Communications;
+  // Patch do Call (som dos outros apps): AudioCategory_Communications fazia o Windows tratar a
+  // chamada como "atividade de comunicação" e abaixar os outros apps em 80% (no padrão do
+  // mmsys.cpl) assim que a saída começava a tocar, ou seja, com outra pessoa na chamada. O
+  // módulo antigo não pedia categoria nenhuma (AudioCategory_Other), e é o que volta a valer.
+  // O cancelamento de eco continua sendo o do WebRTC (aec-do-windows.patch).
+  props.eCategory = AudioCategory_Other;
+  // Diagnóstico (issue 14): CALL_TESTE_CATEGORIA=comunicacao, jogo ou midia troca a categoria,
+  // para comparar no Windows de quem reportou.
+  if (const char* teste = std::getenv("CALL_TESTE_CATEGORIA")) {
+    const std::string categoria(teste);
+    if (categoria == "comunicacao") {
+      props.eCategory = AudioCategory_Communications;
+    } else if (categoria == "jogo") {
+      props.eCategory = AudioCategory_GameChat;
+    } else if (categoria == "midia") {
+      props.eCategory = AudioCategory_Media;
+    }
+  }
   // Hardware-offloaded audio processing allows the main audio processing tasks
   // to be performed outside the computer's main CPU. Check support and log the
   // result but hard-code `bIsOffload` to FALSE for now.

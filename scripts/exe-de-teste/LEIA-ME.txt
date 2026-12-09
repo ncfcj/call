@@ -1,0 +1,15 @@
+﻿Call - versão de teste (som dos outros apps abaixando na chamada)
+
+1. Feche o Call instalado (também o ícone perto do relógio).
+2. Deixe uma música ou um jogo tocando.
+3. Abra "1 - Call normal.bat" e entre numa chamada com outra pessoa por 1 ou 2 minutos.
+   Anote se o som da música abaixou.
+4. Feche esse Call (também perto do relógio), abra "2 - Call com o audio antigo.bat" e repita.
+   Anote de novo se abaixou.
+5. Teste rápido do Windows: Win+R, digite mmsys.cpl, aba "Comunicações", marque
+   "Não fazer nada", OK, e repita o passo 3. Depois volte para a opção que estava.
+6. Mande para o suporte as três anotações e os arquivos log.txt e log.old.txt (se existir) da
+   pasta %APPDATA%\Call (cole esse caminho no Explorer).
+
+O Windows pode avisar que o app não é reconhecido: clique em "Mais informações" e
+"Executar assim mesmo". Esta versão usa a sua conta e configurações de sempre.

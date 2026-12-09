@@ -39,8 +39,12 @@ E o último, de novo no `AdmProxy` e no `build.rs`:
   traz só os cabeçalhos dele: o código vem do `webrtc-sdk/webrtc` no commit da biblioteca
   (`a545de4`), em `webrtc-sys/src/core_audio_win/` (licença BSD, com `LICENSE` e `PATENTS`), e
   compila no `build.rs`. O proxy esconde as entradas "Default - " e "Communication - " que o
-  módulo novo põe no começo da lista, e cada fluxo sai do ducking do Windows
-  (`SetDuckingPreference`, issue 13), que abaixava os outros apps em 80% na chamada. O `build.rs`
+  módulo novo põe no começo da lista, e os fluxos abrem na categoria `AudioCategory_Other`, não
+  em `Communications` (`SetClientProperties`, issue 14): com ela, o Windows abaixava os outros
+  apps em 80% assim que a saída tocava. Cada sessão também pede `SetDuckingPreference(TRUE)`
+  (issue 13), que só impede o Call de ser abaixado por outro app de chamada. Para diagnóstico,
+  `CALL_TESTE_ADM=antigo` força o módulo antigo e `CALL_TESTE_CATEGORIA` troca a categoria
+  (issue 14). O `build.rs`
   observa os `.cc`, para uma mudança neles recompilar. Ao atualizar o SDK, baixe de novo esses arquivos do commit
   novo do libwebrtc antes de reaplicar o patch.
 

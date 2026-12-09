@@ -50,10 +50,15 @@ index 1940150..c705434 100644
    webrtc::AudioTransport* audio_transport_ RTC_GUARDED_BY(worker_thread_) =
        nullptr;
 diff --git a/webrtc-sys/src/adm_proxy.cpp b/webrtc-sys/src/adm_proxy.cpp
-index 75f0d3c..ffff05c 100644
+index 75f0d3c..c35a05d 100644
 --- a/webrtc-sys/src/adm_proxy.cpp
 +++ b/webrtc-sys/src/adm_proxy.cpp
-@@ -23,6 +23,10 @@
+@@ -19,10 +19,15 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <cstdint>
++#include <cstdlib>
+ #include <cstring>
  
  #include "api/audio/audio_device.h"
  #include "api/audio/create_audio_device_module.h"
@@ -64,7 +69,7 @@ index 75f0d3c..ffff05c 100644
  #include "api/make_ref_counted.h"
  #include "rtc_base/checks.h"
  #include "rtc_base/logging.h"
-@@ -262,9 +266,28 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
+@@ -262,9 +267,32 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
                        << "Ensure ContextUtils.initialize() was called.";
      return false;
    }
@@ -76,7 +81,11 @@ index 75f0d3c..ffff05c 100644
 +  // usa: esta, a worker, que vive o processo todo.
 +  static webrtc::ScopedCOMInitializer* worker_com =
 +      new webrtc::ScopedCOMInitializer(webrtc::ScopedCOMInitializer::kMTA);
-+  if (worker_com->Succeeded()) {
++  // Diagnóstico (issue 14 de desktop-ajustes): CALL_TESTE_ADM=antigo força o módulo antigo, para
++  // comparar se o Windows abaixa os outros sons com ele também.
++  const char* teste_adm = std::getenv("CALL_TESTE_ADM");
++  const bool force_old = teste_adm && std::string(teste_adm) == "antigo";
++  if (!force_old && worker_com->Succeeded()) {
 +    platform_adm_ = webrtc::CreateWindowsCoreAudioAudioDeviceModule(
 +        env_, /*automatic_restart=*/true);
 +    device_offset_.store(platform_adm_ ? 2 : 0);
@@ -93,7 +102,7 @@ index 75f0d3c..ffff05c 100644
  
    if (!platform_adm_) {
      RTC_LOG(LS_ERROR) << "AdmProxy: CreateAudioDeviceModule returned nullptr";
-@@ -289,7 +312,7 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
+@@ -289,7 +317,7 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
    // Re-apply any device selection made before the ADM existed
    if (selected_playout_device_.has_value()) {
      if (auto* index = std::get_if<uint16_t>(&*selected_playout_device_)) {
@@ -102,7 +111,7 @@ index 75f0d3c..ffff05c 100644
      } else {
        platform_adm_->SetPlayoutDevice(
            std::get<WindowsDeviceType>(*selected_playout_device_));
-@@ -297,7 +320,7 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
+@@ -297,7 +325,7 @@ bool AdmProxy::EnsurePlatformAdmCreated() {
    }
    if (selected_recording_device_.has_value()) {
      if (auto* index = std::get_if<uint16_t>(&*selected_recording_device_)) {
@@ -111,7 +120,7 @@ index 75f0d3c..ffff05c 100644
      } else {
        platform_adm_->SetRecordingDevice(
            std::get<WindowsDeviceType>(*selected_recording_device_));
-@@ -529,6 +552,8 @@ bool AdmProxy::Initialized() const {
+@@ -529,6 +557,8 @@ bool AdmProxy::Initialized() const {
  
  int16_t AdmProxy::PlayoutDevices() {
    // In synthetic mode, there are no platform devices
@@ -120,7 +129,7 @@ index 75f0d3c..ffff05c 100644
    return WithPlatformAdm<int16_t>(0, [](webrtc::AudioDeviceModule& adm) {
      return adm.PlayoutDevices();
    });
-@@ -536,6 +561,8 @@ int16_t AdmProxy::PlayoutDevices() {
+@@ -536,6 +566,8 @@ int16_t AdmProxy::PlayoutDevices() {
  
  int16_t AdmProxy::RecordingDevices() {
    // In synthetic mode, there are no platform devices
@@ -129,7 +138,7 @@ index 75f0d3c..ffff05c 100644
    return WithPlatformAdm<int16_t>(0, [](webrtc::AudioDeviceModule& adm) {
      return adm.RecordingDevices();
    });
-@@ -545,7 +572,7 @@ int32_t AdmProxy::PlayoutDeviceName(uint16_t index,
+@@ -545,7 +577,7 @@ int32_t AdmProxy::PlayoutDeviceName(uint16_t index,
                                      char name[webrtc::kAdmMaxDeviceNameSize],
                                      char guid[webrtc::kAdmMaxGuidSize]) {
    return WithPlatformAdm<int32_t>(-1, [&](webrtc::AudioDeviceModule& adm) {
@@ -138,7 +147,7 @@ index 75f0d3c..ffff05c 100644
    });
  }
  
-@@ -553,7 +580,7 @@ int32_t AdmProxy::RecordingDeviceName(uint16_t index,
+@@ -553,7 +585,7 @@ int32_t AdmProxy::RecordingDeviceName(uint16_t index,
                                        char name[webrtc::kAdmMaxDeviceNameSize],
                                        char guid[webrtc::kAdmMaxGuidSize]) {
    return WithPlatformAdm<int32_t>(-1, [&](webrtc::AudioDeviceModule& adm) {
@@ -147,7 +156,7 @@ index 75f0d3c..ffff05c 100644
    });
  }
  
-@@ -562,7 +589,7 @@ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
+@@ -562,7 +594,7 @@ int32_t AdmProxy::SetPlayoutDevice(uint16_t index) {
      RTC_DCHECK_RUN_ON(worker_thread_);
      selected_playout_device_ = DeviceSelection(index);
      if (platform_adm_) {
@@ -156,7 +165,7 @@ index 75f0d3c..ffff05c 100644
      }
      return 0;
    });
-@@ -584,7 +611,7 @@ int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
+@@ -584,7 +616,7 @@ int32_t AdmProxy::SetRecordingDevice(uint16_t index) {
      RTC_DCHECK_RUN_ON(worker_thread_);
      selected_recording_device_ = DeviceSelection(index);
      if (platform_adm_) {
@@ -851,10 +860,10 @@ index 0000000..5318496
 +}  // namespace webrtc
 diff --git a/webrtc-sys/src/core_audio_win/core_audio_base_win.cc b/webrtc-sys/src/core_audio_win/core_audio_base_win.cc
 new file mode 100644
-index 0000000..4d4c91c
+index 0000000..10956d1
 --- /dev/null
 +++ b/webrtc-sys/src/core_audio_win/core_audio_base_win.cc
-@@ -0,0 +1,963 @@
+@@ -0,0 +1,964 @@
 +/*
 + *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
 + *
@@ -1393,8 +1402,9 @@ index 0000000..4d4c91c
 +  RTC_DLOG(LS_INFO) << "audio session state: " << SessionStateToString(state);
 +  RTC_DCHECK_EQ(state, AudioSessionStateInactive);
 +
-+  // Patch do Call (som dos outros apps): o fluxo é de comunicação, e o Windows, no padrão, abaixa
-+  // os outros sons em 80% enquanto ele toca (o jogo ficava baixo na chamada). Sai desse ducking.
++  // Patch do Call: a sessão do Call não é abaixada quando outro app abre uma chamada (Teams,
++  // Discord). Isso não impede o Call de abaixar os outros: quem fazia isso era a categoria
++  // Communications, trocada em SetClientProperties (core_audio_utility_win.cc).
 +  ComPtr<IAudioSessionControl2> session_control2;
 +  if (FAILED(audio_session_control.As(&session_control2)) ||
 +      FAILED(session_control2->SetDuckingPreference(TRUE))) {
@@ -2729,10 +2739,10 @@ index 0000000..f373c40
 +}  // namespace webrtc
 diff --git a/webrtc-sys/src/core_audio_win/core_audio_utility_win.cc b/webrtc-sys/src/core_audio_win/core_audio_utility_win.cc
 new file mode 100644
-index 0000000..38a6161
+index 0000000..88c60ba
 --- /dev/null
 +++ b/webrtc-sys/src/core_audio_win/core_audio_utility_win.cc
-@@ -0,0 +1,1524 @@
+@@ -0,0 +1,1540 @@
 +/*
 + *  Copyright (c) 2018 The WebRTC project authors. All Rights Reserved.
 + *
@@ -2749,6 +2759,7 @@ index 0000000..38a6161
 +#include <stdio.h>
 +#include <tchar.h>
 +
++#include <cstdlib>
 +#include <iomanip>
 +#include <iterator>
 +#include <string>
@@ -3637,9 +3648,24 @@ index 0000000..38a6161
 +  }
 +  AudioClientProperties props = {0};
 +  props.cbSize = sizeof(AudioClientProperties);
-+  // Real-time VoIP communication.
-+  // TODO(henrika): other categories?
-+  props.eCategory = AudioCategory_Communications;
++  // Patch do Call (som dos outros apps): AudioCategory_Communications fazia o Windows tratar a
++  // chamada como "atividade de comunicação" e abaixar os outros apps em 80% (no padrão do
++  // mmsys.cpl) assim que a saída começava a tocar, ou seja, com outra pessoa na chamada. O
++  // módulo antigo não pedia categoria nenhuma (AudioCategory_Other), e é o que volta a valer.
++  // O cancelamento de eco continua sendo o do WebRTC (aec-do-windows.patch).
++  props.eCategory = AudioCategory_Other;
++  // Diagnóstico (issue 14): CALL_TESTE_CATEGORIA=comunicacao, jogo ou midia troca a categoria,
++  // para comparar no Windows de quem reportou.
++  if (const char* teste = std::getenv("CALL_TESTE_CATEGORIA")) {
++    const std::string categoria(teste);
++    if (categoria == "comunicacao") {
++      props.eCategory = AudioCategory_Communications;
++    } else if (categoria == "jogo") {
++      props.eCategory = AudioCategory_GameChat;
++    } else if (categoria == "midia") {
++      props.eCategory = AudioCategory_Media;
++    }
++  }
 +  // Hardware-offloaded audio processing allows the main audio processing tasks
 +  // to be performed outside the computer's main CPU. Check support and log the
 +  // result but hard-code `bIsOffload` to FALSE for now.

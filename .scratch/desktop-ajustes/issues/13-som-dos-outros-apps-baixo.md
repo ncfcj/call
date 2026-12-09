@@ -2,6 +2,8 @@
 
 Status: resolved
 
+Não resolveu: a chamada com outra pessoa continuou abaixando os outros apps. Veja a issue 14.
+
 ## O problema
 
 Na chamada, o som do jogo e dos outros apps ficava bem mais baixo. Começou na 0.21.1.
