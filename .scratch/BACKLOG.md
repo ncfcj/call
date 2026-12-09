@@ -26,6 +26,7 @@ confirmar ou trocar.
 | --- | --- | --- | --- |
 | 40 | O som dos outros apps abaixa na chamada com outra pessoa | `desktop-ajustes/issues/14` | Bug que quem usa sente em toda chamada a dois. needs-info: espera as linhas "Ducking:" do log.txt de quem reportou |
 | 38 | Monitor externo do `/health`, com alerta | `servidor-em-casa/issues/07` | O servidor roda no PC de casa e hoje ninguém avisa se ele cair. needs-info: falta você escolher o serviço |
+| 41 | E-mail na conta, código por e-mail na entrada e sessões que não caem sozinhas | `email-e-2fa/spec.md` | Segurança da conta, e você pediu alta. ready-for-agent; ordem: 02 (sessões), 01 (Resend e DNS, com você), 03 a 07 |
 | 14 | `/health` conferindo o LiveKit | Plano de MVP, Fase 3 | Sem isso, o monitor do 38 não vê a voz caída; é pequeno [palpite] |
 | 28 | Refatoração visual: as suas escolhas (tema, ordem na tela, fontes, "servidor" ou "grupo", HTML) | `refatoracao-visual/spec.md` | São decisões, não código, e travam a Fase 6 (15), o 29 e a aparência (23). needs-info [palpite] |
 | 29 | Visual dos canais: contraste e textos (issue 2 da proposta) | `visual-dos-canais/spec.md` | Texto que hoje reprova no contraste (botão verde a 3,18:1); pequena e não espera a paleta [palpite] |
@@ -39,7 +40,7 @@ confirmar ou trocar.
 | 33 | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | Divide a tabela, as rotas e o ADR com o 10; sai logo depois dele, ou junto. needs-triage |
 | 9 | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | Reaproveita o pipeline seguro de imagem do 10; sai junto do nome exibido |
 | 9 | Nome exibido editável nas Configurações; cadastro sem ele; trocar o `@` e o login | `nome-exibido/spec.md` (PR 109) | Junto do perfil; o login separado já saiu na v0.23.0. needs-triage |
-| 32 | App na bandeja do sistema | `bandeja-do-sistema/spec.md` | Sem ela, fechar a janela perde mensagens e chamadas. needs-triage; spec em andamento |
+| 32 | App na bandeja do sistema: abrir o Call e sair da conta pelo ícone perto do relógio | `bandeja-do-sistema/spec.md` | Pedido seu; sem ela, fechar a janela perde mensagens e chamadas. needs-triage; fase 1 só o ícone e o menu. O sair da conta segue o 41 |
 | 34 | Links no chat | `links-no-chat/spec.md` | Pequena e esperada em qualquer chat. needs-triage |
 | 29 | Visual dos canais: o resto (tokens, estados, ícones, o bloco da chamada) | `visual-dos-canais/spec.md` | Depois das escolhas do 28; o bloco já nasce pronto para o vídeo. needs-triage |
 | 15 | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | Segue as escolhas do 28, que é a 6b e a 6c |
