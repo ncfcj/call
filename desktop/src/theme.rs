@@ -94,8 +94,10 @@ pub fn theme() -> Theme {
     )
 }
 
-/// O contraste entre duas cores opacas, pela fórmula do WCAG 2 (de 1 a 21).
-pub fn contrast(a: Color, b: Color) -> f32 {
+/// O contraste entre duas cores opacas, pela fórmula do WCAG 2 (de 1 a 21). Por ora só os testes
+/// usam; a `aparencia` vai usar para conferir os temas editados.
+#[cfg(test)]
+fn contrast(a: Color, b: Color) -> f32 {
     fn channel(c: f32) -> f32 {
         if c <= 0.039_28 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
     }
