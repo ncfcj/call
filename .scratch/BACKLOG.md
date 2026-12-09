@@ -39,6 +39,7 @@ reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec 
 | — | A definir | Links no chat | `links-no-chat/spec.md` | needs-triage; a spec sugere média |
 | — | A definir | Chamada privada direta (P2P) | `chamada-p2p/spec.md` | needs-triage |
 | — | A definir | Avaliar um API gateway (ou proxy com WAF) contra ataques | `api-gateway/spec.md` | Avaliação que termina num ADR; needs-triage |
+| — | A definir | Refatoração visual: tema, ordem na tela, fontes; notas de HTML em perfis e grupos com proteção contra XSS | `refatoracao-visual/spec.md` | needs-info: opções com recomendação, esperando você escolher. É a direção da Fase 6 (15); a issue 05 de `visual-dos-canais` e a `aparencia` dependem dela |
 | — | A definir | Repositório privado | `repo-privado/spec.md` | Decisão sua, sem pressa |
 | — | A definir | Servidor em casa: monitor do `/health` e destino dos erros; observabilidade com o Elastic | `servidor-em-casa/issues/07` e `11` | 07 espera você escolher o monitor (needs-info); 11 needs-triage |
 
