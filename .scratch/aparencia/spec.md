@@ -2,7 +2,8 @@
 
 Status: needs-triage
 Prioridade: baixa (23) — só cosmético; melhor depois do tema da Fase 6
-Depende de: nada (o estilo do nome, que os outros veem, está em `.scratch/perfil/`)
+Depende de: `refatoracao-visual` para os temas prontos e a lista de fontes (o estilo do nome, que
+os outros veem, está em `.scratch/perfil/`)
 
 ## Objetivo
 
@@ -44,7 +45,8 @@ Edição numa aba nova "Aparência" das Configurações (engrenagem).
   roda ou quadrado fica para depois, se o iced não tiver um pronto.
 - **Fonte de títulos e de mensagens:** da mesma lista fixa de fontes embutidas do perfil, mais
   "Padrão". Tamanho fica fora desta fase.
-- **Temas prontos:** "Escuro" (o de hoje) e "Claro", como pontos de partida antes de ajustar.
+- **Temas prontos:** o escuro e o claro decididos na `refatoracao-visual`, como pontos de partida
+  antes de ajustar.
 
 ## Fora do escopo
 
