@@ -1,6 +1,9 @@
 # O som dos outros apps ainda abaixa na chamada com outra pessoa
 
-Status: ready-for-human
+Status: needs-info
+
+O exe de teste com a categoria trocada não resolveu para quem reportou (08/12). A 0.23.2 entra com a
+troca e com o diagnóstico abaixo; falta o log de quem reportou para fechar a causa.
 
 ## O problema
 
@@ -32,3 +35,12 @@ outro app de chamada. O `vendor/saida-de-audio-do-windows.patch` é regerado.
 `scripts\teste-desktop-som-dos-outros-apps.ps1`, com a outra pessoa falando: com a opção em
 "Reduzir em 80%", a música continua no mesmo volume durante a chamada. No Mixer de volume do
 Windows, o slider do jogo não desce.
+
+## Diagnóstico
+
+`desktop/src/ducking.rs` registra um `IAudioVolumeDuckNotification`. Quando o Windows abaixa os
+outros sons, o `log.txt` ganha linhas "Ducking:" com a sessão de comunicação que disparou e
+todas as sessões abertas (dispositivo, processo, estado). Variáveis só para teste:
+`CALL_TESTE_ADM=antigo` força o módulo de áudio antigo e `CALL_TESTE_CATEGORIA`
+(`comunicacao`, `jogo`, `midia`) troca a categoria. O workflow "Exe de teste" gera o exe
+portátil com os atalhos de `scripts/exe-de-teste/`.

@@ -42,7 +42,9 @@ E o último, de novo no `AdmProxy` e no `build.rs`:
   módulo novo põe no começo da lista, e os fluxos abrem na categoria `AudioCategory_Other`, não
   em `Communications` (`SetClientProperties`, issue 14): com ela, o Windows abaixava os outros
   apps em 80% assim que a saída tocava. Cada sessão também pede `SetDuckingPreference(TRUE)`
-  (issue 13), que só impede o Call de ser abaixado por outro app de chamada. O `build.rs`
+  (issue 13), que só impede o Call de ser abaixado por outro app de chamada. Para diagnóstico,
+  `CALL_TESTE_ADM=antigo` força o módulo antigo e `CALL_TESTE_CATEGORIA` troca a categoria
+  (issue 14). O `build.rs`
   observa os `.cc`, para uma mudança neles recompilar. Ao atualizar o SDK, baixe de novo esses arquivos do commit
   novo do libwebrtc antes de reaplicar o patch.
 

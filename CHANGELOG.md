@@ -7,7 +7,7 @@ existir.
 
 ## 0.23.2
 
-- Na chamada com outras pessoas, o som do jogo e dos outros apps não fica mais baixo. A 0.22.2 só resolvia com você sozinho na voz.
+- O Call deixa de pedir ao Windows o modo de chamada no áudio, que abaixava o som do jogo e dos outros apps. Se ainda abaixar com você, mande o log.txt: o app agora anota quando o Windows faz isso.
 
 ## 0.23.1
 
