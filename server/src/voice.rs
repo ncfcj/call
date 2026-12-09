@@ -124,7 +124,7 @@ impl LiveKitHealth {
     pub async fn up(&self, rooms: &dyn RoomAdmin) -> bool {
         let mut last = self.last.lock().await;
         if let Some((at, up)) = *last
-            && at.elapsed() < LIVEKIT_PING_CACHE
+            && still_fresh(at.elapsed())
         {
             return up;
         }
@@ -168,6 +168,11 @@ impl RoomAdmin for LiveKit {
                 .map_err(|err| anyhow::anyhow!("o LiveKit não listou as salas: {err}"))
         })
     }
+}
+
+/// A resposta guardada ainda vale: tem menos de [`LIVEKIT_PING_CACHE`].
+fn still_fresh(age: Duration) -> bool {
+    age < LIVEKIT_PING_CACHE
 }
 
 /// Quem já não estava na sala conta como removido. O `livekit-api` não exporta o tipo com o
@@ -268,5 +273,12 @@ mod tests {
         let text = format!("{:?}", livekit());
         assert!(text.contains("chave") && text.contains("ws://lk"));
         assert!(!text.contains("segredo-do-livekit"));
+    }
+
+    #[test]
+    fn livekit_answer_is_reused_for_30_seconds() {
+        assert!(still_fresh(Duration::ZERO));
+        assert!(still_fresh(LIVEKIT_PING_CACHE - Duration::from_millis(1)));
+        assert!(!still_fresh(LIVEKIT_PING_CACHE));
     }
 }
