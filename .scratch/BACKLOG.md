@@ -33,6 +33,7 @@ reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec 
 | — | Média (sugerida) | Visual dos canais de texto e de voz (revisão pelas regras do Hallmark) | `visual-dos-canais/spec.md` | needs-triage; parte da Fase 6 (15). O tema e as fontes vêm da spec da refatoração visual |
 | — | Média | Medidor do microfone fora da chamada | `limiar-do-microfone/issues/03` | needs-triage |
 | — | A definir | Chamada privada: o toque que quem liga escolhe | `chamada-privada/issues/04` | needs-triage |
+| — | Alta (sugerida) | E-mail na conta, código por e-mail na entrada e sessões que não caem sozinhas | `email-e-2fa/spec.md` | needs-triage; 5 perguntas no fim da spec. A issue 02 (sessões) sai sem depender do e-mail |
 | — | A definir | Nome de login separado do nome público | `nome-de-login/spec.md` | needs-triage; a spec diz alta (segurança) |
 | — | A definir | App na bandeja do sistema | `bandeja-do-sistema/spec.md` | needs-triage |
 | — | A definir | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | needs-triage; a spec sugere média, junto do 10. Divide com o 10 o ADR de armazenamento, agora no disco de casa |
