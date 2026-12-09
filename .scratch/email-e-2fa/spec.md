@@ -1,7 +1,7 @@
 # E-mail na conta, código por e-mail no login e sessões que não caem sozinhas
 
-Status: needs-triage
-Prioridade: alta (segurança; sugestão a confirmar na triagem)
+Status: ready-for-agent (triada em 09/12/2026; a issue 01 tem passos do Nilton)
+Prioridade: alta (segurança)
 Depende de: o ADR 0004 do envio de e-mail (issue 01 abaixo) e uma conta num serviço de envio.
 Vai junto de: `nome-exibido/spec.md` (o cadastro e a aba Conta), `perfil/spec.md` (a aba Conta),
 `nome-de-login/spec.md` (já entregue na v0.23.0; esta spec fecha o "sem login por e-mail" de lá).
@@ -33,8 +33,7 @@ voltaria a ser metade da credencial (ver `nome-de-login/spec.md`, "Problema"). C
 e-mail o risco cai, mas a senha volta a ficar exposta a quem tenta senhas vazadas contra um nome
 conhecido, e cada tentativa certa manda um e-mail de código para a vítima.
 
-**A confirmar com o Nilton.** Se a intenção for mesmo o `@` público, a spec muda pouco (a busca do
-login olha uma coluna a mais), mas a recomendação é não fazer.
+**Confirmado pelo Nilton (09/12/2026):** "username" é o login privado. O `@` público não entra.
 
 ## O que existe hoje (conferido no código em 09/12/2026)
 
@@ -491,3 +490,17 @@ Nilton que podem andar em paralelo.
 4. Serviço de envio: **Resend** (recomendado), Brevo ou SES? E o remetente
    `nao-responda@avisos.callserver.com.br`?
 5. Web: desligar o cadastro e manter só a entrada com código (recomendado), ou o mínimo completo?
+
+## Comments
+
+**Triagem (09/12/2026), respostas do Nilton às perguntas acima:**
+
+1. "Username" na entrada é o **login privado**. O `@` público não serve para entrar.
+2. Contas antigas: a tela "Adicione seu e-mail" é **obrigatória já** na primeira abertura do app
+   novo, sem deslogar ninguém.
+3. Aceitas as recomendações: **365 dias** de sessão parada, sem limite absoluto; envio pelo
+   **Resend** com o remetente `nao-responda@avisos.callserver.com.br`; na **web**, o cadastro é
+   desligado e fica só a entrada com o código.
+
+Os demais números marcados como [palpite] (validade e tentativas do código, limites, janela de
+reuso de 2 min) ficam como estão até alguma medição ou reclamação pedir outros.
