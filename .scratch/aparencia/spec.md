@@ -86,6 +86,8 @@ Edição numa aba nova "Aparência" das Configurações (engrenagem).
 
 1. Tema em tempo de execução: as constantes viram um `Theme` passado ao `view`, sem mudar nada na
    tela. O teste é ver o app igual a antes.
+   A issue 01 da `visual-dos-canais` já junta as cores soltas do `chat.rs` em constantes do
+   `theme.rs`; esta parte dali.
 2. Gravar e ler o tema no `config.txt`, com os testes de unidade.
 3. A aba Aparência: cores, fontes de títulos e mensagens, prévia, temas prontos, aviso de
    contraste e "Voltar ao padrão".
