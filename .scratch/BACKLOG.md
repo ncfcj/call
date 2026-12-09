@@ -30,6 +30,7 @@ reaproveitados). A prioridade também está na linha `Prioridade:` de cada spec 
 | 25 | Baixa | Acesso à tela compartilhada | `acesso-a-tela-compartilhada/spec.md` | Depois do 18 |
 | 26 | Baixa | Jogo remoto | `jogo-remoto/spec.md` | Depois do 25 |
 | 27 | Baixa | Métricas, alertas e painel; trocar o `chrono` | Plano de MVP, Fase 3 e "Pendências conhecidas" | O painel da voz (Grafana) já existe no PC |
+| — | Média (sugerida) | Visual dos canais de texto e de voz (revisão pelas regras do Hallmark) | `visual-dos-canais/spec.md` | needs-triage; parte da Fase 6 (15). O tema e as fontes vêm da spec da refatoração visual |
 | — | Média | Medidor do microfone fora da chamada | `limiar-do-microfone/issues/03` | needs-triage |
 | — | A definir | Chamada privada: o toque que quem liga escolhe | `chamada-privada/issues/04` | needs-triage |
 | — | A definir | Nome de login separado do nome público | `nome-de-login/spec.md` | needs-triage; a spec diz alta (segurança) |
