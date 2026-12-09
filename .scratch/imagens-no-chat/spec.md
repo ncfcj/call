@@ -75,7 +75,7 @@ seu `kind`.
 ## O prazo das imagens
 
 A spec de arquivos propõe `ATTACHMENT_TTL_DAYS` (padrão 7 dias **[palpite]**) para os arquivos, e
-perguntou se as imagens seguem esse prazo ou o das mensagens. Proposta desta spec **[palpite]**:
+perguntou se as imagens seguem esse prazo ou o das mensagens. **Decidido pelo Nilton em 09/12/2026:**
 
 - **A imagem dura o mesmo que a mensagem** (`MESSAGE_TTL_DAYS`, 30 dias). Ela faz parte da
   conversa: uma mensagem "olha isso" sem a foto perde o sentido.
@@ -84,9 +84,6 @@ perguntou se as imagens seguem esse prazo ou o das mensagens. Proposta desta spe
   por dia ocupa ~20 MB por dia, ~600 MB no prazo de 30 dias.
 - **Na prática:** a faxina de anexos só vence os de `kind = 'file'`. A linha da imagem (e os
   bytes) somem quando a mensagem expira; a faxina apaga os bytes dos anexos cuja mensagem sumiu.
-- **Se o Nilton preferir o prazo curto,** a imagem ganha o mesmo estado "expirada" dos arquivos:
-  `410 Gone` na entrega e "imagem expirada" no histórico, com o tamanho. É uma condição a mais na
-  faxina, nada além disso.
 - **Cota:** as imagens contam na mesma cota do disco (`ATTACHMENT_MAX_GB`) e na cota por pessoa da
   spec de arquivos. Passando da cota, o envio recebe `507`.
 
@@ -328,7 +325,7 @@ nada é gravado (nem no `Storage` em memória):
 - o pendente com mais de 1 hora some na faxina;
 - passando da cota, `507`;
 - com o relógio além de `ATTACHMENT_TTL_DAYS` e aquém de `MESSAGE_TTL_DAYS`, a imagem continua
-  disponível (ou expira, conforme a decisão sobre o prazo);
+  disponível;
 - a mensagem expirada leva a imagem e a miniatura junto, no banco e no disco, e o `GET` passa a dar
   `404`;
 - os cabeçalhos de segurança estão presentes em toda resposta de `GET /attachments/...`;
@@ -361,8 +358,8 @@ médio de uma foto de celular depois da re-codificação, anotados na issue.
 
 ## Issues (a quebrar depois da triagem)
 
-0. **ADR 0003 de armazenamento:** é a issue 01 de `arquivos-no-chat`, dividida com esta spec. Vale
-   decidir ali também o prazo das imagens (ver "O prazo das imagens").
+0. **ADR 0003 de armazenamento:** é a issue 01 de `arquivos-no-chat`, dividida com esta spec. O
+   prazo das imagens já está decidido: o mesmo da mensagem.
 1. **Servidor, o pipeline de imagem:** o módulo isolado de validação e re-codificação, com os
    testes de arquivos maliciosos e o fuzzing, ainda sem rotas. Se o avatar da spec `perfil` vier
    antes, reaproveita o dele.
