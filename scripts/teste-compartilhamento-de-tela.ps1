@@ -77,7 +77,7 @@ Confirm-Step "na $bia, a tela virou o navegador sozinha, com o som do vídeo, se
 Write-Host ""
 Write-Host "4. O volume da transmissão." -ForegroundColor Cyan
 Write-Host "   Na $bia, clique com o botão direito na $ana embaixo do canal 'Geral', na coluna da esquerda."
-Confirm-Step "o menu tem 'VOLUME DO USUÁRIO' e, embaixo, 'VOLUME DA TRANSMISSÃO'"
+Confirm-Step "o menu tem 'Volume do usuário' e, embaixo, 'Volume da transmissão'"
 Write-Host "   Arraste o da transmissão até 0%."
 Confirm-Step "o som do vídeo sumiu na $bia e a voz da $ana continua (fale algo na $ana)"
 Write-Host "   Volte a transmissão para 100% e feche o menu."

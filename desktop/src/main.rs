@@ -803,7 +803,7 @@ fn update_screen<'a>(
     .spacing(20);
     let notes = update::notes(found);
     if !notes.is_empty() {
-        let label = text("NOVIDADES").size(12).font(chat::bold()).color(theme::MUTED);
+        let label = text("Novidades").size(13).font(chat::bold()).color(theme::MUTED);
         body = body.push(column![label, notes_list(notes)].spacing(8));
     }
     body = body.push(status);

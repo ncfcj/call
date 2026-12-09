@@ -76,7 +76,7 @@ Write-Host "1. No app, entre com a sua conta e abra Amigos (o primeiro ícone da
 $eu = (Read-Host "Qual é o seu nome de usuário (o do login)").Trim().ToLower()
 $r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token $lu)
 Test-Step "a $lu pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
-Write-Host "   Aceite o pedido da $lu e clique nela, em 'MENSAGENS DIRETAS'."
+Write-Host "   Aceite o pedido da $lu e clique nela, em 'Mensagens diretas'."
 Read-Host "Enter quando a conversa com a $lu estiver aberta" | Out-Null
 $amigos = @((Invoke-Api GET "/friends" $null (Get-Token $lu)).Body | Where-Object { $_.relation -eq "friend" })
 Test-Step "para a lu, vocês são amigos" ($amigos.Count -eq 1)
@@ -144,7 +144,7 @@ Confirm-Step "o headset ficou vermelho e cortado, e o microfone continua vermelh
 Write-Host "   Clique no headset e, se o microfone continuar cortado, nele também."
 Confirm-Step "os dois voltaram ao cinza, sem o corte"
 Confirm-Step "o painel embaixo da coluna mostra 'Voz conectada', 'Em chamada com $lu' e o telefone deitado vermelho"
-Write-Host "   Clique com o botão direito na $lu, em 'MENSAGENS DIRETAS'."
+Write-Host "   Clique com o botão direito na $lu, em 'Mensagens diretas'."
 Confirm-Step "o menu não tem 'Ligar' (vocês já estão em chamada), só 'Enviar mensagem' e 'Desfazer amizade'"
 Write-Host "   Feche o menu (Esc ou clique fora)."
 Write-Host "   Fale alguma coisa: o contorno do seu bloco acende em verde enquanto você fala."
@@ -217,7 +217,7 @@ Confirm-Step "o menu tem 'Ligar' em verde claro com um telefone branco num quadr
 Write-Host "   Clique em 'Enviar mensagem'."
 Confirm-Step "abriu a tela de Amigos com a conversa da $lu"
 $ws = Connect-Robo
-Write-Host "   Clique com o botão direito na $lu, em 'MENSAGENS DIRETAS', e depois em 'Ligar'."
+Write-Host "   Clique com o botão direito na $lu, em 'Mensagens diretas', e depois em 'Ligar'."
 $ev = Receive-Call $ws 50000
 Test-Step "a lu recebe o CALL_RING de você" ($ev.t -eq "CALL_RING" -and $ev.d.caller.id -eq $euId) "($($ev | ConvertTo-Json -Compress -Depth 4))"
 Test-Step "a lu recusa (204)" ((Call-Api "/decline") -eq 204)

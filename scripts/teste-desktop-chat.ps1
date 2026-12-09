@@ -29,7 +29,7 @@ $convite = Read-Host "Código de convite"
 
 Write-Host ""
 Write-Host "3. O robô vai entrar, digitar e mandar uma mensagem. Responda algumas vezes." -ForegroundColor Cyan
-Write-Host "   Crie um canal de texto: no campo 'Novo canal' (embaixo de CANAIS DE VOZ), digite um nome"
+Write-Host "   Crie um canal de texto: no campo 'Novo canal' (embaixo de Canais de voz), digite um nome"
 Write-Host "   e clique em '+', com 'voz' desmarcado. Fique nele enquanto o robô responde no # geral."
 & "$PSScriptRoot\teste-client.ps1" -Convite $convite -Api $Api -Minutos 2
 
@@ -37,7 +37,7 @@ $itens = @(
     "o robô apareceu online na lista de membros e foi para offline quando saiu",
     "apareceu 'robo... está digitando...' embaixo das mensagens",
     "a mensagem do robô e os ecos chegaram sem recarregar nada",
-    "o # geral ganhou o '•' de não lido enquanto você estava no outro canal"
+    "o # geral ficou em negrito (não lido) enquanto você estava no outro canal"
 )
 foreach ($item in $itens) {
     $resposta = Read-Host "Confere: $($item)? (s/n)"

@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.23.3
+
+- Textos mais fáceis de ler: os botões verde e vermelho ficaram mais escuros, o cinza dos textos atenuados ficou mais claro e os títulos das seções deixaram de ser todos em maiúsculas.
+- O canal com mensagem nova aparece em negrito, no lugar do ponto ao lado do nome.
+
 ## 0.23.2
 
 - O Call deixa de pedir ao Windows o modo de chamada no áudio, que abaixava o som do jogo e dos outros apps. Se ainda abaixar com você, mande o log.txt: o app agora anota quando o Windows faz isso.

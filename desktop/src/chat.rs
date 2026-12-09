@@ -3077,13 +3077,13 @@ impl Chat {
         Some(menu_at(at, height, move || {
             let mut col = column![
                 text(name.clone()).font(bold()),
-                heading("VOLUME DO USUÁRIO"),
+                heading("Volume do usuário"),
                 volume_slider(identity.clone(), volume),
             ]
             .spacing(4);
             if let Some((level, key)) = &stream {
                 col = col
-                    .push(heading("VOLUME DA TRANSMISSÃO"))
+                    .push(heading("Volume da transmissão"))
                     .push(volume_slider(key.clone(), *level));
             }
             if let Some(msg) = watch.clone() {
@@ -3281,7 +3281,7 @@ impl Chat {
                     }
                 }
                 MenuStep::Timeout => {
-                    col = col.push(heading("TIMEOUT POR"));
+                    col = col.push(heading("Timeout por"));
                     for (label, duration) in TIMEOUTS {
                         col = col.push(menu_item(label, moderate(Mod::Timeout(duration)), false));
                     }
@@ -3433,7 +3433,7 @@ impl Chat {
         let gear = svg(svg::Handle::from_memory(include_bytes!("../assets/gear.svg")))
             .width(24)
             .height(24)
-            .style(|_, _| svg::Style { color: Some(iced::Color::BLACK) });
+            .style(|_, _| svg::Style { color: Some(iced::Color::WHITE) });
         let settings = button(center(gear))
             .width(48)
             .height(48)
@@ -3463,14 +3463,18 @@ impl Chat {
             }
             side = side.push(title);
             let channels = self.channels.get(&guild.id).map(Vec::as_slice).unwrap_or_default();
-            side = side.push(heading("CANAIS DE TEXTO"));
+            side = side.push(heading("Canais de texto"));
             let restricts = self.restrict_allowed(guild.id, RestrictionTarget::Role(Role::Member));
             for channel in channels.iter().filter(|c| c.kind == ChannelKind::Text) {
                 let active = self.selected_channel == Some(channel.id);
+                // Não lido: o nome em negrito e na cor cheia, sem ponto; lido: atenuado.
+                let label = text!("# {}", channel.name);
                 let label = if self.unread.contains(&channel.id) {
-                    text!("# {}  •", channel.name).font(bold())
+                    label.font(bold())
+                } else if active {
+                    label
                 } else {
-                    text!("# {}", channel.name)
+                    label.color(theme::MUTED)
                 };
                 let line = button(label)
                     .width(Length::Fill)
@@ -3483,7 +3487,7 @@ impl Chat {
                     line.into()
                 });
             }
-            side = side.push(heading("CANAIS DE VOZ"));
+            side = side.push(heading("Canais de voz"));
             let timeout = self.my_timeout(guild.id);
             for channel in channels.iter().filter(|c| c.kind == ChannelKind::Voice) {
                 let here = self.call.as_ref().is_some_and(|c| c.channel == channel.id);
@@ -4164,7 +4168,7 @@ impl Chat {
         }
         let mut col = column![header].spacing(8);
         if owner || self.my_role(id) == Role::Moderator {
-            col = col.push(heading("OPÇÕES")).push(options);
+            col = col.push(heading("Opções")).push(options);
         }
         // Sair (e, para o dono, excluir) fica logo abaixo das outras opções, com um respiro antes.
         let mut danger = row![].spacing(8);
@@ -4264,9 +4268,9 @@ impl Chat {
             column![
                 text("Moderação").size(20).font(bold()),
                 text(subtitle).size(13).color(theme::MUTED),
-                heading("OS MODERADORES PODEM"),
+                heading("Os moderadores podem"),
                 switches,
-                heading("MEMBROS"),
+                heading("Membros"),
                 search_box(&self.member_filter),
                 member_rows(any, rows.collect()),
                 row![
@@ -4925,7 +4929,7 @@ impl Chat {
         let icon = svg(svg::Handle::from_memory(include_bytes!("../assets/friends.svg")))
             .width(24)
             .height(24)
-            .style(|_, _| svg::Style { color: Some(iced::Color::BLACK) });
+            .style(|_, _| svg::Style { color: Some(iced::Color::WHITE) });
         let button = button(center(icon))
             .width(48)
             .height(48)
@@ -5130,7 +5134,7 @@ impl Chat {
             )
         };
         if !lists.incoming.is_empty() {
-            col = col.push(heading(format!("RECEBIDOS — {}", lists.incoming.len())));
+            col = col.push(heading_count("Recebidos", lists.incoming.len()));
             for r in &lists.incoming {
                 let id = r.user.id;
                 let actions = row![
@@ -5143,7 +5147,7 @@ impl Chat {
             }
         }
         if !lists.outgoing.is_empty() {
-            col = col.push(heading(format!("ENVIADOS — {}", lists.outgoing.len())));
+            col = col.push(heading_count("Enviados", lists.outgoing.len()));
             for r in &lists.outgoing {
                 let id = r.user.id;
                 let actions = pick(X, "Remover", Msg::CancelFriend(id), theme::danger_button);
@@ -5151,7 +5155,7 @@ impl Chat {
                     .push(mouse_area(friend_row(r, actions)).on_right_press(Msg::FriendMenu(id)));
             }
         }
-        col = col.push(heading("MENSAGENS DIRETAS"));
+        col = col.push(heading("Mensagens diretas"));
         if lists.friends.is_empty() {
             col = col.push(text("Seus amigos aparecem aqui.").size(12).color(theme::MUTED));
         }
@@ -5313,11 +5317,11 @@ impl Chat {
             }
         };
         let mut col = Column::new().spacing(6).padding(12);
-        col = col.push(heading(format!("ONLINE — {}", on.len())));
+        col = col.push(heading_count("Online", on.len()));
         for member in on {
             col = col.push(row_of(member, true));
         }
-        col = col.push(heading(format!("OFFLINE — {}", off.len())));
+        col = col.push(heading_count("Offline", off.len()));
         for member in off {
             col = col.push(row_of(member, false));
         }
@@ -5506,7 +5510,7 @@ fn count_badge<'a>(count: usize) -> Element<'a, Msg> {
     container(text(count.to_string()).size(11).font(bold()))
         .padding([1, 7])
         .style(|_| container::Style {
-            background: Some(theme::DANGER.into()),
+            background: Some(theme::DANGER_FILL.into()),
             text_color: Some(iced::Color::WHITE),
             border: Border { radius: 9.0.into(), ..Border::default() },
             ..container::Style::default()
@@ -5514,10 +5518,21 @@ fn count_badge<'a>(count: usize) -> Element<'a, Msg> {
         .into()
 }
 
+/// O cabeçalho de uma seção: em negrito, 13px e atenuado, sem caixa alta.
 fn heading<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Msg> {
-    container(text(label).size(12).font(bold()).color(theme::MUTED))
+    container(text(label).size(13).font(bold()).color(theme::MUTED))
         .padding(iced::Padding { top: 12.0, ..iced::Padding::ZERO })
         .into()
+}
+
+/// O cabeçalho com uma contagem: o nome da seção e, à direita, o número atenuado.
+fn heading_count<'a>(label: &'a str, count: usize) -> Element<'a, Msg> {
+    let line = row![
+        text(label).size(13).font(bold()).color(theme::MUTED).width(Length::Fill),
+        text(count.to_string()).size(13).color(theme::MUTED),
+    ]
+    .align_y(iced::Alignment::Center);
+    container(line).padding(iced::Padding { top: 12.0, ..iced::Padding::ZERO }).into()
 }
 
 /// Os prazos de timeout do menu de um membro.
@@ -5658,7 +5673,7 @@ fn round_button<'a>(
 /// O selo "AO VIVO" de quem compartilha a tela. Com `watch`, é o botão de assistir; o seu é só
 /// o aviso.
 fn live<'a>(watch: Option<Msg>) -> Element<'a, Msg> {
-    let label = text("AO VIVO").size(10).font(bold()).color(iced::Color::WHITE);
+    let label = text("AO VIVO").size(11).font(bold()).color(iced::Color::WHITE);
     match watch {
         Some(msg) => tip(
             button(label).padding([1, 6]).on_press(msg).style(theme::danger_button),
@@ -5668,7 +5683,7 @@ fn live<'a>(watch: Option<Msg>) -> Element<'a, Msg> {
         None => container(label)
             .padding([1, 6])
             .style(|_| container::Style {
-                background: Some(theme::DANGER.into()),
+                background: Some(theme::DANGER_FILL.into()),
                 border: Border { radius: 4.0.into(), ..Border::default() },
                 ..container::Style::default()
             })
@@ -6411,7 +6426,7 @@ fn created_invites_dialog(d: &InviteDialog) -> Element<'_, Msg> {
         });
         col = col.push(
             column![
-                heading("CONVITES ATIVOS"),
+                heading("Convites ativos"),
                 container(scrollable(Column::with_children(rows)))
                     .max_height(170.0)
                     .style(|_| section_style()),
@@ -6444,7 +6459,7 @@ fn created_invites_dialog(d: &InviteDialog) -> Element<'_, Msg> {
         });
         col = col.push(
             column![
-                heading("HISTÓRICO (30 DIAS)"),
+                heading("Histórico (30 dias)"),
                 container(column![
                     head,
                     scrollable(Column::with_children(rows)).height(Length::Shrink)

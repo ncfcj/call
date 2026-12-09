@@ -27,7 +27,7 @@ Write-Host ""
 Write-Host "1. No app, entre e escolha um servidor com um canal de voz (o 'Geral' já vem criado)." -ForegroundColor Cyan
 Write-Host "2. Na web ($Api), de outra rede (celular nos dados móveis), entre com outra conta"
 Write-Host "   no mesmo servidor e clique no canal de voz."
-Write-Host "3. No app, clique no canal de voz (o nome com '>' em CANAIS DE VOZ)."
+Write-Host "3. No app, clique no canal de voz (o nome com '>' em Canais de voz)."
 Write-Host "   Embaixo, o painel deve mostrar 'Voz conectada'. Fale e escute dos dois lados."
 Read-Host "Enter quando os dois estiverem na chamada"
 

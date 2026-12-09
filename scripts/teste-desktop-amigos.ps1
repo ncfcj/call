@@ -51,19 +51,19 @@ $sufixo = Get-Random -Maximum 99999
 foreach ($nome in "caio", "lia", "bia", "dona") { New-User "$nome$sufixo" | Out-Null }
 
 Write-Host "1. No app, entre com a sua conta e clique no primeiro ícone da barra da esquerda (Amigos)." -ForegroundColor Cyan
-Confirm-Step "na coluna dos canais apareceram o título 'Amigos' em negrito, sem contorno, um '+' azul e centralizado ao lado e 'MENSAGENS DIRETAS'; no meio, 'Pedidos de amizade'"
+Confirm-Step "na coluna dos canais apareceram o título 'Amigos' em negrito, sem contorno, um '+' azul e centralizado ao lado e 'Mensagens diretas'; no meio, 'Pedidos de amizade'"
 $eu = (Read-Host "Qual é o seu nome de usuário (o do login)").Trim().ToLower()
 
 Write-Host ""
 Write-Host "2. O caio vai te pedir amizade." -ForegroundColor Cyan
 $r = Invoke-Api POST "/friends/requests" @{ username = $eu } (Get-Token "caio$sufixo")
 Test-Step "o caio pede amizade (201)" ($r.Status -eq 201) "(status $($r.Status): $($r.Body.message))"
-Confirm-Step "na hora, o ícone de Amigos ganhou um ponto vermelho, o título Amigos um 1 vermelho, e o caio$sufixo apareceu em 'RECEBIDOS', com os botões Aceitar e Recusar"
+Confirm-Step "na hora, o ícone de Amigos ganhou um ponto vermelho, o título Amigos um 1 vermelho, e o caio$sufixo apareceu em 'Recebidos', com os botões Aceitar e Recusar"
 Write-Host "   Clique em 'Aceitar'."
 Read-Host "Enter quando tiver aceitado" | Out-Null
 Test-Step "para o caio, vocês são amigos" ((Get-Relation "caio$sufixo" $eu) -eq "friend")
-Confirm-Step "o ponto vermelho sumiu, e o caio está em 'MENSAGENS DIRETAS', com o nome apagado"
-Write-Host "   Clique com o botão esquerdo no caio, em 'MENSAGENS DIRETAS'."
+Confirm-Step "o ponto vermelho sumiu, e o caio está em 'Mensagens diretas', com o nome apagado"
+Write-Host "   Clique com o botão esquerdo no caio, em 'Mensagens diretas'."
 Confirm-Step "nenhum menu abriu: o caio ficou selecionado e o meio mostrou o começo da conversa com ele"
 Write-Host "   Clique no ícone de Amigos, na barra da esquerda, para voltar aos pedidos."
 
@@ -78,10 +78,10 @@ Write-Host ""
 Write-Host "4. Clique no '+' ao lado de Amigos, digite lia$sufixo e clique em 'Enviar pedido'." -ForegroundColor Cyan
 Read-Host "Enter quando tiver enviado" | Out-Null
 Test-Step "a lia recebeu o pedido" ((Get-Relation "lia$sufixo" $eu) -eq "incoming")
-Confirm-Step "o diálogo fechou, apareceu o aviso verde 'Pedido de amizade enviado', e a lia está em 'ENVIADOS', com 'Aguardando resposta'"
+Confirm-Step "o diálogo fechou, apareceu o aviso verde 'Pedido de amizade enviado', e a lia está em 'Enviados', com 'Aguardando resposta'"
 $r = Invoke-Api DELETE "/friends/requests/$((Invoke-Api GET "/friends" $null (Get-Token "lia$sufixo")).Body[0].user.id)" $null (Get-Token "lia$sufixo")
 Test-Step "a lia recusa (204)" ($r.Status -eq 204) "(status $($r.Status))"
-Confirm-Step "a lia sumiu de 'ENVIADOS' sozinha"
+Confirm-Step "a lia sumiu de 'Enviados' sozinha"
 Write-Host "   Agora, pelo '+', digite ninguem$sufixo e envie."
 Confirm-Step "o diálogo continuou aberto, com 'Ninguém com esse nome de usuário.' em vermelho; feche-o em Cancelar"
 
@@ -105,7 +105,7 @@ Read-Host "Enter quando tiver removido" | Out-Null
 Test-Step "o pedido da bia foi cancelado" ((Get-Relation "bia$sufixo" $eu) -eq "none")
 
 Write-Host ""
-Write-Host "6. Clique com o botão direito no caio, em 'MENSAGENS DIRETAS', depois em 'Desfazer amizade', e confirme." -ForegroundColor Cyan
+Write-Host "6. Clique com o botão direito no caio, em 'Mensagens diretas', depois em 'Desfazer amizade', e confirme." -ForegroundColor Cyan
 Read-Host "Enter quando tiver desfeito" | Out-Null
 Test-Step "para o caio, a amizade acabou" ((Get-Relation "caio$sufixo" $eu) -eq "none")
 Confirm-Step "o diálogo perguntou 'Desfazer a amizade com caio$sufixo?' e o caio sumiu da lista"
