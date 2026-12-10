@@ -53,6 +53,7 @@ main() {
 
     if espera_saude 60; then
         echo "Atualizado: o /health responde com o banco ligado ($(saude))."
+        recria_livekit
         exit 0
     fi
 
@@ -68,6 +69,23 @@ main() {
         fi
     fi
     exit 1
+}
+
+# Recria o LiveKit quando o livekit.yaml mudou desde a última vez que ele subiu com este script (o
+# compose não percebe a mudança num arquivo montado). A marca fica em livekit.yaml.sha, na pasta
+# dos segredos; sem ela, recria uma vez. Só com o LiveKit ligado; quem estiver na voz cai e o app
+# entra de novo sozinho.
+recria_livekit() {
+    [[ ${COMPOSE_PROFILES:-} == *livekit* ]] || return 0
+    local marca=$CALL_ENV_DIR/livekit.yaml.sha atual
+    atual=$(sha256sum < livekit.yaml)
+    [[ -f $marca && $(< "$marca") == "$atual" ]] && return 0
+    echo "O livekit.yaml mudou: recriando o LiveKit."
+    if docker compose up -d --force-recreate livekit; then
+        printf '%s\n' "$atual" > "$marca"
+    else
+        echo "O LiveKit não subiu de novo. Veja: docker compose logs livekit" >&2
+    fi
 }
 
 main "$@"
