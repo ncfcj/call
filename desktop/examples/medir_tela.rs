@@ -38,7 +38,7 @@ use std::{
 
 use iced::futures::StreamExt;
 use livekit::{
-    prelude::{RemoteTrack, Room, RoomEvent, RoomOptions},
+    prelude::{RemoteTrack, RemoteVideoTrack, Room, RoomEvent, RoomOptions},
     webrtc::{prelude::RtcVideoTrack, stats::RtcStats},
 };
 
@@ -110,7 +110,8 @@ fn main() {
     let (share, watched, host) = rt.block_on(setup(&o));
     let preview = o.preview.then(|| share.preview.rtc_track());
     let _guard = rt.enter();
-    rt.spawn(report(o.seconds, share.clone(), host));
+    rt.spawn(report(o.seconds, share.clone(), watched.clone(), host));
+    let watched = watched.map(|t| t.rtc_track());
     if o.window {
         window::run(watched, preview);
     } else {
@@ -128,7 +129,7 @@ fn main() {
 }
 
 /// Conecta quem transmite (e quem assiste), começa a tela e espera a faixa chegar em quem assiste.
-async fn setup(o: &Options) -> (screen::Share, Option<RtcVideoTrack>, Arc<Room>) {
+async fn setup(o: &Options) -> (screen::Share, Option<RemoteVideoTrack>, Arc<Room>) {
     let (host, _host_events) =
         Room::connect(&o.url, &token("host"), RoomOptions::default()).await.expect("LiveKit");
     let host = Arc::new(host);
@@ -155,7 +156,7 @@ async fn setup(o: &Options) -> (screen::Share, Option<RtcVideoTrack>, Arc<Room>)
     let track = loop {
         match events.recv().await {
             Some(RoomEvent::TrackSubscribed { track: RemoteTrack::Video(t), .. }) => {
-                break t.rtc_track();
+                break t;
             }
             Some(_) => {}
             None => panic!("a sala de quem assiste fechou"),
@@ -176,7 +177,12 @@ async fn drain(
 }
 
 /// A memória e os quadros por segundo a cada 2 s; a cada 10 s, as camadas que saem.
-async fn report(seconds: u64, share: screen::Share, _host: Arc<Room>) {
+async fn report(
+    seconds: u64,
+    share: screen::Share,
+    watched: Option<RemoteVideoTrack>,
+    _host: Arc<Room>,
+) {
     let begin = Instant::now();
     let mut last = (0, 0, 0);
     let mut tick = tokio::time::interval(Duration::from_secs(2));
@@ -208,6 +214,29 @@ async fn report(seconds: u64, share: screen::Share, _host: Arc<Room>) {
                         o.outbound.frames_per_second,
                         o.outbound.target_bitrate / 1000.0,
                         o.outbound.quality_limitation_reason,
+                    );
+                }
+            }
+            let Some(track) = &watched else { continue };
+            for stat in track.get_stats().await.unwrap_or_default() {
+                if let RtcStats::InboundRtp(i) = stat {
+                    println!(
+                        "   recebendo {}x{} {} fps: decodificados {}, descartados {}, perdidos {} de {} pacotes, \
+                         NACK {}, PLI {}, congelou {} vezes ({:.1} s), atraso do buffer {:.0} ms, decodificador {}",
+                        i.inbound.frame_width,
+                        i.inbound.frame_height,
+                        i.inbound.frames_per_second,
+                        i.inbound.frames_decoded,
+                        i.inbound.frames_dropped,
+                        i.received.packets_lost,
+                        i.received.packets_received,
+                        i.inbound.nack_count,
+                        i.inbound.pli_count,
+                        i.inbound.freeze_count,
+                        i.inbound.total_freeze_duration,
+                        1000.0 * i.inbound.jitter_buffer_delay
+                            / (i.inbound.jitter_buffer_emitted_count.max(1) as f64),
+                        i.inbound.decoder_implementation,
                     );
                 }
             }
