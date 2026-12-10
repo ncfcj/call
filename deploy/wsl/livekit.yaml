@@ -19,7 +19,7 @@ rtc:
   # Desligado, quem assiste ficou em 1080p a 30 fps, sem perda. Medido com o exemplo medir_tela.
   # Quem tem a internet fraca escolhe uma resolução menor no menu da tela assistida (a
   # "Automática" já pede a do tamanho do bloco).
-  # Vale só depois de recriar o LiveKit: docker compose up -d --force-recreate livekit
+  # O atualizar.sh recria o LiveKit quando este arquivo muda.
   congestion_control:
     enabled: false
 logging:
