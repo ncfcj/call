@@ -10,6 +10,7 @@ mod ducking;
 mod friends;
 mod gateway;
 mod loopback;
+mod memory;
 mod mic_test;
 mod moderation;
 mod ptt;

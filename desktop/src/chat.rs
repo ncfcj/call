@@ -332,6 +332,8 @@ struct Frames {
     received: Option<(u32, u32)>,
     /// A faixa descendo e a tarefa dela, que para quando o `Handle` cai.
     feed: Option<(String, iced::task::Handle)>,
+    /// Quadros mostrados até agora, para o log da memória.
+    count: u64,
 }
 
 /// O diálogo de compartilhar: as telas e janelas, as miniaturas, a aba e o som.
@@ -587,6 +589,8 @@ pub struct Chat {
     /// A tela assistida e a prévia da sua.
     watched_frames: Frames,
     own_frames: Frames,
+    /// A última anotação da memória no log, com a tela no ar ou assistindo.
+    memory_log: Option<Instant>,
     /// A tela assistida toma a janela toda.
     fullscreen: bool,
     /// Assistir a esta pessoa assim que a tela dela aparecer na sala (entrou para assistir).
@@ -616,6 +620,8 @@ pub struct Chat {
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
 const TYPING_RESEND: Duration = Duration::from_secs(7);
 const NOTICE_TTL: Duration = Duration::from_secs(6);
+/// De quanto em quanto tempo a memória vai para o log com a tela no ar ou assistindo.
+const MEMORY_LOG_EVERY: Duration = Duration::from_secs(30);
 /// Quanto os controles da tela cheia ficam depois que o mouse sai de perto deles.
 const HUD_LINGER: Duration = Duration::from_secs(3);
 /// A faixa de baixo da tela cheia que mostra os controles quando o mouse chega.
@@ -714,6 +720,7 @@ impl Chat {
             share_picker: None,
             watched_frames: Frames::default(),
             own_frames: Frames::default(),
+            memory_log: None,
             fullscreen: false,
             pending_watch: None,
             share_menu: None,
@@ -816,6 +823,7 @@ impl Chat {
                         );
                     }
                 }
+                self.log_memory();
             }
             Msg::Noise(mode) => {
                 self.noise = mode;
@@ -1510,6 +1518,7 @@ impl Chat {
                 if current && allocation.is_some() {
                     frames.shown = allocation;
                     frames.received = Some(received);
+                    frames.count += 1;
                 }
             }
             Msg::ScreenArea(size) => {
@@ -2055,6 +2064,31 @@ impl Chat {
         Task::perform(screen::start(room, source, audio, quality), move |res| {
             Msg::Shared(session, res)
         })
+    }
+
+    /// Com a tela no ar ou assistindo, anota a memória do app no log a cada [`MEMORY_LOG_EVERY`],
+    /// com os quadros mostrados: um vazamento aparece no `log.txt` de quem reclamar.
+    fn log_memory(&mut self) {
+        let busy = self.call.as_ref().is_some_and(|c| c.share().is_some() || c.watching.is_some());
+        if !busy {
+            self.memory_log = None;
+            return;
+        }
+        let now = Instant::now();
+        let Some(last) = self.memory_log else {
+            self.memory_log = Some(now);
+            return;
+        };
+        if now.duration_since(last) < MEMORY_LOG_EVERY {
+            return;
+        }
+        self.memory_log = Some(now);
+        let mb = crate::memory::private_bytes().map_or(0, crate::memory::mb);
+        log::info!(
+            "memória: {mb} MB (quadros mostrados: prévia {}, assistida {})",
+            self.own_frames.count,
+            self.watched_frames.count
+        );
     }
 
     fn frames_mut(&mut self, feed: Feed) -> &mut Frames {

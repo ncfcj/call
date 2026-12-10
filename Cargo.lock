@@ -772,6 +772,7 @@ dependencies = [
  "iced_runtime",
  "keyring",
  "livekit",
+ "livekit-api",
  "log",
  "proto",
  "resvg 0.50.0",
