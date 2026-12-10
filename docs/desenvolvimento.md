@@ -61,6 +61,7 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-compartilhamento-de-tela.ps1` (compartilhar a tela ou uma janela e assistir à dos
 outros, com duas janelas do app),
 `scripts\teste-desktop-cpu-tela.ps1` (quem assiste recebe a camada do tamanho do bloco, e a CPU medida no bloco e na tela cheia),
+`cargo run --release -p call-desktop --example medir_tela -- 120 --janela` (com `docker compose up -d livekit`: transmite a Tela 1 e assiste a ela no mesmo processo, pelo código do app, e mostra a cada 2 s a memória, os quadros que chegam e as estatísticas de envio e de recebimento; `--fonte <título>`, `--som`, `--qualidade 1080x60`, `--sem-assistir` e `--sem-previa` mudam o cenário),
 `scripts\teste-desktop-bolinhas.ps1` (quem está na voz com a bolinha de foto, como na web),
 `scripts\teste-desktop-novidades.ps1` (as novidades da versão na primeira abertura depois de atualizar),
 `scripts\teste-cargos.ps1` (o dono nomeia e destitui moderadores e liga os interruptores de moderação),

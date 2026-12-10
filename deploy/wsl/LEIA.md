@@ -599,6 +599,14 @@ na voz, falar e ouvir. De dentro de casa, a voz depende de o roteador aceitar o 
 docker compose -p call logs -f livekit
 ```
 
+Mudou o `livekit.yaml` (por exemplo, o controle de congestionamento desligado da 0.23.3)? O
+`atualizar.sh` e o deploy recriam só o server, então recrie o LiveKit uma vez, à mão. Quem estiver
+na voz cai e o app entra de novo sozinho:
+
+```bash
+cd ~/call/deploy/wsl && docker compose -p call up -d --force-recreate livekit
+```
+
 ### 6.5 Testar antes (opcional)
 
 ```bash
