@@ -30,7 +30,7 @@ use crate::screen;
 #[allow(unsafe_code, reason = "a câmera só existe como COM do Media Foundation")]
 mod mf;
 
-/// A maior câmera publicada: acima disso, o simulcast pesa muito no host e a webcam 4K é rara.
+/// A maior câmera publicada: acima disso, codificar pesa muito no host e a webcam 4K é rara.
 pub const MAX: (u32, u32) = (1920, 1080);
 /// O maior fps publicado.
 pub const MAX_FPS: u32 = 30;
@@ -280,6 +280,10 @@ mod tests {
     use livekit::webrtc::video_frame::VideoBuffer;
 
     use super::{Format, Pixel, best, i420_of_nv12};
+
+    fn f(width: u32, height: u32, fps: u32, pixel: Pixel) -> Format {
+        Format { width, height, fps, pixel }
+    }
 
     #[test]
     fn best_is_the_biggest_up_to_1080p_at_up_to_30_fps() {
