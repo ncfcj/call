@@ -12,8 +12,8 @@ Depende de: nada
   `nokhwa`: uma dependência a menos, e o desktop é só Windows.
 - **Formato padrão:** o maior até 1080p, no maior fps até 30 (`camera::best`). Um formato abaixo
   de 15 fps (o 1080p sem compressão das webcams costuma ser 5 fps) só ganha se não houver outro.
-- **Publicação:** `TrackSource::Camera`, com o simulcast e o bitrate da tela
-  (`screen::simulcast_presets` e `screen::bitrate`).
+- **Publicação:** `TrackSource::Camera`, numa camada só, sem simulcast (decisão do Nilton em
+  12/12/2026, como a tela no PR #118), com o bitrate da tela (`screen::bitrate`).
 - **Botão de câmera** na barra da chamada e no rodapé da chamada, ao lado do compartilhar tela.
   A câmera nunca liga sozinha; sair da chamada desliga. Usa a primeira câmera do Windows (a
   escolha fica para a 03).

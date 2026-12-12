@@ -142,6 +142,9 @@ A subida da internet de casa é o limite.
 
 ## Issues
 
+**12/12/2026:** o Nilton tirou a câmera do simulcast, como a tela no PR #118. Ela vai numa camada
+só; o que esta spec diz sobre camadas por bloco não vale mais.
+
 Em `issues/`, na ordem de ataque. A 01 decidiu a captura: Media Foundation direto, pelo crate
 `windows` que o app já usa, sem o `nokhwa`.
 
