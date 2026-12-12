@@ -137,7 +137,7 @@ qualquer código definitivo.
 ### Trocar o `str0m` depois, se precisar
 
 O projeto já nasce com essa troca em mente. Tudo o que fala com a biblioteca WebRTC fica num crate
-só, `midia-transporte`, atrás de uma interface nossa e pequena:
+só, `conduit-transporte`, atrás de uma interface nossa e pequena:
 
 - abrir e fechar uma conexão, com os candidatos e as chaves vindos da nossa sinalização;
 - mandar um quadro já codificado (áudio ou vídeo) com o seu horário, e receber os quadros dos outros;
@@ -151,7 +151,7 @@ cabe nos dois sem malabarismo.
 
 Regras para manter a troca barata:
 
-- **Nenhum tipo do `str0m` sai do `midia-transporte`.** Nem nas assinaturas, nem nos erros.
+- **Nenhum tipo do `str0m` sai do `conduit-transporte`.** Nem nas assinaturas, nem nos erros.
 - **As decisões ficam no nosso código:** quanto mandar (a taxa do codificador), qual camada cada um
   recebe, quando pedir quadro-chave. A biblioteca só informa números. Assim a lógica que mais dá
   trabalho de ajustar (lição do PR #116) não se perde na troca.
@@ -175,27 +175,27 @@ app, 1 a 2 semanas. Sem essa separação, seriam meses, com a biblioteca espalha
 
 ## Como fica o desenho (opção A)
 
-Um repositório novo (nome a escolher; aqui chamado de `midia`), um workspace Rust com:
+Um repositório novo, o **Conduit** (`ncfcj/conduit`, privado), um workspace Rust com:
 
 | Crate | O que faz |
 | --- | --- |
-| `midia-proto` | Mensagens de sinalização (entrar, publicar, assinar, trocar camada, pedido de controle) e o formato do token |
-| `midia-sfu` | O servidor de mídia: binário, imagem Docker, uma porta UDP (como o 7882 de hoje) e uma TCP de reserva |
-| `midia-transporte` | A única parte que conhece o `str0m`: a interface de conexão e o adaptador (veja "Trocar o `str0m` depois") |
-| `midia-net` | O laço de rede (socket UDP, timers) em volta do transporte, usado pelo servidor e pelo cliente |
-| `midia-cliente` | A biblioteca que o Call chama: `Sala::entrar`, `publicar_audio`, `publicar_tela`, eventos |
-| `midia-audio` | Microfone e saída (`cpal`), eco/ruído/ganho, Opus, buffer de jitter, mixagem, volume por pessoa |
-| `midia-video` | Codificar e decodificar (hardware e software), conversão de cor na GPU, empacotamento |
-| `midia-captura` | Tela e janela (WGC), som da janela (loopback), câmera (Media Foundation) |
-| `midia-controle` | Entrada remota: protocolo, permissão, injeção no Windows (`SendInput`), gamepad |
-| `midia-bot` | Cliente de linha de comando para testes: entra numa sala, toca um arquivo, mede |
+| `conduit-proto` | Mensagens de sinalização (entrar, publicar, assinar, trocar camada, pedido de controle) e o formato do token |
+| `conduit-sfu` | O servidor de mídia: binário, imagem Docker, uma porta UDP (como o 7882 de hoje) e uma TCP de reserva |
+| `conduit-transporte` | A única parte que conhece o `str0m`: a interface de conexão e o adaptador (veja "Trocar o `str0m` depois") |
+| `conduit-net` | O laço de rede (socket UDP, timers) em volta do transporte, usado pelo servidor e pelo cliente |
+| `conduit-cliente` | A biblioteca que o Call chama: `Sala::entrar`, `publicar_audio`, `publicar_tela`, eventos |
+| `conduit-audio` | Microfone e saída (`cpal`), eco/ruído/ganho, Opus, buffer de jitter, mixagem, volume por pessoa |
+| `conduit-video` | Codificar e decodificar (hardware e software), conversão de cor na GPU, empacotamento |
+| `conduit-captura` | Tela e janela (WGC), som da janela (loopback), câmera (Media Foundation) |
+| `conduit-controle` | Entrada remota: protocolo, permissão, injeção no Windows (`SendInput`), gamepad |
+| `conduit-bot` | Cliente de linha de comando para testes: entra numa sala, toca um arquivo, mede |
 
 O Call muda pouco por fora: o servidor do Call continua assinando o token de quem entra (como faz
-com o LiveKit hoje) e recebe os avisos de entrou e saiu do `midia-sfu` (no lugar do webhook). No
-desktop, `voice.rs` e `screen.rs` passam a chamar o `midia-cliente` em vez do `livekit`, atrás de
+com o LiveKit hoje) e recebe os avisos de entrou e saiu do `conduit-sfu` (no lugar do webhook). No
+desktop, `voice.rs` e `screen.rs` passam a chamar o `conduit-cliente` em vez do `livekit`, atrás de
 uma interface comum para os dois conviverem durante a migração.
 
-O Call usa o `midia` por dependência git com versão fixa (tag), sem ir para o crates.io.
+O Call usa o Conduit por dependência git com versão fixa (tag), sem ir para o crates.io.
 
 ## As etapas
 
@@ -228,9 +228,9 @@ Aceite: os três protótipos rodando no Windows com números anotados no ADR.
 - O repositório, o CI (fmt, clippy, testes, build no Windows e no Linux), a imagem Docker.
 - Sinalização por WebSocket: entrar com token, lista de quem está e do que cada um publica, assinar
   e deixar de assinar, sair. Os avisos de entrou e saiu para o servidor do Call.
-- O `midia-sfu` repassando Opus entre N pessoas, numa porta UDP só (ICE-lite no servidor), com a
+- O `conduit-sfu` repassando Opus entre N pessoas, numa porta UDP só (ICE-lite no servidor), com a
   reserva por TCP.
-- O `midia-bot` entrando, tocando um arquivo e gravando o que recebe.
+- O `conduit-bot` entrando, tocando um arquivo e gravando o que recebe.
 - Métricas para o Prometheus (o painel da seção 6.6 do `LEIA.md` já existe).
 
 Aceite: cinco bots numa sala no servidor de casa por uma hora, todos ouvindo todos, sem pacote
@@ -347,7 +347,7 @@ entre cidades próximas **[palpite]**, medida por um teste automático que pisca
 
 ## Onde roda o servidor
 
-- O `midia-sfu` vai para o `compose.yaml` do WSL no lugar do LiveKit, com as mesmas portas
+- O `conduit-sfu` vai para o `compose.yaml` do WSL no lugar do LiveKit, com as mesmas portas
   (7882/UDP, 7881/TCP) e a sinalização pelo túnel do Cloudflare, como hoje. Nada muda no roteador.
 - O `coturn` entra no mesmo compose (Etapa 3), com uma faixa de portas UDP pequena.
 - O IP público que muda: o problema é o mesmo de hoje com o LiveKit (descobre por STUN ao subir).
@@ -373,7 +373,7 @@ entre cidades próximas **[palpite]**, medida por um teste automático que pisca
 
 - Testes de protocolo sans-IO: duas pontas e o SFU no mesmo processo, com relógio falso e rede
   simulada (perda, atraso, reordenação). Rodam no CI em segundos.
-- `midia-bot` em salas cheias para carga e memória do servidor.
+- `conduit-bot` em salas cheias para carga e memória do servidor.
 - Testes de codec com quadros fixos (cores, texto pequeno, movimento) e a diferença medida (PSNR).
 - Medição no PC do Nilton por Remote Control em cada etapa de vídeo, como o exemplo `medir_tela`
   faz hoje.
@@ -383,7 +383,7 @@ entre cidades próximas **[palpite]**, medida por um teste automático que pisca
 
 - Depois da Etapa 6: saem a dependência `livekit`, a pasta `vendor/` com os patches, o contêiner do
   LiveKit, o webhook do LiveKit no servidor e o SDK JS no cliente web.
-- `voice.rs`, `screen.rs` e `dm_call.rs` passam a falar com o `midia-cliente`.
+- `voice.rs`, `screen.rs` e `dm_call.rs` passam a falar com o `conduit-cliente`.
 - As specs `chamada-de-video`, `acesso-a-tela-compartilhada`, `jogo-remoto` e `chamada-p2p` foram
   escritas pensando no LiveKit; ao chegar nelas, revisar o "como funciona".
 
@@ -395,10 +395,7 @@ entre cidades próximas **[palpite]**, medida por um teste automático que pisca
   desliga o LiveKit no desktop e deixa o web como está até lá; como o protocolo é WebRTC padrão, a
   porta continua aberta.
 - **Câmera antes do controle remoto** (a ordem das etapas 5 e 7 fica como está).
-- **Opção A confirmada:** WebRTC sobre o `str0m`, com a fronteira do `midia-transporte` para poder
+- **Nome: Conduit.** O repositório `ncfcj/conduit` é criado privado quando a Etapa 0 começar.
+- **Opção A confirmada:** WebRTC sobre o `str0m`, com a fronteira do `conduit-transporte` para poder
   trocar pelo `webrtc-rs` se precisar.
 
-## Perguntas para o Nilton
-
-1. **Nome do repositório novo** (e se eu posso criá-lo privado no seu GitHub quando a Etapa 1
-   começar).
