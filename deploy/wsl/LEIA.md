@@ -686,6 +686,9 @@ Ele gera o segredo na primeira vez (`~/call-env/nexus.env`), põe `NEXUS_URL` e 
 `call.env`, sobe o Nexus e recria o server. Depois disso, o `atualizar.sh` e o deploy pelo GitHub
 sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
 
+- Além do IP público, o Nexus anuncia o IP do PC na rede de casa e o do próprio contêiner
+  (`CALL_NEXUS_IPS_LOCAIS`, calculado pelo `comum.sh`). O roteador da Vivo não devolve para dentro
+  o que vai ao IP público, então quem está em casa (e os bots do teste) entra por eles.
 - O IP público vem do STUN ao subir e de novo a cada 5 minutos: se o IP de casa mudar, quem entra
   depois já recebe o novo, sem reiniciar.
 - A sinalização passa pelo server: reiniciar o server (deploy, `atualizar.sh`) derruba a
@@ -718,6 +721,6 @@ estiver numa sala do Nexus cai e precisa entrar de novo.
 ~/call/deploy/wsl/nexus.sh teste 60 5      # 5 bots por 60 minutos, e o que cada um recebeu
 ```
 
-Os bots rodam no próprio PC e mandam a mídia para o IP público, então o teste depende de o roteador
-aceitar o próprio IP (NAT loopback), como na seção 6.3. O aceite da Etapa 1 do Nexus é a hora com
+Os bots rodam na rede do compose e entram pelo IP do contêiner do Nexus, então o teste mede o
+Nexus, não o caminho pela internet (esse se confere com alguém de fora de casa). O aceite da Etapa 1 do Nexus é a hora com
 5 bots **sem quadro faltando** e com a memória do Nexus estável (`docker stats call-nexus-1`).
