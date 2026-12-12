@@ -117,7 +117,7 @@ services:
   # 7). Fica de fora até o nexus.sh ligar: ele cria o ~/call-env/nexus.env, e o comum.sh liga o
   # perfil. Roda ao lado do LiveKit, com portas próprias, enquanto o desktop não usa o Nexus.
   nexus:
-    image: ${CALL_NEXUS_IMAGEM:-ghcr.io/ncfcj/nexus-sfu:0.1.0}
+    image: ${CALL_NEXUS_IMAGEM:-ghcr.io/ncfcj/nexus-sfu:main}
     profiles: [nexus]
     # Só o segredo (NEXUS_SEGREDO), não o call.env inteiro.
     env_file: ${CALL_ENV_DIR:-${HOME}/call-env}/nexus.env

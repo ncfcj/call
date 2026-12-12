@@ -27,6 +27,14 @@ precisa_docker() {
     fi
 }
 
+# A imagem do Nexus que está no ar: o último deploy (nexus.sh atualizar) a grava em nexus-imagem.
+# Sem ela, a "main" do ghcr.
+if [[ -z ${CALL_NEXUS_IMAGEM:-} && -f $CALL_ENV_DIR/nexus-imagem ]]; then
+    CALL_NEXUS_IMAGEM=$(<"$CALL_ENV_DIR/nexus-imagem")
+fi
+CALL_NEXUS_IMAGEM=${CALL_NEXUS_IMAGEM:-ghcr.io/ncfcj/nexus-sfu:main}
+export CALL_NEXUS_IMAGEM
+
 # Os serviços opcionais entram quando o arquivo de segredos deles existe: o túnel com o
 # tunnel.env (issue 05), o LiveKit com o livekit.env (livekit.sh, issue 12), o Nexus com o
 # nexus.env (nexus.sh).

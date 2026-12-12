@@ -14,7 +14,8 @@ api=${CALL_GITHUB_API:-https://api.github.com}
 repo=${CALL_GITHUB_REPO:-ncfcj/call}
 estado=${CALL_DEPLOY_ESTADO:-$HOME/.local/state/call}
 
-echo "Cole o token do GitHub (fine-grained, só o repositório $repo, Deployments: Read and write)"
+echo "Cole o token do GitHub (fine-grained, só o repositório $repo, e o ncfcj/nexus se usar o"
+echo "Nexus; permissão Deployments: Read and write)"
 echo "e aperte Enter. Ele não aparece na tela."
 read -rs token
 echo

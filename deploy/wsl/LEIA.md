@@ -657,6 +657,9 @@ serve para os testes com os bots dele. Ligar ou desligar o Nexus não derruba ni
    docker login ghcr.io -u ncfcj   # cole o token como senha
    ```
 
+   Faça com o mesmo usuário do WSL que roda o `call-deploy` (o da seção 3.8): o login fica no
+   `~/.docker/config.json` dele, e o deploy automático usa esse login para baixar as imagens novas.
+
 2. **A porta da mídia.** Encaminhe no roteador **7892/UDP** para o IP do PC (`192.168.15.10`), e
    libere nos dois firewalls, no **PowerShell (Admin)**:
 
@@ -664,6 +667,11 @@ serve para os testes com os bots dele. Ligar ou desligar o Nexus não derruba ni
    New-NetFirewallRule -DisplayName "Call Nexus UDP" -Direction Inbound -Protocol UDP -LocalPort 7892 -Action Allow
    New-NetFirewallHyperVRule -Name CallNexusUDP -DisplayName "Call Nexus UDP" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol UDP -LocalPorts 7892 -Action Allow
    ```
+
+3. **O token do deploy vendo o Nexus.** No GitHub > Settings > Developer settings > Fine-grained
+   tokens, edite o token do deploy (seção 3.8) e, em **Repository access**, acrescente o
+   `ncfcj/nexus`. A permissão é a mesma (**Deployments: Read and write**). O valor do token não
+   muda, então o `github.env` continua igual.
 
 O túnel não ganha nome novo: os apps abrem a sinalização em `wss://callserver.com.br/nexus/rtc`, e
 o server repassa para o `nexus:7890` dentro do compose. Só a mídia (UDP) chega direto no Nexus.
@@ -686,7 +694,24 @@ sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
   enquanto só aparecem no log do server.
 - As métricas entram no Prometheus do painel (6.6) como o alvo `nexus`.
 
-### 7.3 Testar
+### 7.3 Deploy pelo GitHub
+
+No repositório do Nexus: **Actions → Deploy → Run workflow** (padrão: o último commit da main). O
+workflow confere que o commit está na main com a CI verde, publica a imagem
+`ghcr.io/ncfcj/nexus-sfu:sha-xxxxxxx` e cria um deployment. Em até 1 minuto, o `call-deploy` do PC
+roda `nexus.sh atualizar <commit>`:
+
+- baixa a imagem do commit e recria o contêiner do Nexus com ela;
+- se ela não ficar saudável em 60 s, volta para a anterior;
+- grava o resultado na página Deployments do repositório do Nexus.
+
+A imagem no ar fica em `~/call-env/nexus-imagem`, e o `atualizar.sh` do Call a mantém. Antes do
+primeiro deploy, o `nexus.sh ligar` usa a `main`. O server do Call não é reiniciado, mas quem
+estiver numa sala do Nexus cai e precisa entrar de novo.
+
+À mão, no PC: `~/call/deploy/wsl/nexus.sh atualizar <commit>`.
+
+### 7.4 Testar
 
 ```bash
 ~/call/deploy/wsl/nexus.sh estado          # o contêiner, o IP anunciado e as métricas
