@@ -5,6 +5,13 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.25.0
+
+- Chamada de vídeo: ligue a câmera pelo botão novo na barra da chamada, nos canais de voz e na chamada privada.
+- A câmera de cada pessoa aparece no bloco dela na chamada; a sua aparece espelhada, como num espelho.
+- Clique na câmera de alguém para ampliar, e clique de novo (ou no X) para voltar aos blocos.
+- Na lista de canais, um ícone de câmera mostra quem está com ela ligada.
+
 ## 0.24.0
 
 - Quem assiste à sua tela vê sempre a resolução que você transmite: saiu a escolha de resolução de quem assiste.

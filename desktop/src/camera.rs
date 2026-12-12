@@ -130,7 +130,10 @@ pub fn i420_of_nv12(data: &[u8], stride: u32, (w, h): (u32, u32)) -> Option<I420
 #[derive(Clone)]
 pub struct Camera {
     stop: Arc<AtomicBool>,
-    sid: String,
+    /// Muda a cada vez que liga: a prévia troca junto.
+    pub sid: String,
+    /// A sua faixa de câmera, para a prévia no seu bloco.
+    pub preview: LocalVideoTrack,
 }
 
 impl std::fmt::Debug for Camera {
@@ -180,7 +183,8 @@ pub async fn start(room: Arc<Room>, device: Option<String>) -> Result<Camera, St
         simulcast: false,
         ..Default::default()
     };
-    let published = room.local_participant().publish_track(LocalTrack::Video(track), options).await;
+    let published =
+        room.local_participant().publish_track(LocalTrack::Video(track.clone()), options).await;
     let sid = match published {
         Ok(publication) => publication.sid().to_string(),
         Err(err) => {
@@ -189,7 +193,7 @@ pub async fn start(room: Arc<Room>, device: Option<String>) -> Result<Camera, St
         }
     };
     sids.lock().unwrap().push(sid.clone());
-    let camera = Camera { stop, sid };
+    let camera = Camera { stop, sid, preview: track };
     // Parou enquanto publicava: a thread já saiu sem ver a faixa.
     if !camera.live() {
         screen::unpublish(&room, &sids).await;
