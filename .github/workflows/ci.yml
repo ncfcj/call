@@ -23,7 +23,8 @@ env:
   DATABASE_URL: postgres://call:call@localhost:5432/call
 
 jobs:
-  # Formatação e análise estática (clippy com as regras de [workspace.lints]), nos dois alvos.
+  # Formatação e análise estática (clippy com as regras de [workspace.lints]). O app do navegador
+  # (web/, alvo wasm32) saiu do CI em 12/12/2026: o foco é o desktop.
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -31,7 +32,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-          targets: wasm32-unknown-unknown
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Cabeçalhos do glib (o libwebrtc do app desktop compila contra eles)
@@ -44,8 +44,6 @@ jobs:
           ./scripts/notas-da-versao.ps1 -Versao $versao -Arquivo CHANGELOG.md
       - name: Clippy (servidor e crates, alvo nativo)
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Clippy (client, alvo do navegador)
-        run: cargo clippy -p proto -p api-client -p call-core -p voice -p web --all-targets --target wasm32-unknown-unknown -- -D warnings
 
   # Todos os testes (unitários e de integração com Postgres) precisam passar. Mede a cobertura.
   test:
@@ -90,20 +88,6 @@ jobs:
         with:
           name: cobertura-lcov
           path: lcov.info
-
-  # O client compila para o navegador, em release.
-  web:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: jetli/trunk-action@1346cc09eace4beb84e403e199a471346d4684c9 # v0.5.1
-      - working-directory: web
-        run: trunk build --release
 
   # Dependências: vulnerabilidades conhecidas (RustSec), licenças, crates banidos e origens.
   supply-chain:
@@ -181,15 +165,14 @@ jobs:
   # Check único para a proteção de branch: só passa com todos os outros verdes.
   ci-ok:
     if: always()
-    needs: [lint, test, web, supply-chain, mutation]
+    needs: [lint, test, supply-chain, mutation]
     runs-on: ubuntu-latest
     steps:
       - name: Todos os portões passaram
         run: |
-          echo 'lint=${{ needs.lint.result }} test=${{ needs.test.result }} web=${{ needs.web.result }}'
+          echo 'lint=${{ needs.lint.result }} test=${{ needs.test.result }}'
           echo 'supply-chain=${{ needs.supply-chain.result }} mutation=${{ needs.mutation.result }}'
           test '${{ needs.lint.result }}' = success
           test '${{ needs.test.result }}' = success
-          test '${{ needs.web.result }}' = success
           test '${{ needs.supply-chain.result }}' = success
           test '${{ needs.mutation.result }}' = success

@@ -148,7 +148,6 @@ regras do workspace, nos dois alvos), 100% dos testes passando, build do client,
 ```powershell
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy -p proto -p api-client -p call-core -p voice -p web --all-targets --target wasm32-unknown-unknown -- -D warnings
 cargo test --workspace
 cargo deny check
 ```
