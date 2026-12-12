@@ -113,6 +113,16 @@ mod tests {
         assert_eq!(p.name, "Ana");
         assert_eq!(p.sala, canal.to_string());
         assert!(p.publicar);
+        let agora = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        assert!((agora + 299..=agora + 301).contains(&p.exp), "vale 5 minutos: {}", p.exp - agora);
+        assert_eq!(NEXUS_TOKEN_TTL, Duration::from_secs(300));
+    }
+
+    #[test]
+    fn debug_nao_mostra_o_segredo() {
+        let texto = format!("{:?}", Nexus::new("wss://nexus.exemplo/rtc", SEGREDO));
+        assert!(texto.contains("wss://nexus.exemplo/rtc"), "{texto}");
+        assert!(!texto.contains("segredo-do-nexus"), "{texto}");
     }
 
     #[test]
