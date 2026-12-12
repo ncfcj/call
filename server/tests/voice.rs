@@ -101,3 +101,78 @@ async fn token_is_refused_outside_voice_channels_of_my_guilds(db: PgPool) {
     let r = call(&app, "POST", &token_uri(&voice), None, None, None).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
+
+// O Nexus (a mídia própria em teste): o mesmo acesso do LiveKit, outro token.
+
+const NEXUS_URL: &str = "wss://nexus.exemplo/rtc";
+const NEXUS_SEGREDO: &str = "segredo-do-nexus-com-mais-de-32-bytes";
+
+fn app_com_nexus(db: PgPool) -> Router {
+    let mut state = common::state(db);
+    state.nexus = Some(std::sync::Arc::new(call_server::nexus::Nexus::new(
+        NEXUS_URL,
+        NEXUS_SEGREDO.as_bytes(),
+    )));
+    common::router(state)
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn nexus_token_follows_the_voice_rules(db: PgPool) {
+    let app = app_com_nexus(db);
+    let ana = user(&app, "ana").await;
+    let beto = user(&app, "beto").await;
+    let (_, text, voice) = guild(&app, &ana).await;
+    let uri = |c: &str| format!("/channels/{c}/voice/nexus-token");
+
+    let r = call(&app, "POST", &uri(&voice), None, Some(&ana.token), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert_eq!(r.body["url"], NEXUS_URL);
+    let mut validacao = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
+    validacao.required_spec_claims = ["exp".to_owned()].into();
+    let p = jsonwebtoken::decode::<call_server::nexus::Permissao>(
+        r.body["token"].as_str().unwrap(),
+        &jsonwebtoken::DecodingKey::from_secret(NEXUS_SEGREDO.as_bytes()).unwrap(),
+        &validacao,
+    )
+    .expect("token assinado com o segredo do Nexus")
+    .claims;
+    assert_eq!(p.sub, ana.id);
+    assert_eq!(p.sala, voice);
+
+    let r = call(&app, "POST", &uri(&text), None, Some(&ana.token), None).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "canal de texto: {}", r.body);
+    let r = call(&app, "POST", &uri(&voice), None, Some(&beto.token), None).await;
+    assert!(r.status.is_client_error() && r.status != StatusCode::OK, "quem não é membro");
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn nexus_is_off_without_config(db: PgPool) {
+    let app = app(db);
+    let ana = user(&app, "ana").await;
+    let (_, _, voice) = guild(&app, &ana).await;
+    let uri = format!("/channels/{voice}/voice/nexus-token");
+    let r = call(&app, "POST", &uri, None, Some(&ana.token), None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn nexus_notices_need_the_signature(db: PgPool) {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+
+    let app = app_com_nexus(db);
+    let corpo = r#"{"evento":"entrou","sala":"s","identidade":"42","quando":1}"#;
+    let pedido = |assinatura: &str| {
+        Request::post("/nexus/avisos")
+            .header("x-nexus-assinatura", assinatura)
+            .header("content-type", "application/json")
+            .body(Body::from(corpo))
+            .unwrap()
+    };
+    // HMAC-SHA256 de `corpo` com NEXUS_SEGREDO, em base64 url (o que o Nexus manda).
+    let boa = "iUMUUCyPmVqCZi8jhY9vnVTJlqoQasKwl5U2p2Lxuwk";
+    let r = app.clone().oneshot(pedido(boa)).await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let r = app.clone().oneshot(pedido("AAAA")).await.unwrap();
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+}

@@ -15,6 +15,7 @@ use crate::{
     auth::AuthUser,
     calls::finish,
     error::{AppError, AppResult},
+    nexus::{Aviso, CABECALHO_ASSINATURA, NEXUS_TOKEN_TTL},
     state::AppState,
     voice::VOICE_TOKEN_TTL,
 };
@@ -27,6 +28,22 @@ pub async fn token(
     AuthUser(user): AuthUser,
     Path(channel): Path<ChannelId>,
 ) -> AppResult<Json<VoiceTokenResponse>> {
+    let me = may_enter_voice(&state, user, channel).await?;
+    let token = state.livekit.join_token(&me, channel)?;
+    Ok(Json(VoiceTokenResponse {
+        url: state.livekit.url.clone(),
+        token,
+        expires_in: VOICE_TOKEN_TTL.as_secs(),
+    }))
+}
+
+/// O limite de tokens e quem pode entrar na voz de `channel`: membro do servidor sem timeout, num
+/// canal de voz, ou alguém na chamada atendida da conversa privada. Devolve o usuário.
+async fn may_enter_voice(
+    state: &AppState,
+    user: UserId,
+    channel: ChannelId,
+) -> AppResult<proto::User> {
     state.limits.voice_token.check(user)?;
     match message_place(&state.db, channel, user).await? {
         MessagePlace::Guild(access) => {
@@ -40,13 +57,46 @@ pub async fn token(
         }
         MessagePlace::Dm { .. } => {}
     }
-    let me = find_user(&state.db, user).await?.ok_or(AppError::Unauthorized)?;
-    let token = state.livekit.join_token(&me, channel)?;
+    find_user(&state.db, user).await?.ok_or(AppError::Unauthorized)
+}
+
+/// `POST /channels/{id}/voice/nexus-token`: o mesmo do token do LiveKit, para o Nexus (a mídia
+/// própria, em teste). Sem o Nexus configurado, 404.
+pub async fn nexus_token(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(channel): Path<ChannelId>,
+) -> AppResult<Json<VoiceTokenResponse>> {
+    let nexus = state.nexus.clone().ok_or(AppError::NotFound)?;
+    let me = may_enter_voice(&state, user, channel).await?;
+    let token = nexus.join_token(&me, channel)?;
     Ok(Json(VoiceTokenResponse {
-        url: state.livekit.url.clone(),
+        url: nexus.url.clone(),
         token,
-        expires_in: VOICE_TOKEN_TTL.as_secs(),
+        expires_in: NEXUS_TOKEN_TTL.as_secs(),
     }))
+}
+
+/// `POST /nexus/avisos`: entrou e saiu, vindos do servidor do Nexus. Sem a assinatura certa, 401.
+/// Por enquanto só vão para o log: o mapa de voz continua vindo do LiveKit até o desktop usar o
+/// Nexus.
+pub async fn nexus_avisos(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> AppResult<StatusCode> {
+    let nexus = state.nexus.as_ref().ok_or(AppError::NotFound)?;
+    let assinatura = headers.get(CABECALHO_ASSINATURA).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let aviso = nexus.receber_aviso(&body, assinatura).ok_or(AppError::Unauthorized)?;
+    match aviso {
+        Aviso::Entrou { sala, identidade, .. } => {
+            tracing::info!(%sala, %identidade, "Nexus: entrou");
+        }
+        Aviso::Saiu { sala, identidade, .. } => {
+            tracing::info!(%sala, %identidade, "Nexus: saiu");
+        }
+    }
+    Ok(StatusCode::OK)
 }
 
 /// `POST /livekit/webhook`: eventos do LiveKit. Sem a assinatura certa, 401.

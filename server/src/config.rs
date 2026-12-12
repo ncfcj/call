@@ -18,6 +18,8 @@ pub struct Config {
     pub cookie_secure: bool,
     /// LiveKit: URL que os clients usam e as chaves para assinar os tokens de voz.
     pub livekit: crate::voice::LiveKit,
+    /// Nexus, a mídia própria em teste: só com `NEXUS_URL` e `NEXUS_SEGREDO` juntos.
+    pub nexus: Option<crate::nexus::Nexus>,
     /// Dias até uma mensagem ser apagada de vez.
     pub message_ttl_days: u32,
     /// Pasta do client compilado, para servir na mesma origem da API.
@@ -83,6 +85,15 @@ impl Config {
             var("LIVEKIT_API_SECRET").context("defina LIVEKIT_API_SECRET")?,
         );
 
+        let nexus = match (var("NEXUS_URL"), var("NEXUS_SEGREDO")) {
+            (None, None) => None,
+            (Some(url), Some(segredo)) if segredo.len() >= 32 => {
+                Some(crate::nexus::Nexus::new(url, segredo.into_bytes()))
+            }
+            (Some(_), Some(_)) => bail!("NEXUS_SEGREDO precisa ter pelo menos 32 caracteres"),
+            _ => bail!("defina NEXUS_URL e NEXUS_SEGREDO juntos (ou nenhum dos dois)"),
+        };
+
         // Zero ou um valor ilegível não pode virar "apague tudo".
         let message_ttl_days = match var("MESSAGE_TTL_DAYS") {
             None => 30,
@@ -119,6 +130,7 @@ impl Config {
             jwt_secret,
             cookie_secure,
             livekit,
+            nexus,
             message_ttl_days,
             web_dir: var("WEB_DIR"),
             client_ip_header,
@@ -215,6 +227,8 @@ mod tests {
             ("MESSAGE_TTL_DAYS", "4000000000", "entre 1 e 36500"),
             ("MESSAGE_TTL_DAYS", "-1", "entre 1 e 36500"),
             ("MESSAGE_TTL_DAYS", "", "entre 1 e 36500"),
+            ("NEXUS_URL", "wss://nexus.exemplo/rtc", "juntos"),
+            ("NEXUS_SEGREDO", "segredo-do-nexus-com-mais-de-32-bytes", "juntos"),
         ];
         for (name, value, expected) in cases {
             let mut v = base();
@@ -222,6 +236,17 @@ mod tests {
             let message = err(&v);
             assert!(message.contains(expected), "{name}={value:?}: {message}");
         }
+    }
+
+    #[test]
+    fn nexus_is_optional_and_needs_a_long_secret() {
+        assert!(load(&base()).unwrap().nexus.is_none(), "sem o Nexus por padrão");
+        let mut v = base();
+        v.insert("NEXUS_URL", "wss://nexus.exemplo/rtc".into());
+        v.insert("NEXUS_SEGREDO", "curto".into());
+        assert!(err(&v).contains("32 caracteres"));
+        v.insert("NEXUS_SEGREDO", "segredo-do-nexus-com-mais-de-32-bytes".into());
+        assert_eq!(load(&v).unwrap().nexus.unwrap().url, "wss://nexus.exemplo/rtc");
     }
 
     #[test]
