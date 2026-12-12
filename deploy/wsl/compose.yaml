@@ -128,6 +128,9 @@ services:
       # Descobre o IP de casa pelo STUN ao subir e de novo a cada 5 minutos.
       NEXUS_IP_PUBLICO: stun
       NEXUS_PORTA_ANUNCIADA: ${CALL_NEXUS_UDP:-7892}
+      # Candidatos a mais: o roteador de casa não devolve para dentro o que vai ao IP público, então
+      # quem está em casa entra pelo IP do PC na rede, e os bots do compose pelo do contêiner.
+      NEXUS_IPS_LOCAIS: ${CALL_NEXUS_IPS_LOCAIS:-interfaces}
       # Os avisos de entrou e saiu vão direto ao server, assinados com o mesmo segredo.
       NEXUS_URL_DOS_AVISOS: http://server:3000/nexus/avisos
       RUST_LOG: info,str0m=warn

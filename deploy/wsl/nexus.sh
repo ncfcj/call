@@ -10,8 +10,8 @@
 #           para a anterior se a nova não ficar saudável. O deploy-github.sh chama este a cada
 #           deployment do ncfcj/nexus (workflow "Deploy" de lá).
 #   teste   põe bots numa sala do Nexus (padrão: 5 bots por 60 minutos) e mostra o que cada um
-#           recebeu. Os bots rodam aqui no PC e mandam a mídia para o IP público, então dependem
-#           de o roteador aceitar o próprio IP (NAT loopback).
+#           recebeu. Os bots rodam na rede do compose e entram pelo IP do contêiner do Nexus: o
+#           teste mede o Nexus, não o caminho pela internet.
 set -euo pipefail
 
 cd "$(dirname "$0")"
