@@ -12,6 +12,16 @@ rtc:
   # Descobre o IP público por STUN ao subir e o anuncia aos apps. Só ao subir: se o IP da casa
   # mudar, a voz para até reiniciar o LiveKit (a issue 12 automatiza isso).
   use_external_ip: true
+  # Sem o controle de congestionamento: o LiveKit manda a camada que cada um pediu, sem cortar por
+  # uma estimativa de banda. Ligado, ele confiava na estimativa de quem assiste, que despenca
+  # sozinha com o PC ocupado (um jogo aberto) mesmo sem perder pacotes: a tela caía para 480x270 a
+  # 7 fps em 40 s e levava minutos para voltar. A estimativa do próprio servidor (TWCC) foi pior.
+  # Desligado, quem assiste ficou em 1080p a 30 fps, sem perda. Medido com o exemplo medir_tela.
+  # Quem tem a internet fraca escolhe uma resolução menor no menu da tela assistida (a
+  # "Automática" já pede a do tamanho do bloco).
+  # O atualizar.sh recria o LiveKit quando este arquivo muda.
+  congestion_control:
+    enabled: false
 logging:
   level: info
 # As métricas para o Prometheus do painel (LEIA.md, seção 6.6). A porta não é publicada: só a rede

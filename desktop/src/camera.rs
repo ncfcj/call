@@ -15,7 +15,7 @@ use std::{
 };
 
 use livekit::{
-    options::{TrackPublishOptions, VideoEncoding},
+    options::{TrackPublishOptions, VideoEncoding, VideoPreset},
     prelude::{LocalTrack, LocalVideoTrack, Room, TrackSource},
     webrtc::{
         native::yuv_helper,
@@ -126,6 +126,29 @@ pub fn i420_of_nv12(data: &[u8], stride: u32, (w, h): (u32, u32)) -> Option<I420
     Some(i420)
 }
 
+/// As camadas do simulcast de uma câmera publicada em `size`, da menor para a maior, como o SDK as
+/// monta: com o lado maior a partir de 960 px, três (um quarto, metade e a inteira); de 480 a 959,
+/// duas; abaixo, só a inteira. A tela saiu do simulcast (PR #118); a câmera fica nele, porque cada
+/// bloco pequeno da chamada pede a camada do tamanho dele.
+pub fn layers(size: (u32, u32)) -> Vec<(u32, u32)> {
+    let (w, h) = size;
+    let part = |d: u32| (((w / d) & !1).max(2), ((h / d) & !1).max(2));
+    match w.max(h) {
+        960.. => vec![part(4), part(2), size],
+        480.. => vec![part(2), size],
+        _ => vec![size],
+    }
+}
+
+/// As camadas menores (sem a inteira), no fps da principal e o bitrate da regra da tela.
+fn simulcast_presets(size: (u32, u32), fps: u32) -> Vec<VideoPreset> {
+    let mut all = layers(size);
+    all.pop();
+    all.into_iter()
+        .map(|(w, h)| VideoPreset::new(w, h, screen::bitrate((w, h), fps), f64::from(fps)))
+        .collect()
+}
+
 /// A câmera no ar. `stop` avisa a thread, que solta a câmera e tira a faixa da sala.
 #[derive(Clone)]
 pub struct Camera {
@@ -178,7 +201,7 @@ pub async fn start(room: Arc<Room>, device: Option<String>) -> Result<Camera, St
         }),
         // Cada bloco pede a camada do tamanho dele.
         simulcast: true,
-        simulcast_layers: Some(screen::simulcast_presets(size, fps)),
+        simulcast_layers: Some(simulcast_presets(size, fps)),
         ..Default::default()
     };
     let published = room.local_participant().publish_track(LocalTrack::Video(track), options).await;
@@ -280,7 +303,20 @@ fn capture(
 mod tests {
     use livekit::webrtc::video_frame::VideoBuffer;
 
-    use super::{Format, Pixel, best, i420_of_nv12};
+    use super::{Format, Pixel, best, i420_of_nv12, layers, simulcast_presets};
+
+    #[test]
+    fn layers_follow_the_published_size_like_the_sdk() {
+        assert_eq!(layers((1920, 1080)), [(480, 270), (960, 540), (1920, 1080)]);
+        assert_eq!(layers((1280, 720)), [(320, 180), (640, 360), (1280, 720)]);
+        assert_eq!(layers((640, 480)), [(320, 240), (640, 480)]);
+        assert_eq!(layers((320, 240)), [(320, 240)]);
+        let presets = simulcast_presets((1920, 1080), 30);
+        let sizes: Vec<_> = presets.iter().map(|p| (p.width, p.height)).collect();
+        assert_eq!(sizes, [(480, 270), (960, 540)]);
+        assert!(presets.iter().all(|p| p.encoding.max_framerate == 30.0));
+        assert!(simulcast_presets((320, 240), 30).is_empty());
+    }
 
     fn f(width: u32, height: u32, fps: u32, pixel: Pixel) -> Format {
         Format { width, height, fps, pixel }

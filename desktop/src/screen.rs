@@ -1,7 +1,7 @@
 //! Compartilhamento de tela (`.scratch/compartilhamento-de-tela`). A captura é a do próprio SDK do
 //! LiveKit (`DesktopCapturer`, Windows Graphics Capture), numa thread que entrega os quadros ao
-//! `NativeVideoSource` da faixa `Screenshare`; o som de uma janela vem do `loopback`. Quem assiste
-//! converte cada quadro recebido em RGBA para uma imagem do iced.
+//! `NativeVideoSource` da faixa `Screenshare`, numa camada só; o som de uma janela vem do
+//! `loopback`. Quem assiste recebe sempre o que o host envia e desenha os quadros com o `video`.
 
 use std::{
     fmt,
@@ -10,7 +10,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use iced::{
@@ -18,9 +18,8 @@ use iced::{
     widget::image,
 };
 use livekit::{
-    options::{TrackPublishOptions, VideoEncoding, VideoPreset},
+    options::{TrackPublishOptions, VideoEncoding},
     prelude::{LocalAudioTrack, LocalTrack, LocalVideoTrack, Room, TrackSource},
-    track::VideoQuality,
     webrtc::{
         audio_frame::AudioFrame,
         audio_source::{AudioSourceOptions, RtcAudioSource, native::NativeAudioSource},
@@ -36,12 +35,14 @@ use livekit::{
     },
 };
 
-use crate::loopback;
+use crate::{loopback, video::Slot};
 
 /// O maior quadro que quem assiste desenha (o da melhor qualidade).
 pub const MAX: (u32, u32) = (3840, 2160);
 /// A prévia da sua própria tela, num bloco da chamada.
 pub const PREVIEW: (u32, u32) = (640, 360);
+/// A prévia não precisa do fps da transmissão: uns 15 quadros por segundo bastam.
+pub const PREVIEW_GAP: Duration = Duration::from_millis(66);
 /// As miniaturas do diálogo de compartilhar.
 const THUMB: (u32, u32) = (320, 180);
 
@@ -121,42 +122,6 @@ impl Quality {
 /// Uns 0,05 bit por pixel por quadro: 1080p 60 fps dá uns 6 Mbps.
 pub(crate) fn bitrate((w, h): (u32, u32), fps: u32) -> u64 {
     u64::from(w) * u64::from(h) * u64::from(fps) / 20
-}
-
-/// As camadas do simulcast de uma transmissão publicada em `size`, da menor para a maior, como
-/// o SDK as monta: com o lado maior a partir de 960 px, três (um quarto, metade e a inteira); de
-/// 480 a 959, duas; abaixo, só a inteira.
-pub fn layers(size: (u32, u32)) -> Vec<(u32, u32)> {
-    let (w, h) = size;
-    let part = |d: u32| fit(w, h, (w / d, h / d));
-    match w.max(h) {
-        960.. => vec![part(4), part(2), size],
-        480.. => vec![part(2), size],
-        _ => vec![size],
-    }
-}
-
-/// As camadas menores (sem a inteira), no fps da principal até 30 e o bitrate pela mesma regra.
-pub(crate) fn simulcast_presets(size: (u32, u32), fps: u32) -> Vec<VideoPreset> {
-    let fps = fps.min(30);
-    let mut all = layers(size);
-    all.pop();
-    all.into_iter()
-        .map(|(w, h)| VideoPreset::new(w, h, bitrate((w, h), fps), f64::from(fps)))
-        .collect()
-}
-
-/// A qualidade do LiveKit da camada `index` de `layers`: a de baixo é a `Low`, e assim por diante.
-pub fn layer_quality(index: usize) -> VideoQuality {
-    [VideoQuality::Low, VideoQuality::Medium, VideoQuality::High][index.min(2)]
-}
-
-/// O texto de quem assiste: a resolução que chega e a do host.
-pub fn watching_label(received: Option<(u32, u32)>, host: (u32, u32)) -> String {
-    match received {
-        Some((_, h)) => format!("Vendo em {h}p · host em {}p", host.1),
-        None => format!("Host em {}p", host.1),
-    }
 }
 
 fn kind(window: bool) -> DesktopCaptureSourceType {
@@ -289,9 +254,9 @@ pub async fn start(
             max_bitrate: bitrate(size, quality.fps),
             max_framerate: f64::from(quality.fps),
         }),
-        // Quem assiste escolhe entre as camadas; sem declarar, a menor da tela sai a 3 fps.
-        simulcast: true,
-        simulcast_layers: Some(simulcast_presets(size, quality.fps)),
+        // Uma camada só, a do host: quem assiste vê o que ele envia. As camadas menores do
+        // simulcast gastavam CPU do host codificando o que quase ninguém via.
+        simulcast: false,
         ..Default::default()
     };
     let published =
@@ -565,39 +530,41 @@ fn pack((w, h): (u32, u32)) -> u64 {
     (u64::from(w) << 32) | u64::from(h)
 }
 
-/// Os quadros de uma faixa de tela, já como imagem para o iced, reduzidos até `limit`, com o
-/// tamanho em que chegaram. A fila do SDK guarda só o último: se a tela atrasa, pula quadros em
-/// vez de acumular.
+/// Põe os quadros de uma faixa de tela em `slot`, reduzidos até `limit`, um por vez: o próximo
+/// só sai depois que a GPU recebeu o anterior, e não antes de `gap` dele. Cada quadro posto vira
+/// um item, com o tamanho em que chegou. A fila do SDK guarda só o último: se a tela atrasa, pula
+/// quadros em vez de acumular.
 pub fn frames(
     track: RtcVideoTrack,
     limit: Limit,
-) -> impl Stream<Item = (image::Handle, (u32, u32))> + Send + 'static {
-    NativeVideoStream::new(track).map(move |frame| {
-        let i420 = frame.buffer.to_i420();
-        let received = (i420.width(), i420.height());
-        (rgba(&shrink(i420, limit.get())), received)
+    slot: Arc<Slot>,
+    gap: Duration,
+) -> impl Stream<Item = (u32, u32)> + Send + 'static {
+    let stream = NativeVideoStream::new(track);
+    iced::futures::stream::unfold((stream, None), move |(mut stream, last)| {
+        let (limit, slot) = (limit.clone(), slot.clone());
+        async move {
+            if last.is_some() {
+                slot.wait_shown().await;
+            }
+            loop {
+                let frame = stream.next().await?;
+                let now = Instant::now();
+                if last.is_some_and(|t: Instant| now.duration_since(t) < gap) {
+                    continue;
+                }
+                let i420 = frame.buffer.to_i420();
+                let received = (i420.width(), i420.height());
+                slot.put(shrink(i420, limit.get()));
+                return Some((received, (stream, Some(now))));
+            }
+        }
     })
-}
-
-/// A camada que a "Automática" pede: a menor de `layers` (da menor para a maior, a última é a do
-/// host) que ainda enche `area`, o bloco na tela em pixels, sem esticar. Sem nenhuma que encha,
-/// a maior.
-pub fn auto_layer(layers: &[(u32, u32)], area: (u32, u32)) -> usize {
-    let Some(&(w, h)) = layers.last() else { return 0 };
-    let shown = fit(w, h, area);
-    // O `fit` arredonda para par: 2 px de folga.
-    layers
-        .iter()
-        .position(|&(lw, lh)| lw + 2 >= shown.0 && lh + 2 >= shown.1)
-        .unwrap_or(layers.len() - 1)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Limit, PREVIEW, QUALITIES, Quality, VideoQuality, auto_layer, bitrate, fit, layer_quality,
-        layers, simulcast_presets, watching_label,
-    };
+    use super::{Limit, PREVIEW, QUALITIES, Quality, bitrate, fit};
 
     #[test]
     fn fit_keeps_small_sizes_and_shrinks_big_ones_without_distortion() {
@@ -652,54 +619,6 @@ mod tests {
         // O bitrate segue o publicado: 4K numa tela 1440p gasta o de 1440p.
         let asked = q(2160, 60);
         assert_eq!(bitrate(asked.size((2560, 1440)), 60), bitrate(q(1440, 60).max(), 60));
-    }
-
-    #[test]
-    fn layers_follow_the_published_size_like_the_sdk() {
-        assert_eq!(layers((3840, 2160)), [(960, 540), (1920, 1080), (3840, 2160)]);
-        assert_eq!(layers((2560, 1440)), [(640, 360), (1280, 720), (2560, 1440)]);
-        assert_eq!(layers((3440, 1440)), [(860, 360), (1720, 720), (3440, 1440)]);
-        assert_eq!(layers((800, 600)), [(400, 300), (800, 600)]);
-        assert_eq!(layers((400, 300)), [(400, 300)]);
-        // Nunca acima do host: a maior é a publicada.
-        for size in [(3840, 2160), (1920, 1080), (800, 600), (400, 300)] {
-            assert_eq!(layers(size).last(), Some(&size));
-            assert!(layers(size).windows(2).all(|w| w[0].1 < w[1].1));
-        }
-        // As menores vão ao SDK sem a inteira, a no máximo 30 fps.
-        let presets = simulcast_presets((3840, 2160), 60);
-        let sizes: Vec<_> = presets.iter().map(|p| (p.width, p.height)).collect();
-        assert_eq!(sizes, [(960, 540), (1920, 1080)]);
-        assert!(presets.iter().all(|p| p.encoding.max_framerate == 30.0));
-        assert_eq!(presets[1].encoding.max_bitrate, bitrate((1920, 1080), 30));
-        assert!(simulcast_presets((400, 300), 30).is_empty());
-        assert_eq!(layer_quality(0), VideoQuality::Low);
-        assert_eq!(layer_quality(2), VideoQuality::High);
-    }
-
-    #[test]
-    fn watching_label_says_what_arrives_and_what_the_host_sends() {
-        assert_eq!(
-            watching_label(Some((1280, 720)), (2560, 1440)),
-            "Vendo em 720p · host em 1440p"
-        );
-        assert_eq!(watching_label(None, (2560, 1440)), "Host em 1440p");
-    }
-
-    #[test]
-    fn auto_layer_picks_the_smallest_that_fills_the_block() {
-        let host = layers((1920, 1080));
-        assert_eq!(host, [(480, 270), (960, 540), (1920, 1080)]);
-        // Um bloco pequeno não precisa da 1080p.
-        assert_eq!(auto_layer(&host, (400, 225)), 0);
-        assert_eq!(auto_layer(&host, (800, 450)), 1);
-        assert_eq!(auto_layer(&host, (960, 540)), 1);
-        assert_eq!(auto_layer(&host, (1200, 675)), 2);
-        // Maior que o host (tela cheia em 4K): a maior, sem esticar.
-        assert_eq!(auto_layer(&host, (3840, 2160)), 2);
-        // Um bloco alto e estreito: quem manda é a largura.
-        assert_eq!(auto_layer(&host, (900, 2000)), 1);
-        assert_eq!(auto_layer(&[(1280, 720)], (300, 200)), 0);
     }
 
     #[test]

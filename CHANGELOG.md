@@ -5,6 +5,17 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.24.0
+
+- Quem assiste à sua tela vê sempre a resolução que você transmite: saiu a escolha de resolução de quem assiste.
+- Transmitir e assistir gastam menos memória e menos CPU: a imagem vai direto para a placa de vídeo, sem converter cada quadro no processador.
+- A prévia da sua própria transmissão atualiza a 15 quadros por segundo, para não pesar no seu PC.
+
+## 0.23.3
+
+- Assistir à tela de alguém fica em 1080p a 30 quadros por segundo, sem cair para uma imagem pequena e travada depois de alguns segundos (a correção é no servidor de voz).
+- Enquanto você transmite ou assiste, o app anota no log.txt quanta memória está usando, para achar um consumo exagerado se ele voltar.
+
 ## 0.23.2
 
 - O Call deixa de pedir ao Windows o modo de chamada no áudio, que abaixava o som do jogo e dos outros apps. Se ainda abaixar com você, mande o log.txt: o app agora anota quando o Windows faz isso.

@@ -11,6 +11,7 @@ mod ducking;
 mod friends;
 mod gateway;
 mod loopback;
+mod memory;
 mod mic_test;
 mod moderation;
 mod ptt;
@@ -21,6 +22,7 @@ mod settings;
 mod taskbar;
 mod theme;
 mod update;
+mod video;
 mod voice;
 
 use std::{
