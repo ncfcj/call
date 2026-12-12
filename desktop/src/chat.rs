@@ -282,6 +282,8 @@ pub enum Msg {
     StopShare,
     /// Liga ou desliga a sua câmera na chamada.
     ToggleCamera,
+    /// Amplia a câmera de alguém (pela identidade) na área grande, ou volta aos blocos.
+    ZoomCamera(Option<String>),
     /// Resposta de ligar a câmera, na chamada `session`.
     CameraStarted(u64, Result<camera::Camera, String>),
     /// Assiste à tela de alguém (pela identidade) ou para (`None`).
@@ -318,6 +320,8 @@ pub enum Feed {
     Watched,
     /// A prévia da sua.
     Own,
+    /// A câmera de alguém (ou a sua), no bloco da pessoa.
+    Camera,
 }
 
 /// Os quadros de uma tela na tela. Eles ficam na `slot`, que o `video::Screen` desenha direto
@@ -336,6 +340,22 @@ struct Frames {
     /// Quadros mostrados até agora, para o log da memória.
     count: u64,
 }
+
+impl Frames {
+    /// A faixa `key` é a que está descendo aqui.
+    fn playing(&self, key: &str) -> bool {
+        self.feed.as_ref().is_some_and(|(k, _)| k == key)
+    }
+
+    /// O quadro para desenhar, depois que o primeiro chegou.
+    fn shown(&self) -> Option<&std::sync::Arc<crate::video::Slot>> {
+        self.slot.as_ref().filter(|_| self.received.is_some())
+    }
+}
+
+/// O maior quadro de câmera desenhado: o maior que a câmera publica, sem reduzir na CPU (o
+/// shader encaixa no bloco).
+const CAMERA_TILE: (u32, u32) = crate::camera::MAX;
 
 /// O diálogo de compartilhar: as telas e janelas, as miniaturas, a aba e o som.
 #[derive(Default)]
@@ -592,6 +612,10 @@ pub struct Chat {
     /// A tela assistida e a prévia da sua.
     watched_frames: Frames,
     own_frames: Frames,
+    /// As câmeras ligadas na chamada, pela identidade de cada pessoa.
+    camera_frames: HashMap<String, Frames>,
+    /// A câmera ampliada (identidade). Divide a área grande com a tela assistida: uma por vez.
+    zoomed_camera: Option<String>,
     /// A última anotação da memória no log, com a tela no ar ou assistindo.
     memory_log: Option<Instant>,
     /// A tela assistida toma a janela toda.
@@ -715,6 +739,8 @@ impl Chat {
             camera_pending: false,
             watched_frames: Frames::default(),
             own_frames: Frames::default(),
+            camera_frames: HashMap::new(),
+            zoomed_camera: None,
             memory_log: None,
             fullscreen: false,
             pending_watch: None,
@@ -1480,7 +1506,17 @@ impl Chat {
                     }
                 }
             }
+            Msg::ZoomCamera(who) => {
+                // Tela e câmera dividem a área grande: ampliar a câmera para de assistir.
+                if who.is_some() && self.call.as_ref().is_some_and(|c| c.watching.is_some()) {
+                    let _ = self.handle(Msg::Watch(None));
+                }
+                self.zoomed_camera = who;
+            }
             Msg::Watch(who) => {
+                if who.is_some() {
+                    self.zoomed_camera = None;
+                }
                 self.watched_frames = Frames::default();
                 self.pending_watch = None;
                 if let Some(call) = &mut self.call {
@@ -1512,9 +1548,12 @@ impl Chat {
                 }
             }
             Msg::FrameReady(feed, key, received) => {
-                let frames = self.frames_mut(feed);
-                let current = frames.feed.as_ref().is_some_and(|(k, _)| *k == key);
-                if current {
+                let frames = match feed {
+                    Feed::Watched => Some(&mut self.watched_frames),
+                    Feed::Own => Some(&mut self.own_frames),
+                    Feed::Camera => self.camera_frames.values_mut().find(|f| f.playing(&key)),
+                };
+                if let Some(frames) = frames.filter(|f| f.playing(&key)) {
                     frames.received = Some(received);
                     frames.count += 1;
                 }
@@ -2087,13 +2126,6 @@ impl Chat {
         );
     }
 
-    fn frames_mut(&mut self, feed: Feed) -> &mut Frames {
-        match feed {
-            Feed::Watched => &mut self.watched_frames,
-            Feed::Own => &mut self.own_frames,
-        }
-    }
-
     /// Liga, troca ou para a descida dos quadros da tela assistida e da sua prévia, conforme a
     /// chamada. Roda a cada ciclo; só faz algo quando a faixa muda.
     fn follow_screens(&mut self) -> Task<Msg> {
@@ -2111,9 +2143,32 @@ impl Chat {
                 watched,
                 &self.watch_limit,
                 Duration::ZERO,
+                false,
             ),
-            follow(&mut self.own_frames, Feed::Own, own, &preview, screen::PREVIEW_GAP),
+            follow(&mut self.own_frames, Feed::Own, own, &preview, screen::PREVIEW_GAP, false),
+            self.follow_cameras(),
         ])
+    }
+
+    /// Liga e para a descida das câmeras: uma por pessoa com a câmera ligada na chamada. Os
+    /// quadros já chegam do tamanho de um bloco; a sua, espelhada e no ritmo da prévia.
+    fn follow_cameras(&mut self) -> Task<Msg> {
+        let wanted = self.call.as_ref().map(Call::camera_tracks).unwrap_or_default();
+        self.camera_frames.retain(|who, _| wanted.iter().any(|(w, ..)| w == who));
+        // A câmera ampliada desligou (ou a pessoa saiu): volta aos blocos.
+        if self.zoomed_camera.as_ref().is_some_and(|z| !wanted.iter().any(|(w, ..)| w == z)) {
+            self.zoomed_camera = None;
+        }
+        let limit = screen::Limit::new(CAMERA_TILE);
+        let tasks: Vec<Task<Msg>> = wanted
+            .into_iter()
+            .map(|(who, key, track, mine)| {
+                let gap = if mine { screen::PREVIEW_GAP } else { Duration::ZERO };
+                let frames = self.camera_frames.entry(who).or_default();
+                follow(frames, Feed::Camera, Some((key, track)), &limit, gap, mine)
+            })
+            .collect();
+        Task::batch(tasks)
     }
 
     /// Liga ou desliga a tela cheia da tela assistida (a janela do app também fica cheia).
@@ -3569,6 +3624,7 @@ impl Chat {
                         screen: p
                             .screen
                             .then(|| (!p.local).then(|| Msg::Watch(Some(p.identity.clone())))),
+                        camera: p.camera,
                     }
                 })
                 .collect();
@@ -3593,6 +3649,7 @@ impl Chat {
                             screen: s
                                 .screen
                                 .then(|| other.then_some(Msg::WatchUser(guild, s.user_id))),
+                            camera: s.camera,
                         }
                     })
                     .collect()
@@ -3604,6 +3661,30 @@ impl Chat {
 
     /// A tela que você assiste, com de quem é. Na tela cheia (`full`), ocupa a janela, com o
     /// botão de sair dela.
+    /// A câmera ampliada no lugar dos blocos, com o nome e o X de voltar. Clicar nela também volta.
+    fn camera_view(&self) -> Option<Element<'_, Msg>> {
+        let who = self.zoomed_camera.as_deref()?;
+        let slot = self.camera_frames.get(who)?.shown()?;
+        let call = self.call.as_ref()?;
+        let name = call.participants.iter().find(|p| p.identity == who).map_or("", |p| &p.name);
+        let top = row![
+            text!("Câmera de {name}").size(16).font(bold()),
+            space().width(Length::Fill),
+            round_button(
+                X,
+                "Voltar aos blocos",
+                Msg::ZoomCamera(None),
+                theme::secondary_button,
+                32.0
+            ),
+        ]
+        .align_y(iced::Alignment::Center);
+        let body = mouse_area(screen_picture(slot))
+            .on_press(Msg::ZoomCamera(None))
+            .interaction(iced::mouse::Interaction::Pointer);
+        Some(column![top, body].spacing(12).height(Length::Fill).into())
+    }
+
     fn screen_view(&self, full: bool) -> Option<Element<'_, Msg>> {
         let call = self.call.as_ref()?;
         let who = call.watching.as_deref()?;
@@ -3721,13 +3802,12 @@ impl Chat {
             let label = if seat.here { label } else { label.color(theme::MUTED) };
             let badge =
                 sharing.then(|| live((!seat.me).then(|| Msg::Watch(Some(seat.identity.clone())))));
-            // A sua tela no ar aparece no seu bloco, como prévia.
+            // A sua tela no ar aparece no seu bloco, como prévia; senão, a câmera da pessoa.
             let preview = self
                 .own_frames
-                .slot
-                .as_ref()
-                .filter(|_| self.own_frames.received.is_some())
-                .filter(|_| seat.me && voice.is_some_and(|c| c.share().is_some()));
+                .shown()
+                .filter(|_| seat.me && voice.is_some_and(|c| c.share().is_some()))
+                .or_else(|| self.camera_frames.get(&seat.identity).and_then(Frames::shown));
             let inner: Element<'a, Msg> = match preview {
                 Some(frame) => {
                     let mut name = row![label].spacing(8).align_y(iced::Alignment::Center);
@@ -3770,13 +3850,21 @@ impl Chat {
             // Botão direito no bloco de outra pessoa na sala: o volume dela (e assistir).
             let in_room =
                 voice.is_some_and(|c| c.participants.iter().any(|p| p.identity == seat.identity));
-            if in_room && !seat.me {
-                mouse_area(block).on_right_press(Msg::VolumeOpen(seat.identity)).into()
-            } else {
-                block.into()
+            // Clicar na câmera de alguém a amplia.
+            let camera =
+                self.camera_frames.get(&seat.identity).is_some_and(|f| f.shown().is_some());
+            let mut area = mouse_area(block);
+            if camera {
+                area = area
+                    .on_press(Msg::ZoomCamera(Some(seat.identity.clone())))
+                    .interaction(iced::mouse::Interaction::Pointer);
             }
+            if in_room && !seat.me {
+                area = area.on_right_press(Msg::VolumeOpen(seat.identity));
+            }
+            area.into()
         };
-        let tiles: Element<'a, Msg> = match self.screen_view(false) {
+        let tiles: Element<'a, Msg> = match self.screen_view(false).or_else(|| self.camera_view()) {
             Some(screen) => screen,
             None => {
                 let mut grid = Column::new().spacing(8).align_x(iced::Alignment::Center);
@@ -5418,6 +5506,8 @@ struct VoiceRow {
     member: Option<UserId>,
     /// Está compartilhando a tela: o que o "AO VIVO" faz (nada, no seu).
     screen: Option<Option<Msg>>,
+    /// Está com a câmera ligada.
+    camera: bool,
 }
 
 pub fn bold() -> Font {
@@ -5983,6 +6073,13 @@ fn voice_member<'a>(row: &VoiceRow) -> Element<'a, Msg> {
     if let Some(flag) = flag {
         line = line.push(text(flag).size(12).color(theme::MUTED));
     }
+    if row.camera {
+        line = line.push(tip(
+            icon(CAMERA, 14.0, Some(theme::MUTED)),
+            "Câmera ligada",
+            tooltip::Position::Top,
+        ));
+    }
     if let Some(watch) = &row.screen {
         line = line.push(live(watch.clone()));
     }
@@ -6289,6 +6386,7 @@ fn follow(
     wanted: Option<(String, RtcVideoTrack)>,
     limit: &screen::Limit,
     gap: Duration,
+    mirror: bool,
 ) -> Task<Msg> {
     let running = frames.feed.as_ref().map(|(key, _)| key.as_str());
     if running == wanted.as_ref().map(|(key, _)| key.as_str()) {
@@ -6301,11 +6399,11 @@ fn follow(
     let Some((key, track)) = wanted else { return Task::none() };
     let tag = key.clone();
     let slot = crate::video::Slot::new();
-    let (task, handle) =
-        Task::run(screen::frames(track, limit.clone(), slot.clone(), gap), move |received| {
-            Msg::FrameReady(feed, tag.clone(), received)
-        })
-        .abortable();
+    let (task, handle) = Task::run(
+        screen::frames(track, limit.clone(), slot.clone(), gap, mirror),
+        move |received| Msg::FrameReady(feed, tag.clone(), received),
+    )
+    .abortable();
     frames.feed = Some((key, handle.abort_on_drop()));
     frames.slot = Some(slot);
     task

@@ -530,7 +530,33 @@ fn pack((w, h): (u32, u32)) -> u64 {
     (u64::from(w) << 32) | u64::from(h)
 }
 
-/// Põe os quadros de uma faixa de tela em `slot`, reduzidos até `limit`, um por vez: o próximo
+/// `i420` espelhado na horizontal: a sua câmera aparece para você como num espelho (para os
+/// outros, ela vai normal).
+pub fn mirror(i420: &I420Buffer) -> I420Buffer {
+    let (w, h) = (i420.width(), i420.height());
+    let mut out = I420Buffer::new(w, h);
+    let (sy, su, sv) = i420.strides();
+    let (y, u, v) = i420.data();
+    let (dsy, dsu, dsv) = out.strides();
+    let (dy, du, dv) = out.data_mut();
+    let (cw, ch) = (w.div_ceil(2) as usize, h.div_ceil(2) as usize);
+    let flip = |src: &[u8], s: u32, dst: &mut [u8], ds: u32, width: usize, rows: usize| {
+        for r in 0..rows {
+            let from = &src[r * s as usize..][..width];
+            let to = &mut dst[r * ds as usize..][..width];
+            for (t, f) in to.iter_mut().zip(from.iter().rev()) {
+                *t = *f;
+            }
+        }
+    };
+    flip(y, sy, dy, dsy, w as usize, h as usize);
+    flip(u, su, du, dsu, cw, ch);
+    flip(v, sv, dv, dsv, cw, ch);
+    out
+}
+
+/// Põe os quadros de uma faixa de vídeo (tela ou câmera) em `slot`, reduzidos até `limit` (e
+/// espelhados, com `mirror`), um por vez: o próximo
 /// só sai depois que a GPU recebeu o anterior, e não antes de `gap` dele. Cada quadro posto vira
 /// um item, com o tamanho em que chegou. A fila do SDK guarda só o último: se a tela atrasa, pula
 /// quadros em vez de acumular.
@@ -539,6 +565,7 @@ pub fn frames(
     limit: Limit,
     slot: Arc<Slot>,
     gap: Duration,
+    mirrored: bool,
 ) -> impl Stream<Item = (u32, u32)> + Send + 'static {
     let stream = NativeVideoStream::new(track);
     iced::futures::stream::unfold((stream, None), move |(mut stream, last)| {
@@ -555,7 +582,8 @@ pub fn frames(
                 }
                 let i420 = frame.buffer.to_i420();
                 let received = (i420.width(), i420.height());
-                slot.put(shrink(i420, limit.get()));
+                let shown = shrink(i420, limit.get());
+                slot.put(if mirrored { mirror(&shown) } else { shown });
                 return Some((received, (stream, Some(now))));
             }
         }
@@ -564,7 +592,30 @@ pub fn frames(
 
 #[cfg(test)]
 mod tests {
-    use super::{Limit, PREVIEW, QUALITIES, Quality, bitrate, fit};
+    use livekit::webrtc::video_frame::{I420Buffer, VideoBuffer};
+
+    use super::{Limit, PREVIEW, QUALITIES, Quality, bitrate, fit, mirror};
+
+    #[test]
+    fn mirror_flips_each_row_of_each_plane() {
+        let mut i420 = I420Buffer::new(4, 2);
+        {
+            let (sy, _, _) = i420.strides();
+            let (y, u, v) = i420.data_mut();
+            y[..4].copy_from_slice(&[1, 2, 3, 4]);
+            y[sy as usize..sy as usize + 4].copy_from_slice(&[5, 6, 7, 8]);
+            u[..2].copy_from_slice(&[10, 11]);
+            v[..2].copy_from_slice(&[20, 21]);
+        }
+        let out = mirror(&i420);
+        let (sy, _, _) = out.strides();
+        let (y, u, v) = out.data();
+        assert_eq!(&y[..4], &[4, 3, 2, 1]);
+        assert_eq!(&y[sy as usize..sy as usize + 4], &[8, 7, 6, 5]);
+        assert_eq!(&u[..2], &[11, 10]);
+        assert_eq!(&v[..2], &[21, 20]);
+        assert_eq!((out.width(), out.height()), (4, 2));
+    }
 
     #[test]
     fn fit_keeps_small_sizes_and_shrinks_big_ones_without_distortion() {
