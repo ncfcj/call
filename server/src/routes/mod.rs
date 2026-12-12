@@ -88,6 +88,7 @@ pub fn router(state: AppState) -> Router {
         .route("/channels/{id}/voice/participants/{user}", delete(voice::remove_participant))
         .route("/livekit/webhook", post(voice::webhook))
         .route("/nexus/avisos", post(voice::nexus_avisos))
+        .route("/nexus/rtc", get(voice::nexus_rtc))
         .route("/ws/ticket", post(ws::ticket))
         .route("/ws", get(ws::upgrade))
         .layer(DefaultBodyLimit::max(MAX_BODY))

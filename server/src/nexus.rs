@@ -2,6 +2,10 @@
 //! desktop não fala com ele, o Call só emite o token de entrada e recebe os avisos de entrou e
 //! saiu, para testar o servidor de mídia no PC com os bots dele.
 //!
+//! Os apps não falam com o Nexus direto: abrem `/nexus/rtc` no próprio Call, que repassa a
+//! sinalização ([`repassar`]) para o Nexus dentro do compose. Assim o Nexus não precisa de nome
+//! próprio no túnel. A mídia não passa por aqui: vai em UDP direto ao Nexus.
+//!
 //! O token é um JWT HS256 comum (`sub`, `name`, `sala`, `publicar`, `exp`), assinado com o
 //! `NEXUS_SEGREDO`, que o servidor do Nexus também tem. Os avisos vêm assinados com o mesmo
 //! segredo: HMAC-SHA256 do corpo, em base64 url sem preenchimento, no cabeçalho
@@ -9,12 +13,24 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::extract::ws::{self, WebSocket};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use proto::{ChannelId, User};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
+use tokio::net::TcpStream;
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream,
+    tungstenite::{self, protocol::WebSocketConfig},
+};
+
+/// A sinalização aberta com o Nexus.
+pub type Interno = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Quanto esperar o Nexus aceitar a conexão.
+const PRAZO_PARA_CONECTAR: Duration = Duration::from_secs(5);
 
 /// O cabeçalho com a assinatura dos avisos do Nexus.
 pub const CABECALHO_ASSINATURA: &str = "x-nexus-assinatura";
@@ -22,17 +38,28 @@ pub const CABECALHO_ASSINATURA: &str = "x-nexus-assinatura";
 /// Validade do token, igual à do LiveKit: só precisa durar até o client conectar.
 pub const NEXUS_TOKEN_TTL: Duration = Duration::from_secs(5 * 60);
 
-/// Onde os clients conectam e o segredo dividido com o servidor do Nexus.
+/// Onde o Nexus fica dentro do compose, se o `NEXUS_INTERNO` não disser outro.
+pub const NEXUS_INTERNO_PADRAO: &str = "ws://nexus:7890/rtc";
+
+/// O maior texto da sinalização: uma oferta com muitas faixas fica em dezenas de KB.
+pub const MAX_MENSAGEM: usize = 1024 * 1024;
+
+/// Onde os clients conectam (`url`, o `/nexus/rtc` deste servidor visto de fora), para onde a
+/// sinalização é repassada (`interno`) e o segredo dividido com o servidor do Nexus.
 #[derive(Clone)]
 pub struct Nexus {
     pub url: String,
+    pub interno: String,
     segredo: Vec<u8>,
 }
 
 impl std::fmt::Debug for Nexus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Sem o segredo, para não vazar em logs.
-        f.debug_struct("Nexus").field("url", &self.url).finish_non_exhaustive()
+        f.debug_struct("Nexus")
+            .field("url", &self.url)
+            .field("interno", &self.interno)
+            .finish_non_exhaustive()
     }
 }
 
@@ -56,7 +83,33 @@ pub enum Aviso {
 
 impl Nexus {
     pub fn new(url: impl Into<String>, segredo: impl Into<Vec<u8>>) -> Self {
-        Self { url: url.into(), segredo: segredo.into() }
+        Self { url: url.into(), interno: NEXUS_INTERNO_PADRAO.into(), segredo: segredo.into() }
+    }
+
+    /// Troca o endereço interno do Nexus (o padrão é [`NEXUS_INTERNO_PADRAO`]).
+    #[must_use]
+    pub fn com_interno(mut self, interno: impl Into<String>) -> Self {
+        self.interno = interno.into();
+        self
+    }
+
+    /// Abre a sinalização com o Nexus, antes de aceitar o app, para responder 503 se ele estiver
+    /// fora do ar.
+    pub async fn conectar(&self) -> anyhow::Result<Interno> {
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_MENSAGEM))
+            .max_frame_size(Some(MAX_MENSAGEM));
+        let (ws, _) = tokio::time::timeout(
+            PRAZO_PARA_CONECTAR,
+            tokio_tungstenite::connect_async_with_config(
+                self.interno.as_str(),
+                Some(config),
+                false,
+            ),
+        )
+        .await
+        .map_err(|_| anyhow::anyhow!("o Nexus não respondeu em {PRAZO_PARA_CONECTAR:?}"))??;
+        Ok(ws)
     }
 
     /// Token para `user` entrar na sala do canal `channel`, podendo falar.
@@ -83,6 +136,67 @@ impl Nexus {
         mac.verify_slice(&assinatura).ok()?;
         serde_json::from_slice(corpo).ok()
     }
+}
+
+/// Repassa a sinalização entre o app e o Nexus até um dos dois fechar. Texto, binário e o
+/// fechamento passam; ping e pong cada lado responde sozinho. O token vai dentro da primeira
+/// mensagem e quem confere é o Nexus, então o Call não lê nada do que passa.
+pub async fn repassar(app: WebSocket, nexus: Interno) {
+    use futures_util::{SinkExt, StreamExt};
+
+    let (mut para_o_app, mut do_app) = app.split();
+    let (mut para_o_nexus, mut do_nexus) = nexus.split();
+    loop {
+        tokio::select! {
+            msg = do_app.next() => {
+                let Some(Ok(msg)) = msg else {
+                    let _ = para_o_nexus.close().await;
+                    break;
+                };
+                let Some(msg) = do_app_para_o_nexus(msg) else { continue };
+                // Depois de um fechamento, a próxima leitura termina o laço.
+                if para_o_nexus.send(msg).await.is_err() {
+                    break;
+                }
+            }
+            msg = do_nexus.next() => {
+                let Some(Ok(msg)) = msg else {
+                    let _ = para_o_app.send(ws::Message::Close(None)).await;
+                    break;
+                };
+                let Some(msg) = do_nexus_para_o_app(msg) else { continue };
+                if para_o_app.send(msg).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn do_app_para_o_nexus(msg: ws::Message) -> Option<tungstenite::Message> {
+    use tungstenite::protocol::{CloseFrame, frame::coding::CloseCode};
+    Some(match msg {
+        ws::Message::Text(t) => tungstenite::Message::text(t.as_str()),
+        ws::Message::Binary(b) => tungstenite::Message::Binary(b),
+        ws::Message::Close(c) => tungstenite::Message::Close(c.map(|c| CloseFrame {
+            code: CloseCode::from(c.code),
+            reason: c.reason.as_str().into(),
+        })),
+        ws::Message::Ping(_) | ws::Message::Pong(_) => return None,
+    })
+}
+
+fn do_nexus_para_o_app(msg: tungstenite::Message) -> Option<ws::Message> {
+    Some(match msg {
+        tungstenite::Message::Text(t) => ws::Message::text(t.as_str()),
+        tungstenite::Message::Binary(b) => ws::Message::Binary(b),
+        tungstenite::Message::Close(c) => ws::Message::Close(
+            c.map(|c| ws::CloseFrame { code: c.code.into(), reason: c.reason.as_str().into() }),
+        ),
+        tungstenite::Message::Ping(_)
+        | tungstenite::Message::Pong(_)
+        | tungstenite::Message::Frame(_) => return None,
+    })
 }
 
 #[cfg(test)]
@@ -123,6 +237,27 @@ mod tests {
         let texto = format!("{:?}", Nexus::new("wss://nexus.exemplo/rtc", SEGREDO));
         assert!(texto.contains("wss://nexus.exemplo/rtc"), "{texto}");
         assert!(!texto.contains("segredo-do-nexus"), "{texto}");
+        assert!(texto.contains(NEXUS_INTERNO_PADRAO), "{texto}");
+    }
+
+    #[test]
+    fn mensagens_passam_iguais() {
+        let texto = do_app_para_o_nexus(ws::Message::text("{\"tipo\":\"entrar\"}")).unwrap();
+        assert_eq!(texto, tungstenite::Message::text("{\"tipo\":\"entrar\"}"));
+        let fim = do_app_para_o_nexus(ws::Message::Close(Some(ws::CloseFrame {
+            code: 4001,
+            reason: "tchau".into(),
+        })))
+        .unwrap();
+        let tungstenite::Message::Close(Some(fim)) = fim else { panic!("{fim:?}") };
+        assert_eq!((u16::from(fim.code), fim.reason.as_str()), (4001, "tchau"));
+        assert_eq!(do_app_para_o_nexus(ws::Message::Ping(vec![1].into())), None);
+
+        let volta = do_nexus_para_o_app(tungstenite::Message::Binary(vec![1, 2].into())).unwrap();
+        assert_eq!(volta, ws::Message::Binary(vec![1, 2].into()));
+        let fim = do_nexus_para_o_app(tungstenite::Message::Close(None)).unwrap();
+        assert_eq!(fim, ws::Message::Close(None));
+        assert_eq!(do_nexus_para_o_app(tungstenite::Message::Pong(vec![].into())), None);
     }
 
     #[test]

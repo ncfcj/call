@@ -61,7 +61,8 @@ ligar() {
         echo "O WEB_ORIGIN do $env não é um https://<domínio>." >&2
         exit 1
     fi
-    url=wss://nexus.$dominio/rtc
+    # Os apps abrem a sinalização no próprio server, que repassa ao Nexus dentro do compose.
+    url=wss://$dominio/nexus/rtc
 
     if ! docker pull -q "$imagem" >/dev/null; then
         echo "Não baixei $imagem. O repositório do Nexus é privado: entre no ghcr uma vez com um" >&2
@@ -91,8 +92,8 @@ ligar() {
         recria_server
     fi
     echo "Nexus ligado: o server entrega $url no token do Nexus. O LiveKit continua igual."
-    echo "Precisa, fora daqui: o nome público nexus.$dominio -> http://nexus:7890 no túnel, e"
-    echo "${CALL_NEXUS_UDP:-7892}/UDP aberta no roteador e nos firewalls para este PC (LEIA.md, seção 7)."
+    echo "Precisa, fora daqui: ${CALL_NEXUS_UDP:-7892}/UDP aberta no roteador e nos firewalls para"
+    echo "este PC (LEIA.md, seção 7). O túnel não muda: a sinalização passa pelo server."
 }
 
 estado() {

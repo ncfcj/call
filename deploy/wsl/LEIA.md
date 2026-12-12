@@ -665,7 +665,8 @@ serve para os testes com os bots dele. Ligar ou desligar o Nexus não derruba ni
    New-NetFirewallHyperVRule -Name CallNexusUDP -DisplayName "Call Nexus UDP" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol UDP -LocalPorts 7892 -Action Allow
    ```
 
-3. **O nome no túnel:** `nexus.callserver.com.br` para `http://nexus:7890`.
+O túnel não ganha nome novo: os apps abrem a sinalização em `wss://callserver.com.br/nexus/rtc`, e
+o server repassa para o `nexus:7890` dentro do compose. Só a mídia (UDP) chega direto no Nexus.
 
 ### 7.2 Ligar
 
@@ -679,6 +680,8 @@ sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
 
 - O IP público vem do STUN ao subir e de novo a cada 5 minutos: se o IP de casa mudar, quem entra
   depois já recebe o novo, sem reiniciar.
+- A sinalização passa pelo server: reiniciar o server (deploy, `atualizar.sh`) derruba a
+  sinalização de quem estiver no Nexus, e o app precisa reconectar.
 - Os avisos de entrou e saiu vão direto ao server (`/nexus/avisos`), assinados com o segredo. Por
   enquanto só aparecem no log do server.
 - As métricas entram no Prometheus do painel (6.6) como o alvo `nexus`.
