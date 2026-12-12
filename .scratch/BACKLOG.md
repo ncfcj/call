@@ -24,13 +24,14 @@ confirmar ou trocar.
 
 | # | O quê | Onde | Por que aqui |
 | --- | --- | --- | --- |
+| 17 | Chamada de vídeo: câmera nos canais de voz e na chamada privada | `chamada-de-video/spec.md` | O foco que você pediu em 09/12. Em quatro issues; a 01 (captura) está em andamento. O limite de câmeras por sala espera a subida de casa |
 | 40 | O som dos outros apps abaixa na chamada com outra pessoa | `desktop-ajustes/issues/14` | Bug que quem usa sente em toda chamada a dois. needs-info: espera as linhas "Ducking:" do log.txt de quem reportou |
 | 38 | Monitor externo do `/health`, com alerta | `servidor-em-casa/issues/07` | O servidor roda no PC de casa e hoje ninguém avisa se ele cair. needs-info: falta você escolher o serviço |
 | 41 | E-mail na conta, código por e-mail na entrada e sessões que não caem sozinhas | `email-e-2fa/spec.md` | Segurança da conta, e você pediu alta. ready-for-agent; ordem: 02 (sessões), 01 (Resend e DNS, com você), 03 a 07 |
 | 14 | `/health` conferindo o LiveKit | Plano de MVP, Fase 3 | Sem isso, o monitor do 38 não vê a voz caída; é pequeno [palpite] |
 | 28 | Refatoração visual: as suas escolhas (tema, ordem na tela, fontes, "servidor" ou "grupo", HTML) | `refatoracao-visual/spec.md` | São decisões, não código, e travam a Fase 6 (15), o 29 e a aparência (23). needs-info [palpite] |
 | 29 | Visual dos canais: contraste e textos (issue 2 da proposta) | `visual-dos-canais/spec.md` | Texto que hoje reprova no contraste (botão verde a 3,18:1); pequena e não espera a paleta [palpite] |
-| 5 | Teste de aceite com cinco pessoas por 30 min (5c) | Plano de MVP, Fase 5 | Com o servidor em casa, é o que mostra se a subida aguenta; o vídeo (17) precisa desse número. Fora do código; com você |
+| 5 | Teste de aceite com cinco pessoas por 30 min (5c) | Plano de MVP, Fase 5 | Com o servidor em casa, é o que mostra se a subida aguenta; o limite de câmeras do vídeo (17) precisa desse número. Fora do código; com você |
 
 ## 2. Importante, não urgente (Média)
 
@@ -60,7 +61,6 @@ confirmar ou trocar.
 
 | # | O quê | Onde | Por que aqui |
 | --- | --- | --- | --- |
-| 17 | Chamada de vídeo: câmera nos canais de voz e na chamada privada | `chamada-de-video/spec.md` | Trabalho grande; espera o número da subida de casa (5). needs-triage |
 | 18 | Compartilhamento de tela: som do computador; perfis, miniaturas e atalho | `compartilhamento-de-tela/issues/02` e `03` | A tela já funciona; são extras. needs-triage |
 | 27 | Métricas, alertas e painel; trocar o `chrono` | Plano de MVP, Fase 3 e "Pendências conhecidas" | O 38 cobre o alerta que importa; o painel da voz (Grafana) já existe no PC |
 | 39 | Observabilidade com o Elastic | `servidor-em-casa/issues/11` | Anda junto do 27; o monitor do 38 basta até lá. needs-triage |

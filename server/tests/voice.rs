@@ -64,8 +64,8 @@ async fn member_gets_a_token_for_the_voice_room(db: PgPool) {
     assert!(!claims.video.can_publish_data());
     assert_eq!(
         claims.video.can_publish_sources,
-        ["microphone", "screen_share", "screen_share_audio"],
-        "o microfone, a tela e o som dela"
+        ["microphone", "camera", "screen_share", "screen_share_audio"],
+        "o microfone, a câmera, a tela e o som dela"
     );
     assert!(!claims.video.room_admin && !claims.video.room_create);
     assert_eq!(claims.exp - claims.nbf, 300);

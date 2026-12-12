@@ -29,7 +29,7 @@ use livekit::{
 use proto::{ChannelId, GuildId};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::screen::Share;
+use crate::{camera::Camera, screen::Share};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -151,6 +151,8 @@ pub struct Call {
     pub playout_started: bool,
     /// A sua tela no ar.
     share: Option<Share>,
+    /// A sua câmera no ar.
+    camera: Option<Camera>,
     /// De quem é a tela que você assiste (identidade). Só ela é baixada.
     pub watching: Option<String>,
 }
@@ -169,6 +171,7 @@ impl Call {
             remote_audio: false,
             playout_started: false,
             share: None,
+            camera: None,
             watching: None,
         }
     }
@@ -185,6 +188,8 @@ impl Call {
         let Some(handle) = &self.handle else { return };
         // A janela compartilhada fechou: a thread já tirou a faixa.
         self.share = self.share.take().filter(Share::live);
+        // A câmera parou sozinha (tirada do USB, bloqueada no Windows): idem.
+        self.camera = self.camera.take().filter(Camera::live);
         let local = handle.room.local_participant();
         let mut list = vec![Participant {
             identity: local.identity().to_string(),
@@ -212,6 +217,12 @@ impl Call {
                     let want = self.watching.as_deref() == Some(identity.as_str());
                     if publication.is_desired() != want {
                         publication.set_subscribed(want);
+                    }
+                }
+                if source == TrackSource::Camera {
+                    // Ainda ninguém desenha a câmera dos outros (fatia 2): não desce.
+                    if publication.is_desired() {
+                        publication.set_subscribed(false);
                     }
                 }
                 if let Some(RemoteTrack::Audio(track)) = publication.track() {
@@ -285,6 +296,17 @@ impl Call {
         }
     }
 
+    pub fn camera_on(&self) -> bool {
+        self.camera.as_ref().is_some_and(Camera::live)
+    }
+
+    /// A câmera ligou (`Some`) ou desligou: a anterior solta a câmera e tira a faixa.
+    pub fn set_camera(&mut self, camera: Option<Camera>) {
+        if let Some(old) = std::mem::replace(&mut self.camera, camera) {
+            old.stop();
+        }
+    }
+
     /// A tela que você assiste, quando já chegou: a identidade da faixa (a subscription muda com
     /// ela) e a faixa.
     pub fn watched_track(&self) -> Option<(String, RemoteVideoTrack)> {
@@ -317,6 +339,9 @@ impl Call {
     pub fn close(self) -> impl Future<Output = ()> + Send + 'static {
         if let Some(share) = &self.share {
             share.stop();
+        }
+        if let Some(camera) = &self.camera {
+            camera.stop();
         }
         let handle = self.handle;
         async move {

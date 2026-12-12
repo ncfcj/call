@@ -34,6 +34,7 @@ use proto::{
 };
 
 use crate::{
+    camera,
     chime::{self, Chime},
     dm_call::{self, DmCall},
     friends, gateway,
@@ -279,6 +280,10 @@ pub enum Msg {
     /// Resposta de compartilhar, na chamada `session`.
     Shared(u64, Result<screen::Share, String>),
     StopShare,
+    /// Liga ou desliga a sua câmera na chamada.
+    ToggleCamera,
+    /// Resposta de ligar a câmera, na chamada `session`.
+    CameraStarted(u64, Result<camera::Camera, String>),
     /// Assiste à tela de alguém (pela identidade) ou para (`None`).
     Watch(Option<String>),
     /// "Assistir à transmissão" no menu de alguém: entra no canal dele, se precisar, e assiste.
@@ -582,6 +587,8 @@ pub struct Chat {
     preview: Option<Ringer>,
     /// O diálogo de compartilhar aberto.
     share_picker: Option<SharePicker>,
+    /// A câmera está ligando: outro clique espera.
+    camera_pending: bool,
     /// A tela assistida e a prévia da sua.
     watched_frames: Frames,
     own_frames: Frames,
@@ -705,6 +712,7 @@ impl Chat {
             ringtone: None,
             preview: None,
             share_picker: None,
+            camera_pending: false,
             watched_frames: Frames::default(),
             own_frames: Frames::default(),
             memory_log: None,
@@ -1438,6 +1446,40 @@ impl Chat {
                     self.send_voice_state();
                 }
             }
+            Msg::ToggleCamera => {
+                let Some(call) = self.call.as_mut() else { return Task::none() };
+                if call.camera_on() {
+                    call.set_camera(None);
+                    call.refresh(self.controls.deafened, &self.volumes);
+                    self.send_voice_state();
+                    return Task::none();
+                }
+                let Some(room) = call.room() else { return Task::none() };
+                if self.camera_pending {
+                    return Task::none();
+                }
+                self.camera_pending = true;
+                let session = call.session;
+                return Task::perform(camera::start(room, None), move |res| {
+                    Msg::CameraStarted(session, res)
+                });
+            }
+            Msg::CameraStarted(session, res) => {
+                self.camera_pending = false;
+                match (self.call.as_mut().filter(|c| c.session == session), res) {
+                    (Some(call), Ok(camera)) => {
+                        call.set_camera(Some(camera));
+                        call.refresh(self.controls.deafened, &self.volumes);
+                        self.send_voice_state();
+                    }
+                    // Saiu da voz enquanto ligava.
+                    (None, Ok(camera)) => camera.stop(),
+                    (_, Err(err)) => {
+                        log::error!("câmera: não ligou ({err})");
+                        self.notify(format!("Não consegui ligar a câmera: {err}"));
+                    }
+                }
+            }
             Msg::Watch(who) => {
                 self.watched_frames = Frames::default();
                 self.pending_watch = None;
@@ -2162,6 +2204,7 @@ impl Chat {
             muted: self.controls.muted,
             deafened: self.controls.deafened,
             screen: self.call.as_ref().is_some_and(Call::sharing),
+            camera: self.call.as_ref().is_some_and(Call::camera_on),
         });
     }
 
@@ -3620,8 +3663,10 @@ impl Chat {
     fn call_controls<'a>(&self, call: Option<&Call>, leave: Msg, tip: &'a str) -> Element<'a, Msg> {
         let [mic, sound] = voice_toggles(self.controls, 44.0);
         let sharing = call.is_some_and(Call::sharing);
-        let share = share_button(sharing, call.is_some_and(|c| c.room().is_some()), 44.0);
-        let mut controls = row![mic, sound, share].spacing(8);
+        let connected = call.is_some_and(|c| c.room().is_some());
+        let share = share_button(sharing, connected, 44.0);
+        let camera = camera_button(call.is_some_and(Call::camera_on), connected, 44.0);
+        let mut controls = row![mic, sound, camera, share].spacing(8);
         if call.is_some_and(|c| c.watching.is_some()) {
             controls = controls
                 .push(round_button(
@@ -3877,7 +3922,8 @@ impl Chat {
             tooltip::Position::Top,
         );
         let share = share_button(call.sharing(), call.room().is_some(), 32.0);
-        row![go, share, hang_up(msg, leave, 32.0)]
+        let camera = camera_button(call.camera_on(), call.room().is_some(), 32.0);
+        row![go, camera, share, hang_up(msg, leave, 32.0)]
             .spacing(6)
             .align_y(iced::Alignment::Center)
             .into()
@@ -5452,6 +5498,8 @@ const HANGUP: &[u8] = include_bytes!("../assets/hangup.svg");
 const MIC: &[u8] = include_bytes!("../assets/mic.svg");
 const SCREEN: &[u8] = include_bytes!("../assets/screen.svg");
 const SCREEN_OFF: &[u8] = include_bytes!("../assets/screen-off.svg");
+const CAMERA: &[u8] = include_bytes!("../assets/camera.svg");
+const CAMERA_OFF: &[u8] = include_bytes!("../assets/camera-off.svg");
 const FULLSCREEN: &[u8] = include_bytes!("../assets/fullscreen.svg");
 const FULLSCREEN_EXIT: &[u8] = include_bytes!("../assets/fullscreen-exit.svg");
 const MIC_OFF: &[u8] = include_bytes!("../assets/mic-off.svg");
@@ -5532,6 +5580,23 @@ fn share_button<'a>(sharing: bool, enabled: bool, side: f32) -> Element<'a, Msg>
             .on_press_maybe(enabled.then_some(msg))
             .style(if sharing { theme::danger_button } else { theme::success_button }),
         if sharing { "Opções da transmissão" } else { "Compartilhar a tela" },
+    )
+}
+
+/// Ligar a câmera, ou, ligada (destacada), desligar. Desligado até a voz conectar.
+fn camera_button<'a>(on: bool, enabled: bool, side: f32) -> Element<'a, Msg> {
+    bar_tip(
+        button(center(icon(
+            if on { CAMERA } else { CAMERA_OFF },
+            side * 0.5,
+            Some(iced::Color::WHITE),
+        )))
+        .width(side)
+        .height(side)
+        .padding(0)
+        .on_press_maybe(enabled.then_some(Msg::ToggleCamera))
+        .style(if on { theme::success_button } else { theme::secondary_button }),
+        if on { "Desligar a câmera" } else { "Ligar a câmera" },
     )
 }
 
