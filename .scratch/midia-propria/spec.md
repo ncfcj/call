@@ -108,6 +108,32 @@ criptografia pronta. **Não recomendo como base.** O modo Parsec (Etapa 8) pega 
 Tira o SDK e o servidor do LiveKit, mas continua com o C++ do Google (build pesado, os mesmos
 ~40 MB, patches em C++). Resolve pouco do que motivou a troca.
 
+### E. Outras bibliotecas que olhei
+
+- **`mediasoup`** (crate Rust oficial, com o núcleo em C++): SFU maduro e muito usado. Só serve
+  para o servidor; o app ainda precisaria de outra biblioteca, e a lógica da sala fica presa ao
+  modelo dele. Boa alternativa para o servidor se o SFU sobre o `str0m` der trabalho demais.
+- **`libdatachannel`** (C++, com o crate `datachannel`): leve e estável, mas é C++ por baixo e a
+  ponte para o Rust é fina; voltaríamos a depender de build em C++.
+- **GStreamer** (`webrtcbin` pelo `gstreamer-rs`): traz codificadores por hardware e captura
+  prontos, mas instalar e empacotar o GStreamer no Windows pesa no instalador, e os buffers dele são
+  difíceis de controlar, que é justamente o que queremos.
+- **Pion** (Go, a base do servidor do LiveKit): o melhor ecossistema de WebRTC fora do navegador,
+  mas é Go: o app desktop não usaria, e teríamos duas linguagens.
+
+### Por que o `str0m`
+
+1. **Rust puro, no servidor e no app.** Uma biblioteca, um jeito de depurar, sem C++ no build.
+2. **Sans-IO:** ele não abre socket nem thread; a gente decide quando ler, mandar e acordar. Isso
+   dá controle total dos buffers e da memória (o problema dos ~40 MB) e permite testar perda e
+   atraso de rede em segundos, sem rede de verdade.
+3. **Em produção como SFU** (Lookback), com simulcast, estimativa de banda e TWCC, testado no
+   Windows.
+4. **Mais estável que o `webrtc-rs`** neste momento, que acabou de trocar a arquitetura inteira.
+
+O ponto fraco é ser pré-1.0, e trazer só o transporte. A Etapa 0 confirma a escolha antes de
+qualquer código definitivo.
+
 ### SFU ou malha (mesh)
 
 - **SFU (servidor repassa):** cada um sobe um fluxo só e o servidor distribui. É o modelo de hoje e o
@@ -246,11 +272,12 @@ Aceite: seis câmeras 720p e uma tela 1080p na mesma sala, pela subida de casa, 
 
 ### Etapa 6 — Migração e desligar o LiveKit (2 a 4 semanas)
 
-- O cliente web: o navegador já tem WebRTC, então o `crates/voice` troca o SDK JS do LiveKit por
-  uma ponte fina para o `RTCPeerConnection` falando a nossa sinalização. Ou decidir que o web fica
-  só com texto.
-- A voz nova vira o padrão; uma versão depois, sai o `livekit`, sai `vendor/`, sai o contêiner do
-  LiveKit do servidor.
+- O cliente web fica para depois do desktop 100% pronto (decisão de 12/12). Quando chegar a vez, o
+  navegador já tem WebRTC, então o `crates/voice` troca o SDK JS do LiveKit por uma ponte fina para
+  o `RTCPeerConnection` falando a nossa sinalização. Até lá, o LiveKit pode ficar só para o web, ou
+  o web fica sem voz: decidir no começo da etapa.
+- A voz nova vira o padrão no desktop; uma versão depois, saem o `livekit` e o `vendor/` do
+  desktop. O contêiner do LiveKit sai quando o web também tiver trocado (ou ficar sem voz).
 - Atualizar `/health`, o monitor e o `LEIA.md`.
 
 Aceite: duas semanas de uso real sem o LiveKit, sem regressão relatada.
@@ -328,12 +355,18 @@ entre cidades próximas **[palpite]**, medida por um teste automático que pisca
 - As specs `chamada-de-video`, `acesso-a-tela-compartilhada`, `jogo-remoto` e `chamada-p2p` foram
   escritas pensando no LiveKit; ao chegar nelas, revisar o "como funciona".
 
+## Decisões do Nilton (12/12/2026)
+
+- **Repositório novo**, separado do Call. O servidor de mídia roda como um contêiner à parte no
+  compose, como o LiveKit hoje, e o Call usa a biblioteca cliente.
+- **Navegador depois:** o cliente web só entra quando o app desktop estiver 100% pronto. A Etapa 6
+  desliga o LiveKit no desktop e deixa o web como está até lá; como o protocolo é WebRTC padrão, a
+  porta continua aberta.
+- **Câmera antes do controle remoto** (a ordem das etapas 5 e 7 fica como está).
+
 ## Perguntas para o Nilton
 
-1. **Seguir com a opção A** (WebRTC sobre o `str0m`, servidor e cliente nossos)?
-2. **Repositório:** um repositório novo no seu GitHub (o nome você escolhe), ou começar como pasta
-   dentro do monorepo do Call e separar quando estabilizar? Recomendo o repositório novo desde a
-   Etapa 1, porque o objetivo é ser uma ferramenta à parte.
-3. **Cliente web:** o Call no navegador precisa de voz e tela, ou pode ficar só com texto depois da
-   troca? Manter custa a Etapa 6 inteira do lado web.
-4. **Ordem depois da tela:** câmera (Etapa 5) ou controle remoto (Etapa 7) primeiro?
+1. **Seguir com a opção A** (WebRTC sobre o `str0m`, servidor e cliente nossos)? A seção E compara
+   com as outras bibliotecas.
+2. **Nome do repositório novo** (e se eu posso criá-lo privado no seu GitHub quando a Etapa 1
+   começar).
