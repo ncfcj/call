@@ -27,6 +27,8 @@ mod loopback;
 mod memory;
 #[path = "../src/screen.rs"]
 mod screen;
+#[path = "../src/video.rs"]
+mod video;
 
 use std::{
     sync::{
@@ -116,10 +118,10 @@ fn main() {
         window::run(watched, preview);
     } else {
         if let Some(track) = watched {
-            rt.spawn(drain(screen::frames(track, screen::Limit::new((1600, 900))), &WATCHED));
+            rt.spawn(drain(track, (1600, 900), Duration::ZERO, &WATCHED));
         }
         if let Some(track) = preview {
-            rt.spawn(drain(screen::frames(track, screen::Limit::new(screen::PREVIEW)), &PREVIEW));
+            rt.spawn(drain(track, screen::PREVIEW, screen::PREVIEW_GAP, &PREVIEW));
         }
         std::thread::sleep(Duration::from_secs(o.seconds + 1));
     }
@@ -166,12 +168,18 @@ async fn setup(o: &Options) -> (screen::Share, Option<RemoteVideoTrack>, Arc<Roo
     (share, Some(track), host)
 }
 
+/// Sem janela: recebe os quadros como o app, mas sem a GPU (cada um é dado por mostrado).
 async fn drain(
-    frames: impl iced::futures::Stream<Item = (iced::widget::image::Handle, (u32, u32))>,
+    track: livekit::webrtc::prelude::RtcVideoTrack,
+    limit: (u32, u32),
+    gap: Duration,
     count: &'static AtomicU64,
 ) {
+    let slot = video::Slot::new();
+    let frames = screen::frames(track, screen::Limit::new(limit), slot.clone(), gap);
     let mut frames = std::pin::pin!(frames);
     while frames.next().await.is_some() {
+        slot.mark_shown();
         count.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -245,26 +253,30 @@ async fn report(
     std::process::exit(0);
 }
 
-/// A janela do iced com a tela assistida e a prévia, pelo mesmo caminho do app: cada quadro vira
-/// imagem, é alocado na GPU e só então substitui o de antes.
+/// A janela do iced com a tela assistida e a prévia, pelo mesmo caminho do app: cada quadro vai
+/// para a `Slot`, a mensagem faz redesenhar e o `video::Screen` o sobe para a GPU.
 mod window {
-    use std::sync::atomic::Ordering;
+    use std::{
+        sync::{Arc, atomic::Ordering},
+        time::Duration,
+    };
 
     use iced::{
         Element, Length, Task,
-        widget::{column, image, row, text},
+        widget::{column, row, shader, text},
     };
     use livekit::webrtc::prelude::RtcVideoTrack;
 
-    use super::{PREVIEW, SHOWN, WATCHED, screen};
+    use super::{PREVIEW, SHOWN, WATCHED, screen, video};
 
     #[derive(Debug, Clone)]
     enum Msg {
-        Ready(usize, Option<iced::advanced::image::Allocation>),
+        Ready(usize),
     }
 
     struct App {
-        shown: [Option<iced::advanced::image::Allocation>; 2],
+        slots: [Option<Arc<video::Slot>>; 2],
+        shown: [bool; 2],
         _feeds: Vec<iced::task::Handle>,
     }
 
@@ -272,33 +284,35 @@ mod window {
         index: usize,
         track: RtcVideoTrack,
         limit: (u32, u32),
-    ) -> (Task<Msg>, iced::task::Handle) {
+        gap: Duration,
+    ) -> (Task<Msg>, iced::task::Handle, Arc<video::Slot>) {
         let count = if index == 0 { &WATCHED } else { &PREVIEW };
-        let (task, handle) = Task::run(screen::frames(track, screen::Limit::new(limit)), |f| f)
-            .then(move |(image, _)| {
-                count.fetch_add(1, Ordering::Relaxed);
-                iced_runtime::image::allocate(image)
-            })
-            .map(move |res| Msg::Ready(index, res.ok()))
-            .abortable();
-        (task, handle.abort_on_drop())
+        let slot = video::Slot::new();
+        let frames = screen::frames(track, screen::Limit::new(limit), slot.clone(), gap);
+        let (task, handle) = Task::run(frames, move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+            Msg::Ready(index)
+        })
+        .abortable();
+        (task, handle.abort_on_drop(), slot)
     }
 
-    fn update(app: &mut App, Msg::Ready(i, allocation): Msg) {
-        if allocation.is_some() {
-            app.shown[i] = allocation;
-            SHOWN.fetch_add(1, Ordering::Relaxed);
-        }
+    fn update(app: &mut App, Msg::Ready(i): Msg) {
+        app.shown[i] = true;
+        SHOWN.fetch_add(1, Ordering::Relaxed);
     }
 
     fn view(app: &App) -> Element<'_, Msg> {
-        let pic = |a: &Option<iced::advanced::image::Allocation>| -> Element<'_, Msg> {
-            match a {
-                Some(a) => image(a.handle().clone()).width(Length::Fill).into(),
+        let pic = |i: usize| -> Element<'_, Msg> {
+            match app.slots[i].as_ref().filter(|_| app.shown[i]) {
+                Some(slot) => shader(video::Screen(slot.clone()))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into(),
                 None => text("esperando...").into(),
             }
         };
-        column![text("medir_tela"), row![pic(&app.shown[0]), pic(&app.shown[1])]].into()
+        column![text("medir_tela"), row![pic(0), pic(1)]].into()
     }
 
     pub fn run(watched: Option<RtcVideoTrack>, preview: Option<RtcVideoTrack>) {
@@ -308,17 +322,20 @@ mod window {
                 let (watched, preview) = tracks.lock().unwrap().take().unwrap_or_default();
                 let mut tasks = Vec::new();
                 let mut handles = Vec::new();
+                let mut slots = [None, None];
                 if let Some(t) = watched {
-                    let (task, h) = feed(0, t, (1600, 900));
+                    let (task, h, slot) = feed(0, t, (1600, 900), Duration::ZERO);
                     tasks.push(task);
                     handles.push(h);
+                    slots[0] = Some(slot);
                 }
                 if let Some(t) = preview {
-                    let (task, h) = feed(1, t, screen::PREVIEW);
+                    let (task, h, slot) = feed(1, t, screen::PREVIEW, screen::PREVIEW_GAP);
                     tasks.push(task);
                     handles.push(h);
+                    slots[1] = Some(slot);
                 }
-                (App { shown: [None, None], _feeds: handles }, Task::batch(tasks))
+                (App { slots, shown: [false, false], _feeds: handles }, Task::batch(tasks))
             },
             update,
             view,

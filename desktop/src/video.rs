@@ -1,0 +1,376 @@
+//! O desenho dos quadros da tela compartilhada direto na GPU. Cada tela na janela tem uma
+//! [`Slot`], onde quem recebe deixa o quadro mais novo (I420, como sai do decodificador), e um
+//! [`Screen`], o widget que o desenha. As três partes do I420 sobem para três texturas que ficam
+//! na GPU enquanto a tela aparece e só mudam de tamanho quando o quadro muda; a conversão para
+//! RGB é do shader, sem passar pela CPU.
+//!
+//! Antes, cada quadro virava uma imagem RGBA nova do iced: a CPU convertia e a GPU alocava uma
+//! textura por quadro (uns 33 MB num quadro 4K), que o driver guardava em reserva. Era daí a
+//! memória alta e igual em qualquer qualidade.
+
+use std::{
+    collections::HashMap,
+    fmt,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+use iced::{
+    Rectangle, mouse,
+    wgpu::{self, util::DeviceExt},
+    widget::shader::{self, Viewport},
+};
+use livekit::webrtc::video_frame::{I420Buffer, VideoBuffer};
+use tokio::sync::Notify;
+
+/// O quadro mais novo de uma tela. Quem recebe [`put`](Slot::put) e espera
+/// [`wait_shown`](Slot::wait_shown) antes de mandar o próximo: nunca há mais de um quadro
+/// esperando a GPU, e se ela atrasa, o SDK pula quadros em vez de acumular.
+pub struct Slot {
+    id: u64,
+    frame: Mutex<Option<I420Buffer>>,
+    generation: AtomicU64,
+    shown: Notify,
+}
+
+impl fmt::Debug for Slot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Slot").field("id", &self.id).finish_non_exhaustive()
+    }
+}
+
+impl Slot {
+    pub fn new() -> Arc<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Arc::new(Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            frame: Mutex::new(None),
+            generation: AtomicU64::new(0),
+            shown: Notify::new(),
+        })
+    }
+
+    /// Troca o quadro guardado pelo `frame` (o de antes, se não foi desenhado, cai).
+    pub fn put(&self, frame: I420Buffer) {
+        *self.frame.lock().unwrap() = Some(frame);
+        self.generation.fetch_add(1, Ordering::Release);
+    }
+
+    /// Espera a GPU receber o último quadro posto.
+    pub async fn wait_shown(&self) {
+        self.shown.notified().await;
+    }
+
+    /// Avisa que o último quadro posto já foi usado (a GPU o recebeu): libera o próximo.
+    pub fn mark_shown(&self) {
+        self.shown.notify_one();
+    }
+}
+
+/// O widget que desenha a [`Slot`], sem distorcer (com faixas pretas, como o `Contain`).
+pub struct Screen(pub Arc<Slot>);
+
+impl<Message> shader::Program<Message> for Screen {
+    type State = ();
+    type Primitive = Picture;
+
+    fn draw(&self, _state: &(), _cursor: mouse::Cursor, _bounds: Rectangle) -> Picture {
+        Picture(self.0.clone())
+    }
+}
+
+#[derive(Debug)]
+pub struct Picture(Arc<Slot>);
+
+/// As texturas de uma tela na GPU.
+struct Planes {
+    size: (u32, u32),
+    textures: [wgpu::Texture; 3],
+    bind: wgpu::BindGroup,
+    uniform: wgpu::Buffer,
+    generation: u64,
+    /// Desenhada neste quadro da janela; a que não foi sai no `trim` e libera a GPU.
+    used: bool,
+}
+
+pub struct Pipeline {
+    render: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    /// A janela guarda as cores em sRGB: o shader devolve a cor linear.
+    srgb: bool,
+    screens: HashMap<u64, Planes>,
+}
+
+const SHADER: &str = r"
+struct Params { scale: vec2<f32>, srgb: f32, pad: f32 };
+@group(0) @binding(0) var y_tex: texture_2d<f32>;
+@group(0) @binding(1) var u_tex: texture_2d<f32>;
+@group(0) @binding(2) var v_tex: texture_2d<f32>;
+@group(0) @binding(3) var samp: sampler;
+@group(0) @binding(4) var<uniform> params: Params;
+
+struct Out { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> Out {
+    let corner = vec2<f32>(f32(i & 1u), f32(i >> 1u));
+    var out: Out;
+    out.uv = corner;
+    out.pos = vec4<f32>((corner.x * 2.0 - 1.0) * params.scale.x, (1.0 - corner.y * 2.0) * params.scale.y, 0.0, 1.0);
+    return out;
+}
+
+fn to_linear(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+@fragment
+fn fs(in: Out) -> @location(0) vec4<f32> {
+    // BT.601 em faixa limitada, o padrão do WebRTC (e do libyuv que o app usava).
+    let y = (textureSample(y_tex, samp, in.uv).r - 16.0 / 255.0) * 1.164383;
+    let u = textureSample(u_tex, samp, in.uv).r - 0.5;
+    let v = textureSample(v_tex, samp, in.uv).r - 0.5;
+    var rgb = clamp(vec3<f32>(y + 1.596027 * v, y - 0.391762 * u - 0.812968 * v, y + 2.017232 * u), vec3<f32>(0.0), vec3<f32>(1.0));
+    if (params.srgb > 0.5) { rgb = to_linear(rgb); }
+    return vec4<f32>(rgb, 1.0);
+}
+";
+
+impl shader::Pipeline for Pipeline {
+    fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("tela"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let texture = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("tela"),
+            entries: &[
+                texture(0),
+                texture(1),
+                texture(2),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("tela"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let render = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("tela"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..wgpu::PrimitiveState::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("tela"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..wgpu::SamplerDescriptor::default()
+        });
+        Self { render, layout, sampler, srgb: format.is_srgb(), screens: HashMap::new() }
+    }
+
+    fn trim(&mut self) {
+        self.screens.retain(|_, planes| std::mem::take(&mut planes.used));
+    }
+}
+
+impl Pipeline {
+    fn planes(&self, device: &wgpu::Device, (w, h): (u32, u32)) -> Planes {
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let texture = |width, height| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("tela"),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        let textures = [texture(w, h), texture(cw, ch), texture(cw, ch)];
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("tela"),
+            contents: &[0; 16],
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let views: Vec<_> = textures.iter().map(|t| t.create_view(&Default::default())).collect();
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("tela"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&views[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&views[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&views[2]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry { binding: 4, resource: uniform.as_entire_binding() },
+            ],
+        });
+        Planes { size: (w, h), textures, bind, uniform, generation: 0, used: true }
+    }
+}
+
+/// Sobe o `frame` para as texturas de `planes`.
+fn upload(queue: &wgpu::Queue, planes: &Planes, frame: &I420Buffer) {
+    let (w, h) = (frame.width(), frame.height());
+    let (cw, ch) = (frame.chroma_width(), frame.chroma_height());
+    let (sy, su, sv) = frame.strides();
+    let (y, u, v) = frame.data();
+    for (texture, data, stride, size) in [
+        (&planes.textures[0], y, sy, (w, h)),
+        (&planes.textures[1], u, su, (cw, ch)),
+        (&planes.textures[2], v, sv, (cw, ch)),
+    ] {
+        queue.write_texture(
+            texture.as_image_copy(),
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(stride),
+                rows_per_image: Some(size.1),
+            },
+            wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+        );
+    }
+}
+
+/// Quanto do bloco (de -1 a 1 em cada eixo) o quadro ocupa sem distorcer.
+#[allow(clippy::cast_precision_loss)]
+fn contain(frame: (u32, u32), bounds: (f32, f32)) -> (f32, f32) {
+    if frame.0 == 0 || frame.1 == 0 || bounds.0 <= 0.0 || bounds.1 <= 0.0 {
+        return (1.0, 1.0);
+    }
+    let picture = frame.0 as f32 / frame.1 as f32;
+    let block = bounds.0 / bounds.1;
+    if picture > block { (1.0, block / picture) } else { (picture / block, 1.0) }
+}
+
+impl shader::Primitive for Picture {
+    type Pipeline = Pipeline;
+
+    fn prepare(
+        &self,
+        pipeline: &mut Pipeline,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        bounds: &Rectangle,
+        _viewport: &Viewport,
+    ) {
+        let slot = &self.0;
+        let generation = slot.generation.load(Ordering::Acquire);
+        let stale = pipeline.screens.get(&slot.id).is_none_or(|p| p.generation != generation);
+        if stale {
+            let guard = slot.frame.lock().unwrap();
+            if let Some(frame) = guard.as_ref() {
+                let size = (frame.width(), frame.height());
+                if pipeline.screens.get(&slot.id).is_none_or(|p| p.size != size) {
+                    let planes = pipeline.planes(device, size);
+                    pipeline.screens.insert(slot.id, planes);
+                }
+                let planes = pipeline.screens.get_mut(&slot.id).expect("criado acima");
+                upload(queue, planes, frame);
+                planes.generation = generation;
+                drop(guard);
+                slot.mark_shown();
+            }
+        }
+        let srgb = pipeline.srgb;
+        let Some(planes) = pipeline.screens.get_mut(&slot.id) else { return };
+        planes.used = true;
+        let (sx, sy) = contain(planes.size, (bounds.width, bounds.height));
+        let params = [sx, sy, if srgb { 1.0 } else { 0.0 }, 0.0];
+        let bytes: Vec<u8> = params.iter().flat_map(|f| f.to_le_bytes()).collect();
+        queue.write_buffer(&planes.uniform, 0, &bytes);
+    }
+
+    fn draw(&self, pipeline: &Pipeline, render_pass: &mut wgpu::RenderPass<'_>) -> bool {
+        if let Some(planes) = pipeline.screens.get(&self.0.id) {
+            render_pass.set_pipeline(&pipeline.render);
+            render_pass.set_bind_group(0, &planes.bind, &[]);
+            render_pass.draw(0..4, 0..1);
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contain;
+
+    #[test]
+    fn contain_fills_one_side_without_distortion() {
+        let near =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-5;
+        assert!(near(contain((1920, 1080), (1920.0, 1080.0)), (1.0, 1.0)));
+        // Bloco mais largo: faixas dos lados.
+        assert!(near(contain((1600, 900), (2000.0, 900.0)), (0.8, 1.0)));
+        // Bloco mais alto: faixas em cima e embaixo.
+        assert!(near(contain((1600, 900), (1600.0, 1800.0)), (1.0, 0.5)));
+        assert!(near(contain((0, 0), (100.0, 100.0)), (1.0, 1.0)));
+    }
+}

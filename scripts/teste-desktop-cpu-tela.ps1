@@ -1,7 +1,7 @@
-﻿# Teste da CPU de quem assiste a uma tela (tela-melhorias 03): a "Automática" pede a camada do
-# tamanho do bloco, e os quadros são convertidos só até ele. Mede a CPU das duas janelas com o
+﻿# Teste da CPU e da memória de quem assiste a uma tela: quem assiste recebe sempre a resolução do
+# host, e os quadros vão direto para a GPU (desktop/src/video.rs). Mede as duas janelas com o
 # scripts\medir.ps1 assistindo no bloco e na tela cheia. Para comparar, rode também na versão
-# anterior (git checkout v0.22.2) e anote os números.
+# anterior (git checkout v0.23.3) e anote os números.
 #
 # Duas janelas do app na mesma máquina, com duas contas: a Ana pelo endereço 127.0.0.1 e a Bia
 # por localhost. O app guarda uma sessão por endereço da API, então as duas não se misturam.
@@ -49,7 +49,7 @@ Write-Host "   Na $ana, clique no monitor verde, deixe '4K 60fps' e escolha a Te
 Write-Host "   Abra um vídeo em tela cheia na Tela 1, para a imagem mexer o tempo todo."
 Write-Host "   Na $bia, clique no AO VIVO da $ana e deixe a janela da $bia no tamanho de sempre (não maximizada)."
 Read-Host "Enter quando estiver assim" | Out-Null
-Confirm-Step "na $bia, o botão da resolução mostra um valor menor que a tela da $ana (por exemplo, 540p para uma tela 1080p)"
+Confirm-Step "na $bia, a tela da $ana aparece nítida, sem distorcer e sem piscar"
 Write-Host "   Medindo assistindo no bloco por $Segundos s. Não mexa no PC."
 & "$PSScriptRoot\medir.ps1" -Alvo desktop -Cenario "assistindo no bloco" -Segundos $Segundos
 
@@ -57,19 +57,12 @@ Write-Host ""
 Write-Host "2. Na tela cheia." -ForegroundColor Cyan
 Write-Host "   Na $bia, clique em 'Tela cheia' e tire o mouse de cima."
 Read-Host "Enter quando estiver assim" | Out-Null
-Confirm-Step "na tela cheia a imagem está nítida (veio a camada maior)"
+Confirm-Step "na tela cheia a imagem está nítida, na resolução da $ana"
 & "$PSScriptRoot\medir.ps1" -Alvo desktop -Cenario "assistindo em tela cheia" -Segundos $Segundos
 Write-Host "   Saia da tela cheia (Esc)."
 
 Write-Host ""
-Write-Host "3. A escolha do menu continua valendo." -ForegroundColor Cyan
-Write-Host "   Na $bia, no botão da resolução, escolha a maior (a do host)."
-Confirm-Step "o botão passa a mostrar a resolução do host, mesmo no bloco, e a imagem continua sem piscar"
-Write-Host "   Escolha 'Automática' de novo."
-Confirm-Step "o botão volta ao valor menor do passo 1"
-
-Write-Host ""
-Write-Host "As linhas 'tela: automática pede a camada' do %APPDATA%\Call\log.txt dizem o que a $bia pediu."
+Write-Host "As linhas 'memória:' do %APPDATA%\Call\log.txt das duas contas mostram a memória a cada 30 s."
 Write-Host "Saiam da voz e fechem as duas janelas."
 if ($script:falhas -gt 0) { Write-Host "`n$($script:falhas) falha(s)." -ForegroundColor Red; exit 1 }
 Write-Host "Tudo certo." -ForegroundColor Green
