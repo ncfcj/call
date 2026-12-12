@@ -21,6 +21,7 @@ mod settings;
 mod taskbar;
 mod theme;
 mod update;
+mod video;
 mod voice;
 
 use std::{
