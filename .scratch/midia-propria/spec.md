@@ -395,10 +395,10 @@ entre cidades próximas **[palpite]**, medida por um teste automático que pisca
   desliga o LiveKit no desktop e deixa o web como está até lá; como o protocolo é WebRTC padrão, a
   porta continua aberta.
 - **Câmera antes do controle remoto** (a ordem das etapas 5 e 7 fica como está).
+- **Opção A confirmada:** WebRTC sobre o `str0m`, com a fronteira do `midia-transporte` para poder
+  trocar pelo `webrtc-rs` se precisar.
 
 ## Perguntas para o Nilton
 
-1. **Seguir com a opção A** (WebRTC sobre o `str0m`, servidor e cliente nossos)? A seção E compara
-   com as outras bibliotecas.
-2. **Nome do repositório novo** (e se eu posso criá-lo privado no seu GitHub quando a Etapa 1
+1. **Nome do repositório novo** (e se eu posso criá-lo privado no seu GitHub quando a Etapa 1
    começar).
