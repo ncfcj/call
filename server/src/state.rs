@@ -7,7 +7,7 @@ use crate::{
     auth::jwt::JwtKeys,
     calls::Calls,
     limit::Limits,
-    voice::{LiveKit, RoomAdmin},
+    voice::{LiveKit, LiveKitHealth, RoomAdmin},
     voice_state::VoiceStates,
     ws::{hub::Hub, ticket::Tickets},
 };
@@ -25,6 +25,8 @@ pub struct AppState {
     pub livekit: Arc<LiveKit>,
     /// Quem tira as pessoas das salas: o próprio LiveKit, ou um de mentira nos testes.
     pub rooms: Arc<dyn RoomAdmin>,
+    /// A última conferência do LiveKit feita pelo `/health`.
+    pub livekit_health: Arc<LiveKitHealth>,
     pub voice_states: Arc<VoiceStates>,
     /// Chamadas privadas tocando ou atendidas.
     pub calls: Arc<Calls>,
@@ -55,6 +57,7 @@ impl AppState {
             hub: Arc::new(Hub::new()),
             rooms: Arc::new(livekit.clone()),
             livekit: Arc::new(livekit),
+            livekit_health: Arc::default(),
             voice_states: Arc::new(VoiceStates::new()),
             calls: Arc::default(),
             limits: Arc::default(),

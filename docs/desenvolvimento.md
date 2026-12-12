@@ -33,7 +33,8 @@ docker compose up -d
 cargo run -p call-server
 ```
 
-Teste: `curl http://127.0.0.1:3000/health` deve responder `{"status":"ok",...,"database":true}`.
+Teste: `curl http://127.0.0.1:3000/health` deve responder `{"status":"ok",...,"database":true,"livekit":true}`
+(com o LiveKit do `docker compose` de pé).
 
 App desktop, em outro terminal (sem `CALL_API_URL`, ele usa a API de produção):
 
@@ -231,7 +232,7 @@ LiveKit avisa o servidor de quem entra e sai pelo webhook `POST /livekit/webhook
 
 | Rota | Auth | O que faz |
 | --- | --- | --- |
-| `GET /health` | | Status da API e do banco |
+| `GET /health` | | Status da API, do banco e do LiveKit (o monitor de fora procura `"status":"ok"`) |
 | `POST /auth/register` | | Cria a conta e abre a sessão (201). Pede o `login` (privado) e o `username` (o `@` público), diferentes |
 | `POST /auth/login` | | Abre a sessão pelo `login` (os apps antigos mandam `username`, aceito como login) |
 | `POST /auth/refresh` | cookie | Troca o refresh token (rotação) e emite um access token novo |
