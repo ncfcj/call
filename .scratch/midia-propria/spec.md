@@ -134,6 +134,37 @@ Tira o SDK e o servidor do LiveKit, mas continua com o C++ do Google (build pesa
 O ponto fraco é ser pré-1.0, e trazer só o transporte. A Etapa 0 confirma a escolha antes de
 qualquer código definitivo.
 
+### Trocar o `str0m` depois, se precisar
+
+O projeto já nasce com essa troca em mente. Tudo o que fala com a biblioteca WebRTC fica num crate
+só, `midia-transporte`, atrás de uma interface nossa e pequena:
+
+- abrir e fechar uma conexão, com os candidatos e as chaves vindos da nossa sinalização;
+- mandar um quadro já codificado (áudio ou vídeo) com o seu horário, e receber os quadros dos outros;
+- mandar e receber pelo canal de dados (o controle remoto);
+- avisos: pedido de quadro-chave, perda, estimativa de banda, estatísticas, conexão caiu.
+
+O resto (áudio, vídeo, captura, codecs, buffer de jitter, as regras da sala no SFU, a sinalização) não
+conhece o `str0m`. Ajuda que o `webrtc-rs` 0.20 também tem um núcleo sans-IO (`rtc`): os dois
+funcionam pelo mesmo modelo de "entra pacote, sai pacote, avisa quando acordar", então a interface
+cabe nos dois sem malabarismo.
+
+Regras para manter a troca barata:
+
+- **Nenhum tipo do `str0m` sai do `midia-transporte`.** Nem nas assinaturas, nem nos erros.
+- **As decisões ficam no nosso código:** quanto mandar (a taxa do codificador), qual camada cada um
+  recebe, quando pedir quadro-chave. A biblioteca só informa números. Assim a lógica que mais dá
+  trabalho de ajustar (lição do PR #116) não se perde na troca.
+- **Os mesmos testes para qualquer adaptador:** a suíte de rede simulada (Etapa 3) roda contra a
+  interface, não contra o `str0m`.
+- **Na Etapa 0, o protótipo de eco é feito com os dois** (`str0m` e `webrtc-rs`), atrás da mesma
+  interface. Custa poucos dias e prova que a fronteira está no lugar certo antes de construir em
+  cima dela.
+
+O custo de trocar, com isso: **[palpite]** de 3 a 6 semanas, quase tudo no SFU, que mexe mais
+fundo no RTP (reescrever números de sequência ao trocar de camada, repassar sem decodificar). No
+app, 1 a 2 semanas. Sem essa separação, seriam meses, com a biblioteca espalhada pelo projeto todo.
+
 ### SFU ou malha (mesh)
 
 - **SFU (servidor repassa):** cada um sobe um fluxo só e o servidor distribui. É o modelo de hoje e o
@@ -150,7 +181,8 @@ Um repositório novo (nome a escolher; aqui chamado de `midia`), um workspace Ru
 | --- | --- |
 | `midia-proto` | Mensagens de sinalização (entrar, publicar, assinar, trocar camada, pedido de controle) e o formato do token |
 | `midia-sfu` | O servidor de mídia: binário, imagem Docker, uma porta UDP (como o 7882 de hoje) e uma TCP de reserva |
-| `midia-net` | O laço de rede em volta do `str0m` (socket UDP, timers), usado pelo servidor e pelo cliente |
+| `midia-transporte` | A única parte que conhece o `str0m`: a interface de conexão e o adaptador (veja "Trocar o `str0m` depois") |
+| `midia-net` | O laço de rede (socket UDP, timers) em volta do transporte, usado pelo servidor e pelo cliente |
 | `midia-cliente` | A biblioteca que o Call chama: `Sala::entrar`, `publicar_audio`, `publicar_tela`, eventos |
 | `midia-audio` | Microfone e saída (`cpal`), eco/ruído/ganho, Opus, buffer de jitter, mixagem, volume por pessoa |
 | `midia-video` | Codificar e decodificar (hardware e software), conversão de cor na GPU, empacotamento |
