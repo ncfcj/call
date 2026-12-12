@@ -77,6 +77,36 @@ pub async fn nexus_token(
     }))
 }
 
+/// `GET /nexus/rtc`: a sinalização do Nexus, repassada para o contêiner dele. Sem login aqui: o
+/// app manda o token de `nexus-token` na primeira mensagem e o Nexus confere. Se o Nexus estiver
+/// fora do ar, 503 antes do upgrade.
+pub async fn nexus_rtc(
+    State(state): State<AppState>,
+    ws: Result<
+        axum::extract::WebSocketUpgrade,
+        axum::extract::ws::rejection::WebSocketUpgradeRejection,
+    >,
+) -> AppResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+
+    // Sem o Nexus, 404 antes de olhar se é um upgrade.
+    let nexus = state.nexus.clone().ok_or(AppError::NotFound)?;
+    let ws = match ws {
+        Ok(ws) => ws,
+        Err(rejeicao) => return Ok(rejeicao.into_response()),
+    };
+    let interno = match nexus.conectar().await {
+        Ok(interno) => interno,
+        Err(err) => {
+            tracing::warn!(interno = %nexus.interno, "Nexus fora do ar: {err:#}");
+            return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
+        }
+    };
+    let ws =
+        ws.max_message_size(crate::nexus::MAX_MENSAGEM).max_frame_size(crate::nexus::MAX_MENSAGEM);
+    Ok(ws.on_upgrade(move |app| crate::nexus::repassar(app, interno)))
+}
+
 /// `POST /nexus/avisos`: entrou e saiu, vindos do servidor do Nexus. Sem a assinatura certa, 401.
 /// Por enquanto só vão para o log: o mapa de voz continua vindo do LiveKit até o desktop usar o
 /// Nexus.

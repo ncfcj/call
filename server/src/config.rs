@@ -88,7 +88,11 @@ impl Config {
         let nexus = match (var("NEXUS_URL"), var("NEXUS_SEGREDO")) {
             (None, None) => None,
             (Some(url), Some(segredo)) if segredo.len() >= 32 => {
-                Some(crate::nexus::Nexus::new(url, segredo.into_bytes()))
+                let nexus = crate::nexus::Nexus::new(url, segredo.into_bytes());
+                Some(match var("NEXUS_INTERNO") {
+                    Some(interno) => nexus.com_interno(interno),
+                    None => nexus,
+                })
             }
             (Some(_), Some(_)) => bail!("NEXUS_SEGREDO precisa ter pelo menos 32 caracteres"),
             _ => bail!("defina NEXUS_URL e NEXUS_SEGREDO juntos (ou nenhum dos dois)"),
@@ -246,7 +250,11 @@ mod tests {
         v.insert("NEXUS_SEGREDO", "curto".into());
         assert!(err(&v).contains("32 caracteres"));
         v.insert("NEXUS_SEGREDO", "segredo-do-nexus-com-mais-de-32-bytes".into());
-        assert_eq!(load(&v).unwrap().nexus.unwrap().url, "wss://nexus.exemplo/rtc");
+        let nexus = load(&v).unwrap().nexus.unwrap();
+        assert_eq!(nexus.url, "wss://nexus.exemplo/rtc");
+        assert_eq!(nexus.interno, "ws://nexus:7890/rtc", "o nexus do compose por padrão");
+        v.insert("NEXUS_INTERNO", "ws://127.0.0.1:7890/rtc".into());
+        assert_eq!(load(&v).unwrap().nexus.unwrap().interno, "ws://127.0.0.1:7890/rtc");
     }
 
     #[test]

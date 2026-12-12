@@ -30,6 +30,8 @@ sha2 = "0.11"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "macros", "migrate"] }
 thiserror.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+futures-util = "0.3"
+tokio-tungstenite = "0.30"
 tower-http = { version = "0.7", features = ["cors", "fs", "set-header", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
@@ -37,9 +39,7 @@ livekit-api = { version = "0.11", default-features = false, features = ["access-
 livekit-protocol = "0.9"
 
 [dev-dependencies]
-futures-util = "0.3"
 http-body-util = "0.1"
-tokio-tungstenite = "0.30"
 tower = { version = "0.5", features = ["util"] }
 
 [lints]

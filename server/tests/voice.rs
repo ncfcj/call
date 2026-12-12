@@ -176,3 +176,85 @@ async fn nexus_notices_need_the_signature(db: PgPool) {
     let r = app.clone().oneshot(pedido("AAAA")).await.unwrap();
     assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
 }
+
+/// Um Nexus de mentira: devolve cada texto com "eco: " na frente e fecha quando recebe "fim".
+async fn nexus_de_eco() -> String {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let ouvinte = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endereco = ouvinte.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = ouvinte.accept().await {
+            tokio::spawn(async move {
+                let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+                while let Some(Ok(Message::Text(texto))) = ws.next().await {
+                    if texto.as_str() == "fim" {
+                        let _ = ws.close(None).await;
+                        return;
+                    }
+                    ws.send(Message::text(format!("eco: {texto}"))).await.unwrap();
+                }
+            });
+        }
+    });
+    format!("ws://{endereco}/rtc")
+}
+
+async fn servir_com_nexus(db: PgPool, interno: String) -> std::net::SocketAddr {
+    let mut state = common::state(db);
+    state.nexus = Some(std::sync::Arc::new(
+        call_server::nexus::Nexus::new(NEXUS_URL, NEXUS_SEGREDO.as_bytes()).com_interno(interno),
+    ));
+    let ouvinte = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endereco = ouvinte.local_addr().unwrap();
+    tokio::spawn(axum::serve(ouvinte, common::router(state)).into_future());
+    endereco
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn nexus_signaling_goes_through_the_server(db: PgPool) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let endereco = servir_com_nexus(db, nexus_de_eco().await).await;
+    let (mut ws, _) =
+        tokio_tungstenite::connect_async(format!("ws://{endereco}/nexus/rtc")).await.unwrap();
+    let espera = std::time::Duration::from_secs(3);
+
+    // Uma oferta grande (muitas faixas) também passa.
+    let grande = "v".repeat(200 * 1024);
+    for texto in ["{\"tipo\":\"entrar\"}", grande.as_str()] {
+        ws.send(Message::text(texto)).await.unwrap();
+        let volta = tokio::time::timeout(espera, ws.next()).await.unwrap().unwrap().unwrap();
+        assert_eq!(volta, Message::text(format!("eco: {texto}")));
+    }
+
+    // O Nexus fecha: o app fica sabendo.
+    ws.send(Message::text("fim")).await.unwrap();
+    let fim = tokio::time::timeout(espera, ws.next()).await.unwrap();
+    assert!(matches!(fim, Some(Ok(Message::Close(_))) | None), "{fim:?}");
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn nexus_signaling_is_503_when_the_nexus_is_down(db: PgPool) {
+    // Uma porta que acabou de ficar livre: ninguém atende.
+    let livre = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+    let endereco = servir_com_nexus(db, format!("ws://{livre}/rtc")).await;
+    let erro =
+        tokio_tungstenite::connect_async(format!("ws://{endereco}/nexus/rtc")).await.unwrap_err();
+    let tokio_tungstenite::tungstenite::Error::Http(resposta) = erro else { panic!("{erro:?}") };
+    assert_eq!(resposta.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn nexus_signaling_is_off_without_config(db: PgPool) {
+    let r = call(&app(db), "GET", "/nexus/rtc", None, None, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn nexus_signaling_needs_a_websocket(db: PgPool) {
+    let r = call(&app_com_nexus(db), "GET", "/nexus/rtc", None, None, None).await;
+    assert!(r.status.is_client_error(), "{}", r.status);
+}
