@@ -7,6 +7,7 @@ use crate::{
     auth::jwt::JwtKeys,
     calls::Calls,
     limit::Limits,
+    nexus::Nexus,
     voice::{LiveKit, RoomAdmin},
     voice_state::VoiceStates,
     ws::{hub::Hub, ticket::Tickets},
@@ -23,6 +24,8 @@ pub struct AppState {
     pub tickets: Arc<Tickets>,
     pub hub: Arc<Hub>,
     pub livekit: Arc<LiveKit>,
+    /// O Nexus, quando configurado (a mídia própria, ainda em teste).
+    pub nexus: Option<Arc<Nexus>>,
     /// Quem tira as pessoas das salas: o próprio LiveKit, ou um de mentira nos testes.
     pub rooms: Arc<dyn RoomAdmin>,
     pub voice_states: Arc<VoiceStates>,
@@ -55,6 +58,7 @@ impl AppState {
             hub: Arc::new(Hub::new()),
             rooms: Arc::new(livekit.clone()),
             livekit: Arc::new(livekit),
+            nexus: None,
             voice_states: Arc::new(VoiceStates::new()),
             calls: Arc::default(),
             limits: Arc::default(),

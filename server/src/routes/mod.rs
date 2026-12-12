@@ -84,8 +84,10 @@ pub fn router(state: AppState) -> Router {
             get(channels::get_restrictions).put(channels::put_restrictions),
         )
         .route("/channels/{id}/voice/token", post(voice::token))
+        .route("/channels/{id}/voice/nexus-token", post(voice::nexus_token))
         .route("/channels/{id}/voice/participants/{user}", delete(voice::remove_participant))
         .route("/livekit/webhook", post(voice::webhook))
+        .route("/nexus/avisos", post(voice::nexus_avisos))
         .route("/ws/ticket", post(ws::ticket))
         .route("/ws", get(ws::upgrade))
         .layer(DefaultBodyLimit::max(MAX_BODY))

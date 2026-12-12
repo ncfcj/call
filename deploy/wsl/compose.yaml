@@ -4,7 +4,8 @@
 # Os segredos ficam fora do repositório, em ~/call-env (CALL_ENV_DIR troca a pasta):
 #   db.env   — as senhas do banco (o instalar.sh as gera);
 #   call.env — a configuração do call-server;
-#   livekit.env — as chaves do LiveKit, só com ele ligado (livekit.sh).
+#   livekit.env — as chaves do LiveKit, só com ele ligado (livekit.sh);
+#   nexus.env — o segredo do Nexus, só com ele ligado (nexus.sh).
 # CALL_PORTA troca a porta do /health no 127.0.0.1 do WSL (3000 por padrão).
 # CALL_IMAGEM troca o nome da imagem (o teste usa outro, para não mexer na de produção).
 name: call
@@ -109,6 +110,37 @@ services:
       retries: 6
       start_period: 20s
     stop_grace_period: 30s
+    restart: unless-stopped
+    <<: *logs
+
+  # O Nexus, a mídia própria que vai substituir o LiveKit (repositório ncfcj/nexus; LEIA.md, seção
+  # 7). Fica de fora até o nexus.sh ligar: ele cria o ~/call-env/nexus.env, e o comum.sh liga o
+  # perfil. Roda ao lado do LiveKit, com portas próprias, enquanto o desktop não usa o Nexus.
+  nexus:
+    image: ${CALL_NEXUS_IMAGEM:-ghcr.io/ncfcj/nexus-sfu:0.1.0}
+    profiles: [nexus]
+    # Só o segredo (NEXUS_SEGREDO), não o call.env inteiro.
+    env_file: ${CALL_ENV_DIR:-${HOME}/call-env}/nexus.env
+    environment:
+      # A sinalização (7890) não sai daqui: o túnel a alcança como nexus:7890.
+      NEXUS_HTTP: 0.0.0.0:7890
+      NEXUS_UDP: 0.0.0.0:7892
+      # Descobre o IP de casa pelo STUN ao subir e de novo a cada 5 minutos.
+      NEXUS_IP_PUBLICO: stun
+      NEXUS_PORTA_ANUNCIADA: ${CALL_NEXUS_UDP:-7892}
+      # Os avisos de entrou e saiu vão direto ao server, assinados com o mesmo segredo.
+      NEXUS_URL_DOS_AVISOS: http://server:3000/nexus/avisos
+      RUST_LOG: info,str0m=warn
+    # A mídia vem da internet direto, em UDP. O teste troca a porta de fora (CALL_NEXUS_UDP).
+    ports:
+      - ${CALL_NEXUS_UDP:-7892}:7892/udp
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:7890/saude"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    stop_grace_period: 10s
     restart: unless-stopped
     <<: *logs
 

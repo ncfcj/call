@@ -640,3 +640,56 @@ New-NetFirewallHyperVRule -Name CallGrafana -DisplayName "Call Grafana" -Directi
 ```
 
 Teste do outro PC: neste aqui, o IP da rede não alcança o WSL (só o `localhost`).
+
+## 7. O Nexus no PC (a mídia própria, em teste)
+
+O Nexus (`ncfcj/nexus`) é o servidor de mídia nosso que vai substituir o LiveKit. Por enquanto ele
+roda **ao lado** do LiveKit, com portas próprias: o desktop continua usando o LiveKit, e o Nexus
+serve para os testes com os bots dele. Ligar ou desligar o Nexus não derruba ninguém da voz.
+
+### 7.1 Antes, uma vez
+
+1. **Entrar no registro de imagens do GitHub.** O repositório do Nexus é privado, então a imagem
+   (`ghcr.io/ncfcj/nexus-sfu`) também é. Crie um token clássico em GitHub > Settings > Developer
+   settings > Personal access tokens, só com **`read:packages`**, e no Ubuntu do WSL:
+
+   ```bash
+   docker login ghcr.io -u ncfcj   # cole o token como senha
+   ```
+
+2. **A porta da mídia.** Encaminhe no roteador **7892/UDP** para o IP do PC (`192.168.15.10`), e
+   libere nos dois firewalls, no **PowerShell (Admin)**:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Call Nexus UDP" -Direction Inbound -Protocol UDP -LocalPort 7892 -Action Allow
+   New-NetFirewallHyperVRule -Name CallNexusUDP -DisplayName "Call Nexus UDP" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol UDP -LocalPorts 7892 -Action Allow
+   ```
+
+3. **O nome no túnel:** `nexus.callserver.com.br` para `http://nexus:7890`.
+
+### 7.2 Ligar
+
+```bash
+~/call/deploy/wsl/nexus.sh ligar
+```
+
+Ele gera o segredo na primeira vez (`~/call-env/nexus.env`), põe `NEXUS_URL` e `NEXUS_SEGREDO` no
+`call.env`, sobe o Nexus e recria o server. Depois disso, o `atualizar.sh` e o deploy pelo GitHub
+sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
+
+- O IP público vem do STUN ao subir e de novo a cada 5 minutos: se o IP de casa mudar, quem entra
+  depois já recebe o novo, sem reiniciar.
+- Os avisos de entrou e saiu vão direto ao server (`/nexus/avisos`), assinados com o segredo. Por
+  enquanto só aparecem no log do server.
+- As métricas entram no Prometheus do painel (6.6) como o alvo `nexus`.
+
+### 7.3 Testar
+
+```bash
+~/call/deploy/wsl/nexus.sh estado          # o contêiner, o IP anunciado e as métricas
+~/call/deploy/wsl/nexus.sh teste 60 5      # 5 bots por 60 minutos, e o que cada um recebeu
+```
+
+Os bots rodam no próprio PC e mandam a mídia para o IP público, então o teste depende de o roteador
+aceitar o próprio IP (NAT loopback), como na seção 6.3. O aceite da Etapa 1 do Nexus é a hora com
+5 bots **sem quadro faltando** e com a memória do Nexus estável (`docker stats call-nexus-1`).
