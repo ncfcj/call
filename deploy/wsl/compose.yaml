@@ -45,6 +45,9 @@ services:
     build:
       context: ../..
       dockerfile: deploy/Dockerfile
+      # A deploy key do Nexus (o app desktop depende dele; o Cargo resolve o workspace todo).
+      secrets:
+        - nexus_ssh
     env_file: ${CALL_ENV_DIR:-${HOME}/call-env}/call.env
     environment:
       # Dentro da rede do compose; para fora, só o 127.0.0.1 do WSL (abaixo).
@@ -209,3 +212,8 @@ volumes:
   portainer:
   prometheus:
   grafana:
+
+secrets:
+  # Só leitura do ncfcj/nexus; veja a seção 7.1 do LEIA.md.
+  nexus_ssh:
+    file: ${CALL_NEXUS_SSH:-${CALL_ENV_DIR:-${HOME}/call-env}/nexus-deploy}

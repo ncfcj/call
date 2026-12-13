@@ -38,6 +38,9 @@ pub struct Settings {
     /// `noise=off|standard|advanced`: o cancelamento de ruído do microfone. Sem a linha, o
     /// Avançado.
     pub noise: NoiseMode,
+    /// `voz=nexus`: a voz nova, pelo Nexus no lugar do LiveKit. Escondida, sem botão, para teste;
+    /// só vai para o arquivo quando ligada.
+    pub nexus_voice: bool,
 }
 
 /// As teclas globais que atendem e recusam enquanto uma chamada toca para você, como "F9".
@@ -142,6 +145,7 @@ fn parse(text: &str) -> Settings {
             "alert_call_on_top" => settings.alerts.call_on_top = value.as_deref() != Some("0"),
             "call_accept" => settings.call_keys.accept = value,
             "call_decline" => settings.call_keys.decline = value,
+            "voz" => settings.nexus_voice = value.as_deref() == Some("nexus"),
             "noise" => {
                 settings.noise = value.as_deref().and_then(NoiseMode::decode).unwrap_or_default();
             }
@@ -175,6 +179,9 @@ fn format(settings: &Settings) -> String {
         line("noise", &Some(settings.noise.encode().to_owned())),
     ]
     .concat();
+    if settings.nexus_voice {
+        out.push_str("voz=nexus\n");
+    }
     for (user, volume) in &settings.volumes {
         out.push_str(&format!("volume.{user}={volume}\n"));
     }
@@ -203,8 +210,11 @@ mod tests {
             ringtone: Some("minha música.mp3".into()),
             call_keys: CallKeys { accept: Some("F9".into()), decline: None },
             noise: NoiseMode::Standard,
+            nexus_voice: true,
         };
         assert_eq!(parse(&format(&settings)), settings);
+        assert!(!parse("").nexus_voice, "sem a linha, o LiveKit");
+        assert!(!format(&Settings::default()).contains("voz="), "desligada, nem aparece");
         assert_eq!(parse("").alerts, Alerts::default(), "sem a linha, o aviso fica ligado");
         assert_eq!(parse("").noise, NoiseMode::Advanced, "sem a linha, o Avançado");
         assert_eq!(parse("").ringtone, None, "sem a linha, o toque padrão");

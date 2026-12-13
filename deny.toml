@@ -56,8 +56,9 @@ wildcards = "deny"
 # Crates do próprio workspace usam caminho, sem versão.
 allow-wildcard-paths = true
 
-# Só o crates.io e nenhum repositório git desconhecido.
+# Só o crates.io e, de git, só o Nexus (a nossa mídia, repositório privado).
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = ["https://github.com/ncfcj/nexus"]

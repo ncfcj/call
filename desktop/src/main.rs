@@ -14,6 +14,7 @@ mod loopback;
 mod memory;
 mod mic_test;
 mod moderation;
+mod nexus_voice;
 mod ptt;
 mod ringtone;
 mod screen;
