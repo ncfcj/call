@@ -37,7 +37,7 @@ rfd = "0.17.2"
 ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
 # A voz nova (`voz=nexus` no config.txt). O repositório é privado: no CI entra pela deploy key
 # (segredo NEXUS_SSH); no PC, pelo git de quem compila (`git-fetch-with-cli` no .cargo/config.toml).
-nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "2de236858e61428b0b9b0d9afc1693df413b488f", features = ["tls"] }
+nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "fd36ae362d243106e725111453790ce0ce5815e2", features = ["tls"] }
 
 # A sessão fica no Cofre de Credenciais do Windows.
 [target.'cfg(windows)'.dependencies]

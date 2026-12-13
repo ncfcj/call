@@ -4642,7 +4642,7 @@ checksum = "60993920e071b0c9b66f14e2b32740a4e27ffc82854dcd72035887f336a09a28"
 [[package]]
 name = "nexus-cliente"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=2de236858e61428b0b9b0d9afc1693df413b488f#2de236858e61428b0b9b0d9afc1693df413b488f"
+source = "git+https://github.com/ncfcj/nexus?rev=fd36ae362d243106e725111453790ce0ce5815e2#fd36ae362d243106e725111453790ce0ce5815e2"
 dependencies = [
  "futures-util",
  "nexus-proto",
@@ -4656,7 +4656,7 @@ dependencies = [
 [[package]]
 name = "nexus-proto"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=2de236858e61428b0b9b0d9afc1693df413b488f#2de236858e61428b0b9b0d9afc1693df413b488f"
+source = "git+https://github.com/ncfcj/nexus?rev=fd36ae362d243106e725111453790ce0ce5815e2#fd36ae362d243106e725111453790ce0ce5815e2"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
@@ -4669,7 +4669,7 @@ dependencies = [
 [[package]]
 name = "nexus-transporte"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=2de236858e61428b0b9b0d9afc1693df413b488f#2de236858e61428b0b9b0d9afc1693df413b488f"
+source = "git+https://github.com/ncfcj/nexus?rev=fd36ae362d243106e725111453790ce0ce5815e2#fd36ae362d243106e725111453790ce0ce5815e2"
 dependencies = [
  "str0m",
  "thiserror 2.0.21",
