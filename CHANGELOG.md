@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.24.1
+
+- Em teste: uma voz nova, pelo nosso próprio servidor de mídia, ligada só para quem põe `voz=nexus` no config.txt. Para todo mundo, nada muda.
+
 ## 0.24.0
 
 - Quem assiste à sua tela vê sempre a resolução que você transmite: saiu a escolha de resolução de quem assiste.
