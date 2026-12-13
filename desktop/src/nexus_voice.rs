@@ -34,9 +34,10 @@ use crate::voice::{Event, Prefs};
 const RATE: u32 = 48_000;
 /// 20 ms a 48 kHz.
 const FRAME: usize = 960;
-/// Voz em mono: 32 kbps é o que o Discord e o LiveKit usam por padrão.
-const BITRATE: u32 = 32_000;
-/// O maior pacote aceito do codificador (64 kbps em 20 ms).
+/// O tamanho de cada pacote: 160 bytes em 20 ms são 64 kbps. O CELT do `ruopus` gasta o que
+/// pode, então este número é a taxa (medido em 13/12: o modo automático a 32 kbps escolhia o
+/// híbrido até 12 kHz, com 4 dB de relação sinal-ruído, e a voz chegava abafada; o CELT em banda
+/// cheia a 64 kbps passa de 15 dB).
 const MAX_PACKET: usize = 160;
 /// Quanto juntar de alguém antes de começar a tocar: segura a variação de chegada da rede.
 const PREFILL: usize = FRAME * 3;
@@ -341,17 +342,21 @@ fn start_audio(
 
 /// Codifica cada quadro de 20 ms e manda. Termina quando a captura fecha.
 fn encode(frames: &mpsc::Receiver<Vec<f32>>, falante: &Falante) {
-    let mut encoder = ruopus::OpusEncoder::new(1);
-    encoder.set_application(ruopus::Application::Voip);
-    encoder.set_bitrate(Some(BITRATE));
-    encoder.set_inband_fec(true);
-    encoder.set_packet_loss_perc(5);
+    let mut encoder = new_encoder();
     for frame in frames {
-        match encoder.encode_auto(&frame, MAX_PACKET) {
+        match encoder.encode(&frame, MAX_PACKET) {
             Ok(packet) => falante.falar(packet),
             Err(err) => log::warn!("voz nova: o Opus recusou um quadro ({err:?})"),
         }
     }
+}
+
+/// Só o CELT (o `encode`), em banda cheia: até 20 kHz, como a voz do LiveKit.
+fn new_encoder() -> ruopus::OpusEncoder {
+    let mut encoder = ruopus::OpusEncoder::new(1);
+    encoder.set_application(ruopus::Application::Audio);
+    encoder.set_bandwidth(ruopus::Bandwidth::FullBand);
+    encoder
 }
 
 /// O dispositivo salvo pelo id do Windows (o mesmo do LiveKit); sumiu ou `None`, o padrão.
@@ -622,17 +627,36 @@ mod tests {
             tx.send(frame.to_vec()).unwrap();
         }
         drop(tx);
-        let mut encoder = ruopus::OpusEncoder::new(1);
-        encoder.set_application(ruopus::Application::Voip);
-        encoder.set_bitrate(Some(BITRATE));
+        let mut encoder = new_encoder();
         let mut decoder = ruopus::OpusDecoder::new(1);
         let mut out = Vec::new();
         for frame in rx {
-            let packet = encoder.encode_auto(&frame, MAX_PACKET).unwrap();
+            let packet = encoder.encode(&frame, MAX_PACKET).unwrap();
             assert!(packet.len() <= MAX_PACKET);
+            let toc = ruopus::Toc::new(packet[0]);
+            assert_eq!(toc.bandwidth(), ruopus::Bandwidth::FullBand, "banda cheia");
             out.extend(decoder.decode_packet(&packet).unwrap());
         }
         assert_eq!(out.len(), tone.len());
+        let (sent, got) = (level_db(&tone[FRAME * 5..]), level_db(&out[FRAME * 5..]));
+        assert!((sent - got).abs() < 3.0, "{sent} dB enviados, {got} dB recebidos");
+    }
+
+    #[test]
+    fn the_highs_are_not_cut() {
+        // Um tom de 14 kHz (o brilho do "s") chega inteiro; o híbrido cortava em 12 kHz e o
+        // banda-larga em 8 kHz, e a voz ficava abafada.
+        #[allow(clippy::cast_precision_loss)]
+        let tone: Vec<f32> = (0..FRAME * 25)
+            .map(|i| 0.3 * (i as f32 * 14_000.0 * std::f32::consts::TAU / RATE as f32).sin())
+            .collect();
+        let mut encoder = new_encoder();
+        let mut decoder = ruopus::OpusDecoder::new(1);
+        let mut out = Vec::new();
+        for frame in tone.chunks(FRAME) {
+            let packet = encoder.encode(frame, MAX_PACKET).unwrap();
+            out.extend(decoder.decode_packet(&packet).unwrap());
+        }
         let (sent, got) = (level_db(&tone[FRAME * 5..]), level_db(&out[FRAME * 5..]));
         assert!((sent - got).abs() < 3.0, "{sent} dB enviados, {got} dB recebidos");
     }
