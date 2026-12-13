@@ -10,9 +10,20 @@ COPY . .
 FROM base AS server
 # Os estágios server e web compilam ao mesmo tempo: o registry fica com um de cada vez (sem o
 # locked, os dois descompactam o mesmo crate e um falha com "File exists"), e cada um tem o seu target.
+# O Cargo resolve o workspace inteiro, e o app desktop depende do Nexus (repositório privado): a
+# deploy key só de leitura entra como segredo do build (nexus_ssh no compose), sem ficar na imagem.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/src/target,id=call-target-server \
-    . /toolchain && cargo build --locked --release -p call-server && cp target/release/call-server /call-server
+    --mount=type=secret,id=nexus_ssh,required=false \
+    . /toolchain \
+    && if [ -f /run/secrets/nexus_ssh ]; then \
+         mkdir -p ~/.ssh \
+         && echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >>~/.ssh/known_hosts \
+         && git config --global core.sshCommand "ssh -i /run/secrets/nexus_ssh -o IdentitiesOnly=yes" \
+         && git config --global url."ssh://git@github.com/ncfcj/nexus".insteadOf https://github.com/ncfcj/nexus; \
+       fi \
+    && cargo build --locked --release -p call-server && cp target/release/call-server /call-server
 
 FROM scratch AS binario
 COPY --from=server /call-server /

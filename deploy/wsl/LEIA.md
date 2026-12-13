@@ -673,6 +673,18 @@ serve para os testes com os bots dele. Ligar ou desligar o Nexus não derruba ni
    `ncfcj/nexus`. A permissão é a mesma (**Deployments: Read and write**). O valor do token não
    muda, então o `github.env` continua igual.
 
+4. **A chave de leitura do Nexus.** O app desktop depende do `nexus-cliente`, e o Cargo resolve o
+   workspace inteiro, então o build do server também baixa o `ncfcj/nexus`. Ele usa a mesma deploy
+   key do CI (a `nexus-deploy`, só leitura; a pública fica em Nexus > Settings > Deploy keys).
+   Copie a privada para o WSL, com o usuário do `call-deploy`:
+
+   ```bash
+   cp /mnt/c/caminho/da/nexus-deploy ~/call-env/nexus-deploy && chmod 600 ~/call-env/nexus-deploy
+   ```
+
+   Sem ela, o `atualizar.sh` para antes de compilar e avisa. A chave entra no build como segredo
+   (`nexus_ssh` no `compose.yaml`) e não fica na imagem.
+
 O túnel não ganha nome novo: os apps abrem a sinalização em `wss://callserver.com.br/nexus/rtc`, e
 o server repassa para o `nexus:7890` dentro do compose. Só a mídia (UDP) chega direto no Nexus.
 

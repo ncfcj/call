@@ -48,6 +48,10 @@ main() {
         docker tag "$CALL_IMAGEM:atual" "$CALL_IMAGEM:anterior"
         anterior=sim
     fi
+    if [[ ! -f ${CALL_NEXUS_SSH:-$CALL_ENV_DIR/nexus-deploy} ]]; then
+        echo "Falta ${CALL_NEXUS_SSH:-$CALL_ENV_DIR/nexus-deploy} (a chave de leitura do Nexus). Veja a seção 7.1 do deploy/wsl/LEIA.md." >&2
+        exit 1
+    fi
     docker compose build server
     docker compose up -d --no-build server
 
