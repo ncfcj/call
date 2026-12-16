@@ -40,7 +40,7 @@ ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
 # Troca de taxa de qualidade (FFT) na voz nova; o audioadapter é a interface de buffers dele.
 rubato = "5"
 audioadapter-buffers = "5"
-nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "e10876b4cd77b5701a8434adff0c6063f96679f0", features = ["tls"] }
+nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "7f6f70e904c206dd9a1320f67b360e23f14c9211", features = ["tls"] }
 
 # A sessão fica no Cofre de Credenciais do Windows.
 [target.'cfg(windows)'.dependencies]
