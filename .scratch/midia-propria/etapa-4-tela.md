@@ -75,6 +75,21 @@ passo 5 ser aprovado.
 
 Fora desta etapa: cursor como metadado (fica para o controle remoto, Etapa 7) e câmera (Etapa 5).
 
+## Som da transmissão e o que o Call já faz (pedido do Nilton, 16/12)
+
+- **Som da tela com qualidade de música:** faixa de áudio própria (`TipoDePublicacao::SomDaTela`),
+  separada da voz, Opus estéreo 48 kHz em modo música (CELT, banda cheia), ~128 kbps. A regra da
+  voz abaixo de 50 kbps é só para a voz: o som da tela é pequeno perto do vídeo e vai junto dele.
+  Sem cancelamento de eco, ruído ou ganho (como hoje no `screen.rs`).
+- **Volumes separados:** quem assiste ajusta o volume da tela de alguém sem mexer no da voz dessa
+  pessoa, como hoje (`stream_volume_key`, chave `identidade:tela`, de 0 a 200%). O cliente do Nexus
+  entrega a tela, o som da tela e a voz como faixas distintas, então o Call aplica cada volume.
+- **Nada do Call se perde:** escolher janela ou monitor, qualidade do host, prévia, parar
+  transmissão, várias pessoas transmitindo, assistir em tela cheia. Cada passo confere a lista.
+- **Nexus desacoplado:** `nexus-cliente` e `nexus-video` não conhecem o Call (nada de iced,
+  settings ou chaves de volume). Eles só falam de faixas, quadros e amostras. A cola fica no
+  Call (`desktop/src/nexus_*.rs`), para outro app poder usar o Nexus no futuro.
+
 ## Atraso de 10 ms e memória (pedido do Nilton, 16/12)
 
 Vale para todos os passos:
