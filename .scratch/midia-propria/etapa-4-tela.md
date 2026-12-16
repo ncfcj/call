@@ -69,10 +69,31 @@ passo 5 ser aprovado.
 - No PC do Nilton por Remote Control, com um medidor como o `medir_tela`:
   - 1080p60 e 4K60;
   - CPU e memória bem abaixo da v0.24, sem crescer em 1 h;
-  - latência de tela abaixo de 100 ms na rede local;
+  - latência de tela o mais baixa possível: a meta do Nilton (16/12) é **10 ms** de ponta a
+    ponta na rede local, medida etapa por etapa (captura, codificação, rede, decodificação, tela);
   - com 5% de perda, a imagem se recupera sozinha.
 
 Fora desta etapa: cursor como metadado (fica para o controle remoto, Etapa 7) e câmera (Etapa 5).
+
+## Atraso de 10 ms e memória (pedido do Nilton, 16/12)
+
+Vale para todos os passos:
+
+- **Codificador:** sem B-frames, modo de baixa latência (zero-latency), um quadro entra e um sai.
+  Quadro fatiado (slices) para a rede começar a mandar antes do quadro acabar. Recuperação por
+  intra-refresh em vez de quadros-chave enormes, quando o codificador aceitar.
+- **Sem espera no vídeo:** quem assiste não segura quadro em buffer de jitter. Decodificou, vai
+  para a tela no próximo desenho. O SFU repassa pacote a pacote, sem montar o quadro.
+- **Ritmo de envio:** os pacotes de um quadro saem espalhados em poucos milissegundos, sem rajada
+  que encha fila do roteador.
+- **Filas curtas e de tamanho fixo em todo lugar:** se uma etapa atrasa, o quadro velho é
+  descartado (e, se preciso, pede-se quadro-chave) em vez de acumular. Isso segura o atraso e a
+  memória ao mesmo tempo.
+- **Memória:** buffers alocados uma vez e reaproveitados (texturas, quadros I420/NV12, pacotes).
+  O medidor anota a memória a cada 30 s, e o teste de 1 h só passa se ela ficar plana.
+- **Medição honesta:** cada quadro leva a hora da captura; quem assiste anota quanto levou cada
+  etapa. Na Etapa 0, só o codificador por hardware levou ~7 ms, então os 10 ms são o alvo e o
+  relatório mostra onde cada milissegundo vai.
 
 ## Pontos de atenção
 
