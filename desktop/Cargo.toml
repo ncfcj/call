@@ -37,6 +37,10 @@ rfd = "0.17.2"
 ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
 # A voz nova (`voz=nexus` no config.txt). O repositório é privado: no CI entra pela deploy key
 # (segredo NEXUS_SSH); no PC, pelo git de quem compila (`git-fetch-with-cli` no .cargo/config.toml).
+# O cancelamento de eco (AEC3) e a supressão clássica de ruído da voz nova, em Rust puro (a porta
+# do processamento de áudio do WebRTC), e o RNNoise do modo Avançado (o mesmo do LiveKit).
+sonora = "0.3"
+nnnoiseless = { version = "0.5", default-features = false }
 # Troca de taxa de qualidade (FFT) na voz nova; o audioadapter é a interface de buffers dele.
 rubato = "5"
 audioadapter-buffers = "5"
