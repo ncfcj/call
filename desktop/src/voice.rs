@@ -106,6 +106,7 @@ pub enum Engine {
     Nexus {
         identity: String,
         name: String,
+        quality: nexus_voice::Quality,
     },
 }
 
@@ -611,8 +612,9 @@ pub async fn connect(
 ) -> Result<Handle, String> {
     match engine {
         Engine::LiveKit => Box::pin(connect_livekit(api, channel, mic_open, prefs)).await,
-        Engine::Nexus { identity, name } => {
-            let room = nexus_voice::connect(api, channel, mic_open, prefs, identity, name).await?;
+        Engine::Nexus { identity, name, quality } => {
+            let room = nexus_voice::connect(api, channel, mic_open, prefs, identity, name, quality)
+                .await?;
             Ok(Handle { inner: Inner::Nexus(Arc::new(room)), mic_open })
         }
     }

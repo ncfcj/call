@@ -2021,11 +2021,12 @@ impl Chat {
         let (api, mic_open, prefs) = (self.api.clone(), self.mic_live(), self.prefs.clone());
         // A voz nova (`voz=nexus` no config.txt) é lida a cada entrada: dá para trocar sem
         // reabrir o app.
-        let engine = if settings::load().nexus_voice {
+        let engine = if let Some(quality) = settings::load().nexus_voice {
             log::info!("voz: pela voz nova (Nexus)");
             voice::Engine::Nexus {
                 identity: self.me.id.to_string(),
                 name: self.me.display_name.clone(),
+                quality,
             }
         } else {
             voice::Engine::LiveKit
