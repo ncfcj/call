@@ -104,7 +104,8 @@ pub async fn nexus_rtc(
     };
     let ws =
         ws.max_message_size(crate::nexus::MAX_MENSAGEM).max_frame_size(crate::nexus::MAX_MENSAGEM);
-    Ok(ws.on_upgrade(move |app| crate::nexus::repassar(app, interno)))
+    let ping = nexus.ping;
+    Ok(ws.on_upgrade(move |app| crate::nexus::repassar(app, interno, ping)))
 }
 
 /// `POST /nexus/avisos`: entrou e saiu, vindos do servidor do Nexus. Sem a assinatura certa, 401.

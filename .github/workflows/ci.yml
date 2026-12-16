@@ -53,7 +53,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        # Espelho da AWS da imagem oficial: o Docker Hub recusa (429) os downloads anônimos do CI.
+        image: public.ecr.aws/docker/library/postgres:17
         env:
           POSTGRES_USER: call
           POSTGRES_PASSWORD: call
@@ -118,7 +119,8 @@ jobs:
     timeout-minutes: 90
     services:
       postgres:
-        image: postgres:17
+        # Espelho da AWS da imagem oficial: o Docker Hub recusa (429) os downloads anônimos do CI.
+        image: public.ecr.aws/docker/library/postgres:17
         env:
           POSTGRES_USER: call
           POSTGRES_PASSWORD: call

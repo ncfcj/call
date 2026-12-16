@@ -38,6 +38,11 @@ pub const CABECALHO_ASSINATURA: &str = "x-nexus-assinatura";
 /// Validade do token, igual à do LiveKit: só precisa durar até o client conectar.
 pub const NEXUS_TOKEN_TTL: Duration = Duration::from_secs(5 * 60);
 
+/// De quanto em quanto tempo mandar um ping ao app pela sinalização. O túnel da Cloudflare fecha
+/// o WebSocket depois de uns 100 s sem nada passar, e a sinalização fica quieta enquanto a mídia
+/// vai por UDP: sem o ping, todo mundo caía da chamada uns 2 minutos depois do último aviso.
+pub const PING_PADRAO: Duration = Duration::from_secs(20);
+
 /// Onde o Nexus fica dentro do compose, se o `NEXUS_INTERNO` não disser outro.
 pub const NEXUS_INTERNO_PADRAO: &str = "ws://nexus:7890/rtc";
 
@@ -50,6 +55,8 @@ pub const MAX_MENSAGEM: usize = 1024 * 1024;
 pub struct Nexus {
     pub url: String,
     pub interno: String,
+    /// De quanto em quanto tempo [`repassar`] manda um ping ao app.
+    pub ping: Duration,
     segredo: Vec<u8>,
 }
 
@@ -59,6 +66,7 @@ impl std::fmt::Debug for Nexus {
         f.debug_struct("Nexus")
             .field("url", &self.url)
             .field("interno", &self.interno)
+            .field("ping", &self.ping)
             .finish_non_exhaustive()
     }
 }
@@ -83,7 +91,19 @@ pub enum Aviso {
 
 impl Nexus {
     pub fn new(url: impl Into<String>, segredo: impl Into<Vec<u8>>) -> Self {
-        Self { url: url.into(), interno: NEXUS_INTERNO_PADRAO.into(), segredo: segredo.into() }
+        Self {
+            url: url.into(),
+            interno: NEXUS_INTERNO_PADRAO.into(),
+            ping: PING_PADRAO,
+            segredo: segredo.into(),
+        }
+    }
+
+    /// Troca o intervalo do ping ao app (o padrão é [`PING_PADRAO`]).
+    #[must_use]
+    pub fn com_ping(mut self, ping: Duration) -> Self {
+        self.ping = ping;
+        self
     }
 
     /// Troca o endereço interno do Nexus (o padrão é [`NEXUS_INTERNO_PADRAO`]).
@@ -139,15 +159,24 @@ impl Nexus {
 }
 
 /// Repassa a sinalização entre o app e o Nexus até um dos dois fechar. Texto, binário e o
-/// fechamento passam; ping e pong cada lado responde sozinho. O token vai dentro da primeira
-/// mensagem e quem confere é o Nexus, então o Call não lê nada do que passa.
-pub async fn repassar(app: WebSocket, nexus: Interno) {
+/// fechamento passam; ping e pong cada lado responde sozinho. Para o túnel não fechar a conexão
+/// parada, manda um ping ao app a cada `ping`. O token vai dentro da primeira mensagem e quem
+/// confere é o Nexus, então o Call não lê nada do que passa.
+pub async fn repassar(app: WebSocket, nexus: Interno, ping: Duration) {
     use futures_util::{SinkExt, StreamExt};
 
     let (mut para_o_app, mut do_app) = app.split();
     let (mut para_o_nexus, mut do_nexus) = nexus.split();
+    let mut relogio = tokio::time::interval_at(tokio::time::Instant::now() + ping, ping);
+    relogio.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
+            _ = relogio.tick() => {
+                if para_o_app.send(ws::Message::Ping(Default::default())).await.is_err() {
+                    let _ = para_o_nexus.close().await;
+                    break;
+                }
+            }
             msg = do_app.next() => {
                 let Some(Ok(msg)) = msg else {
                     let _ = para_o_nexus.close().await;

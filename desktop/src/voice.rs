@@ -2,7 +2,8 @@
 //! Windows (WASAPI), pelo `PlatformAudio`, com o cancelamento de eco, o ganho e a redução de
 //! ruído do libwebrtc. O áudio dos outros toca sozinho na saída escolhida.
 //!
-//! Com `voz=nexus` no config.txt, a sala é a do Nexus ([`crate::nexus_voice`]): só voz.
+//! A sala é a do Nexus ([`crate::nexus_voice`]), o padrão; com `voz=livekit` no config.txt, a do
+//! LiveKit.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -196,6 +197,20 @@ pub struct Call {
     camera: Option<Camera>,
     /// De quem é a tela que você assiste (identidade). Só ela é baixada.
     pub watching: Option<String>,
+    /// A conexão com o Nexus caiu sem você sair: o app está entrando de novo sozinho.
+    pub rejoin: Option<Rejoin>,
+}
+
+/// A volta para a sala do Nexus depois de a conexão cair. A chamada continua na tela, como
+/// "reconectando", até a sala nova abrir.
+#[derive(Debug)]
+pub struct Rejoin {
+    /// Quando caiu a primeira vez.
+    pub since: std::time::Instant,
+    /// Quantas tentativas já foram.
+    pub attempt: u32,
+    /// A tela que estava no ar (fonte, com som, qualidade), para voltar a transmitir.
+    pub share: Option<(crate::screen::Source, bool, crate::screen::Quality)>,
 }
 
 impl Call {
@@ -214,6 +229,22 @@ impl Call {
             share: None,
             camera: None,
             watching: None,
+            rejoin: None,
+        }
+    }
+
+    /// A conexão caiu sem você sair: solta a sala antiga (a tela dela para) e espera a da sessão
+    /// `session`, com a chamada ainda na tela. Devolve o fechamento da sala antiga.
+    pub fn drop_room(&mut self, session: u64) -> impl Future<Output = ()> + Send + 'static {
+        self.session = session;
+        self.status = Status::Reconnecting;
+        self.speaking.clear();
+        self.set_share(None);
+        let handle = self.handle.take();
+        async move {
+            if let Some(handle) = handle {
+                handle.close().await;
+            }
         }
     }
 
@@ -381,7 +412,12 @@ impl Call {
         self.mic_open = open;
     }
 
-    /// A sala, para começar a compartilhar.
+    /// Se dá para compartilhar a tela agora: conectado, pelo LiveKit ou pelo Nexus.
+    pub fn can_share(&self) -> bool {
+        self.handle.is_some()
+    }
+
+    /// A sala do LiveKit, para a câmera e a tela por ele.
     pub fn room(&self) -> Option<Arc<Room>> {
         self.handle.as_ref().and_then(Handle::livekit).map(|h| h.room.clone())
     }
@@ -548,20 +584,20 @@ pub fn set_input_mode(mode: InputMode) {
     nexus_voice::set_threshold_db(mode.gate_db());
 }
 
-/// Por onde a voz passa, na tela de Voz. Vale na próxima entrada numa sala. No config.txt é a linha
-/// `voz=nexus` (sem ela, o LiveKit).
+/// Por onde a voz passa, na tela de Voz. Vale na próxima entrada numa sala. No config.txt, o
+/// LiveKit é a linha `voz=livekit` (sem ela, o Nexus).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum VoiceServer {
     #[default]
-    LiveKit,
     Nexus,
+    LiveKit,
 }
 
 impl VoiceServer {
-    pub const ALL: [Self; 2] = [Self::LiveKit, Self::Nexus];
+    pub const ALL: [Self; 2] = [Self::Nexus, Self::LiveKit];
 
-    pub fn from_saved(nexus: bool) -> Self {
-        if nexus { Self::Nexus } else { Self::LiveKit }
+    pub fn from_saved(livekit: bool) -> Self {
+        if livekit { Self::LiveKit } else { Self::Nexus }
     }
 
     pub fn is_nexus(self) -> bool {
@@ -571,12 +607,10 @@ impl VoiceServer {
     /// A explicação embaixo da escolha.
     pub fn help(self) -> &'static str {
         match self {
-            Self::LiveKit => {
-                "O servidor de voz de sempre, com cancelamento de eco e de ruído, tela e câmera."
-            }
             Self::Nexus => {
-                "O nosso servidor de mídia (em teste): voz em banda cheia (~200 kbps por pessoa falando), com cancelamento de eco e de ruído, que aguenta perda de pacotes. Voz e tela, ainda sem câmera."
+                "O padrão: o nosso servidor de mídia, com voz e tela. Voz em banda cheia (~200 kbps por pessoa falando), com cancelamento de eco e de ruído, que aguenta perda de pacotes. A câmera ainda não."
             }
+            Self::LiveKit => "Opcional: o servidor de voz antigo, com voz, tela e câmera.",
         }
     }
 }
@@ -804,9 +838,9 @@ mod tests {
         assert_eq!(NoiseMode::decode("x"), None);
         assert_eq!(NoiseMode::default(), NoiseMode::Advanced);
         for server in VoiceServer::ALL {
-            assert_eq!(VoiceServer::from_saved(server.is_nexus()), server);
+            assert_eq!(VoiceServer::from_saved(!server.is_nexus()), server);
         }
-        assert!(!VoiceServer::default().is_nexus(), "sem escolha, o LiveKit");
+        assert!(VoiceServer::default().is_nexus(), "sem escolha, o Nexus");
     }
 
     #[test]
