@@ -608,7 +608,7 @@ impl VoiceServer {
     pub fn help(self) -> &'static str {
         match self {
             Self::Nexus => {
-                "O padrão: o nosso servidor de mídia, com voz e tela. A câmera ainda não."
+                "O padrão: o nosso servidor de mídia, com voz e tela. Voz em banda cheia (~200 kbps por pessoa falando), com cancelamento de eco e de ruído, que aguenta perda de pacotes. A câmera ainda não."
             }
             Self::LiveKit => "Opcional: o servidor de voz antigo, com voz, tela e câmera.",
         }
@@ -666,11 +666,17 @@ impl fmt::Display for NoiseMode {
 pub fn set_noise_mode(mode: NoiseMode) {
     set_capture_denoise(mode == NoiseMode::Advanced);
     set_noise_suppression(mode == NoiseMode::Standard);
+    crate::mic_cleaner::set_noise(match mode {
+        NoiseMode::Off => crate::mic_cleaner::Noise::Off,
+        NoiseMode::Standard => crate::mic_cleaner::Noise::Standard,
+        NoiseMode::Advanced => crate::mic_cleaner::Noise::Advanced,
+    });
 }
 
-/// Quadros que passaram de 5 ms no RNNoise desde que o app abriu.
+/// Quadros que passaram de 5 ms no RNNoise (o do LiveKit e a limpeza da voz nova) desde que o
+/// app abriu.
 pub fn denoise_slow_frames() -> u32 {
-    capture_denoise_slow_frames()
+    capture_denoise_slow_frames().saturating_add(crate::mic_cleaner::slow_frames())
 }
 
 /// Decide a volta automática para o Padrão: o RNNoise atrasando a thread de áudio em
