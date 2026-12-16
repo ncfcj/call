@@ -202,10 +202,13 @@ async fn nexus_de_eco() -> String {
 }
 
 async fn servir_com_nexus(db: PgPool, interno: String) -> std::net::SocketAddr {
+    let nexus = call_server::nexus::Nexus::new(NEXUS_URL, NEXUS_SEGREDO.as_bytes());
+    servir(db, nexus.com_interno(interno)).await
+}
+
+async fn servir(db: PgPool, nexus: call_server::nexus::Nexus) -> std::net::SocketAddr {
     let mut state = common::state(db);
-    state.nexus = Some(std::sync::Arc::new(
-        call_server::nexus::Nexus::new(NEXUS_URL, NEXUS_SEGREDO.as_bytes()).com_interno(interno),
-    ));
+    state.nexus = Some(std::sync::Arc::new(nexus));
     let ouvinte = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endereco = ouvinte.local_addr().unwrap();
     tokio::spawn(axum::serve(ouvinte, common::router(state)).into_future());
@@ -234,6 +237,42 @@ async fn nexus_signaling_goes_through_the_server(db: PgPool) {
     ws.send(Message::text("fim")).await.unwrap();
     let fim = tokio::time::timeout(espera, ws.next()).await.unwrap();
     assert!(matches!(fim, Some(Ok(Message::Close(_))) | None), "{fim:?}");
+}
+
+/// A sinalização fica quieta durante a chamada; sem um ping, o túnel da Cloudflare fechava a
+/// conexão e o app caía da chamada uns 2 minutos depois.
+#[sqlx::test(migrations = "../migrations")]
+async fn nexus_signaling_pings_the_app_while_quiet(db: PgPool) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let nexus = call_server::nexus::Nexus::new(NEXUS_URL, NEXUS_SEGREDO.as_bytes())
+        .com_interno(nexus_de_eco().await)
+        .com_ping(std::time::Duration::from_millis(100));
+    let endereco = servir(db, nexus).await;
+    let (mut ws, _) =
+        tokio_tungstenite::connect_async(format!("ws://{endereco}/nexus/rtc")).await.unwrap();
+    let espera = std::time::Duration::from_secs(3);
+
+    // Sem nada mandar, chegam pings seguidos.
+    for _ in 0..2 {
+        let m = tokio::time::timeout(espera, ws.next()).await.unwrap().unwrap().unwrap();
+        assert!(matches!(m, Message::Ping(_)), "{m:?}");
+    }
+
+    // E a sinalização continua passando entre eles.
+    ws.send(Message::text("oi")).await.unwrap();
+    let eco = tokio::time::timeout(espera, async {
+        loop {
+            match ws.next().await.unwrap().unwrap() {
+                Message::Ping(_) => continue,
+                outra => return outra,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(eco, Message::text("eco: oi"));
 }
 
 #[sqlx::test(migrations = "../migrations")]
