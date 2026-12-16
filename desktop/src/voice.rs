@@ -196,6 +196,20 @@ pub struct Call {
     camera: Option<Camera>,
     /// De quem é a tela que você assiste (identidade). Só ela é baixada.
     pub watching: Option<String>,
+    /// A conexão com o Nexus caiu sem você sair: o app está entrando de novo sozinho.
+    pub rejoin: Option<Rejoin>,
+}
+
+/// A volta para a sala do Nexus depois de a conexão cair. A chamada continua na tela, como
+/// "reconectando", até a sala nova abrir.
+#[derive(Debug)]
+pub struct Rejoin {
+    /// Quando caiu a primeira vez.
+    pub since: std::time::Instant,
+    /// Quantas tentativas já foram.
+    pub attempt: u32,
+    /// A tela que estava no ar (fonte, com som, qualidade), para voltar a transmitir.
+    pub share: Option<(crate::screen::Source, bool, crate::screen::Quality)>,
 }
 
 impl Call {
@@ -214,6 +228,22 @@ impl Call {
             share: None,
             camera: None,
             watching: None,
+            rejoin: None,
+        }
+    }
+
+    /// A conexão caiu sem você sair: solta a sala antiga (a tela dela para) e espera a da sessão
+    /// `session`, com a chamada ainda na tela. Devolve o fechamento da sala antiga.
+    pub fn drop_room(&mut self, session: u64) -> impl Future<Output = ()> + Send + 'static {
+        self.session = session;
+        self.status = Status::Reconnecting;
+        self.speaking.clear();
+        self.set_share(None);
+        let handle = self.handle.take();
+        async move {
+            if let Some(handle) = handle {
+                handle.close().await;
+            }
         }
     }
 

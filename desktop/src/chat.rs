@@ -621,6 +621,12 @@ const NOTICE_TTL: Duration = Duration::from_secs(6);
 const MEMORY_LOG_EVERY: Duration = Duration::from_secs(30);
 /// Quanto os controles da tela cheia ficam depois que o mouse sai de perto deles.
 const HUD_LINGER: Duration = Duration::from_secs(3);
+
+/// Por quanto tempo o app tenta voltar para a sala do Nexus depois de a conexão cair.
+const REJOIN_FOR: Duration = Duration::from_secs(120);
+
+/// A primeira espera antes de entrar de novo; dobra a cada tentativa, até 16 vezes ela.
+const REJOIN_FIRST_WAIT: Duration = Duration::from_millis(500);
 /// A faixa de baixo da tela cheia que mostra os controles quando o mouse chega.
 const HUD_ZONE: f32 = 140.0;
 const TOAST_TTL: Duration = Duration::from_secs(2);
@@ -1271,6 +1277,7 @@ impl Chat {
                 match (current, result) {
                     (Some(call), Ok(handle)) => {
                         let uplink = handle.clone().uplink();
+                        let rejoin = call.rejoin.take();
                         // Entrou para assistir: a tela já entra na primeira leitura da sala.
                         if let Some(who) = &self.pending_watch {
                             call.watching = Some(who.clone());
@@ -1282,9 +1289,23 @@ impl Chat {
                         self.send_voice_state();
                         // O mute ou a tecla podem ter mudado enquanto conectava.
                         self.apply_mic();
-                        return Task::perform(uplink, move |ok| {
+                        let uplink = Task::perform(uplink, move |ok| {
                             Msg::Voice(session, voice::Event::Uplink(ok))
                         });
+                        // Voltou depois de a conexão cair: a tela que estava no ar volta junto.
+                        let Some(rejoin) = rejoin else { return uplink };
+                        log::info!("voz nova: reconectou na tentativa {}", rejoin.attempt);
+                        let share = match rejoin.share {
+                            Some((source, audio, quality)) => {
+                                self.start_share(source, audio, quality)
+                            }
+                            None => Task::none(),
+                        };
+                        return Task::batch([uplink, share]);
+                    }
+                    (Some(call), Err(err)) if call.rejoin.is_some() => {
+                        log::warn!("voz nova: a reconexão falhou ({err})");
+                        return self.rejoin();
                     }
                     (Some(_), Err(err)) => {
                         self.call = None;
@@ -1344,6 +1365,10 @@ impl Chat {
                         );
                     }
                     voice::Event::Uplink(false) => {}
+                    // A sala do Nexus caiu sem você sair: entra de novo sozinho.
+                    voice::Event::Disconnected if call.nexus_room().is_some() => {
+                        return self.rejoin();
+                    }
                     voice::Event::Disconnected if call.guild.is_none() => {
                         let task = self.end_dm_call();
                         self.notify("A chamada caiu: a conexão de voz fechou.");
@@ -2043,6 +2068,52 @@ impl Chat {
                 Msg::VoiceJoined(session, res)
             });
         Task::batch([leave, join])
+    }
+
+    /// A conexão com o Nexus caiu (ou a volta falhou): solta a sala antiga e tenta entrar de novo,
+    /// com espera crescente. A chamada só acaba depois de [`REJOIN_FOR`] sem conseguir: aí a
+    /// internet caiu de vez ou o servidor está fora do ar.
+    fn rejoin(&mut self) -> Task<Msg> {
+        let (mic_open, prefs, api) = (self.mic_live(), self.prefs.clone(), self.api.clone());
+        let engine = voice::Engine::Nexus {
+            identity: self.me.id.to_string(),
+            name: self.me.display_name.clone(),
+        };
+        let Some(call) = self.call.as_mut() else { return Task::none() };
+        let share = call.share().map(|s| (s.source.clone(), s.audio, s.quality));
+        let rejoin = call.rejoin.get_or_insert_with(|| voice::Rejoin {
+            since: Instant::now(),
+            attempt: 0,
+            share: None,
+        });
+        if share.is_some() {
+            rejoin.share = share;
+        }
+        if rejoin.since.elapsed() > REJOIN_FOR {
+            log::error!("voz nova: {} tentativas sem voltar; saindo da chamada", rejoin.attempt);
+            let task = if call.guild.is_none() { self.end_dm_call() } else { self.leave_voice() };
+            self.notify("A chamada caiu: sem conexão com o servidor de voz há 2 minutos.");
+            return task;
+        }
+        let wait = REJOIN_FIRST_WAIT * (1 << rejoin.attempt.min(4));
+        rejoin.attempt += 1;
+        log::warn!(
+            "voz nova: a conexão caiu; entrando de novo em {wait:?} (tentativa {})",
+            rejoin.attempt
+        );
+        self.voice_session += 1;
+        let session = self.voice_session;
+        let close = call.drop_room(session);
+        let channel = call.channel;
+        self.send_voice_state();
+        let join = Task::perform(
+            async move {
+                tokio::time::sleep(wait).await;
+                voice::connect(api, channel, mic_open, prefs, engine).await
+            },
+            move |res| Msg::VoiceJoined(session, res),
+        );
+        Task::batch([Task::perform(close, |()| Msg::Done), join])
     }
 
     pub fn in_call(&self) -> bool {
