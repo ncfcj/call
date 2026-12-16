@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.24.2
+
+- Em Configurações > Voz, dá para escolher o servidor de voz: o LiveKit de sempre ou o Nexus, o nosso, ainda em teste.
+- No Nexus, a voz chega nítida e gasta menos de 50 kbps por pessoa falando, mesmo em redes que perdem pacotes.
+
 ## 0.24.1
 
 - Em teste: uma voz nova, pelo nosso próprio servidor de mídia, ligada só para quem põe `voz=nexus` no config.txt. Para todo mundo, nada muda.
