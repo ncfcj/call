@@ -416,14 +416,16 @@ SSH do próprio Windows.
    New-NetFirewallHyperVRule -Name CallSSH -DisplayName "Call SSH" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 2222 -RemoteAddresses 192.168.15.0/24 -Action Allow
    ```
 
-4. **No outro PC**, dê um apelido ao servidor. Crie `%UserProfile%\.ssh\config` (sem extensão) com
-   o Bloco de Notas, trocando `USUARIO` pelo usuário do Ubuntu (`whoami` no servidor):
+4. **No outro PC**, dê um apelido ao servidor: o PowerShell abaixo cria o `%UserProfile%\.ssh\config`.
+   Troque `USUARIO` pelo usuário do Ubuntu (`whoami` no servidor):
 
-   ```
+   ```powershell
+   @"
    Host servidor
        HostName 192.168.15.10
        Port 2222
        User USUARIO
+   "@ | Set-Content -Encoding ascii $env:USERPROFILE\.ssh\config
    ```
 
    Teste: `ssh servidor` abre o terminal do Ubuntu (na primeira vez ele pergunta se confia no
