@@ -38,8 +38,8 @@ pub struct Settings {
     /// `noise=off|standard|advanced`: o cancelamento de ruído do microfone. Sem a linha, o
     /// Avançado.
     pub noise: NoiseMode,
-    /// `voz=nexus`: a voz nova, pelo Nexus no lugar do LiveKit. Escondida, sem botão, para teste;
-    /// só vai para o arquivo quando ligada.
+    /// `voz=nexus`: a voz pelo Nexus no lugar do LiveKit, escolhida em Configurações > Voz. Só
+    /// vai para o arquivo quando ligada.
     pub nexus_voice: bool,
 }
 
@@ -145,7 +145,11 @@ fn parse(text: &str) -> Settings {
             "alert_call_on_top" => settings.alerts.call_on_top = value.as_deref() != Some("0"),
             "call_accept" => settings.call_keys.accept = value,
             "call_decline" => settings.call_keys.decline = value,
-            "voz" => settings.nexus_voice = value.as_deref() == Some("nexus"),
+            "voz" => {
+                // `nexus-opus` e `nexus-estudio`: os modos dos exes de teste, que viram o único.
+                settings.nexus_voice =
+                    matches!(value.as_deref(), Some("nexus" | "nexus-opus" | "nexus-estudio"));
+            }
             "noise" => {
                 settings.noise = value.as_deref().and_then(NoiseMode::decode).unwrap_or_default();
             }
@@ -213,6 +217,7 @@ mod tests {
             nexus_voice: true,
         };
         assert_eq!(parse(&format(&settings)), settings);
+        assert!(parse("voz=nexus-estudio").nexus_voice, "o modo de teste vira o Nexus");
         assert!(!parse("").nexus_voice, "sem a linha, o LiveKit");
         assert!(!format(&Settings::default()).contains("voz="), "desligada, nem aparece");
         assert_eq!(parse("").alerts, Alerts::default(), "sem a linha, o aviso fica ligado");

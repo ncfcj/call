@@ -517,6 +517,48 @@ pub fn set_input_mode(mode: InputMode) {
     nexus_voice::set_threshold_db(mode.gate_db());
 }
 
+/// Por onde a voz passa, na tela de Voz. Vale na próxima entrada numa sala. No config.txt é a linha
+/// `voz=nexus` (sem ela, o LiveKit).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VoiceServer {
+    #[default]
+    LiveKit,
+    Nexus,
+}
+
+impl VoiceServer {
+    pub const ALL: [Self; 2] = [Self::LiveKit, Self::Nexus];
+
+    pub fn from_saved(nexus: bool) -> Self {
+        if nexus { Self::Nexus } else { Self::LiveKit }
+    }
+
+    pub fn is_nexus(self) -> bool {
+        self == Self::Nexus
+    }
+
+    /// A explicação embaixo da escolha.
+    pub fn help(self) -> &'static str {
+        match self {
+            Self::LiveKit => {
+                "O servidor de voz de sempre, com cancelamento de eco e de ruído, tela e câmera."
+            }
+            Self::Nexus => {
+                "O nosso servidor de mídia (em teste): voz em banda cheia abaixo de 50 kbps por pessoa falando, que aguenta perda de pacotes. Só voz, sem cancelamento de eco nem de ruído: use fone."
+            }
+        }
+    }
+}
+
+impl fmt::Display for VoiceServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::LiveKit => "LiveKit",
+            Self::Nexus => "Nexus",
+        })
+    }
+}
+
 /// O cancelamento de ruído do microfone (spec `cancelamento-de-ruido`), `noise=` no config.txt.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum NoiseMode {
@@ -724,6 +766,10 @@ mod tests {
         }
         assert_eq!(NoiseMode::decode("x"), None);
         assert_eq!(NoiseMode::default(), NoiseMode::Advanced);
+        for server in VoiceServer::ALL {
+            assert_eq!(VoiceServer::from_saved(server.is_nexus()), server);
+        }
+        assert!(!VoiceServer::default().is_nexus(), "sem escolha, o LiveKit");
     }
 
     #[test]
