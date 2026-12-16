@@ -9,6 +9,7 @@ existir.
 
 - A voz e a tela passam a ir pelo Nexus, o nosso servidor de mídia. O LiveKit continua como opção em Configurações > Voz (a câmera, por enquanto, só nele).
 - Dá para compartilhar a tela pelo Nexus, com o som da janela.
+- No Nexus, a voz ficou bem mais nítida (cerca de 200 kbps por pessoa falando) e ganhou cancelamento de eco e de ruído, com a mesma escolha de ruído do LiveKit.
 - A chamada pelo Nexus não cai mais sozinha depois de 2 minutos, e se a conexão piscar o app volta para a sala sozinho, com a sua tela.
 
 ## 0.24.2
