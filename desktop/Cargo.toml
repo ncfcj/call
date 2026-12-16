@@ -40,9 +40,9 @@ ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
 # Troca de taxa de qualidade (FFT) na voz nova; o audioadapter é a interface de buffers dele.
 rubato = "5"
 audioadapter-buffers = "5"
-nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "4be99481962ad3fb8c84f42f03180185827a5227", features = ["tls"] }
+nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "9324a18a204354a431dc64b5be6fe75123f531e1", features = ["tls"] }
 # A tela pelo Nexus: H.264 por software (OpenH264) com o menor atraso.
-nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "4be99481962ad3fb8c84f42f03180185827a5227" }
+nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "9324a18a204354a431dc64b5be6fe75123f531e1" }
 
 # A sessão fica no Cofre de Credenciais do Windows.
 [target.'cfg(windows)'.dependencies]
