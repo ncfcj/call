@@ -22,7 +22,6 @@ use iced::{
         text_editor, text_input, tooltip,
     },
 };
-use livekit::webrtc::prelude::RtcVideoTrack;
 use proto::{
     Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
     CreateInviteRequest, Dm, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
@@ -2074,10 +2073,17 @@ impl Chat {
         audio: bool,
         quality: screen::Quality,
     ) -> Task<Msg> {
-        let Some((room, session)) = self.call.as_ref().and_then(|c| Some((c.room()?, c.session)))
-        else {
-            return Task::none();
-        };
+        let Some(call) = self.call.as_ref() else { return Task::none() };
+        let session = call.session;
+        if let Some(room) = call.nexus_room() {
+            let Some(link) = room.screen_link(audio && source.window) else {
+                return Task::none();
+            };
+            return Task::perform(screen::start_nexus(link, source, audio, quality), move |res| {
+                Msg::Shared(session, res)
+            });
+        }
+        let Some(room) = call.room() else { return Task::none() };
         Task::perform(screen::start(room, source, audio, quality), move |res| {
             Msg::Shared(session, res)
         })
@@ -2119,11 +2125,14 @@ impl Chat {
     /// chamada. Roda a cada ciclo; só faz algo quando a faixa muda.
     fn follow_screens(&mut self) -> Task<Msg> {
         let call = self.call.as_ref();
-        let watched =
-            call.and_then(Call::watched_track).map(|(sid, track)| (sid, track.rtc_track()));
-        let own = call
-            .and_then(Call::share)
-            .map(|share| (format!("own-{}", share.sid), share.preview.rtc_track()));
+        let watched = call.and_then(Call::watched_feed);
+        let own = call.and_then(Call::share).map(|share| {
+            let feed = match &share.preview {
+                screen::Preview::LiveKit(track) => screen::Feed::LiveKit(track.rtc_track()),
+                screen::Preview::Nexus(tap) => screen::Feed::Tap(tap.clone()),
+            };
+            (format!("own-{}", share.sid), feed)
+        });
         let preview = screen::Limit::new(screen::PREVIEW);
         Task::batch([
             follow(
@@ -6322,7 +6331,7 @@ fn toast_card(message: &str) -> Element<'_, Msg> {
 fn follow(
     frames: &mut Frames,
     feed: Feed,
-    wanted: Option<(String, RtcVideoTrack)>,
+    wanted: Option<(String, screen::Feed)>,
     limit: &screen::Limit,
     gap: Duration,
 ) -> Task<Msg> {
@@ -6334,14 +6343,17 @@ fn follow(
     frames.feed = None;
     frames.slot = None;
     frames.received = None;
-    let Some((key, track)) = wanted else { return Task::none() };
+    let Some((key, source)) = wanted else { return Task::none() };
     let tag = key.clone();
     let slot = crate::video::Slot::new();
+    let stream = match source {
+        screen::Feed::LiveKit(track) => {
+            iced::futures::StreamExt::boxed(screen::frames(track, limit.clone(), slot.clone(), gap))
+        }
+        screen::Feed::Tap(tap) => iced::futures::StreamExt::boxed(tap.attach(slot.clone())),
+    };
     let (task, handle) =
-        Task::run(screen::frames(track, limit.clone(), slot.clone(), gap), move |received| {
-            Msg::FrameReady(feed, tag.clone(), received)
-        })
-        .abortable();
+        Task::run(stream, move |received| Msg::FrameReady(feed, tag.clone(), received)).abortable();
     frames.feed = Some((key, handle.abort_on_drop()));
     frames.slot = Some(slot);
     task

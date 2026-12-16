@@ -866,6 +866,7 @@ dependencies = [
  "livekit-api",
  "log",
  "nexus-cliente",
+ "nexus-video",
  "proto",
  "resvg 0.50.0",
  "rfd",
@@ -4638,6 +4639,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nasm-rs"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "706bf8a5e8c8ddb99128c3291d31bd21f4bcde17f0f4c20ec678d85c74faa149"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "ndk"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4676,7 +4686,7 @@ checksum = "60993920e071b0c9b66f14e2b32740a4e27ffc82854dcd72035887f336a09a28"
 [[package]]
 name = "nexus-cliente"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=7f6f70e904c206dd9a1320f67b360e23f14c9211#7f6f70e904c206dd9a1320f67b360e23f14c9211"
+source = "git+https://github.com/ncfcj/nexus?rev=4be99481962ad3fb8c84f42f03180185827a5227#4be99481962ad3fb8c84f42f03180185827a5227"
 dependencies = [
  "futures-util",
  "nexus-proto",
@@ -4690,7 +4700,7 @@ dependencies = [
 [[package]]
 name = "nexus-proto"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=7f6f70e904c206dd9a1320f67b360e23f14c9211#7f6f70e904c206dd9a1320f67b360e23f14c9211"
+source = "git+https://github.com/ncfcj/nexus?rev=4be99481962ad3fb8c84f42f03180185827a5227#4be99481962ad3fb8c84f42f03180185827a5227"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
@@ -4703,9 +4713,18 @@ dependencies = [
 [[package]]
 name = "nexus-transporte"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=7f6f70e904c206dd9a1320f67b360e23f14c9211#7f6f70e904c206dd9a1320f67b360e23f14c9211"
+source = "git+https://github.com/ncfcj/nexus?rev=4be99481962ad3fb8c84f42f03180185827a5227#4be99481962ad3fb8c84f42f03180185827a5227"
 dependencies = [
  "str0m",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "nexus-video"
+version = "0.1.0"
+source = "git+https://github.com/ncfcj/nexus?rev=4be99481962ad3fb8c84f42f03180185827a5227#4be99481962ad3fb8c84f42f03180185827a5227"
+dependencies = [
+ "openh264",
  "thiserror 2.0.21",
 ]
 
@@ -5372,6 +5391,27 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "openh264"
+version = "0.9.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a30840cd2b2cd6ae39af2544f66adf55357f68e0e4938a096fe0e9f8f412b59"
+dependencies = [
+ "openh264-sys2",
+ "wide",
+]
+
+[[package]]
+name = "openh264-sys2"
+version = "0.9.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8de206369120cab1be98e587adad1389e2ec00b63c62cdb3c13238000c1290a"
+dependencies = [
+ "cc",
+ "nasm-rs",
+ "walkdir",
+]
 
 [[package]]
 name = "openssl-probe"
@@ -7816,8 +7856,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "str0m"
 version = "0.26.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83d8ae460e1e5b327b60abc80ac8ef9c97f0ed8148d92df4c6e1294d9b8a58e0"
+source = "git+https://github.com/ncfcj/nexus?rev=4be99481962ad3fb8c84f42f03180185827a5227#4be99481962ad3fb8c84f42f03180185827a5227"
 dependencies = [
  "arrayvec",
  "base64ct",
@@ -9628,6 +9667,15 @@ checksum = "5d4a4db5077702ca3015d3d02d74974948aba2ad9e12ab7df718ee64ccd7e97d"
 dependencies = [
  "libredox",
  "wasite",
+]
+
+[[package]]
+name = "wide"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbd369bff78f02972ae98b7c4f78e737b626266f55d779fb1e40e91babb72a09"
+dependencies = [
+ "bytemuck",
 ]
 
 [[package]]

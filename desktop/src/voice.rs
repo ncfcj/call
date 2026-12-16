@@ -28,6 +28,7 @@ use livekit::{
         stats::{DtlsTransportState, RtcStats},
     },
 };
+use nexus_cliente::TipoDePublicacao;
 use proto::{ChannelId, GuildId};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -313,29 +314,59 @@ impl Call {
         self.remote_audio = remote_audio;
     }
 
-    /// O [`Call::refresh`] da voz nova: só voz, e o microfone dos outros sempre aparece aberto
-    /// (o Nexus ainda não conta o mute).
+    /// O [`Call::refresh`] da voz nova. O microfone dos outros sempre aparece aberto (o Nexus
+    /// ainda não conta o mute).
     fn refresh_nexus(&mut self, room: &nexus_voice::Room, deafened: bool, volumes: &Volumes) {
-        room.set_gains(deafened, |identity| gain(volumes, identity));
+        // A janela compartilhada fechou: a thread já tirou a tela.
+        self.share = self.share.take().filter(Share::live);
+        room.set_gains(deafened, |key| gain(volumes, key));
         let (identity, name) = room.me();
         let mut list = vec![Participant {
             identity,
             name,
             local: true,
             mic: self.mic_open,
-            screen: false,
-            screen_audio: false,
+            screen: self.share.is_some(),
+            screen_audio: self.share.as_ref().is_some_and(|s| s.audio),
         }];
-        list.extend(room.people().into_iter().map(|p| Participant {
-            name: if p.nome.is_empty() { p.identidade.clone() } else { p.nome },
-            identity: p.identidade,
-            local: false,
-            mic: true,
-            screen: false,
-            screen_audio: false,
+        list.extend(room.people().into_iter().map(|p| {
+            let has = |tipo| p.publicacoes.iter().any(|x| x.tipo == tipo);
+            Participant {
+                screen: has(TipoDePublicacao::Tela),
+                screen_audio: has(TipoDePublicacao::SomDaTela),
+                name: if p.nome.is_empty() { p.identidade.clone() } else { p.nome },
+                identity: p.identidade,
+                local: false,
+                mic: true,
+            }
         }));
-        self.watching = None;
+        // Quem você assistia parou de compartilhar (ou saiu).
+        if let Some(who) = &self.watching
+            && !list.iter().any(|p| &p.identity == who && p.screen)
+        {
+            self.watching = None;
+        }
         self.participants = list;
+    }
+
+    /// A sala do Nexus, para começar a compartilhar por ela.
+    pub fn nexus_room(&self) -> Option<Arc<nexus_voice::Room>> {
+        match &self.handle.as_ref()?.inner {
+            Inner::Nexus(room) => Some(room.clone()),
+            Inner::LiveKit(_) => None,
+        }
+    }
+
+    /// De onde descem os quadros da tela que você assiste, com uma chave que muda quando a
+    /// fonte muda. No Nexus, também liga o decodificador (só o da tela assistida trabalha).
+    pub fn watched_feed(&self) -> Option<(String, crate::screen::Feed)> {
+        if let Some(room) = self.nexus_room() {
+            let tap = room.watch(self.watching.as_deref());
+            let who = self.watching.clone()?;
+            return Some((format!("nexus-{who}"), crate::screen::Feed::Tap(tap?)));
+        }
+        self.watched_track()
+            .map(|(sid, track)| (sid, crate::screen::Feed::LiveKit(track.rtc_track())))
     }
 
     /// Abre ou fecha o microfone pela porta do patch em `vendor/` (issue 04): a captura e a faixa
