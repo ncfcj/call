@@ -5,6 +5,12 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.25.0
+
+- A voz e a tela passam a ir pelo Nexus, o nosso servidor de mídia. O LiveKit continua como opção em Configurações > Voz (a câmera, por enquanto, só nele).
+- Dá para compartilhar a tela pelo Nexus, com o som da janela.
+- A chamada pelo Nexus não cai mais sozinha depois de 2 minutos, e se a conexão piscar o app volta para a sala sozinho, com a sua tela.
+
 ## 0.24.2
 
 - Em Configurações > Voz, dá para escolher o servidor de voz: o LiveKit de sempre ou o Nexus, o nosso, ainda em teste.
