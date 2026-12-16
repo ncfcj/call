@@ -2,7 +2,8 @@
 //! Windows (WASAPI), pelo `PlatformAudio`, com o cancelamento de eco, o ganho e a redução de
 //! ruído do libwebrtc. O áudio dos outros toca sozinho na saída escolhida.
 //!
-//! Com `voz=nexus` no config.txt, a sala é a do Nexus ([`crate::nexus_voice`]): só voz.
+//! A sala é a do Nexus ([`crate::nexus_voice`]), o padrão; com `voz=livekit` no config.txt, a do
+//! LiveKit.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -583,20 +584,20 @@ pub fn set_input_mode(mode: InputMode) {
     nexus_voice::set_threshold_db(mode.gate_db());
 }
 
-/// Por onde a voz passa, na tela de Voz. Vale na próxima entrada numa sala. No config.txt é a linha
-/// `voz=nexus` (sem ela, o LiveKit).
+/// Por onde a voz passa, na tela de Voz. Vale na próxima entrada numa sala. No config.txt, o
+/// LiveKit é a linha `voz=livekit` (sem ela, o Nexus).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum VoiceServer {
     #[default]
-    LiveKit,
     Nexus,
+    LiveKit,
 }
 
 impl VoiceServer {
-    pub const ALL: [Self; 2] = [Self::LiveKit, Self::Nexus];
+    pub const ALL: [Self; 2] = [Self::Nexus, Self::LiveKit];
 
-    pub fn from_saved(nexus: bool) -> Self {
-        if nexus { Self::Nexus } else { Self::LiveKit }
+    pub fn from_saved(livekit: bool) -> Self {
+        if livekit { Self::LiveKit } else { Self::Nexus }
     }
 
     pub fn is_nexus(self) -> bool {
@@ -606,12 +607,10 @@ impl VoiceServer {
     /// A explicação embaixo da escolha.
     pub fn help(self) -> &'static str {
         match self {
-            Self::LiveKit => {
-                "O servidor de voz de sempre, com cancelamento de eco e de ruído, tela e câmera."
-            }
             Self::Nexus => {
-                "O nosso servidor de mídia (em teste): voz em banda cheia abaixo de 50 kbps por pessoa falando, que aguenta perda de pacotes. Só voz, sem cancelamento de eco nem de ruído: use fone."
+                "O padrão: o nosso servidor de mídia, com voz e tela. A câmera ainda não."
             }
+            Self::LiveKit => "Opcional: o servidor de voz antigo, com voz, tela e câmera.",
         }
     }
 }
