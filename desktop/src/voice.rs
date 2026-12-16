@@ -106,7 +106,6 @@ pub enum Engine {
     Nexus {
         identity: String,
         name: String,
-        quality: nexus_voice::Quality,
     },
 }
 
@@ -518,36 +517,24 @@ pub fn set_input_mode(mode: InputMode) {
     nexus_voice::set_threshold_db(mode.gate_db());
 }
 
-/// Por onde a voz passa, na tela de Voz: o LiveKit ou o Nexus, num dos dois modos. Vale na próxima
-/// entrada numa sala. No config.txt é a linha `voz=` (sem ela, o LiveKit).
+/// Por onde a voz passa, na tela de Voz. Vale na próxima entrada numa sala. No config.txt é a linha
+/// `voz=nexus` (sem ela, o LiveKit).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum VoiceServer {
     #[default]
     LiveKit,
-    /// O Nexus com o Opus a 48 kbps.
     Nexus,
-    /// O Nexus sem compressão.
-    NexusStudio,
 }
 
 impl VoiceServer {
-    pub const ALL: [Self; 3] = [Self::LiveKit, Self::Nexus, Self::NexusStudio];
+    pub const ALL: [Self; 2] = [Self::LiveKit, Self::Nexus];
 
-    pub fn from_saved(quality: Option<nexus_voice::Quality>) -> Self {
-        match quality {
-            None => Self::LiveKit,
-            Some(nexus_voice::Quality::Opus) => Self::Nexus,
-            Some(nexus_voice::Quality::Studio) => Self::NexusStudio,
-        }
+    pub fn from_saved(nexus: bool) -> Self {
+        if nexus { Self::Nexus } else { Self::LiveKit }
     }
 
-    /// O que vai para o config.txt; `None` é o LiveKit.
-    pub fn quality(self) -> Option<nexus_voice::Quality> {
-        match self {
-            Self::LiveKit => None,
-            Self::Nexus => Some(nexus_voice::Quality::Opus),
-            Self::NexusStudio => Some(nexus_voice::Quality::Studio),
-        }
+    pub fn is_nexus(self) -> bool {
+        self == Self::Nexus
     }
 
     /// A explicação embaixo da escolha.
@@ -557,10 +544,7 @@ impl VoiceServer {
                 "O servidor de voz de sempre, com cancelamento de eco e de ruído, tela e câmera."
             }
             Self::Nexus => {
-                "O nosso servidor de mídia (em teste): voz em banda cheia a 48 kbps, uns 100 kbps por pessoa falando. Só voz, sem cancelamento de eco nem de ruído: use fone."
-            }
-            Self::NexusStudio => {
-                "O nosso servidor de mídia (em teste), sem compressão nenhuma: o som chega igual ao do microfone, mas gasta 1,2 Mbps por pessoa falando. Só voz, sem cancelamento de eco nem de ruído: use fone."
+                "O nosso servidor de mídia (em teste): voz em banda cheia abaixo de 50 kbps por pessoa falando, que aguenta perda de pacotes. Só voz, sem cancelamento de eco nem de ruído: use fone."
             }
         }
     }
@@ -571,7 +555,6 @@ impl fmt::Display for VoiceServer {
         f.write_str(match self {
             Self::LiveKit => "LiveKit",
             Self::Nexus => "Nexus",
-            Self::NexusStudio => "Nexus, qualidade de estúdio",
         })
     }
 }
@@ -670,9 +653,8 @@ pub async fn connect(
 ) -> Result<Handle, String> {
     match engine {
         Engine::LiveKit => Box::pin(connect_livekit(api, channel, mic_open, prefs)).await,
-        Engine::Nexus { identity, name, quality } => {
-            let room = nexus_voice::connect(api, channel, mic_open, prefs, identity, name, quality)
-                .await?;
+        Engine::Nexus { identity, name } => {
+            let room = nexus_voice::connect(api, channel, mic_open, prefs, identity, name).await?;
             Ok(Handle { inner: Inner::Nexus(Arc::new(room)), mic_open })
         }
     }
@@ -785,9 +767,9 @@ mod tests {
         assert_eq!(NoiseMode::decode("x"), None);
         assert_eq!(NoiseMode::default(), NoiseMode::Advanced);
         for server in VoiceServer::ALL {
-            assert_eq!(VoiceServer::from_saved(server.quality()), server);
+            assert_eq!(VoiceServer::from_saved(server.is_nexus()), server);
         }
-        assert_eq!(VoiceServer::default().quality(), None, "sem escolha, o LiveKit");
+        assert!(!VoiceServer::default().is_nexus(), "sem escolha, o LiveKit");
     }
 
     #[test]

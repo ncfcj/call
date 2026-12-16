@@ -38,9 +38,9 @@ pub struct Settings {
     /// `noise=off|standard|advanced`: o cancelamento de ruído do microfone. Sem a linha, o
     /// Avançado.
     pub noise: NoiseMode,
-    /// `voz=nexus` (Opus a 48 kbps) ou `voz=nexus-estudio` (sem compressão): a voz pelo Nexus no
-    /// lugar do LiveKit, escolhida em Configurações > Voz. Só vai para o arquivo quando ligada.
-    pub nexus_voice: Option<crate::nexus_voice::Quality>,
+    /// `voz=nexus`: a voz pelo Nexus no lugar do LiveKit, escolhida em Configurações > Voz. Só
+    /// vai para o arquivo quando ligada.
+    pub nexus_voice: bool,
 }
 
 /// As teclas globais que atendem e recusam enquanto uma chamada toca para você, como "F9".
@@ -146,12 +146,9 @@ fn parse(text: &str) -> Settings {
             "call_accept" => settings.call_keys.accept = value,
             "call_decline" => settings.call_keys.decline = value,
             "voz" => {
-                settings.nexus_voice = match value.as_deref() {
-                    // `nexus-opus`: o nome do Opus nos exes de teste da voz de estúdio.
-                    Some("nexus" | "nexus-opus") => Some(crate::nexus_voice::Quality::Opus),
-                    Some("nexus-estudio") => Some(crate::nexus_voice::Quality::Studio),
-                    _ => None,
-                };
+                // `nexus-opus` e `nexus-estudio`: os modos dos exes de teste, que viram o único.
+                settings.nexus_voice =
+                    matches!(value.as_deref(), Some("nexus" | "nexus-opus" | "nexus-estudio"));
             }
             "noise" => {
                 settings.noise = value.as_deref().and_then(NoiseMode::decode).unwrap_or_default();
@@ -186,10 +183,8 @@ fn format(settings: &Settings) -> String {
         line("noise", &Some(settings.noise.encode().to_owned())),
     ]
     .concat();
-    match settings.nexus_voice {
-        Some(crate::nexus_voice::Quality::Opus) => out.push_str("voz=nexus\n"),
-        Some(crate::nexus_voice::Quality::Studio) => out.push_str("voz=nexus-estudio\n"),
-        None => {}
+    if settings.nexus_voice {
+        out.push_str("voz=nexus\n");
     }
     for (user, volume) in &settings.volumes {
         out.push_str(&format!("volume.{user}={volume}\n"));
@@ -219,13 +214,11 @@ mod tests {
             ringtone: Some("minha música.mp3".into()),
             call_keys: CallKeys { accept: Some("F9".into()), decline: None },
             noise: NoiseMode::Standard,
-            nexus_voice: Some(crate::nexus_voice::Quality::Studio),
+            nexus_voice: true,
         };
         assert_eq!(parse(&format(&settings)), settings);
-        let opus = Settings { nexus_voice: Some(crate::nexus_voice::Quality::Opus), ..settings };
-        assert_eq!(parse(&format(&opus)), opus);
-        assert_eq!(parse("voz=nexus-opus").nexus_voice, opus.nexus_voice, "o nome antigo");
-        assert_eq!(parse("").nexus_voice, None, "sem a linha, o LiveKit");
+        assert!(parse("voz=nexus-estudio").nexus_voice, "o modo de teste vira o Nexus");
+        assert!(!parse("").nexus_voice, "sem a linha, o LiveKit");
         assert!(!format(&Settings::default()).contains("voz="), "desligada, nem aparece");
         assert_eq!(parse("").alerts, Alerts::default(), "sem a linha, o aviso fica ligado");
         assert_eq!(parse("").noise, NoiseMode::Advanced, "sem a linha, o Avançado");

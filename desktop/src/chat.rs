@@ -2030,12 +2030,11 @@ impl Chat {
         self.call = Some(Call::new(guild, channel, session));
         let (api, mic_open, prefs) = (self.api.clone(), self.mic_live(), self.prefs.clone());
         // Trocar o servidor de voz vale na próxima entrada.
-        let engine = if let Some(quality) = self.voice_server.quality() {
+        let engine = if self.voice_server.is_nexus() {
             log::info!("voz: pela voz nova (Nexus)");
             voice::Engine::Nexus {
                 identity: self.me.id.to_string(),
                 name: self.me.display_name.clone(),
-                quality,
             }
         } else {
             voice::Engine::LiveKit
@@ -2321,7 +2320,7 @@ impl Chat {
             ptt: self.ptt.as_ref().map(|p| p.label.clone()).or(saved.ptt.clone()),
             input_mode: self.input_mode,
             noise: self.noise,
-            nexus_voice: self.voice_server.quality(),
+            nexus_voice: self.voice_server.is_nexus(),
             volumes: self.volumes.clone(),
             read: self.read.clone(),
             alerts: self.alerts,
