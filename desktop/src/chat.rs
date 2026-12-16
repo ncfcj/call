@@ -147,6 +147,8 @@ pub enum Msg {
     /// Sempre aberto, detecção de voz ou Push-to-Talk.
     Mode(InputKind),
     Noise(voice::NoiseMode),
+    /// LiveKit ou Nexus, na próxima entrada numa sala.
+    VoiceServer(voice::VoiceServer),
     /// A barra de sensibilidade mudou (desliga o automático); `ThresholdSaved` ao soltar.
     Threshold(i16),
     /// Liga ou desliga os sons de entrada e saída da sala de voz.
@@ -538,6 +540,8 @@ pub struct Chat {
     input_mode: InputMode,
     /// O cancelamento de ruído do microfone, e a vigia da volta automática para o Padrão.
     noise: voice::NoiseMode,
+    /// Por onde a voz passa (`voz=` no config.txt).
+    voice_server: voice::VoiceServer,
     overload: voice::Overload,
     auto_threshold: AutoThreshold,
     mic_test: Option<MicTest>,
@@ -679,6 +683,7 @@ impl Chat {
             call_keys: saved.call_keys.clone(),
             input_mode: saved.input_mode,
             noise: saved.noise,
+            voice_server: voice::VoiceServer::from_saved(saved.nexus_voice),
             overload: voice::Overload::default(),
             auto_threshold: AutoThreshold::default(),
             mic_test: None,
@@ -821,6 +826,11 @@ impl Chat {
                 voice::set_noise_mode(mode);
                 self.save_settings();
                 log::info!("voz: cancelamento de ruído {}", mode.encode());
+            }
+            Msg::VoiceServer(server) => {
+                self.voice_server = server;
+                self.save_settings();
+                log::info!("voz: servidor {server}, na próxima entrada");
             }
             Msg::Guilds(Ok(guilds)) => {
                 self.guilds = guilds;
@@ -2019,9 +2029,8 @@ impl Chat {
         let session = self.voice_session;
         self.call = Some(Call::new(guild, channel, session));
         let (api, mic_open, prefs) = (self.api.clone(), self.mic_live(), self.prefs.clone());
-        // A voz nova (`voz=nexus` no config.txt) é lida a cada entrada: dá para trocar sem
-        // reabrir o app.
-        let engine = if let Some(quality) = settings::load().nexus_voice {
+        // Trocar o servidor de voz vale na próxima entrada.
+        let engine = if let Some(quality) = self.voice_server.quality() {
             log::info!("voz: pela voz nova (Nexus)");
             voice::Engine::Nexus {
                 identity: self.me.id.to_string(),
@@ -2312,6 +2321,7 @@ impl Chat {
             ptt: self.ptt.as_ref().map(|p| p.label.clone()).or(saved.ptt.clone()),
             input_mode: self.input_mode,
             noise: self.noise,
+            nexus_voice: self.voice_server.quality(),
             volumes: self.volumes.clone(),
             read: self.read.clone(),
             alerts: self.alerts,
@@ -4562,7 +4572,20 @@ impl Chat {
             .size(12)
             .color(theme::MUTED),
         );
+        let server = self.voice_server;
         let in_call = self.call.is_some();
+        let mut servers = column(voice::VoiceServer::ALL.map(|choice| {
+            radio(choice.to_string(), choice, Some(server), Msg::VoiceServer).size(16).into()
+        }))
+        .spacing(8)
+        .push(text(server.help()).size(12).color(theme::MUTED));
+        if in_call {
+            servers = servers.push(
+                text("Vale a partir da próxima vez que você entrar numa sala.")
+                    .size(12)
+                    .color(theme::MUTED),
+            );
+        }
         let test = row![
             button(if self.mic_test.is_some() { "Parar o teste" } else { "Testar microfone" })
                 .on_press_maybe((!in_call).then_some(Msg::MicTest)),
@@ -4599,6 +4622,7 @@ impl Chat {
             ),
             option("Modo de entrada", input.into()),
             option("Cancelamento de ruído", denoise.into()),
+            option("Servidor de voz", servers.into()),
             option("Seus sons de entrada e saída", self.sounds_settings()),
             option("Teste", test.into()),
         ]

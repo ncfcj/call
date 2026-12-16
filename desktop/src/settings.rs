@@ -38,8 +38,8 @@ pub struct Settings {
     /// `noise=off|standard|advanced`: o cancelamento de ruído do microfone. Sem a linha, o
     /// Avançado.
     pub noise: NoiseMode,
-    /// `voz=nexus` (Opus a 48 kbps) ou `voz=nexus-estudio` (sem compressão): a voz nova, pelo Nexus no lugar
-    /// do LiveKit. Escondida, sem botão, para teste; só vai para o arquivo quando ligada.
+    /// `voz=nexus` (Opus a 48 kbps) ou `voz=nexus-estudio` (sem compressão): a voz pelo Nexus no
+    /// lugar do LiveKit, escolhida em Configurações > Voz. Só vai para o arquivo quando ligada.
     pub nexus_voice: Option<crate::nexus_voice::Quality>,
 }
 
