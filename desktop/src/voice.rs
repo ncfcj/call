@@ -832,9 +832,9 @@ mod tests {
         assert_eq!(NoiseMode::decode("x"), None);
         assert_eq!(NoiseMode::default(), NoiseMode::Advanced);
         for server in VoiceServer::ALL {
-            assert_eq!(VoiceServer::from_saved(server.is_nexus()), server);
+            assert_eq!(VoiceServer::from_saved(!server.is_nexus()), server);
         }
-        assert!(!VoiceServer::default().is_nexus(), "sem escolha, o LiveKit");
+        assert!(VoiceServer::default().is_nexus(), "sem escolha, o Nexus");
     }
 
     #[test]
