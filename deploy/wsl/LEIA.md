@@ -372,7 +372,10 @@ manda no PC, igual ao Portainer: **só chave, nunca senha**, a porta só para 19
 SSH do próprio Windows.
 
 1. **No outro PC** (PowerShell comum), crie a chave e copie a parte pública. Dê uma senha à chave
-   quando ela pedir: se alguém copiar o arquivo, sem a senha ele não serve.
+   quando ela pedir: se alguém copiar o arquivo, sem a senha ele não serve. Se o PowerShell não
+   conhecer o `ssh-keygen`, falta o Cliente OpenSSH do Windows: instale num PowerShell como
+   administrador com `Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0` e abra outro
+   PowerShell.
 
    ```powershell
    ssh-keygen -t ed25519 -C "Nilton-Desktop"
