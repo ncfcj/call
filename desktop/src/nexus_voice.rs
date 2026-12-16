@@ -1,12 +1,13 @@
 //! A "voz nova": a voz e a tela pelo Nexus (a nossa mídia, no lugar do LiveKit), ligada em
-//! Configurações > Voz > Servidor de voz. Ainda sem câmera, cancelamento de eco nem redução de
-//! ruído (use fone). A tela fica em [`crate::nexus_screen`]; aqui chegam os quadros dela e o som
-//! dela, que entra na mistura em estéreo, com volume próprio.
+//! Configurações > Voz > Servidor de voz. Ainda sem câmera. A tela fica em
+//! [`crate::nexus_screen`]; aqui chegam os quadros dela e o som dela, que entra na mistura em
+//! estéreo, com volume próprio. O microfone passa pelo cancelamento de eco e de ruído de
+//! [`crate::mic_cleaner`], com a mistura tocada como referência do eco.
 //!
-//! A voz vai em Opus híbrido em banda cheia (até 20 kHz) a 32 kbps, e cada pacote leva também
-//! uma cópia leve do quadro anterior (SILK de banda larga, ~14 kbps): um pacote perdido sai do
-//! seguinte. No total, ~47 kbps por pessoa falando, abaixo dos 50 kbps de uma rede fraca. Quem
-//! recebe também toca o Opus puro (sem a cópia) das versões anteriores.
+//! A voz vai em Opus CELT em banda cheia (até 20 kHz) a 128 kbps, e cada pacote leva também uma
+//! cópia do quadro anterior (CELT a 64 kbps): um pacote perdido sai do seguinte. No total,
+//! ~192 kbps por pessoa falando. Quem recebe também toca o formato das versões anteriores (o
+//! híbrido com a cópia em SILK, de ~47 kbps, e o Opus puro).
 //!
 //! O microfone e a saída são do `cpal` (abertos a 48 kHz quando o dispositivo deixa), o Opus é o
 //! `ruopus`, a troca de taxa é o `rubato` (FFT) e a sala é o `nexus-cliente`:
@@ -38,6 +39,7 @@ use rubato::{Fft, FixedSync, Resampler as _};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::{
+    mic_cleaner::{Cleaner, FarEnd},
     nexus_screen::Watcher,
     voice::{Event, Prefs, stream_volume_key},
 };
@@ -50,23 +52,27 @@ const FRAME: usize = 960;
 /// LE), a cópia e o quadro atual. O nosso Opus é mono, e um pacote Opus mono nunca começa com
 /// 0xFF (o bit de estéreo do primeiro byte é o 0x04), então não há como confundir.
 pub const RED_MAGIC: [u8; 2] = [0xFF, 0x52];
-/// A taxa do quadro principal: Opus híbrido em banda cheia (até 20 kHz), 81 bytes a cada 20 ms.
-const MAIN_BITRATE: u32 = 32_000;
-/// A taxa da cópia do quadro anterior: SILK em banda larga (até 8 kHz), no máximo 40 bytes.
-const BACKUP_BITRATE: u32 = 16_000;
-/// O pacote inteiro nunca passa disso: 125 bytes a cada 20 ms são 50 kbps.
+/// A taxa do quadro principal: Opus CELT em banda cheia (até 20 kHz), 320 bytes a cada 20 ms.
+const MAIN_BITRATE: u32 = 128_000;
+/// A taxa da cópia do quadro anterior: CELT em banda cheia, 160 bytes.
+const BACKUP_BITRATE: u32 = 64_000;
+/// O pacote inteiro nunca passa disso: 484 bytes a cada 20 ms, ~194 kbps.
 ///
-/// Medido em 16/12 com fala real e PESQ-WB (de 1 a 4,64), todas abaixo de 50 kbps:
+/// Medido em 16/12 com fala (a do PESQ, 9 s) e PESQ-WB (de 1 a 4,64), perda aleatória:
 ///
-/// | combinação                 | kbps | sem perda | 5%   | 10%  | 20%  |
-/// |----------------------------|------|-----------|------|------|------|
-/// | 48 híbrido, sem cópia      | 48,4 | 4,42      | 2,38 | 2,26 | 1,56 |
-/// | **32 híbrido + 16 SILK**   | 46,5 | 4,15      | 4,01 | 3,94 | 2,89 |
-/// | 24 híbrido + 24 híbrido    | 48,8 | 3,60      | 3,60 | 3,59 | 2,79 |
+/// | combinação                   | kbps | sem perda | 5%   | 10%  | 20%  |
+/// |------------------------------|------|-----------|------|------|------|
+/// | 32 híbrido + 16 SILK (antes) | 48   | 4,07      | 3,89 | 3,51 | 3,21 |
+/// | 128 CELT, sem cópia          | 128  | 4,58      | 2,70 | 2,17 | 1,47 |
+/// | 128 CELT + 64 híbrido        | 193  | 4,58      | 2,74 | 2,22 | 1,52 |
+/// | **128 CELT + 64 CELT**       | 192  | 4,58      | 4,21 | 3,78 | 3,28 |
+/// | 144 CELT + 48 CELT           | 192  | 4,57      | 4,20 | 3,74 | 3,20 |
+/// | 96 CELT + 96 CELT            | 192  | 4,53      | 4,15 | 3,77 | 3,28 |
 ///
-/// O LiveKit (libopus) a 48 kbps dá 4,30 sem perda e 2,92 com 5% sem o RED. O automático do
-/// `ruopus` caía em banda estreita (2,85, a voz abafada) e o CELT puro trava abaixo de 64 kbps.
-const MAX_PACKET: usize = 125;
+/// A cópia em SILK ou híbrido não serve depois de um CELT: o decodificador troca de modo no meio
+/// e o quadro recuperado sai ruim. O PESQ-WB só olha até 8 kHz; acima disso, só o CELT em banda
+/// cheia guarda os agudos.
+const MAX_PACKET: usize = 4 + bytes(MAIN_BITRATE) + bytes(BACKUP_BITRATE);
 /// Até quantos quadros perdidos seguidos inventar (a ocultação do Opus); mais que isso, silêncio.
 const MAX_CONCEAL: u64 = 5;
 /// Quanto juntar de alguém antes de começar a tocar: segura a variação de chegada da rede.
@@ -113,6 +119,8 @@ struct Shared {
     watcher: Mutex<Option<Watcher>>,
     /// A sua tela: a captura manda o próximo quadro como chave.
     keyframe: Arc<AtomicBool>,
+    /// O que sai na caixa de som, para o cancelamento de eco.
+    far: FarEnd,
 }
 
 /// Uma sala do Nexus aberta, com o microfone e a saída.
@@ -528,7 +536,7 @@ fn encode(frames: &mpsc::Receiver<Vec<f32>>, falante: &Falante) {
     }
 }
 
-/// O Opus de quem fala: o quadro em híbrido de banda cheia e, junto, a cópia leve do anterior.
+/// O Opus de quem fala: o quadro em CELT de banda cheia e, junto, a cópia mais leve do anterior.
 struct Encoder {
     main: ruopus::OpusEncoder,
     backup: ruopus::OpusEncoder,
@@ -549,8 +557,8 @@ impl Encoder {
         let (main, backup) = (&mut self.main, &mut self.backup);
         let coded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             Ok::<_, ruopus::EncodeError>((
-                main.encode_hybrid(frame, bytes(MAIN_BITRATE))?,
-                backup.encode_silk(frame, bytes(BACKUP_BITRATE))?,
+                main.encode(frame, bytes(MAIN_BITRATE))?,
+                backup.encode(frame, bytes(BACKUP_BITRATE))?,
             ))
         }));
         let (current, copy) = match coded {
@@ -581,19 +589,18 @@ const fn bytes(bitrate: u32) -> usize {
 }
 
 fn main_opus() -> ruopus::OpusEncoder {
-    let mut opus = ruopus::OpusEncoder::new(1);
-    opus.set_application(ruopus::Application::Audio);
-    // Sem a taxa, o híbrido do `ruopus` dá a mesma nota a 32 e a 48 kbps.
-    opus.set_bitrate(Some(MAIN_BITRATE));
-    opus.set_bandwidth(ruopus::Bandwidth::FullBand);
-    opus
+    celt(MAIN_BITRATE)
 }
 
 fn backup_opus() -> ruopus::OpusEncoder {
+    celt(BACKUP_BITRATE)
+}
+
+fn celt(bitrate: u32) -> ruopus::OpusEncoder {
     let mut opus = ruopus::OpusEncoder::new(1);
     opus.set_application(ruopus::Application::Audio);
-    opus.set_bitrate(Some(BACKUP_BITRATE));
-    opus.set_bandwidth(ruopus::Bandwidth::WideBand);
+    opus.set_bitrate(Some(bitrate));
+    opus.set_bandwidth(ruopus::Bandwidth::FullBand);
     opus
 }
 
@@ -716,6 +723,9 @@ fn open(
     let capture = Capture {
         channels: usize::from(mic_config.channels()),
         converter: Converter::new(mic_config.sample_rate(), RATE)?,
+        cleaner: Cleaner::new(),
+        converted: Vec::new(),
+        cleaned: Vec::new(),
         frame: Vec::with_capacity(FRAME),
         frame_len: FRAME,
         gate: Gate::default(),
@@ -806,6 +816,10 @@ impl Converter {
 struct Capture {
     channels: usize,
     converter: Converter,
+    cleaner: Cleaner,
+    /// A voz convertida e a limpa, reaproveitadas a cada chamada.
+    converted: Vec<f32>,
+    cleaned: Vec<f32>,
     frame: Vec<f32>,
     frame_len: usize,
     gate: Gate,
@@ -820,15 +834,21 @@ impl Capture {
             .chunks(self.channels.max(1))
             .map(|c| c.iter().sum::<f32>() / c.len() as f32)
             .collect();
-        let mut converted = Vec::with_capacity(mono.len() * 2);
+        let mut converted = std::mem::take(&mut self.converted);
+        let mut cleaned = std::mem::take(&mut self.cleaned);
+        converted.clear();
+        cleaned.clear();
         self.converter.push(&mono, &mut converted);
-        for sample in converted {
+        self.cleaner.push(&converted, &self.shared.far, &mut cleaned);
+        for &sample in &cleaned {
             self.frame.push(sample);
             if self.frame.len() == self.frame_len {
                 let frame = std::mem::replace(&mut self.frame, Vec::with_capacity(self.frame_len));
                 self.frame_ready(frame);
             }
         }
+        self.converted = converted;
+        self.cleaned = cleaned;
     }
 
     fn frame_ready(&mut self, frame: Vec<f32>) {
@@ -873,6 +893,9 @@ impl Playback {
                     let (l, r) = mixer.next_stereo();
                     chunk.extend([l, r]);
                 }
+                // A referência do eco é o que sai de fato: em silêncio quando ensurdecido.
+                let gain = if deafened { 0.0 } else { 0.5 };
+                self.shared.far.push(chunk.as_chunks::<2>().0.iter().map(|[l, r]| (l + r) * gain));
                 converted.clear();
                 self.converter.push(&chunk, &mut converted);
                 self.ready.extend(&converted);
@@ -987,7 +1010,7 @@ mod tests {
         let mut out = Vec::new();
         for (i, frame) in frames.iter().enumerate() {
             let packet = encoder.encode(frame).unwrap();
-            assert!(packet.len() <= MAX_PACKET, "{} bytes: mais de 50 kbps", packet.len());
+            assert!(packet.len() <= MAX_PACKET, "{} bytes: mais de ~194 kbps", packet.len());
             let current = split_red(&packet).unwrap().1;
             let toc = ruopus::Toc::new(current[0]);
             assert_eq!(toc.bandwidth(), ruopus::Bandwidth::FullBand, "banda cheia");
