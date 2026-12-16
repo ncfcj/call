@@ -1,7 +1,7 @@
 # O app desktop depende do nexus-cliente, do repositório privado ncfcj/nexus. Este passo dá ao git
 # (o Cargo baixa pelo git do sistema, ver .cargo/config.toml) a deploy key só de leitura.
 name: Acesso ao Nexus
-description: Configura o git para baixar o ncfcj/nexus pela deploy key
+description: Configura o git para baixar o ncfcj/nexus pela deploy key (e, no Windows, o nasm do OpenH264)
 inputs:
   chave:
     description: A chave privada da deploy key (segredo NEXUS_SSH)
@@ -25,3 +25,10 @@ runs:
         echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
         git config --global core.sshCommand "ssh -i ~/.ssh/nexus -o IdentitiesOnly=yes"
         git config --global url."ssh://git@github.com/ncfcj/nexus".insteadOf "https://github.com/ncfcj/nexus"
+    # A tela pelo Nexus codifica com o OpenH264 (compilado junto). Com o nasm no PATH, ele usa as
+    # rotinas em assembly; sem, só o C, bem mais lento.
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        choco install nasm --no-progress -y
+        "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Append

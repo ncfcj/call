@@ -1,6 +1,7 @@
-//! A "voz nova": a voz pelo Nexus (a nossa mídia, no lugar do LiveKit), ligada pela linha
-//! `voz=nexus` do config.txt. Por enquanto só a voz: sem tela, câmera, cancelamento de eco nem
-//! redução de ruído (use fone).
+//! A "voz nova": a voz e a tela pelo Nexus (a nossa mídia, no lugar do LiveKit), ligada em
+//! Configurações > Voz > Servidor de voz. Ainda sem câmera, cancelamento de eco nem redução de
+//! ruído (use fone). A tela fica em [`crate::nexus_screen`]; aqui chegam os quadros dela e o som
+//! dela, que entra na mistura em estéreo, com volume próprio.
 //!
 //! A voz vai em Opus híbrido em banda cheia (até 20 kHz) a 32 kbps, e cada pacote leva também
 //! uma cópia leve do quadro anterior (SILK de banda larga, ~14 kbps): um pacote perdido sai do
@@ -18,7 +19,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicI16, AtomicI32, Ordering},
+        atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -31,12 +32,15 @@ use cpal::{
     FromSample, SampleFormat, SizedSample,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use nexus_cliente::{Aviso, Cliente, Falante, Opcoes, Participante, ParticipanteId};
+use nexus_cliente::{Aviso, Cliente, Falante, Opcoes, Participante, ParticipanteId, Projetor};
 use proto::ChannelId;
 use rubato::{Fft, FixedSync, Resampler as _};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use crate::voice::{Event, Prefs};
+use crate::{
+    nexus_screen::Watcher,
+    voice::{Event, Prefs, stream_volume_key},
+};
 
 /// A taxa da voz e da mistura.
 const RATE: u32 = 48_000;
@@ -105,6 +109,10 @@ struct Shared {
     /// Quem mais está na sala.
     people: Mutex<Vec<Participante>>,
     mixer: Mutex<Mixer>,
+    /// A tela que você assiste: decodifica e entrega os quadros.
+    watcher: Mutex<Option<Watcher>>,
+    /// A sua tela: a captura manda o próximo quadro como chave.
+    keyframe: Arc<AtomicBool>,
 }
 
 /// Uma sala do Nexus aberta, com o microfone e a saída.
@@ -118,6 +126,8 @@ pub struct Room {
     events: Mutex<Option<UnboundedReceiver<Event>>>,
     /// Avisa o [`Room::uplink`] quando a voz pode sair.
     uplink: tokio::sync::watch::Receiver<bool>,
+    /// Muda a cada tela começada: a captura de uma tela substituída não tira a nova do ar.
+    screen_owner: AtomicU64,
 }
 
 impl Room {
@@ -138,17 +148,81 @@ impl Room {
         self.shared.mic_open.store(open, Ordering::Relaxed);
     }
 
-    /// Aplica o deaf e o volume (por identidade, 1.0 = original) de cada um.
+    /// Aplica o deaf e o volume (pela chave do volume, 1.0 = original) de cada um: o da voz pela
+    /// identidade e o do som da tela pela [`stream_volume_key`].
     pub fn set_gains(&self, deafened: bool, gain: impl Fn(&str) -> f64) {
         self.shared.deafened.store(deafened, Ordering::Relaxed);
         let people = self.people();
         if let Ok(mut mixer) = self.shared.mixer.lock() {
             for person in people {
                 #[allow(clippy::cast_possible_truncation)] // de 0 a 2
-                let g = gain(&person.identidade) as f32;
-                mixer.gains.insert(person.id, g);
+                let voice = gain(&person.identidade) as f32;
+                #[allow(clippy::cast_possible_truncation)]
+                let screen = gain(&stream_volume_key(&person.identidade)) as f32;
+                mixer.gains.insert(person.id, voice);
+                mixer.screen_gains.insert(person.id, screen);
             }
         }
+    }
+
+    /// Publica a sua tela (e, com `audio`, o som dela) e devolve o que a captura precisa. Ao
+    /// parar, tira a tela da sala, a não ser que outra já a tenha substituído.
+    pub fn screen_link(self: &Arc<Self>, audio: bool) -> Option<crate::screen::NexusLink> {
+        let (projetor, owner) = self.publish_screen(audio)?;
+        let room = Arc::downgrade(self);
+        Some(crate::screen::NexusLink {
+            projetor,
+            keyframe: self.shared.keyframe.clone(),
+            on_end: Box::new(move || {
+                if let Some(room) = room.upgrade() {
+                    room.unpublish_screen(owner);
+                }
+            }),
+        })
+    }
+
+    /// Começa a publicar a sua tela (e, com `audio`, o som dela), ou passa a ser dona da que já
+    /// está no ar (trocar de janela não republica). O [`Projetor`] manda os quadros; o número
+    /// é o da dona, para o [`unpublish_screen`](Self::unpublish_screen).
+    fn publish_screen(&self, audio: bool) -> Option<(Projetor, u64)> {
+        let client = self.client.lock().ok()?;
+        let projetor = client.as_ref()?.publicar_tela(audio);
+        let owner = self.screen_owner.fetch_add(1, Ordering::Relaxed) + 1;
+        // A tela nova (ou a mesma, com outra janela) começa por um quadro-chave.
+        self.shared.keyframe.store(true, Ordering::Relaxed);
+        Some((projetor, owner))
+    }
+
+    /// Para de publicar a sua tela e o som dela, se `owner` ainda é a dona.
+    fn unpublish_screen(&self, owner: u64) {
+        if self.screen_owner.load(Ordering::Relaxed) != owner {
+            return;
+        }
+        if let Ok(client) = self.client.lock()
+            && let Some(client) = client.as_ref()
+        {
+            client.parar_tela();
+        }
+    }
+
+    /// Assiste à tela de `identity` (ou para, com `None`): os quadros dela vão para o
+    /// [`Tap`](crate::video::Tap) devolvido, e o som dela entra na mistura. Só ela é
+    /// decodificada.
+    pub fn watch(&self, identity: Option<&str>) -> Option<crate::video::Tap> {
+        let who = identity.and_then(|identity| {
+            self.people().into_iter().find(|p| p.identidade == identity).map(|p| p.id)
+        });
+        let mut watcher = self.shared.watcher.lock().ok()?;
+        if watcher.as_ref().map(Watcher::who) != who {
+            *watcher = who.and_then(|who| {
+                let client = self.client.lock().ok()?;
+                Some(Watcher::start(who, client.as_ref()?.espectador()))
+            });
+            if let Ok(mut mixer) = self.shared.mixer.lock() {
+                mixer.screen.retain(|id, _| Some(*id) == who);
+            }
+        }
+        watcher.as_ref().map(Watcher::tap)
     }
 
     /// Espera a voz poder sair, até 15 s, como o do LiveKit.
@@ -186,7 +260,7 @@ pub async fn connect(
 ) -> Result<Room, String> {
     let token = api.nexus_token(channel).await.map_err(|err| err.to_string())?;
     log::info!("voz nova: entrando na sala em {}", token.url);
-    let options = Opcoes { url: token.url, token: token.token, publicar: true };
+    let options = Opcoes { url: token.url, token: token.token, publicar: true, recebe_tela: true };
     let (client, avisos) = tokio::time::timeout(Duration::from_secs(20), Cliente::entrar(options))
         .await
         .map_err(|_| "o servidor de voz não respondeu".to_owned())?
@@ -206,6 +280,7 @@ pub async fn connect(
         audio: Mutex::new(Some(audio)),
         events: Mutex::new(Some(events)),
         uplink,
+        screen_owner: AtomicU64::new(0),
     })
 }
 
@@ -217,6 +292,7 @@ async fn run(
     uplink: tokio::sync::watch::Sender<bool>,
 ) {
     let mut incoming: HashMap<ParticipanteId, Incoming> = HashMap::new();
+    let mut screen_sound: HashMap<ParticipanteId, Incoming> = HashMap::new();
     let mut loud: HashMap<ParticipanteId, Instant> = HashMap::new();
     let mut speaking: HashSet<String> = HashSet::new();
     let mut tick = tokio::time::interval(Duration::from_millis(200));
@@ -259,8 +335,10 @@ async fn run(
                 }
                 if let Ok(mut mixer) = shared.mixer.lock() {
                     mixer.queues.remove(&id);
+                    mixer.screen.remove(&id);
                 }
                 incoming.remove(&id);
+                screen_sound.remove(&id);
                 loud.remove(&id);
                 let _ = events.send(Event::Changed);
             }
@@ -282,6 +360,49 @@ async fn run(
                     mixer.push(de, &samples);
                 }
             }
+            Aviso::Publicou { de, publicacao } => {
+                if let Ok(mut people) = shared.people.lock()
+                    && let Some(person) = people.iter_mut().find(|p| p.id == de)
+                {
+                    person.publicacoes.retain(|p| p.id != publicacao.id);
+                    person.publicacoes.push(publicacao);
+                }
+                let _ = events.send(Event::Changed);
+            }
+            Aviso::DeixouDePublicar { de, publicacao } => {
+                if let Ok(mut people) = shared.people.lock()
+                    && let Some(person) = people.iter_mut().find(|p| p.id == de)
+                {
+                    person.publicacoes.retain(|p| p.id != publicacao);
+                }
+                screen_sound.remove(&de);
+                let _ = events.send(Event::Changed);
+            }
+            Aviso::PodeMostrarTela | Aviso::PedidoDeQuadroChave => {
+                shared.keyframe.store(true, Ordering::Relaxed);
+            }
+            Aviso::PodeTocarSomDaTela => log::info!("tela nova: envio do som aberto"),
+            Aviso::Tela { de, dados, .. } => {
+                if let Ok(watcher) = shared.watcher.lock()
+                    && let Some(watcher) = watcher.as_ref().filter(|w| w.who() == de)
+                {
+                    watcher.push(dados);
+                }
+            }
+            Aviso::SomDaTela { de, tempo, dados } => {
+                let watched =
+                    shared.watcher.lock().is_ok_and(|w| w.as_ref().is_some_and(|w| w.who() == de));
+                if !watched {
+                    continue;
+                }
+                let samples = screen_sound
+                    .entry(de)
+                    .or_insert_with(|| Incoming::new(2))
+                    .receive(tempo, &dados);
+                if let Ok(mut mixer) = shared.mixer.lock() {
+                    mixer.push_screen(de, &samples);
+                }
+            }
             Aviso::Caiu(reason) => {
                 log::warn!("voz nova: a sala fechou ({reason})");
                 break;
@@ -294,9 +415,13 @@ async fn run(
 /// As filas de cada um, somadas na saída.
 #[derive(Default)]
 struct Mixer {
+    /// A voz de cada um (mono).
     queues: HashMap<ParticipanteId, Queue>,
-    /// O volume de cada um; quem não está aqui, 1.0.
+    /// O volume da voz de cada um; quem não está aqui, 1.0.
     gains: HashMap<ParticipanteId, f32>,
+    /// O som da tela assistida (estéreo intercalado), com volume próprio.
+    screen: HashMap<ParticipanteId, Queue>,
+    screen_gains: HashMap<ParticipanteId, f32>,
 }
 
 #[derive(Default)]
@@ -314,7 +439,38 @@ impl Mixer {
         queue.samples.drain(..excess);
     }
 
-    /// A próxima amostra da mistura, a 48 kHz.
+    /// O som da tela de `from` (estéreo intercalado), com as mesmas regras da voz.
+    fn push_screen(&mut self, from: ParticipanteId, samples: &[f32]) {
+        let queue = self.screen.entry(from).or_default();
+        queue.samples.extend(samples);
+        let excess = queue.samples.len().saturating_sub(MAX_QUEUE * 2);
+        queue.samples.drain(..excess);
+    }
+
+    /// O próximo par (esquerda, direita) da mistura: a voz no meio e o som da tela em estéreo.
+    fn next_stereo(&mut self) -> (f32, f32) {
+        let voice = self.next();
+        let (mut left, mut right) = (voice, voice);
+        for (id, queue) in &mut self.screen {
+            if !queue.playing {
+                if queue.samples.len() < PREFILL * 2 {
+                    continue;
+                }
+                queue.playing = true;
+            }
+            let gain = self.screen_gains.get(id).copied().unwrap_or(1.0);
+            match (queue.samples.pop_front(), queue.samples.pop_front()) {
+                (Some(l), Some(r)) => {
+                    left += l * gain;
+                    right += r * gain;
+                }
+                _ => queue.playing = false,
+            }
+        }
+        (left.clamp(-1.0, 1.0), right.clamp(-1.0, 1.0))
+    }
+
+    /// A próxima amostra da voz, a 48 kHz.
     fn next(&mut self) -> f32 {
         let mut sum = 0.0;
         for (id, queue) in &mut self.queues {
@@ -449,15 +605,26 @@ fn split_red(data: &[u8]) -> Option<(&[u8], &[u8])> {
     (len < rest.len()).then(|| rest.split_at(len))
 }
 
-/// A voz que chega de uma pessoa: o decodificador e onde o relógio dela parou.
-#[derive(Default)]
+/// O áudio que chega de uma pessoa (a voz, mono, ou o som da tela, estéreo): o decodificador e
+/// onde o relógio dela parou.
 struct Incoming {
+    channels: usize,
     decoder: Option<ruopus::OpusDecoder>,
     /// O relógio (48 kHz) do último quadro tocado.
     last: Option<u64>,
 }
 
+impl Default for Incoming {
+    fn default() -> Self {
+        Self::new(1)
+    }
+}
+
 impl Incoming {
+    fn new(channels: usize) -> Self {
+        Self { channels, decoder: None, last: None }
+    }
+
     /// As amostras a tocar por este pacote: os quadros que faltavam (do pacote anterior que veio
     /// junto, ou inventados pelo Opus) e o dele. Vazio se o pacote atrasou ou não presta.
     fn receive(&mut self, tempo: u64, data: &[u8]) -> Vec<f32> {
@@ -468,7 +635,8 @@ impl Incoming {
             Some(last) => (tempo - last) / frame - 1,
             None => 0,
         };
-        let decoder = self.decoder.get_or_insert_with(|| ruopus::OpusDecoder::new(1));
+        let channels = self.channels;
+        let decoder = self.decoder.get_or_insert_with(|| ruopus::OpusDecoder::new(channels));
         let mut out = Vec::new();
         if (1..=MAX_CONCEAL).contains(&missing) {
             for _ in 1..missing {
@@ -562,7 +730,7 @@ fn open(
     }?;
     let playback = Playback {
         channels: usize::from(out_config.channels()),
-        converter: Converter::new(RATE, out_config.sample_rate())?,
+        converter: Converter::with_channels(RATE, out_config.sample_rate(), 2)?,
         ready: VecDeque::new(),
         shared,
     };
@@ -589,18 +757,24 @@ fn open(
 /// medido em 16/12, 15 dB de relação sinal-ruído de 44,1 para 48 kHz; o FFT dá 51 dB.
 struct Converter {
     fft: Option<Fft<f32>>,
+    channels: usize,
     input: Vec<f32>,
 }
 
 impl Converter {
     fn new(from: u32, to: u32) -> Result<Self, String> {
+        Self::with_channels(from, to, 1)
+    }
+
+    /// Com `channels` canais intercalados (a saída é estéreo, pelo som da tela).
+    fn with_channels(from: u32, to: u32, channels: usize) -> Result<Self, String> {
         let fft = if from == to {
             None
         } else {
             let (from, to) = (from as usize, to as usize);
-            Some(Fft::new(from, to, 480, 1, FixedSync::Input).map_err(|e| e.to_string())?)
+            Some(Fft::new(from, to, 480, channels, FixedSync::Input).map_err(|e| e.to_string())?)
         };
-        Ok(Self { fft, input: Vec::new() })
+        Ok(Self { fft, channels, input: Vec::new() })
     }
 
     /// Empurra as amostras de `input` e põe em `out` as que já saíram.
@@ -610,17 +784,20 @@ impl Converter {
             return;
         };
         self.input.extend_from_slice(input);
+        let channels = self.channels;
         loop {
             let n = fft.input_frames_next();
-            if self.input.len() < n {
+            if self.input.len() < n * channels {
                 break;
             }
-            let Ok(chunk) = InterleavedSlice::new(&self.input[..n], 1, n) else { break };
+            let Ok(chunk) = InterleavedSlice::new(&self.input[..n * channels], channels, n) else {
+                break;
+            };
             match fft.process(&chunk, None) {
                 Ok(done) => out.extend(done.take_data()),
                 Err(err) => log::warn!("voz nova: troca de taxa ({err})"),
             }
-            self.input.drain(..n);
+            self.input.drain(..n * channels);
         }
     }
 }
@@ -669,7 +846,8 @@ impl Capture {
     }
 }
 
-/// O lado da saída: a mistura, reamostrada para o dispositivo, em todos os canais.
+/// O lado da saída: a mistura em estéreo, reamostrada para o dispositivo. Num dispositivo mono,
+/// a média dos dois lados; com mais de dois canais, os outros ficam em silêncio.
 struct Playback {
     channels: usize,
     converter: Converter,
@@ -686,18 +864,31 @@ impl Playback {
             data.fill(T::from_sample_(0.0));
             return;
         };
-        let mut chunk = Vec::with_capacity(480);
+        let mut chunk = Vec::with_capacity(960);
         let mut converted = Vec::new();
         for frame in data.chunks_mut(self.channels.max(1)) {
-            while self.ready.is_empty() {
+            while self.ready.len() < 2 {
                 chunk.clear();
-                chunk.extend((0..480).map(|_| mixer.next()));
+                for _ in 0..480 {
+                    let (l, r) = mixer.next_stereo();
+                    chunk.extend([l, r]);
+                }
                 converted.clear();
                 self.converter.push(&chunk, &mut converted);
                 self.ready.extend(&converted);
             }
-            let sample = self.ready.pop_front().unwrap_or(0.0);
-            frame.fill(T::from_sample_(if deafened { 0.0 } else { sample }));
+            let (l, r) =
+                (self.ready.pop_front().unwrap_or(0.0), self.ready.pop_front().unwrap_or(0.0));
+            let (l, r) = if deafened { (0.0, 0.0) } else { (l, r) };
+            match frame {
+                [mono] => *mono = T::from_sample_((l + r) / 2.0),
+                [left, right, rest @ ..] => {
+                    *left = T::from_sample_(l);
+                    *right = T::from_sample_(r);
+                    rest.fill(T::from_sample_(0.0));
+                }
+                [] => {}
+            }
         }
     }
 }
@@ -885,6 +1076,70 @@ mod tests {
         let tone = frames.concat();
         let (sent, got) = (level_db(&tone[FRAME * 5..]), level_db(&out[FRAME * 5..]));
         assert!((sent - got).abs() < 3.0, "{sent} dB enviados, {got} dB recebidos");
+    }
+
+    #[test]
+    fn the_screen_sound_plays_in_stereo_with_its_own_volume() {
+        let id = ParticipanteId(1);
+        let mut mixer = Mixer::default();
+        mixer.gains.insert(id, 0.0);
+        mixer.screen_gains.insert(id, 0.5);
+        mixer.push(id, &[0.4; PREFILL]);
+        // Esquerda 0,2 e direita -0,2: o estéreo não vira mono no caminho.
+        let stereo: Vec<f32> = (0..PREFILL).flat_map(|_| [0.2, -0.2]).collect();
+        mixer.push_screen(id, &stereo);
+        let (l, r) = mixer.next_stereo();
+        assert!((l - 0.1).abs() < 1e-6 && (r + 0.1).abs() < 1e-6, "{l} {r}");
+        // Voz a 100% e tela muda: só a voz, igual nos dois lados.
+        mixer.gains.insert(id, 1.0);
+        mixer.screen_gains.insert(id, 0.0);
+        let (l, r) = mixer.next_stereo();
+        assert!((l - 0.4).abs() < 1e-6 && (r - 0.4).abs() < 1e-6, "{l} {r}");
+    }
+
+    #[test]
+    fn the_screen_sound_survives_the_round_trip_in_stereo() {
+        // Um tom só na esquerda chega só na esquerda.
+        #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+        let pcm: Vec<i16> = (0..FRAME * 10)
+            .flat_map(|i| {
+                let s = (0.3
+                    * (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin()
+                    * 32_767.0) as i16;
+                [s, 0]
+            })
+            .collect();
+        let mut encoder = ruopus::OpusEncoder::new(2);
+        encoder.set_application(ruopus::Application::Audio);
+        encoder.set_bitrate(Some(128_000));
+        encoder.set_bandwidth(ruopus::Bandwidth::FullBand);
+        let mut incoming = Incoming::new(2);
+        let mut out = Vec::new();
+        for (n, chunk) in pcm.chunks(FRAME * 2).enumerate() {
+            let frame: Vec<f32> = chunk.iter().map(|s| f32::from(*s) / 32_768.0).collect();
+            let packet = encoder.encode(&frame, 320).unwrap();
+            assert!(packet.len() <= 320);
+            out.extend(incoming.receive(n as u64 * FRAME as u64, &packet));
+        }
+        assert_eq!(out.len(), pcm.len());
+        let left: Vec<f32> = out.iter().step_by(2).copied().collect();
+        let right: Vec<f32> = out.iter().skip(1).step_by(2).copied().collect();
+        let (l, r) = (level_db(&left[FRAME * 2..]), level_db(&right[FRAME * 2..]));
+        assert!(l > -15.0 && r < l - 30.0, "esquerda {l} dB, direita {r} dB");
+    }
+
+    #[test]
+    fn the_stereo_converter_keeps_the_sides_apart() {
+        let mut down = Converter::with_channels(48_000, 44_100, 2).unwrap();
+        let input: Vec<f32> = (0..48_000).flat_map(|_| [0.5, 0.0]).collect();
+        let mut out = Vec::new();
+        for chunk in input.chunks(960) {
+            down.push(chunk, &mut out);
+        }
+        let right: f32 = out.iter().skip(1).step_by(2).map(|s| s.abs()).sum();
+        let left: f32 = out.iter().step_by(2).skip(1000).take(1000).sum::<f32>() / 1000.0;
+        assert!((left - 0.5).abs() < 0.01, "esquerda {left}");
+        assert!(right < 1.0, "vazou para a direita: {right}");
     }
 
     #[test]
