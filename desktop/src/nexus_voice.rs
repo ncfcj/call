@@ -3,11 +3,14 @@
 //! redução de ruído (use fone).
 //!
 //! Duas qualidades ([`Quality`]):
-//! - estúdio (`voz=nexus`, o padrão): PCM de 24 bits a 48 kHz, sem compressão nenhuma: o que o
-//!   microfone captou chega igual, bit a bit, em pacotes de 5 ms (1,15 Mbps por pessoa falando);
-//! - Opus (`voz=nexus-opus`): 128 kbps em banda cheia, para conexões fracas.
+//! - Opus (`voz=nexus`, o padrão): híbrido em banda cheia (até 20 kHz) a 48 kbps, a mesma taxa
+//!   máxima do LiveKit no Call, e cada pacote leva também o anterior (como o RED do LiveKit), então
+//!   um pacote perdido sai do seguinte: ~97 kbps por pessoa falando;
+//! - estúdio (`voz=nexus-estudio`): PCM de 24 bits a 48 kHz, sem compressão nenhuma: o que o
+//!   microfone captou chega igual, bit a bit, em pacotes de 5 ms (1,15 Mbps por pessoa falando).
 //!
-//! Quem recebe entende as duas (o pacote de estúdio começa com [`STUDIO_MAGIC`]).
+//! Quem recebe entende os dois (cada pacote começa com o seu [`STUDIO_MAGIC`] ou [`RED_MAGIC`]) e
+//! o Opus puro das versões anteriores.
 //!
 //! O microfone e a saída são do `cpal` (abertos a 48 kHz quando o dispositivo deixa), o Opus é o
 //! `ruopus`, a troca de taxa é o `rubato` (FFT) e a sala é o `nexus-cliente`:
@@ -51,11 +54,20 @@ const STUDIO_FRAME: usize = 240;
 pub const STUDIO_MAGIC: [u8; 2] = [0xFF, 0x18];
 /// A escala do PCM de 24 bits.
 const PCM24_MAX: f32 = 8_388_607.0;
-/// O tamanho de cada pacote Opus: 320 bytes em 20 ms são 128 kbps. O CELT do `ruopus` gasta o que
-/// pode, então este número é a taxa. Medido em 16/12 com voz e música de referência: 64 kbps dão
-/// 8 dB de relação sinal-ruído, 128 kbps 18 dB (igual ao libopus); o automático a 32 kbps cortava
-/// acima de 12 kHz e a voz chegava abafada.
-const MAX_PACKET: usize = 320;
+/// O começo do pacote com redundância: `RED_MAGIC`, o tamanho do quadro anterior (u16 LE), o
+/// quadro anterior e o atual. Também nunca é um Opus mono.
+pub const RED_MAGIC: [u8; 2] = [0xFF, 0x52];
+/// A taxa do Opus: a mesma do LiveKit no Call (o `MUSIC`, 48 kbps, padrão do SDK).
+const OPUS_BITRATE: u32 = 48_000;
+/// O orçamento de cada quadro de 20 ms a [`OPUS_BITRATE`] (o híbrido é taxa constante: 121 bytes).
+///
+/// Medido em 16/12 com fala real e PESQ-WB (de 1 a 4,64): o híbrido do `ruopus` a 48 kbps dá
+/// 4,42, o libopus (o do LiveKit) 4,30; com 5% de perda, 4,42 com a redundância contra 2,92 do
+/// libopus sem ela. O automático do `ruopus` caía em banda estreita (2,85, a voz abafada) e o CELT
+/// puro trava abaixo de 64 kbps.
+const OPUS_BYTES: usize = (OPUS_BITRATE / 400) as usize;
+/// Até quantos quadros perdidos seguidos inventar (a ocultação do Opus); mais que isso, silêncio.
+const MAX_CONCEAL: u64 = 5;
 /// Quanto juntar de alguém antes de começar a tocar: segura a variação de chegada da rede.
 const PREFILL: usize = FRAME * 3;
 /// Mais que isso na fila de alguém, o mais velho sai (a voz atrasou demais).
@@ -75,11 +87,11 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Como a voz sai. Quem recebe toca as duas.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Quality {
-    /// PCM de 24 bits, sem compressão.
+    /// Opus híbrido em banda cheia, 48 kbps, com o pacote anterior junto.
     #[default]
-    Studio,
-    /// Opus a 128 kbps.
     Opus,
+    /// PCM de 24 bits, sem compressão.
+    Studio,
 }
 
 impl Quality {
@@ -229,7 +241,7 @@ async fn run(
     events: UnboundedSender<Event>,
     uplink: tokio::sync::watch::Sender<bool>,
 ) {
-    let mut decoders: HashMap<ParticipanteId, ruopus::OpusDecoder> = HashMap::new();
+    let mut incoming: HashMap<ParticipanteId, Incoming> = HashMap::new();
     let mut loud: HashMap<ParticipanteId, Instant> = HashMap::new();
     let mut speaking: HashSet<String> = HashSet::new();
     let mut tick = tokio::time::interval(Duration::from_millis(200));
@@ -273,7 +285,7 @@ async fn run(
                 if let Ok(mut mixer) = shared.mixer.lock() {
                     mixer.queues.remove(&id);
                 }
-                decoders.remove(&id);
+                incoming.remove(&id);
                 loud.remove(&id);
                 let _ = events.send(Event::Changed);
             }
@@ -283,21 +295,11 @@ async fn run(
                 shared.can_speak.store(true, Ordering::Relaxed);
                 let _ = uplink.send(true);
             }
-            Aviso::Voz { de, dados, .. } => {
-                let samples = match decode_pcm24(&dados) {
-                    Some(samples) => samples,
-                    None => {
-                        let decoder =
-                            decoders.entry(de).or_insert_with(|| ruopus::OpusDecoder::new(1));
-                        match decoder.decode_packet(&dados) {
-                            Ok(samples) => samples,
-                            Err(err) => {
-                                log::debug!("voz nova: pacote ruim ({err:?})");
-                                continue;
-                            }
-                        }
-                    }
-                };
+            Aviso::Voz { de, tempo, dados } => {
+                let samples = incoming.entry(de).or_default().receive(tempo, &dados);
+                if samples.is_empty() {
+                    continue;
+                }
                 if level_db(&samples) > SPEAKING_DB {
                     loud.insert(de, Instant::now());
                 }
@@ -395,11 +397,10 @@ fn encode(frames: &mpsc::Receiver<Vec<f32>>, falante: &Falante, quality: Quality
             }
         }
         Quality::Opus => {
-            let mut encoder = new_encoder();
+            let mut encoder = Encoder::new();
             for frame in frames {
-                match encoder.encode(&frame, MAX_PACKET) {
-                    Ok(packet) => falante.falar(packet),
-                    Err(err) => log::warn!("voz nova: o Opus recusou um quadro ({err:?})"),
+                if let Some(packet) = encoder.encode(&frame) {
+                    falante.falar_trecho(packet, frame.len() as u64);
                 }
             }
         }
@@ -438,12 +439,112 @@ fn decode_pcm24(data: &[u8]) -> Option<Vec<f32>> {
     )
 }
 
-/// Só o CELT (o `encode`), em banda cheia: até 20 kHz, como a voz do LiveKit.
-fn new_encoder() -> ruopus::OpusEncoder {
-    let mut encoder = ruopus::OpusEncoder::new(1);
-    encoder.set_application(ruopus::Application::Audio);
-    encoder.set_bandwidth(ruopus::Bandwidth::FullBand);
-    encoder
+/// O Opus de quem fala: híbrido em banda cheia e o quadro anterior junto em cada pacote.
+struct Encoder {
+    opus: ruopus::OpusEncoder,
+    previous: Vec<u8>,
+}
+
+impl Encoder {
+    fn new() -> Self {
+        Self { opus: new_opus(), previous: Vec::new() }
+    }
+
+    /// O pacote do quadro, ou `None` se o Opus falhou nele (o quadro fica de fora).
+    fn encode(&mut self, frame: &[f32]) -> Option<Vec<u8>> {
+        // O `ruopus` documenta um pânico se o pacote não couber no orçamento; não aconteceu com
+        // nenhum sinal medido (ruído cheio, estouro, silêncio), mas, se acontecer, perde-se um
+        // quadro e não a chamada.
+        let opus = &mut self.opus;
+        let current = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            opus.encode_hybrid(frame, OPUS_BYTES)
+        })) {
+            Ok(Ok(packet)) => packet,
+            Ok(Err(err)) => {
+                log::warn!("voz nova: o Opus recusou um quadro ({err:?})");
+                return None;
+            }
+            Err(_) => {
+                log::warn!("voz nova: o Opus falhou num quadro; recomeçando o codificador");
+                self.opus = new_opus();
+                self.previous.clear();
+                return None;
+            }
+        };
+        let previous = std::mem::replace(&mut self.previous, current);
+        let mut packet = Vec::with_capacity(4 + previous.len() + self.previous.len());
+        packet.extend_from_slice(&RED_MAGIC);
+        packet.extend_from_slice(&u16::try_from(previous.len()).unwrap_or(0).to_le_bytes());
+        packet.extend_from_slice(&previous);
+        packet.extend_from_slice(&self.previous);
+        Some(packet)
+    }
+}
+
+fn new_opus() -> ruopus::OpusEncoder {
+    let mut opus = ruopus::OpusEncoder::new(1);
+    opus.set_application(ruopus::Application::Audio);
+    opus.set_bitrate(Some(OPUS_BITRATE));
+    opus.set_bandwidth(ruopus::Bandwidth::FullBand);
+    opus
+}
+
+/// Separa um pacote com redundância em (anterior, atual); `None` se não for um.
+fn split_red(data: &[u8]) -> Option<(&[u8], &[u8])> {
+    let body = data.strip_prefix(&RED_MAGIC)?;
+    let (len, rest) = body.split_first_chunk::<2>()?;
+    let len = usize::from(u16::from_le_bytes(*len));
+    (len < rest.len()).then(|| rest.split_at(len))
+}
+
+/// A voz que chega de uma pessoa: o decodificador e onde o relógio dela parou.
+#[derive(Default)]
+struct Incoming {
+    decoder: Option<ruopus::OpusDecoder>,
+    /// O relógio (48 kHz) do último quadro tocado.
+    last: Option<u64>,
+}
+
+impl Incoming {
+    /// As amostras a tocar por este pacote: os quadros que faltavam (do pacote anterior que veio
+    /// junto, ou inventados pelo Opus) e o dele. Vazio se o pacote atrasou ou não presta.
+    fn receive(&mut self, tempo: u64, data: &[u8]) -> Vec<f32> {
+        if let Some(samples) = decode_pcm24(data) {
+            self.last = None;
+            return samples;
+        }
+        let (previous, current) = split_red(data).unwrap_or((&[], data));
+        let frame = FRAME as u64;
+        let missing = match self.last {
+            Some(last) if tempo <= last => return Vec::new(),
+            Some(last) => (tempo - last) / frame - 1,
+            None => 0,
+        };
+        let decoder = self.decoder.get_or_insert_with(|| ruopus::OpusDecoder::new(1));
+        let mut out = Vec::new();
+        if (1..=MAX_CONCEAL).contains(&missing) {
+            for _ in 1..missing {
+                out.extend(decoder.decode_lost(FRAME));
+            }
+            if previous.is_empty() {
+                out.extend(decoder.decode_lost(FRAME));
+            } else {
+                match decoder.decode_packet(previous) {
+                    Ok(samples) => out.extend(samples),
+                    Err(_) => out.extend(decoder.decode_lost(FRAME)),
+                }
+            }
+        }
+        match decoder.decode_packet(current) {
+            Ok(samples) => out.extend(samples),
+            Err(err) => {
+                log::debug!("voz nova: pacote ruim ({err:?})");
+                return out;
+            }
+        }
+        self.last = Some(tempo);
+        out
+    }
 }
 
 /// O dispositivo salvo pelo id do Windows (o mesmo do LiveKit); sumiu ou `None`, o padrão.
@@ -734,10 +835,40 @@ mod tests {
         }
         assert_eq!(decode_pcm24(&pcm24(&[-1.0, 1.0])).unwrap(), [-1.0, 1.0]);
         // O nosso Opus é mono: o primeiro byte nunca tem o bit de estéreo, e nunca é 0xFF.
-        let mut encoder = new_encoder();
-        let packet = encoder.encode(&vec![0.1; FRAME], MAX_PACKET).unwrap();
-        assert_eq!(packet[0] & 0x04, 0);
+        let mut encoder = Encoder::new();
+        let packet = encoder.encode(&[0.1; FRAME]).unwrap();
         assert!(decode_pcm24(&packet).is_none());
+        let (previous, current) = split_red(&packet).unwrap();
+        assert!(previous.is_empty(), "o primeiro não tem anterior");
+        assert_eq!(current[0] & 0x04, 0);
+        assert!(split_red(current).is_none() && decode_pcm24(current).is_none());
+    }
+
+    /// Um tom em quadros de 20 ms.
+    fn tone(hz: f32) -> Vec<Vec<f32>> {
+        #[allow(clippy::cast_precision_loss)]
+        let tone: Vec<f32> = (0..FRAME * 25)
+            .map(|i| 0.3 * (i as f32 * hz * std::f32::consts::TAU / RATE as f32).sin())
+            .collect();
+        tone.chunks(FRAME).map(<[f32]>::to_vec).collect()
+    }
+
+    /// Codifica `frames`, entrega só os pacotes que `arrives` deixa e devolve o que tocou.
+    fn through(frames: &[Vec<f32>], arrives: impl Fn(usize) -> bool) -> Vec<f32> {
+        let mut encoder = Encoder::new();
+        let mut incoming = Incoming::default();
+        let mut out = Vec::new();
+        for (i, frame) in frames.iter().enumerate() {
+            let packet = encoder.encode(frame).unwrap();
+            assert_eq!(packet.len(), if i == 0 { 125 } else { 246 }, "48 kbps, com o anterior");
+            let current = split_red(&packet).unwrap().1;
+            let toc = ruopus::Toc::new(current[0]);
+            assert_eq!(toc.bandwidth(), ruopus::Bandwidth::FullBand, "banda cheia");
+            if arrives(i) {
+                out.extend(incoming.receive((i * FRAME) as u64 + 7, &packet));
+            }
+        }
+        out
     }
 
     #[test]
@@ -772,45 +903,47 @@ mod tests {
 
     #[test]
     fn the_voice_survives_the_opus_round_trip() {
-        let (tx, rx) = mpsc::channel();
-        #[allow(clippy::cast_precision_loss)]
-        let tone: Vec<f32> = (0..FRAME * 25)
-            .map(|i| 0.3 * (i as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin())
-            .collect();
-        for frame in tone.chunks(FRAME) {
-            tx.send(frame.to_vec()).unwrap();
-        }
-        drop(tx);
-        let mut encoder = new_encoder();
-        let mut decoder = ruopus::OpusDecoder::new(1);
-        let mut out = Vec::new();
-        for frame in rx {
-            let packet = encoder.encode(&frame, MAX_PACKET).unwrap();
-            assert!(packet.len() <= MAX_PACKET);
-            let toc = ruopus::Toc::new(packet[0]);
-            assert_eq!(toc.bandwidth(), ruopus::Bandwidth::FullBand, "banda cheia");
-            out.extend(decoder.decode_packet(&packet).unwrap());
-        }
-        assert_eq!(out.len(), tone.len());
-        let (sent, got) = (level_db(&tone[FRAME * 5..]), level_db(&out[FRAME * 5..]));
+        let frames = tone(440.0);
+        let out = through(&frames, |_| true);
+        let sent = frames.concat();
+        assert_eq!(out.len(), sent.len());
+        let (sent, got) = (level_db(&sent[FRAME * 5..]), level_db(&out[FRAME * 5..]));
         assert!((sent - got).abs() < 3.0, "{sent} dB enviados, {got} dB recebidos");
+    }
+
+    #[test]
+    fn a_lost_packet_comes_back_from_the_next_one() {
+        let frames = tone(440.0);
+        let whole = through(&frames, |_| true);
+        let lost_one = through(&frames, |i| i != 10);
+        assert_eq!(lost_one, whole, "o 10 veio dentro do 11, igual");
+        // Dois seguidos: o primeiro o Opus inventa, o segundo vem no seguinte; o tempo não anda.
+        let lost_two = through(&frames, |i| i != 10 && i != 11);
+        assert_eq!(lost_two.len(), whole.len());
+        let (got, want) = (level_db(&lost_two[FRAME * 10..]), level_db(&whole[FRAME * 10..]));
+        assert!((got - want).abs() < 1.0, "{got} dB, {want} dB");
+    }
+
+    #[test]
+    fn late_packets_are_dropped_and_old_opus_still_plays() {
+        let mut encoder = Encoder::new();
+        let mut incoming = Incoming::default();
+        let first = encoder.encode(&[0.1; FRAME]).unwrap();
+        let second = encoder.encode(&[0.1; FRAME]).unwrap();
+        assert_eq!(incoming.receive(1920, &second).len(), FRAME);
+        assert!(incoming.receive(960, &first).is_empty(), "chegou atrasado");
+        // As versões anteriores mandam o Opus sem a redundância.
+        let plain = new_opus().encode_hybrid(&[0.1; FRAME], OPUS_BYTES).unwrap();
+        assert_eq!(Incoming::default().receive(0, &plain).len(), FRAME);
     }
 
     #[test]
     fn the_highs_are_not_cut() {
         // Um tom de 14 kHz (o brilho do "s") chega inteiro; o híbrido cortava em 12 kHz e o
         // banda-larga em 8 kHz, e a voz ficava abafada.
-        #[allow(clippy::cast_precision_loss)]
-        let tone: Vec<f32> = (0..FRAME * 25)
-            .map(|i| 0.3 * (i as f32 * 14_000.0 * std::f32::consts::TAU / RATE as f32).sin())
-            .collect();
-        let mut encoder = new_encoder();
-        let mut decoder = ruopus::OpusDecoder::new(1);
-        let mut out = Vec::new();
-        for frame in tone.chunks(FRAME) {
-            let packet = encoder.encode(frame, MAX_PACKET).unwrap();
-            out.extend(decoder.decode_packet(&packet).unwrap());
-        }
+        let frames = tone(14_000.0);
+        let out = through(&frames, |_| true);
+        let tone = frames.concat();
         let (sent, got) = (level_db(&tone[FRAME * 5..]), level_db(&out[FRAME * 5..]));
         assert!((sent - got).abs() < 3.0, "{sent} dB enviados, {got} dB recebidos");
     }
