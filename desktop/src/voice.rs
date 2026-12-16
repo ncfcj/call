@@ -381,7 +381,12 @@ impl Call {
         self.mic_open = open;
     }
 
-    /// A sala, para começar a compartilhar.
+    /// Se dá para compartilhar a tela agora: conectado, pelo LiveKit ou pelo Nexus.
+    pub fn can_share(&self) -> bool {
+        self.handle.is_some()
+    }
+
+    /// A sala do LiveKit, para a câmera e a tela por ele.
     pub fn room(&self) -> Option<Arc<Room>> {
         self.handle.as_ref().and_then(Handle::livekit).map(|h| h.room.clone())
     }

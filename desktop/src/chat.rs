@@ -3694,9 +3694,10 @@ impl Chat {
     fn call_controls<'a>(&self, call: Option<&Call>, leave: Msg, tip: &'a str) -> Element<'a, Msg> {
         let [mic, sound] = voice_toggles(self.controls, 44.0);
         let sharing = call.is_some_and(Call::sharing);
-        let connected = call.is_some_and(|c| c.room().is_some());
-        let share = share_button(sharing, connected, 44.0);
-        let camera = camera_button(call.is_some_and(Call::camera_on), connected, 44.0);
+        // A tela vai pelo LiveKit ou pelo Nexus; a câmera, por enquanto, só pelo LiveKit.
+        let share = share_button(sharing, call.is_some_and(Call::can_share), 44.0);
+        let camera_ok = call.is_some_and(|c| c.room().is_some());
+        let camera = camera_button(call.is_some_and(Call::camera_on), camera_ok, 44.0);
         let mut controls = row![mic, sound, camera, share].spacing(8);
         if call.is_some_and(|c| c.watching.is_some()) {
             controls = controls
@@ -3952,7 +3953,7 @@ impl Chat {
             if call.guild.is_some() { "Ir para o servidor" } else { "Ir para a chamada" },
             tooltip::Position::Top,
         );
-        let share = share_button(call.sharing(), call.room().is_some(), 32.0);
+        let share = share_button(call.sharing(), call.can_share(), 32.0);
         let camera = camera_button(call.camera_on(), call.room().is_some(), 32.0);
         row![go, camera, share, hang_up(msg, leave, 32.0)]
             .spacing(6)
