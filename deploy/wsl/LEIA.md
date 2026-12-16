@@ -382,7 +382,8 @@ SSH do próprio Windows.
    Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub | Set-Clipboard
    ```
 
-   A parte `.pub` não é segredo: pode ir por e-mail ou chat até o servidor. A outra (`id_ed25519`)
+   A área de transferência é deste PC, não do servidor: leve a linha `.pub` até lá por e-mail ou
+   chat. Ela não é segredo. A outra (`id_ed25519`)
    nunca sai deste PC.
 
 2. **No servidor, no Ubuntu**, instale o SSH, cole a chave e feche a senha:
@@ -390,8 +391,9 @@ SSH do próprio Windows.
    ```bash
    sudo apt install -y openssh-server
    mkdir -p ~/.ssh && chmod 700 ~/.ssh
-   nano ~/.ssh/authorized_keys      # cole a linha "ssh-ed25519 ..." e salve (Ctrl+O, Ctrl+X)
+   echo 'ssh-ed25519 AAAA... Nilton-Desktop' >> ~/.ssh/authorized_keys   # a linha inteira do .pub
    chmod 600 ~/.ssh/authorized_keys
+   cat ~/.ssh/authorized_keys       # só as linhas ssh-ed25519, nada perdido
    sudo tee /etc/ssh/sshd_config.d/10-call.conf >/dev/null <<EOF
    Port 2222
    PasswordAuthentication no
