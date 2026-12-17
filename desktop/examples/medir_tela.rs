@@ -25,6 +25,8 @@
 mod loopback;
 #[path = "../src/memory.rs"]
 mod memory;
+#[path = "../src/nexus_screen.rs"]
+mod nexus_screen;
 #[path = "../src/screen.rs"]
 mod screen;
 #[path = "../src/video.rs"]
@@ -110,7 +112,10 @@ fn main() {
     let start = memory::private_bytes().map_or(0, memory::mb);
     println!("memória no começo: {start} MB");
     let (share, watched, host) = rt.block_on(setup(&o));
-    let preview = o.preview.then(|| share.preview.rtc_track());
+    let screen::Preview::LiveKit(track) = share.preview.clone() else {
+        unreachable!("o medidor compartilha pelo LiveKit")
+    };
+    let preview = o.preview.then(|| track.rtc_track());
     let _guard = rt.enter();
     rt.spawn(report(o.seconds, share.clone(), watched.clone(), host));
     let watched = watched.map(|t| t.rtc_track());
@@ -212,7 +217,8 @@ async fn report(
         );
         last = now;
         if begin.elapsed().as_secs() % 10 < 2 {
-            for stat in share.preview.get_stats().await.unwrap_or_default() {
+            let screen::Preview::LiveKit(track) = &share.preview else { continue };
+            for stat in track.get_stats().await.unwrap_or_default() {
                 if let RtcStats::OutboundRtp(o) = stat {
                     println!(
                         "   camada {} {}x{} {} fps, alvo {} kbps, limitada por {:?}",

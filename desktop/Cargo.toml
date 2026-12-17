@@ -35,6 +35,18 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav
 rfd = "0.17.2"
 # Opus (o .ogg das mensagens de voz do Discord), que o symphonia 0.5 não decodifica. Rust puro.
 ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
+# A voz nova (`voz=nexus` no config.txt). O repositório é privado: no CI entra pela deploy key
+# (segredo NEXUS_SSH); no PC, pelo git de quem compila (`git-fetch-with-cli` no .cargo/config.toml).
+# O cancelamento de eco (AEC3) e a supressão clássica de ruído da voz nova, em Rust puro (a porta
+# do processamento de áudio do WebRTC), e o RNNoise do modo Avançado (o mesmo do LiveKit).
+sonora = "0.3"
+nnnoiseless = { version = "0.5", default-features = false }
+# Troca de taxa de qualidade (FFT) na voz nova; o audioadapter é a interface de buffers dele.
+rubato = "5"
+audioadapter-buffers = "5"
+nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "87f8907668f10d06c9d0874d613fe8aa3afef87c", features = ["tls"] }
+# A tela pelo Nexus: H.264 por software (OpenH264) com o menor atraso.
+nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "87f8907668f10d06c9d0874d613fe8aa3afef87c" }
 
 # A sessão fica no Cofre de Credenciais do Windows.
 [target.'cfg(windows)'.dependencies]

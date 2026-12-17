@@ -10,6 +10,8 @@ wsl=$raiz/deploy/wsl
 tmp=$(mktemp -d)
 export COMPOSE_PROJECT_NAME=call-teste CALL_IMAGEM=call-server-teste CALL_PORTA=3999
 export CALL_ENV_DIR=$tmp/env
+# A chave de leitura do Nexus é a de verdade (o build baixa o repositório privado).
+export CALL_NEXUS_SSH=${CALL_NEXUS_SSH:-$HOME/call-env/nexus-deploy}
 falhas=0
 
 ok() { echo "  ok    $1"; }

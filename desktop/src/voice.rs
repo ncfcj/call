@@ -1,6 +1,9 @@
 //! Voz pelo SDK Rust do LiveKit, como o `web/src/voice.rs`. O microfone e a saída são os do
 //! Windows (WASAPI), pelo `PlatformAudio`, com o cancelamento de eco, o ganho e a redução de
 //! ruído do libwebrtc. O áudio dos outros toca sozinho na saída escolhida.
+//!
+//! A sala é a do Nexus ([`crate::nexus_voice`]), o padrão; com `voz=livekit` no config.txt, a do
+//! LiveKit.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -23,14 +26,18 @@ use livekit::{
             capture_denoise_slow_frames, capture_level_db, set_capture_denoise, set_capture_gated,
             set_capture_threshold_db, set_noise_suppression,
         },
-        prelude::RtcVideoTrack,
         stats::{DtlsTransportState, RtcStats},
     },
 };
+use nexus_cliente::TipoDePublicacao;
 use proto::{ChannelId, GuildId};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::{camera::Camera, screen::Share};
+use crate::{
+    camera::Camera,
+    nexus_voice,
+    screen::{Feed, Share},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -80,26 +87,64 @@ pub struct Prefs {
 /// A sala conectada. As mensagens do iced precisam ser `Clone`, daí o `Arc`.
 #[derive(Clone)]
 pub struct Handle {
-    room: Arc<Room>,
-    audio: PlatformAudio,
+    inner: Inner,
     /// Se o microfone saiu aberto da entrada.
     mic_open: bool,
+}
+
+#[derive(Clone)]
+enum Inner {
+    LiveKit(LiveKit),
+    Nexus(Arc<nexus_voice::Room>),
+}
+
+#[derive(Clone)]
+struct LiveKit {
+    room: Arc<Room>,
+    audio: PlatformAudio,
     /// Os eventos da sala, até a subscription pegá-los.
     events: Arc<Mutex<Option<UnboundedReceiver<RoomEvent>>>>,
 }
 
+/// Por onde a voz vai.
+#[derive(Debug, Clone)]
+pub enum Engine {
+    LiveKit,
+    /// A voz nova. Quem você é vai na lista da chamada (o Nexus só conta os outros).
+    Nexus {
+        identity: String,
+        name: String,
+    },
+}
+
 impl Handle {
+    fn livekit(&self) -> Option<&LiveKit> {
+        match &self.inner {
+            Inner::LiveKit(livekit) => Some(livekit),
+            Inner::Nexus(_) => None,
+        }
+    }
+
     /// Fecha a sala. Sem isso, os outros veem você na chamada até o LiveKit desistir.
     pub async fn close(self) {
-        let _ = self.room.close().await;
+        match self.inner {
+            Inner::LiveKit(livekit) => {
+                let _ = livekit.room.close().await;
+            }
+            Inner::Nexus(room) => room.close().await,
+        }
     }
 
     /// Espera a conexão de envio abrir. O `Room::connect` do SDK 0.12 só espera a de recepção, e
     /// o `publish_track` não espera nenhuma: sem esta conferência, quem não consegue enviar
     /// (firewall, antivírus, rede) via "Voz conectada" e ninguém o ouvia.
     pub async fn uplink(self) -> bool {
+        let livekit = match self.inner {
+            Inner::LiveKit(livekit) => livekit,
+            Inner::Nexus(room) => return room.uplink().await,
+        };
         for _ in 0..UPLINK_WAIT_SECS {
-            if let Ok(stats) = self.room.get_stats().await
+            if let Ok(stats) = livekit.room.get_stats().await
                 && stats.publisher_stats.iter().any(|s| {
                     matches!(s, RtcStats::Transport(t)
                         if t.transport.dtls_state == Some(DtlsTransportState::Connected))
@@ -158,6 +203,22 @@ pub struct Call {
     camera: Option<Camera>,
     /// De quem é a tela que você assiste (identidade). Só ela é baixada.
     pub watching: Option<String>,
+    /// A conexão com o Nexus caiu sem você sair: o app está entrando de novo sozinho.
+    pub rejoin: Option<Rejoin>,
+}
+
+/// A volta para a sala do Nexus depois de a conexão cair. A chamada continua na tela, como
+/// "reconectando", até a sala nova abrir.
+#[derive(Debug)]
+pub struct Rejoin {
+    /// Quando caiu a primeira vez.
+    pub since: std::time::Instant,
+    /// Quantas tentativas já foram.
+    pub attempt: u32,
+    /// A tela que estava no ar (fonte, com som, qualidade), para voltar a transmitir.
+    pub share: Option<(crate::screen::Source, bool, crate::screen::Quality)>,
+    /// A câmera estava ligada: liga de novo.
+    pub camera: bool,
 }
 
 impl Call {
@@ -176,6 +237,23 @@ impl Call {
             share: None,
             camera: None,
             watching: None,
+            rejoin: None,
+        }
+    }
+
+    /// A conexão caiu sem você sair: solta a sala antiga (a tela dela para) e espera a da sessão
+    /// `session`, com a chamada ainda na tela. Devolve o fechamento da sala antiga.
+    pub fn drop_room(&mut self, session: u64) -> impl Future<Output = ()> + Send + 'static {
+        self.session = session;
+        self.status = Status::Reconnecting;
+        self.speaking.clear();
+        self.set_share(None);
+        self.set_camera(None);
+        let handle = self.handle.take();
+        async move {
+            if let Some(handle) = handle {
+                handle.close().await;
+            }
         }
     }
 
@@ -189,6 +267,14 @@ impl Call {
     /// Relê quem está na sala e aplica o deaf e o volume de cada um, inclusive a quem entrou.
     pub fn refresh(&mut self, deafened: bool, volumes: &Volumes) {
         let Some(handle) = &self.handle else { return };
+        let handle = match &handle.inner {
+            Inner::LiveKit(livekit) => livekit,
+            Inner::Nexus(room) => {
+                let room = room.clone();
+                self.refresh_nexus(&room, deafened, volumes);
+                return;
+            }
+        };
         // A janela compartilhada fechou: a thread já tirou a faixa.
         self.share = self.share.take().filter(Share::live);
         // A câmera parou sozinha (tirada do USB, bloqueada no Windows): idem.
@@ -272,19 +358,83 @@ impl Call {
         self.remote_audio = remote_audio;
     }
 
+    /// O [`Call::refresh`] da voz nova. O microfone dos outros sempre aparece aberto (o Nexus
+    /// ainda não conta o mute).
+    fn refresh_nexus(&mut self, room: &nexus_voice::Room, deafened: bool, volumes: &Volumes) {
+        // A janela compartilhada fechou: a thread já tirou a tela.
+        self.share = self.share.take().filter(Share::live);
+        room.set_gains(deafened, |key| gain(volumes, key));
+        let (identity, name) = room.me();
+        let mut list = vec![Participant {
+            identity,
+            name,
+            local: true,
+            mic: self.mic_open,
+            screen: self.share.is_some(),
+            screen_audio: self.share.as_ref().is_some_and(|s| s.audio),
+            camera: self.camera_on(),
+        }];
+        list.extend(room.people().into_iter().map(|p| {
+            let has = |tipo| p.publicacoes.iter().any(|x| x.tipo == tipo);
+            Participant {
+                screen: has(TipoDePublicacao::Tela),
+                camera: has(TipoDePublicacao::Camera),
+                screen_audio: has(TipoDePublicacao::SomDaTela),
+                name: if p.nome.is_empty() { p.identidade.clone() } else { p.nome },
+                identity: p.identidade,
+                local: false,
+                mic: true,
+            }
+        }));
+        // Quem você assistia parou de compartilhar (ou saiu).
+        if let Some(who) = &self.watching
+            && !list.iter().any(|p| &p.identity == who && p.screen)
+        {
+            self.watching = None;
+        }
+        self.participants = list;
+    }
+
+    /// A sala do Nexus, para começar a compartilhar por ela.
+    pub fn nexus_room(&self) -> Option<Arc<nexus_voice::Room>> {
+        match &self.handle.as_ref()?.inner {
+            Inner::Nexus(room) => Some(room.clone()),
+            Inner::LiveKit(_) => None,
+        }
+    }
+
+    /// De onde descem os quadros da tela que você assiste, com uma chave que muda quando a
+    /// fonte muda. No Nexus, também liga o decodificador (só o da tela assistida trabalha).
+    pub fn watched_feed(&self) -> Option<(String, crate::screen::Feed)> {
+        if let Some(room) = self.nexus_room() {
+            let tap = room.watch(self.watching.as_deref());
+            let who = self.watching.clone()?;
+            return Some((format!("nexus-{who}"), crate::screen::Feed::Tap(tap?)));
+        }
+        self.watched_track()
+            .map(|(sid, track)| (sid, crate::screen::Feed::LiveKit(track.rtc_track())))
+    }
+
     /// Abre ou fecha o microfone pela porta do patch em `vendor/` (issue 04): a captura e a faixa
     /// ficam sempre ligadas. Mutar a faixa deixava chiando, e parar a captura deixava um chiado
     /// curto a cada volta. Os outros veem o mute pelo servidor.
     pub fn set_mic(&mut self, open: bool) {
-        if self.handle.is_some() {
-            set_capture_gated(!open);
-            self.mic_open = open;
+        match self.handle.as_ref().map(|h| &h.inner) {
+            Some(Inner::LiveKit(_)) => set_capture_gated(!open),
+            Some(Inner::Nexus(room)) => room.set_mic(open),
+            None => return,
         }
+        self.mic_open = open;
     }
 
-    /// A sala, para começar a compartilhar.
+    /// Se dá para compartilhar a tela agora: conectado, pelo LiveKit ou pelo Nexus.
+    pub fn can_share(&self) -> bool {
+        self.handle.is_some()
+    }
+
+    /// A sala do LiveKit, para a câmera e a tela por ele.
     pub fn room(&self) -> Option<Arc<Room>> {
-        self.handle.as_ref().map(|h| h.room.clone())
+        self.handle.as_ref().and_then(Handle::livekit).map(|h| h.room.clone())
     }
 
     pub fn sharing(&self) -> bool {
@@ -303,18 +453,39 @@ impl Call {
         }
     }
 
+    /// Dá para ligar a câmera: na sala do LiveKit ou na do Nexus.
+    pub fn can_film(&self) -> bool {
+        self.handle.is_some()
+    }
+
     pub fn camera_on(&self) -> bool {
         self.camera.as_ref().is_some_and(Camera::live)
     }
 
     /// As câmeras para desenhar nos blocos: a identidade de cada pessoa, uma chave que muda com a
-    /// faixa, a faixa e se aparece espelhada (só a sua).
-    pub fn camera_tracks(&self) -> Vec<(String, String, RtcVideoTrack, bool)> {
+    /// faixa, de onde descem os quadros e se é a sua (espelhada). No Nexus, também liga os
+    /// decodificadores das câmeras dos outros.
+    pub fn camera_tracks(&self) -> Vec<(String, String, Feed, bool)> {
         let Some(handle) = &self.handle else { return Vec::new() };
         let mut list = Vec::new();
-        if let Some(camera) = self.camera.as_ref().filter(|c| c.live()) {
+        let own = self.camera.as_ref().filter(|c| c.live());
+        let handle = match &handle.inner {
+            Inner::Nexus(room) => {
+                let (me, _) = room.me();
+                if let Some(camera) = own {
+                    list.push((me, format!("own-{}", camera.sid), camera.preview.feed(), true));
+                }
+                for (identity, id, tap) in room.cameras() {
+                    let key = format!("nexus-{identity}-{id}");
+                    list.push((identity, key, Feed::Tap(tap), false));
+                }
+                return list;
+            }
+            Inner::LiveKit(livekit) => livekit,
+        };
+        if let Some(camera) = own {
             let me = handle.room.local_participant().identity().to_string();
-            list.push((me, format!("own-{}", camera.sid), camera.preview.rtc_track(), true));
+            list.push((me, format!("own-{}", camera.sid), camera.preview.feed(), true));
         }
         for remote in handle.room.remote_participants().values() {
             let identity = remote.identity().to_string();
@@ -324,7 +495,7 @@ impl Call {
                     && let Some(RemoteTrack::Video(track)) = publication.track()
                 {
                     let key = format!("{identity}-{}", publication.sid());
-                    list.push((identity.clone(), key, track.rtc_track(), false));
+                    list.push((identity.clone(), key, Feed::LiveKit(track.rtc_track()), false));
                 }
             }
         }
@@ -351,7 +522,7 @@ impl Call {
     /// A publicação da tela que você assiste: o tamanho que o host manda e a escolha da camada.
     pub fn watched_publication(&self) -> Option<RemoteTrackPublication> {
         let who = self.watching.as_deref()?;
-        let handle = self.handle.as_ref()?;
+        let handle = self.handle.as_ref()?.livekit()?;
         let remote = handle
             .room
             .remote_participants()
@@ -364,7 +535,7 @@ impl Call {
     }
 
     pub fn audio(&self) -> Option<&PlatformAudio> {
-        self.handle.as_ref().map(|h| &h.audio)
+        self.handle.as_ref().and_then(Handle::livekit).map(|h| &h.audio)
     }
 
     pub fn close(self) -> impl Future<Output = ()> + Send + 'static {
@@ -387,9 +558,20 @@ impl Call {
             Some(handle) => Subscription::run_with(
                 Key { session: self.session, handle: handle.clone() },
                 |key| {
-                    let events = key.handle.events.lock().unwrap().take();
+                    let events = match &key.handle.inner {
+                        Inner::LiveKit(livekit) => {
+                            livekit.events.lock().unwrap().take().map(Events::LiveKit)
+                        }
+                        Inner::Nexus(room) => room.take_events().map(Events::Nexus),
+                    };
                     stream::unfold(events, |events| async move {
-                        let mut events = events?;
+                        let mut events = match events? {
+                            Events::LiveKit(events) => events,
+                            Events::Nexus(mut events) => {
+                                let event = events.recv().await?;
+                                return Some((event, Some(Events::Nexus(events))));
+                            }
+                        };
                         loop {
                             let event = match events.recv().await? {
                                 RoomEvent::ActiveSpeakersChanged { speakers } => Event::Speakers(
@@ -411,7 +593,7 @@ impl Call {
                                 | RoomEvent::ParticipantNameChanged { .. } => Event::Changed,
                                 _ => continue,
                             };
-                            return Some((event, Some(events)));
+                            return Some((event, Some(Events::LiveKit(events))));
                         }
                     })
                 },
@@ -437,6 +619,12 @@ fn gain(volumes: &Volumes, identity: &str) -> f64 {
     f64::from(volumes.get(identity).copied().unwrap_or(100).min(VOLUME_MAX)) / 100.0
 }
 
+/// Os eventos de cada tipo de sala, até a subscription pegá-los.
+enum Events {
+    LiveKit(UnboundedReceiver<RoomEvent>),
+    Nexus(UnboundedReceiver<Event>),
+}
+
 /// Uma subscription por sala.
 struct Key {
     session: u64,
@@ -453,6 +641,47 @@ impl Hash for Key {
 /// quadros são descartados; sempre aberto e no Push-to-Talk, tudo passa.
 pub fn set_input_mode(mode: InputMode) {
     set_capture_threshold_db(f32::from(mode.gate_db()));
+    nexus_voice::set_threshold_db(mode.gate_db());
+}
+
+/// Por onde a voz passa, na tela de Voz. Vale na próxima entrada numa sala. No config.txt, o
+/// LiveKit é a linha `voz=livekit` (sem ela, o Nexus).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VoiceServer {
+    #[default]
+    Nexus,
+    LiveKit,
+}
+
+impl VoiceServer {
+    pub const ALL: [Self; 2] = [Self::Nexus, Self::LiveKit];
+
+    pub fn from_saved(livekit: bool) -> Self {
+        if livekit { Self::LiveKit } else { Self::Nexus }
+    }
+
+    pub fn is_nexus(self) -> bool {
+        self == Self::Nexus
+    }
+
+    /// A explicação embaixo da escolha.
+    pub fn help(self) -> &'static str {
+        match self {
+            Self::Nexus => {
+                "O padrão: o nosso servidor de mídia, com voz e tela. Voz em banda cheia (~200 kbps por pessoa falando), com cancelamento de eco e de ruído, que aguenta perda de pacotes. A câmera ainda não."
+            }
+            Self::LiveKit => "Opcional: o servidor de voz antigo, com voz, tela e câmera.",
+        }
+    }
+}
+
+impl fmt::Display for VoiceServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::LiveKit => "LiveKit",
+            Self::Nexus => "Nexus",
+        })
+    }
 }
 
 /// O cancelamento de ruído do microfone (spec `cancelamento-de-ruido`), `noise=` no config.txt.
@@ -497,11 +726,17 @@ impl fmt::Display for NoiseMode {
 pub fn set_noise_mode(mode: NoiseMode) {
     set_capture_denoise(mode == NoiseMode::Advanced);
     set_noise_suppression(mode == NoiseMode::Standard);
+    crate::mic_cleaner::set_noise(match mode {
+        NoiseMode::Off => crate::mic_cleaner::Noise::Off,
+        NoiseMode::Standard => crate::mic_cleaner::Noise::Standard,
+        NoiseMode::Advanced => crate::mic_cleaner::Noise::Advanced,
+    });
 }
 
-/// Quadros que passaram de 5 ms no RNNoise desde que o app abriu.
+/// Quadros que passaram de 5 ms no RNNoise (o do LiveKit e a limpeza da voz nova) desde que o
+/// app abriu.
 pub fn denoise_slow_frames() -> u32 {
-    capture_denoise_slow_frames()
+    capture_denoise_slow_frames().saturating_add(crate::mic_cleaner::slow_frames())
 }
 
 /// Decide a volta automática para o Padrão: o RNNoise atrasando a thread de áudio em
@@ -533,11 +768,30 @@ impl Overload {
 
 /// O nível do microfone na chamada, em dBFS, medido na porta (antes do mute e do limiar).
 pub fn mic_level_db() -> f32 {
+    if nexus_voice::active() {
+        return nexus_voice::mic_level_db();
+    }
     capture_level_db()
 }
 
-/// Pede o token, abre o microfone e entra na sala.
+/// Pede o token, abre o microfone e entra na sala, pelo LiveKit ou pelo Nexus.
 pub async fn connect(
+    api: ApiClient,
+    channel: ChannelId,
+    mic_open: bool,
+    prefs: Prefs,
+    engine: Engine,
+) -> Result<Handle, String> {
+    match engine {
+        Engine::LiveKit => Box::pin(connect_livekit(api, channel, mic_open, prefs)).await,
+        Engine::Nexus { identity, name } => {
+            let room = nexus_voice::connect(api, channel, mic_open, prefs, identity, name).await?;
+            Ok(Handle { inner: Inner::Nexus(Arc::new(room)), mic_open })
+        }
+    }
+}
+
+async fn connect_livekit(
     api: ApiClient,
     channel: ChannelId,
     mic_open: bool,
@@ -567,7 +821,8 @@ pub async fn connect(
         return Err(format!("o microfone não abriu ({err})"));
     }
     log::info!("voz: conectado");
-    Ok(Handle { room: Arc::new(room), audio, mic_open, events: Arc::new(Mutex::new(Some(events))) })
+    let events = Arc::new(Mutex::new(Some(events)));
+    Ok(Handle { inner: Inner::LiveKit(LiveKit { room: Arc::new(room), audio, events }), mic_open })
 }
 
 /// Sem resposta do LiveKit em 20 s, desiste em vez de ficar conectando para sempre.
@@ -642,6 +897,10 @@ mod tests {
         }
         assert_eq!(NoiseMode::decode("x"), None);
         assert_eq!(NoiseMode::default(), NoiseMode::Advanced);
+        for server in VoiceServer::ALL {
+            assert_eq!(VoiceServer::from_saved(!server.is_nexus()), server);
+        }
+        assert!(VoiceServer::default().is_nexus(), "sem escolha, o Nexus");
     }
 
     #[test]

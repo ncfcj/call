@@ -1,7 +1,8 @@
 //! Câmera na chamada (`.scratch/chamada-de-video`). O SDK do LiveKit não abre câmera: a captura é
-//! a do Media Foundation do Windows (`mf`), numa thread que entrega os quadros, em I420, ao
-//! `NativeVideoSource` da faixa `Camera`, numa camada só (sem simulcast), com o bitrate da regra da
-//! tela (`screen`).
+//! a do Media Foundation do Windows (`mf`), numa thread que entrega os quadros, em I420, a um
+//! destino (`Sink`): no LiveKit, o `NativeVideoSource` da faixa `Camera`; no Nexus, o codificador
+//! H.264 do [`crate::nexus_screen`], que manda pela [`Filmadora`]. Numa camada só (sem simulcast),
+//! com o bitrate da regra da tela (`screen`).
 // Fora do Windows não há câmera: a captura e a escolha do formato só servem aos testes.
 #![cfg_attr(not(windows), allow(dead_code, reason = "a câmera só existe no Windows"))]
 
@@ -9,9 +10,10 @@ use std::{
     cmp::Reverse,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
+    time::Instant,
 };
 
 use livekit::{
@@ -19,12 +21,18 @@ use livekit::{
     prelude::{LocalTrack, LocalVideoTrack, Room, TrackSource},
     webrtc::{
         native::yuv_helper,
-        video_frame::I420Buffer,
-        video_source::{RtcVideoSource, native::NativeVideoSource},
+        video_frame::{I420Buffer, VideoBuffer},
+        video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
     },
 };
 
-use crate::screen;
+use nexus_cliente::Filmadora;
+
+use crate::{
+    nexus_screen,
+    screen::{self, Preview},
+    video::{Frame, Tap},
+};
 
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "a câmera só existe como COM do Media Foundation")]
@@ -132,8 +140,60 @@ pub struct Camera {
     stop: Arc<AtomicBool>,
     /// Muda a cada vez que liga: a prévia troca junto.
     pub sid: String,
-    /// A sua faixa de câmera, para a prévia no seu bloco.
-    pub preview: LocalVideoTrack,
+    /// A prévia no seu bloco: a faixa do LiveKit (espelhada por quem desenha) ou, no Nexus, a
+    /// captura entregando direto (já espelhada).
+    pub preview: Preview,
+}
+
+/// A câmera publicada no Nexus, do jeito que a captura precisa: por onde mandar, quando o próximo
+/// quadro deve ser chave e o que fazer ao parar (tirar a câmera da sala). A sala é do
+/// `nexus_voice`; aqui não se sabe dela.
+pub struct NexusLink {
+    pub filmadora: Filmadora,
+    pub keyframe: Arc<AtomicBool>,
+    pub on_end: Box<dyn FnOnce() + Send>,
+}
+
+/// Para onde vão os quadros da câmera.
+enum Sink {
+    LiveKit(NativeVideoSource),
+    /// Codifica na própria thread da captura; a prévia (espelhada) vai direto à `Slot`.
+    Nexus {
+        sender: Box<nexus_screen::Sender>,
+        preview: Tap,
+        last_preview: Option<Instant>,
+    },
+}
+
+impl Sink {
+    fn push(&mut self, i420: I420Buffer) {
+        match self {
+            Self::LiveKit(video) => {
+                use livekit::webrtc::video_frame::{VideoFrame, VideoRotation};
+                video.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, i420));
+            }
+            Self::Nexus { sender, preview, last_preview } => {
+                let (sy, su, _) = i420.strides();
+                let (y, u, v) = i420.data();
+                match nexus_video::Quadro::i420(
+                    i420.width(),
+                    i420.height(),
+                    (y, u, v),
+                    (sy as usize, su as usize),
+                ) {
+                    Ok(quadro) => sender.send(&quadro),
+                    Err(err) => log::debug!("câmera: quadro recusado ({err})"),
+                }
+                let now = Instant::now();
+                if preview.wanted()
+                    && last_preview.is_none_or(|t| now.duration_since(t) >= screen::PREVIEW_GAP)
+                {
+                    *last_preview = Some(now);
+                    let _ = preview.put(Frame::LiveKit(screen::mirror(&i420)));
+                }
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for Camera {
@@ -153,10 +213,19 @@ impl Camera {
     }
 }
 
-/// O que a thread da captura entrega ao começar: a fonte de vídeo e o formato da câmera.
-type Ready = Result<(NativeVideoSource, Format), String>;
+/// O que a thread da captura entrega ao começar: a fonte de vídeo do LiveKit (no Nexus, nada) e o
+/// formato da câmera.
+type Ready = Result<(Option<NativeVideoSource>, Format), String>;
 
-/// Liga a câmera `device` (ou a primeira, se ela sumiu) e publica a faixa na sala.
+/// Espera a thread da captura começar.
+async fn ready(rx: mpsc::Receiver<Ready>) -> Ready {
+    tokio::task::spawn_blocking(move || rx.recv())
+        .await
+        .map_err(|err| err.to_string())?
+        .map_err(|_| "a câmera não começou".to_owned())?
+}
+
+/// Liga a câmera `device` (ou a primeira, se ela sumiu) e publica a faixa na sala do LiveKit.
 pub async fn start(room: Arc<Room>, device: Option<String>) -> Result<Camera, String> {
     let stop = Arc::new(AtomicBool::new(false));
     let sids = Arc::new(Mutex::new(Vec::new()));
@@ -164,12 +233,22 @@ pub async fn start(room: Arc<Room>, device: Option<String>) -> Result<Camera, St
     let rt = tokio::runtime::Handle::current();
     {
         let (stop, sids, room) = (stop.clone(), sids.clone(), room.clone());
-        std::thread::spawn(move || capture(device, &stop, &ready_tx, &rt, &room, &sids));
+        std::thread::spawn(move || {
+            // A fonte de vídeo do SDK cria uma tarefa do tokio: fora do runtime, entra em pânico.
+            let sink = |format: Format| {
+                let _runtime = rt.enter();
+                Ok(Sink::LiveKit(NativeVideoSource::new(
+                    VideoResolution { width: format.width, height: format.height },
+                    false,
+                )))
+            };
+            capture(device, &stop, &ready_tx, sink);
+            rt.block_on(screen::unpublish(&room, &sids));
+            log::info!("câmera: desligada");
+        });
     }
-    let (video, format) = tokio::task::spawn_blocking(move || ready_rx.recv())
-        .await
-        .map_err(|err| err.to_string())?
-        .map_err(|_| "a câmera não começou".to_owned())??;
+    let (video, format) = ready(ready_rx).await?;
+    let video = video.ok_or("a câmera não começou")?;
     let size = (format.width, format.height);
     let fps = format.fps.clamp(1, MAX_FPS);
     let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(video));
@@ -193,12 +272,17 @@ pub async fn start(room: Arc<Room>, device: Option<String>) -> Result<Camera, St
         }
     };
     sids.lock().unwrap().push(sid.clone());
-    let camera = Camera { stop, sid, preview: track };
+    let camera = Camera { stop, sid, preview: Preview::LiveKit(track) };
     // Parou enquanto publicava: a thread já saiu sem ver a faixa.
     if !camera.live() {
         screen::unpublish(&room, &sids).await;
         return Err("a câmera parou".into());
     }
+    log_started(format);
+    Ok(camera)
+}
+
+fn log_started(format: Format) {
     log::info!(
         "câmera: ligada em {}x{} a {} fps ({:?})",
         format.width,
@@ -206,30 +290,54 @@ pub async fn start(room: Arc<Room>, device: Option<String>) -> Result<Camera, St
         format.fps,
         format.pixel
     );
-    Ok(camera)
 }
 
-/// A thread da captura: abre a câmera, cria a fonte de vídeo do tamanho dela e entrega cada quadro
-/// até mandarem parar ou a câmera sumir, e aí solta a câmera e tira a faixa da sala.
+/// Liga a câmera `device` (ou a primeira, se ela sumiu) e manda pelo Nexus (`link`).
+pub async fn start_nexus(link: NexusLink, device: Option<String>) -> Result<Camera, String> {
+    let NexusLink { filmadora, keyframe, on_end } = link;
+    let stop = Arc::new(AtomicBool::new(false));
+    let preview = Tap::default();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    {
+        let (stop, preview) = (stop.clone(), preview.clone());
+        std::thread::spawn(move || {
+            let sink = |format: Format| {
+                let fps = format.fps.clamp(1, MAX_FPS);
+                let sender = nexus_screen::Sender::new(
+                    nexus_screen::Out::Camera(filmadora),
+                    keyframe,
+                    screen::bitrate((format.width, format.height), fps),
+                    fps,
+                )?;
+                Ok(Sink::Nexus { sender: Box::new(sender), preview, last_preview: None })
+            };
+            capture(device, &stop, &ready_tx, sink);
+            on_end();
+            log::info!("câmera: desligada");
+        });
+    }
+    let (_, format) = ready(ready_rx).await?;
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let sid = format!("nexus-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    log_started(format);
+    Ok(Camera { stop, sid, preview: Preview::Nexus(preview) })
+}
+
+/// A thread da captura: abre a câmera, cria o destino (`sink`) do tamanho dela e entrega cada
+/// quadro até mandarem parar ou a câmera sumir. Quem chamou solta a câmera da sala depois.
 #[cfg(windows)]
 fn capture(
     device: Option<String>,
-    stop: &Arc<AtomicBool>,
+    stop: &AtomicBool,
     ready: &mpsc::Sender<Ready>,
-    rt: &tokio::runtime::Handle,
-    room: &Room,
-    sids: &Mutex<Vec<String>>,
+    sink: impl FnOnce(Format) -> Result<Sink, String>,
 ) {
-    use std::time::{Duration, Instant};
-
-    use livekit::webrtc::{
-        video_frame::{VideoFrame, VideoRotation},
-        video_source::VideoResolution,
-    };
+    use std::time::Duration;
 
     let mut reader = match mf::Reader::open(device.as_deref(), best) {
         Ok(reader) => reader,
         Err(err) => {
+            stop.store(true, Ordering::Relaxed);
             let _ = ready.send(Err(err));
             return;
         }
@@ -237,13 +345,19 @@ fn capture(
     let format = reader.format;
     log::info!("câmera: {}", reader.device.name);
     let size = (format.width, format.height);
-    // A fonte de vídeo do SDK cria uma tarefa do tokio: fora do runtime, entra em pânico.
-    let video = {
-        let _runtime = rt.enter();
-        NativeVideoSource::new(VideoResolution { width: size.0, height: size.1 }, false)
+    let mut sink = match sink(format) {
+        Ok(sink) => sink,
+        Err(err) => {
+            stop.store(true, Ordering::Relaxed);
+            let _ = ready.send(Err(err));
+            return;
+        }
     };
-    let _ = ready.send(Ok((video.clone(), format)));
-    // Uma câmera acima de 30 fps (só quando não anuncia outro formato) manda quadros de sobra.
+    let video = match &sink {
+        Sink::LiveKit(video) => Some(video.clone()),
+        Sink::Nexus { .. } => None,
+    };
+    let _ = ready.send(Ok((video, format)));
     let gap = Duration::from_secs(1) / (MAX_FPS + MAX_FPS / 5);
     let mut last: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
@@ -253,7 +367,7 @@ fn capture(
             }
             last = Some(Instant::now());
             if let Some(i420) = i420_of_nv12(data, stride, size) {
-                video.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, i420));
+                sink.push(i420);
             }
         });
         if let Err(err) = got {
@@ -261,19 +375,14 @@ fn capture(
             stop.store(true, Ordering::Relaxed);
         }
     }
-    drop(reader);
-    rt.block_on(screen::unpublish(room, sids));
-    log::info!("câmera: desligada");
 }
 
 #[cfg(not(windows))]
 fn capture(
     _device: Option<String>,
-    stop: &Arc<AtomicBool>,
+    stop: &AtomicBool,
     ready: &mpsc::Sender<Ready>,
-    _rt: &tokio::runtime::Handle,
-    _room: &Room,
-    _sids: &Mutex<Vec<String>>,
+    _sink: impl FnOnce(Format) -> Result<Sink, String>,
 ) {
     stop.store(true, Ordering::Relaxed);
     let _ = ready.send(Err("a câmera só funciona no Windows".into()));

@@ -17,20 +17,52 @@ use std::{
     },
 };
 
+use iced::futures::{Stream, stream};
 use iced::{
     Rectangle, mouse,
     wgpu::{self, util::DeviceExt},
     widget::shader::{self, Viewport},
 };
 use livekit::webrtc::video_frame::{I420Buffer, VideoBuffer};
+use nexus_video::Imagem;
 use tokio::sync::Notify;
+
+/// Um quadro I420 para desenhar: do LiveKit ou do decodificador do Nexus.
+pub enum Frame {
+    LiveKit(I420Buffer),
+    Nexus(Imagem),
+}
+
+impl Frame {
+    pub fn size(&self) -> (u32, u32) {
+        match self {
+            Self::LiveKit(f) => (f.width(), f.height()),
+            Self::Nexus(f) => (f.largura(), f.altura()),
+        }
+    }
+
+    /// Os três planos e o passo de cada um.
+    fn planes(&self) -> [(&[u8], u32); 3] {
+        match self {
+            Self::LiveKit(f) => {
+                let (sy, su, sv) = f.strides();
+                let (y, u, v) = f.data();
+                [(y, sy), (u, su), (v, sv)]
+            }
+            Self::Nexus(f) => {
+                let (w, cw) = (f.largura(), f.largura().div_ceil(2));
+                [(f.y(), w), (f.u(), cw), (f.v(), cw)]
+            }
+        }
+    }
+}
 
 /// O quadro mais novo de uma tela. Quem recebe [`put`](Slot::put) e espera
 /// [`wait_shown`](Slot::wait_shown) antes de mandar o próximo: nunca há mais de um quadro
 /// esperando a GPU, e se ela atrasa, o SDK pula quadros em vez de acumular.
 pub struct Slot {
     id: u64,
-    frame: Mutex<Option<I420Buffer>>,
+    frame: Mutex<Option<Frame>>,
     generation: AtomicU64,
     shown: Notify,
 }
@@ -52,10 +84,12 @@ impl Slot {
         })
     }
 
-    /// Troca o quadro guardado pelo `frame` (o de antes, se não foi desenhado, cai).
-    pub fn put(&self, frame: I420Buffer) {
-        *self.frame.lock().unwrap() = Some(frame);
+    /// Troca o quadro guardado pelo `frame` (o de antes, se não foi desenhado, cai) e devolve o
+    /// de antes, para quem quiser reaproveitar os buffers dele.
+    pub fn put(&self, frame: Frame) -> Option<Frame> {
+        let old = self.frame.lock().unwrap().replace(frame);
         self.generation.fetch_add(1, Ordering::Release);
+        old
     }
 
     /// Espera a GPU receber o último quadro posto.
@@ -66,6 +100,53 @@ impl Slot {
     /// Avisa que o último quadro posto já foi usado (a GPU o recebeu): libera o próximo.
     pub fn mark_shown(&self) {
         self.shown.notify_one();
+    }
+}
+
+/// A ponta de um produtor de quadros que não espera ninguém (o decodificador do Nexus, a
+/// captura da prévia): quem desenha [`liga`](Tap::attach) uma `Slot` e recebe o tamanho de cada
+/// quadro posto nela. Ninguém ligado, o produtor nem precisa trabalhar ([`Tap::wanted`]). Nada
+/// acumula: a `Slot` guarda só o mais novo, e o aviso de quadro novo espera no máximo um.
+#[derive(Clone, Default)]
+pub struct Tap(Arc<Mutex<Option<Attached>>>);
+
+/// A `Slot` ligada a um [`Tap`] e o aviso de quadro novo para quem desenha.
+type Attached = (Arc<Slot>, tokio::sync::mpsc::Sender<(u32, u32)>);
+
+impl fmt::Debug for Tap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("video::Tap")
+    }
+}
+
+impl Tap {
+    /// Liga `slot` (a de antes sai) e devolve os tamanhos dos quadros que chegam nela. Largar o
+    /// stream desliga.
+    pub fn attach(&self, slot: Arc<Slot>) -> impl Stream<Item = (u32, u32)> + Send + use<> {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        *self.0.lock().unwrap() = Some((slot, tx));
+        stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|size| (size, rx)) })
+    }
+
+    /// Alguém está desenhando.
+    pub fn wanted(&self) -> bool {
+        self.0.lock().unwrap().as_ref().is_some_and(|(_, tx)| !tx.is_closed())
+    }
+
+    /// Põe o quadro na `Slot` ligada e devolve o que estava nela (para reaproveitar). Ninguém
+    /// ligado, devolve o próprio quadro.
+    pub fn put(&self, frame: Frame) -> Option<Frame> {
+        let mut guard = self.0.lock().unwrap();
+        let Some((slot, tx)) = guard.as_ref() else { return Some(frame) };
+        if tx.is_closed() {
+            *guard = None;
+            return Some(frame);
+        }
+        let size = frame.size();
+        let old = slot.put(frame);
+        // Cheio: o iced ainda não desenhou o anterior; o mais novo já está na `Slot`.
+        let _ = tx.try_send(size);
+        old
     }
 }
 
@@ -276,11 +357,10 @@ impl Pipeline {
 }
 
 /// Sobe o `frame` para as texturas de `planes`.
-fn upload(queue: &wgpu::Queue, planes: &Planes, frame: &I420Buffer) {
-    let (w, h) = (frame.width(), frame.height());
-    let (cw, ch) = (frame.chroma_width(), frame.chroma_height());
-    let (sy, su, sv) = frame.strides();
-    let (y, u, v) = frame.data();
+fn upload(queue: &wgpu::Queue, planes: &Planes, frame: &Frame) {
+    let (w, h) = frame.size();
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    let [(y, sy), (u, su), (v, sv)] = frame.planes();
     for (texture, data, stride, size) in [
         (&planes.textures[0], y, sy, (w, h)),
         (&planes.textures[1], u, su, (cw, ch)),
@@ -327,7 +407,7 @@ impl shader::Primitive for Picture {
         if stale {
             let guard = slot.frame.lock().unwrap();
             if let Some(frame) = guard.as_ref() {
-                let size = (frame.width(), frame.height());
+                let size = frame.size();
                 if pipeline.screens.get(&slot.id).is_none_or(|p| p.size != size) {
                     let planes = pipeline.planes(device, size);
                     pipeline.screens.insert(slot.id, planes);

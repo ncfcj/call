@@ -5,12 +5,29 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
-## 0.25.0
+## 0.26.0
 
 - Chamada de vídeo: ligue a câmera pelo botão novo na barra da chamada, nos canais de voz e na chamada privada.
 - A câmera de cada pessoa aparece no bloco dela na chamada; a sua aparece espelhada, como num espelho.
 - Clique na câmera de alguém para ampliar, e clique de novo (ou no X) para voltar aos blocos.
 - Na lista de canais, um ícone de câmera mostra quem está com ela ligada.
+- A câmera funciona pelo Nexus (o padrão) e pelo LiveKit, e volta sozinha se a conexão piscar.
+
+## 0.25.0
+
+- A voz e a tela passam a ir pelo Nexus, o nosso servidor de mídia. O LiveKit continua como opção em Configurações > Voz (a câmera, por enquanto, só nele).
+- Dá para compartilhar a tela pelo Nexus, com o som da janela.
+- No Nexus, a voz ficou bem mais nítida (cerca de 200 kbps por pessoa falando) e ganhou cancelamento de eco e de ruído, com a mesma escolha de ruído do LiveKit.
+- A chamada pelo Nexus não cai mais sozinha depois de 2 minutos, e se a conexão piscar o app volta para a sala sozinho, com a sua tela.
+
+## 0.24.2
+
+- Em Configurações > Voz, dá para escolher o servidor de voz: o LiveKit de sempre ou o Nexus, o nosso, ainda em teste.
+- No Nexus, a voz chega nítida e gasta menos de 50 kbps por pessoa falando, mesmo em redes que perdem pacotes.
+
+## 0.24.1
+
+- Em teste: uma voz nova, pelo nosso próprio servidor de mídia, ligada só para quem põe `voz=nexus` no config.txt. Para todo mundo, nada muda.
 
 ## 0.24.0
 

@@ -2,3 +2,8 @@
 # o link no Windows falha com LNK2038 (MT_StaticRelease x MD_DynamicRelease).
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# O Nexus (voz nova) é um repositório privado: o Cargo baixa pelo git do sistema, que já sabe
+# a senha (Gerenciador de Credenciais no Windows, a deploy key no CI).
+[net]
+git-fetch-with-cli = true

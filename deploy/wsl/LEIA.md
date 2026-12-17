@@ -640,3 +640,99 @@ New-NetFirewallHyperVRule -Name CallGrafana -DisplayName "Call Grafana" -Directi
 ```
 
 Teste do outro PC: neste aqui, o IP da rede não alcança o WSL (só o `localhost`).
+
+## 7. O Nexus no PC (a mídia própria, em teste)
+
+O Nexus (`ncfcj/nexus`) é o servidor de mídia nosso que vai substituir o LiveKit. Por enquanto ele
+roda **ao lado** do LiveKit, com portas próprias: o desktop continua usando o LiveKit, e o Nexus
+serve para os testes com os bots dele. Ligar ou desligar o Nexus não derruba ninguém da voz.
+
+### 7.1 Antes, uma vez
+
+1. **Entrar no registro de imagens do GitHub.** O repositório do Nexus é privado, então a imagem
+   (`ghcr.io/ncfcj/nexus-sfu`) também é. Crie um token clássico em GitHub > Settings > Developer
+   settings > Personal access tokens, só com **`read:packages`**, e no Ubuntu do WSL:
+
+   ```bash
+   docker login ghcr.io -u ncfcj   # cole o token como senha
+   ```
+
+   Faça com o mesmo usuário do WSL que roda o `call-deploy` (o da seção 3.8): o login fica no
+   `~/.docker/config.json` dele, e o deploy automático usa esse login para baixar as imagens novas.
+
+2. **A porta da mídia.** Encaminhe no roteador **7892/UDP** para o IP do PC (`192.168.15.10`), e
+   libere nos dois firewalls, no **PowerShell (Admin)**:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Call Nexus UDP" -Direction Inbound -Protocol UDP -LocalPort 7892 -Action Allow
+   New-NetFirewallHyperVRule -Name CallNexusUDP -DisplayName "Call Nexus UDP" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol UDP -LocalPorts 7892 -Action Allow
+   ```
+
+3. **O token do deploy vendo o Nexus.** No GitHub > Settings > Developer settings > Fine-grained
+   tokens, edite o token do deploy (seção 3.8) e, em **Repository access**, acrescente o
+   `ncfcj/nexus`. A permissão é a mesma (**Deployments: Read and write**). O valor do token não
+   muda, então o `github.env` continua igual.
+
+4. **A chave de leitura do Nexus.** O app desktop depende do `nexus-cliente`, e o Cargo resolve o
+   workspace inteiro, então o build do server também baixa o `ncfcj/nexus`. Ele usa a mesma deploy
+   key do CI (a `nexus-deploy`, só leitura; a pública fica em Nexus > Settings > Deploy keys).
+   Copie a privada para o WSL, com o usuário do `call-deploy`:
+
+   ```bash
+   cp /mnt/c/caminho/da/nexus-deploy ~/call-env/nexus-deploy && chmod 600 ~/call-env/nexus-deploy
+   ```
+
+   Sem ela, o `atualizar.sh` para antes de compilar e avisa. A chave entra no build como segredo
+   (`nexus_ssh` no `compose.yaml`) e não fica na imagem.
+
+O túnel não ganha nome novo: os apps abrem a sinalização em `wss://callserver.com.br/nexus/rtc`, e
+o server repassa para o `nexus:7890` dentro do compose. Só a mídia (UDP) chega direto no Nexus.
+
+### 7.2 Ligar
+
+```bash
+~/call/deploy/wsl/nexus.sh ligar
+```
+
+Ele gera o segredo na primeira vez (`~/call-env/nexus.env`), põe `NEXUS_URL` e `NEXUS_SEGREDO` no
+`call.env`, sobe o Nexus e recria o server. Depois disso, o `atualizar.sh` e o deploy pelo GitHub
+sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
+
+- Além do IP público, o Nexus anuncia o IP do PC na rede de casa e o do próprio contêiner
+  (`CALL_NEXUS_IPS_LOCAIS`, calculado pelo `comum.sh`). O roteador da Vivo não devolve para dentro
+  o que vai ao IP público, então quem está em casa (e os bots do teste) entra por eles.
+- O IP público vem do STUN ao subir e de novo a cada 5 minutos: se o IP de casa mudar, quem entra
+  depois já recebe o novo, sem reiniciar.
+- A sinalização passa pelo server: reiniciar o server (deploy, `atualizar.sh`) derruba a
+  sinalização de quem estiver no Nexus, e o app precisa reconectar.
+- Os avisos de entrou e saiu vão direto ao server (`/nexus/avisos`), assinados com o segredo. Por
+  enquanto só aparecem no log do server.
+- As métricas entram no Prometheus do painel (6.6) como o alvo `nexus`.
+
+### 7.3 Deploy pelo GitHub
+
+No repositório do Nexus: **Actions → Deploy → Run workflow** (padrão: o último commit da main). O
+workflow confere que o commit está na main com a CI verde, publica a imagem
+`ghcr.io/ncfcj/nexus-sfu:sha-xxxxxxx` e cria um deployment. Em até 1 minuto, o `call-deploy` do PC
+roda `nexus.sh atualizar <commit>`:
+
+- baixa a imagem do commit e recria o contêiner do Nexus com ela;
+- se ela não ficar saudável em 60 s, volta para a anterior;
+- grava o resultado na página Deployments do repositório do Nexus.
+
+A imagem no ar fica em `~/call-env/nexus-imagem`, e o `atualizar.sh` do Call a mantém. Antes do
+primeiro deploy, o `nexus.sh ligar` usa a `main`. O server do Call não é reiniciado, mas quem
+estiver numa sala do Nexus cai e precisa entrar de novo.
+
+À mão, no PC: `~/call/deploy/wsl/nexus.sh atualizar <commit>`.
+
+### 7.4 Testar
+
+```bash
+~/call/deploy/wsl/nexus.sh estado          # o contêiner, o IP anunciado e as métricas
+~/call/deploy/wsl/nexus.sh teste 60 5      # 5 bots por 60 minutos, e o que cada um recebeu
+```
+
+Os bots rodam na rede do compose e entram pelo IP do contêiner do Nexus, então o teste mede o
+Nexus, não o caminho pela internet (esse se confere com alguém de fora de casa). O aceite da Etapa 1 do Nexus é a hora com
+5 bots **sem quadro faltando** e com a memória do Nexus estável (`docker stats call-nexus-1`).
