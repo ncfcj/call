@@ -73,7 +73,7 @@ webrtc-sys = { path = "vendor/webrtc-sys" }
 libwebrtc = { path = "vendor/libwebrtc" }
 # O str0m do Nexus, com a janela de NACK maior para o vídeo (vendor/LEIA.md no Nexus). Mesmo rev
 # do nexus-cliente em desktop/Cargo.toml.
-str0m = { git = "https://github.com/ncfcj/nexus", rev = "87f8907668f10d06c9d0874d613fe8aa3afef87c" }
+str0m = { git = "https://github.com/ncfcj/nexus", rev = "41cad46601914c6af6fe9f03827a2326c2458495" }
 
 # As dependências no build de desenvolvimento, sem informação de depuração: o cache de build cai
 # bem (cada versão e cada branch deixam uma cópia dele). O código do workspace continua com ela,
