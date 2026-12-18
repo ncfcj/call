@@ -1,6 +1,6 @@
-//! A tela pelo Nexus: o lado de quem assiste (decodificar e entregar o quadro mais novo) e as
-//! peças do lado de quem transmite (codificar a imagem e o som). A captura continua no
-//! [`crate::screen`], a mesma do LiveKit.
+//! A tela e a câmera pelo Nexus: o lado de quem assiste (decodificar e entregar o quadro mais
+//! novo) e as peças do lado de quem transmite (codificar a imagem e o som). A captura continua no
+//! [`crate::screen`] e no [`crate::camera`], as mesmas do LiveKit.
 //!
 //! O atraso manda (a meta é 10 ms de ponta a ponta): nenhum quadro espera outro. Quem assiste
 //! decodifica assim que chega e põe na `Slot` só o mais novo; se o decodificador ficar para trás,
@@ -16,7 +16,7 @@ use std::{
     time::Instant,
 };
 
-use nexus_cliente::{Espectador, ParticipanteId, Projetor};
+use nexus_cliente::{Espectador, Filmadora, ParticipanteId, Projetor};
 use nexus_video::{
     Ajustes, Codificador, Decodificador, Erro, Imagem, Quadro, Uso, e_quadro_chave,
     openh264::{CodificadorOpenH264, DecodificadorOpenH264},
@@ -42,6 +42,11 @@ pub struct Watcher {
 impl Watcher {
     pub fn start(who: ParticipanteId, espectador: Espectador) -> Self {
         Self::with(who, move || espectador.pedir_quadro_chave(who))
+    }
+
+    /// A câmera de `who`: o mesmo decodificador, com o pedido de quadro-chave da câmera.
+    pub fn start_camera(who: ParticipanteId, espectador: Espectador) -> Self {
+        Self::with(who, move || espectador.pedir_quadro_chave_da_camera(who))
     }
 
     /// Com quem pede o quadro-chave (`ask_key`) à parte, para os testes.
@@ -128,9 +133,24 @@ fn decode(rx: &mpsc::Receiver<Arc<[u8]>>, tap: &Tap, ask_key: &dyn Fn()) {
     }
 }
 
-/// O lado de quem transmite: codifica cada quadro capturado e manda pelo [`Projetor`].
+/// Por onde sai o vídeo codificado: a tela ou a câmera.
+pub enum Out {
+    Screen(Projetor),
+    Camera(Filmadora),
+}
+
+impl Out {
+    fn send(&self, frame: Vec<u8>, tempo: u64) {
+        match self {
+            Self::Screen(projetor) => projetor.mostrar(frame, tempo),
+            Self::Camera(filmadora) => filmadora.filmar(frame, tempo),
+        }
+    }
+}
+
+/// O lado de quem transmite: codifica cada quadro capturado (da tela ou da câmera) e manda.
 pub struct Sender {
-    projetor: Projetor,
+    out_to: Out,
     encoder: CodificadorOpenH264,
     keyframe: Arc<AtomicBool>,
     out: Vec<u8>,
@@ -139,14 +159,18 @@ pub struct Sender {
 
 impl Sender {
     pub fn new(
-        projetor: Projetor,
+        out_to: Out,
         keyframe: Arc<AtomicBool>,
         bitrate: u64,
         fps: u32,
     ) -> Result<Self, String> {
+        let uso = match out_to {
+            Out::Screen(_) => Uso::Tela,
+            Out::Camera(_) => Uso::Camera,
+        };
         let ajustes = Ajustes { taxa: u32::try_from(bitrate).unwrap_or(u32::MAX), fps };
-        let encoder = CodificadorOpenH264::novo(Uso::Tela, ajustes).map_err(|e| e.to_string())?;
-        Ok(Self { projetor, encoder, keyframe, out: Vec::new(), started: Instant::now() })
+        let encoder = CodificadorOpenH264::novo(uso, ajustes).map_err(|e| e.to_string())?;
+        Ok(Self { out_to, encoder, keyframe, out: Vec::new(), started: Instant::now() })
     }
 
     /// Codifica e manda um quadro I420 (largura e altura pares).
@@ -161,9 +185,9 @@ impl Sender {
                 // O relógio do vídeo (90 kHz) pela hora da captura.
                 let tempo =
                     u64::try_from(self.started.elapsed().as_micros() * 9 / 100).unwrap_or(u64::MAX);
-                self.projetor.mostrar(self.out.clone(), tempo);
+                self.out_to.send(self.out.clone(), tempo);
             }
-            Err(err) => log::warn!("tela nova: o codificador recusou um quadro ({err})"),
+            Err(err) => log::warn!("vídeo novo: o codificador recusou um quadro ({err})"),
         }
     }
 }

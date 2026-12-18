@@ -181,7 +181,7 @@ async fn drain(
     count: &'static AtomicU64,
 ) {
     let slot = video::Slot::new();
-    let frames = screen::frames(track, screen::Limit::new(limit), slot.clone(), gap);
+    let frames = screen::frames(track, screen::Limit::new(limit), slot.clone(), gap, false);
     let mut frames = std::pin::pin!(frames);
     while frames.next().await.is_some() {
         slot.mark_shown();
@@ -294,7 +294,7 @@ mod window {
     ) -> (Task<Msg>, iced::task::Handle, Arc<video::Slot>) {
         let count = if index == 0 { &WATCHED } else { &PREVIEW };
         let slot = video::Slot::new();
-        let frames = screen::frames(track, screen::Limit::new(limit), slot.clone(), gap);
+        let frames = screen::frames(track, screen::Limit::new(limit), slot.clone(), gap, false);
         let (task, handle) = Task::run(frames, move |_| {
             count.fetch_add(1, Ordering::Relaxed);
             Msg::Ready(index)

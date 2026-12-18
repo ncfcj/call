@@ -33,7 +33,11 @@ use nexus_cliente::TipoDePublicacao;
 use proto::{ChannelId, GuildId};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::{camera::Camera, nexus_voice, screen::Share};
+use crate::{
+    camera::Camera,
+    nexus_voice,
+    screen::{Feed, Share},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -56,6 +60,8 @@ pub struct Participant {
     pub screen: bool,
     /// E o som de uma janela junto.
     pub screen_audio: bool,
+    /// Está com a câmera ligada.
+    pub camera: bool,
 }
 
 /// Um microfone ou uma saída na lista de escolha. `id` vazio é o padrão do sistema.
@@ -211,6 +217,8 @@ pub struct Rejoin {
     pub attempt: u32,
     /// A tela que estava no ar (fonte, com som, qualidade), para voltar a transmitir.
     pub share: Option<(crate::screen::Source, bool, crate::screen::Quality)>,
+    /// A câmera estava ligada: liga de novo.
+    pub camera: bool,
 }
 
 impl Call {
@@ -240,6 +248,7 @@ impl Call {
         self.status = Status::Reconnecting;
         self.speaking.clear();
         self.set_share(None);
+        self.set_camera(None);
         let handle = self.handle.take();
         async move {
             if let Some(handle) = handle {
@@ -278,11 +287,13 @@ impl Call {
             mic: self.mic_open,
             screen: self.share.is_some(),
             screen_audio: self.share.as_ref().is_some_and(|s| s.audio),
+            camera: self.camera.is_some(),
         }];
         for remote in handle.room.remote_participants().values() {
             let mut mic = false;
             let mut screen = false;
             let mut screen_audio = false;
+            let mut camera = false;
             let identity = remote.identity().to_string();
             for publication in remote.track_publications().values() {
                 if publication.source() == TrackSource::Microphone && !publication.is_muted() {
@@ -300,9 +311,10 @@ impl Call {
                     }
                 }
                 if source == TrackSource::Camera {
-                    // Ainda ninguém desenha a câmera dos outros (fatia 2): não desce.
-                    if publication.is_desired() {
-                        publication.set_subscribed(false);
+                    camera = true;
+                    // Todas as câmeras descem: cada uma aparece no bloco da pessoa.
+                    if !publication.is_desired() {
+                        publication.set_subscribed(true);
                     }
                 }
                 if let Some(RemoteTrack::Audio(track)) = publication.track() {
@@ -327,6 +339,7 @@ impl Call {
                 mic,
                 screen,
                 screen_audio,
+                camera,
             });
         }
         // Quem você assistia parou de compartilhar (ou saiu).
@@ -359,11 +372,13 @@ impl Call {
             mic: self.mic_open,
             screen: self.share.is_some(),
             screen_audio: self.share.as_ref().is_some_and(|s| s.audio),
+            camera: self.camera_on(),
         }];
         list.extend(room.people().into_iter().map(|p| {
             let has = |tipo| p.publicacoes.iter().any(|x| x.tipo == tipo);
             Participant {
                 screen: has(TipoDePublicacao::Tela),
+                camera: has(TipoDePublicacao::Camera),
                 screen_audio: has(TipoDePublicacao::SomDaTela),
                 name: if p.nome.is_empty() { p.identidade.clone() } else { p.nome },
                 identity: p.identidade,
@@ -438,8 +453,53 @@ impl Call {
         }
     }
 
+    /// Dá para ligar a câmera: na sala do LiveKit ou na do Nexus.
+    pub fn can_film(&self) -> bool {
+        self.handle.is_some()
+    }
+
     pub fn camera_on(&self) -> bool {
         self.camera.as_ref().is_some_and(Camera::live)
+    }
+
+    /// As câmeras para desenhar nos blocos: a identidade de cada pessoa, uma chave que muda com a
+    /// faixa, de onde descem os quadros e se é a sua (espelhada). No Nexus, também liga os
+    /// decodificadores das câmeras dos outros.
+    pub fn camera_tracks(&self) -> Vec<(String, String, Feed, bool)> {
+        let Some(handle) = &self.handle else { return Vec::new() };
+        let mut list = Vec::new();
+        let own = self.camera.as_ref().filter(|c| c.live());
+        let handle = match &handle.inner {
+            Inner::Nexus(room) => {
+                let (me, _) = room.me();
+                if let Some(camera) = own {
+                    list.push((me, format!("own-{}", camera.sid), camera.preview.feed(), true));
+                }
+                for (identity, id, tap) in room.cameras() {
+                    let key = format!("nexus-{identity}-{id}");
+                    list.push((identity, key, Feed::Tap(tap), false));
+                }
+                return list;
+            }
+            Inner::LiveKit(livekit) => livekit,
+        };
+        if let Some(camera) = own {
+            let me = handle.room.local_participant().identity().to_string();
+            list.push((me, format!("own-{}", camera.sid), camera.preview.feed(), true));
+        }
+        for remote in handle.room.remote_participants().values() {
+            let identity = remote.identity().to_string();
+            for publication in remote.track_publications().values() {
+                if publication.source() == TrackSource::Camera
+                    && !publication.is_muted()
+                    && let Some(RemoteTrack::Video(track)) = publication.track()
+                {
+                    let key = format!("{identity}-{}", publication.sid());
+                    list.push((identity.clone(), key, Feed::LiveKit(track.rtc_track()), false));
+                }
+            }
+        }
+        list
     }
 
     /// A câmera ligou (`Some`) ou desligou: a anterior solta a câmera e tira a faixa.

@@ -44,9 +44,9 @@ nnnoiseless = { version = "0.5", default-features = false }
 # Troca de taxa de qualidade (FFT) na voz nova; o audioadapter é a interface de buffers dele.
 rubato = "5"
 audioadapter-buffers = "5"
-nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "9324a18a204354a431dc64b5be6fe75123f531e1", features = ["tls"] }
+nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "87f8907668f10d06c9d0874d613fe8aa3afef87c", features = ["tls"] }
 # A tela pelo Nexus: H.264 por software (OpenH264) com o menor atraso.
-nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "9324a18a204354a431dc64b5be6fe75123f531e1" }
+nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "87f8907668f10d06c9d0874d613fe8aa3afef87c" }
 
 # A sessão fica no Cofre de Credenciais do Windows.
 [target.'cfg(windows)'.dependencies]

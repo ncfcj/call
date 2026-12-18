@@ -1,7 +1,7 @@
-//! A "voz nova": a voz e a tela pelo Nexus (a nossa mídia, no lugar do LiveKit), ligada em
-//! Configurações > Voz > Servidor de voz. Ainda sem câmera. A tela fica em
-//! [`crate::nexus_screen`]; aqui chegam os quadros dela e o som dela, que entra na mistura em
-//! estéreo, com volume próprio. O microfone passa pelo cancelamento de eco e de ruído de
+//! A "voz nova": a voz, a tela e a câmera pelo Nexus (a nossa mídia, no lugar do LiveKit), ligada
+//! em Configurações > Voz > Servidor de voz. A tela e a câmera ficam em [`crate::nexus_screen`]
+//! (o decodificador) e no [`crate::camera`] (a captura); aqui chegam os quadros delas e o som da
+//! tela, que entra na mistura em estéreo, com volume próprio. O microfone passa pelo cancelamento de eco e de ruído de
 //! [`crate::mic_cleaner`], com a mistura tocada como referência do eco.
 //!
 //! A voz vai em Opus CELT em banda cheia (até 20 kHz) a 128 kbps, e cada pacote leva também uma
@@ -17,7 +17,7 @@
 //!   filas, com o volume de cada um, e converte para a taxa do dispositivo.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicU64, Ordering},
@@ -33,7 +33,10 @@ use cpal::{
     FromSample, SampleFormat, SizedSample,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use nexus_cliente::{Aviso, Cliente, Falante, Opcoes, Participante, ParticipanteId, Projetor};
+use nexus_cliente::{
+    Aviso, Cliente, Espectador, Falante, Filmadora, Opcoes, Participante, ParticipanteId, Projetor,
+    TipoDePublicacao,
+};
 use proto::ChannelId;
 use rubato::{Fft, FixedSync, Resampler as _};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -119,6 +122,10 @@ struct Shared {
     watcher: Mutex<Option<Watcher>>,
     /// A sua tela: a captura manda o próximo quadro como chave.
     keyframe: Arc<AtomicBool>,
+    /// As câmeras dos outros: um decodificador por pessoa com a câmera ligada.
+    cameras: Mutex<HashMap<ParticipanteId, Watcher>>,
+    /// A sua câmera: a captura manda o próximo quadro como chave.
+    camera_keyframe: Arc<AtomicBool>,
     /// O que sai na caixa de som, para o cancelamento de eco.
     far: FarEnd,
 }
@@ -136,6 +143,8 @@ pub struct Room {
     uplink: tokio::sync::watch::Receiver<bool>,
     /// Muda a cada tela começada: a captura de uma tela substituída não tira a nova do ar.
     screen_owner: AtomicU64,
+    /// O mesmo para a câmera.
+    camera_owner: AtomicU64,
 }
 
 impl Room {
@@ -233,6 +242,61 @@ impl Room {
         watcher.as_ref().map(Watcher::tap)
     }
 
+    /// Publica a sua câmera e devolve o que a captura precisa. Ao parar, tira a câmera da sala, a
+    /// não ser que outra já a tenha substituído.
+    pub fn camera_link(self: &Arc<Self>) -> Option<crate::camera::NexusLink> {
+        let filmadora: Filmadora = {
+            let client = self.client.lock().ok()?;
+            client.as_ref()?.publicar_camera()
+        };
+        let owner = self.camera_owner.fetch_add(1, Ordering::Relaxed) + 1;
+        self.shared.camera_keyframe.store(true, Ordering::Relaxed);
+        let room = Arc::downgrade(self);
+        Some(crate::camera::NexusLink {
+            filmadora,
+            keyframe: self.shared.camera_keyframe.clone(),
+            on_end: Box::new(move || {
+                if let Some(room) = room.upgrade()
+                    && room.camera_owner.load(Ordering::Relaxed) == owner
+                    && let Ok(client) = room.client.lock()
+                    && let Some(client) = client.as_ref()
+                {
+                    client.parar_camera();
+                }
+            }),
+        })
+    }
+
+    /// As câmeras dos outros, para os blocos: a identidade, o número da pessoa (muda se ela sair
+    /// e voltar) e de onde descem os quadros. Liga um decodificador para cada câmera nova e
+    /// solta os das que desligaram.
+    pub fn cameras(&self) -> Vec<(String, u64, crate::video::Tap)> {
+        let on: Vec<(ParticipanteId, String)> = self
+            .people()
+            .into_iter()
+            .filter(|p| p.publicacoes.iter().any(|x| x.tipo == TipoDePublicacao::Camera))
+            .map(|p| (p.id, p.identidade))
+            .collect();
+        let Ok(mut watchers) = self.shared.cameras.lock() else { return Vec::new() };
+        watchers.retain(|id, _| on.iter().any(|(who, _)| who == id));
+        let mut list = Vec::with_capacity(on.len());
+        for (id, identity) in on {
+            let watcher = match watchers.entry(id) {
+                Entry::Occupied(watcher) => watcher.into_mut(),
+                Entry::Vacant(slot) => {
+                    let Some(espectador) = self.espectador() else { continue };
+                    slot.insert(Watcher::start_camera(id, espectador))
+                }
+            };
+            list.push((identity, id.0, watcher.tap()));
+        }
+        list
+    }
+
+    fn espectador(&self) -> Option<Espectador> {
+        Some(self.client.lock().ok()?.as_ref()?.espectador())
+    }
+
     /// Espera a voz poder sair, até 15 s, como o do LiveKit.
     pub async fn uplink(&self) -> bool {
         let mut rx = self.uplink.clone();
@@ -268,7 +332,13 @@ pub async fn connect(
 ) -> Result<Room, String> {
     let token = api.nexus_token(channel).await.map_err(|err| err.to_string())?;
     log::info!("voz nova: entrando na sala em {}", token.url);
-    let options = Opcoes { url: token.url, token: token.token, publicar: true, recebe_tela: true };
+    let options = Opcoes {
+        url: token.url,
+        token: token.token,
+        publicar: true,
+        recebe_tela: true,
+        recebe_camera: true,
+    };
     let (client, avisos) = tokio::time::timeout(Duration::from_secs(20), Cliente::entrar(options))
         .await
         .map_err(|_| "o servidor de voz não respondeu".to_owned())?
@@ -289,6 +359,7 @@ pub async fn connect(
         events: Mutex::new(Some(events)),
         uplink,
         screen_owner: AtomicU64::new(0),
+        camera_owner: AtomicU64::new(0),
     })
 }
 
@@ -345,6 +416,9 @@ async fn run(
                     mixer.queues.remove(&id);
                     mixer.screen.remove(&id);
                 }
+                if let Ok(mut cameras) = shared.cameras.lock() {
+                    cameras.remove(&id);
+                }
                 incoming.remove(&id);
                 screen_sound.remove(&id);
                 loud.remove(&id);
@@ -390,6 +464,16 @@ async fn run(
                 shared.keyframe.store(true, Ordering::Relaxed);
             }
             Aviso::PodeTocarSomDaTela => log::info!("tela nova: envio do som aberto"),
+            Aviso::PodeMostrarCamera | Aviso::PedidoDeQuadroChaveDaCamera => {
+                shared.camera_keyframe.store(true, Ordering::Relaxed);
+            }
+            Aviso::Camera { de, dados, .. } => {
+                if let Ok(cameras) = shared.cameras.lock()
+                    && let Some(watcher) = cameras.get(&de)
+                {
+                    watcher.push(dados);
+                }
+            }
             Aviso::Tela { de, dados, .. } => {
                 if let Ok(watcher) = shared.watcher.lock()
                     && let Some(watcher) = watcher.as_ref().filter(|w| w.who() == de)
