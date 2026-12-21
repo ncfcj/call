@@ -74,10 +74,10 @@ O que muda de verdade:
 
 ## Qualidade
 
-- **Padrão: a máxima que a câmera do host oferece**, como na tela (decisão do dono para a tela,
-  estendida à câmera **[palpite]**). Na prática, o maior formato que a câmera anuncia, até 1080p,
-  no maior fps dele até 30 **[palpite]**: webcams de 4K ou 60 fps existem, mas raras, e o
-  libwebrtc já tem trabalho com isso.
+- **Padrão: a qualidade nativa da câmera do host**, como na tela (decidido pelo Nilton em
+  21/12/2026: "se a câmera aguenta 1080p60, mostre 1080p60"). O maior formato que a câmera
+  anuncia, no maior fps dele, sem teto (antes: até 1080p e 30 fps). Um formato abaixo de 15 fps só
+  ganha se não houver outro.
 - **Simulcast** com as camadas de `screen::layers`: para 1080p, 1080p, 540p e 270p. Num bloco da
   grade, quem assiste quase sempre pede a menor ou a do meio; a maior só sai quando alguém amplia.
   O dynacast (já ligado em `voice::connect`) para no host as camadas que ninguém pede.

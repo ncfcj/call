@@ -440,7 +440,9 @@ impl Sink {
                     (y, u, v),
                     (sy as usize, su as usize),
                 ) {
-                    Ok(quadro) => sender.send(&quadro),
+                    Ok(quadro) => {
+                        sender.send(&quadro);
+                    }
                     Err(err) => log::debug!("tela nova: quadro recusado ({err})"),
                 }
                 // A prévia, no ritmo dela e só com alguém olhando.

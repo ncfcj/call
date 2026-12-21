@@ -5,6 +5,12 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.26.1
+
+- A câmera vai na qualidade nativa da webcam, como a tela: o maior tamanho no maior fps que ela aguenta.
+- A sua própria câmera aparece fluida (antes a prévia ficava limitada a 15 fps).
+- A câmera fica mais fluida para os outros: a captura não espera mais o codificador.
+
 ## 0.26.0
 
 - Chamada de vídeo: ligue a câmera pelo botão novo na barra da chamada, nos canais de voz e na chamada privada.

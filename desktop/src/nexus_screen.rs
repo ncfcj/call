@@ -173,21 +173,26 @@ impl Sender {
         Ok(Self { out_to, encoder, keyframe, out: Vec::new(), started: Instant::now() })
     }
 
-    /// Codifica e manda um quadro I420 (largura e altura pares).
-    pub fn send(&mut self, frame: &Quadro<'_>) {
+    /// Codifica e manda um quadro I420 (largura e altura pares). `false` se o quadro não saiu (o
+    /// codificador o pulou para não passar da taxa, ou recusou).
+    pub fn send(&mut self, frame: &Quadro<'_>) -> bool {
         if self.keyframe.swap(false, Ordering::Relaxed) {
             self.encoder.pedir_quadro_chave();
         }
         match self.encoder.codificar(frame, &mut self.out) {
             // Vazio: o codificador pulou o quadro para não passar da taxa.
-            Ok(_) if self.out.is_empty() => {}
+            Ok(_) if self.out.is_empty() => false,
             Ok(_) => {
                 // O relógio do vídeo (90 kHz) pela hora da captura.
                 let tempo =
                     u64::try_from(self.started.elapsed().as_micros() * 9 / 100).unwrap_or(u64::MAX);
                 self.out_to.send(self.out.clone(), tempo);
+                true
             }
-            Err(err) => log::warn!("vídeo novo: o codificador recusou um quadro ({err})"),
+            Err(err) => {
+                log::warn!("vídeo novo: o codificador recusou um quadro ({err})");
+                false
+            }
         }
     }
 }

@@ -215,11 +215,28 @@ impl Reader {
             out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
             if let Some(f) = formats.get(chosen).filter(|f| f.width > 0) {
                 out.SetUINT64(&MF_MT_FRAME_SIZE, u64::from(f.width) << 32 | u64::from(f.height))?;
+                // Sem o fps, o leitor pode trocar o formato escolhido (MJPEG a 30) por um que
+                // já seja do tamanho pedido sem compressão (na C920, 1080p a 5 fps).
+                if let Some(rate) =
+                    native.get(chosen).and_then(|k| k.GetUINT64(&MF_MT_FRAME_RATE).ok())
+                {
+                    out.SetUINT64(&MF_MT_FRAME_RATE, rate)?;
+                }
+                log::info!(
+                    "câmera: formato da webcam {}x{} a {} fps ({:?})",
+                    f.width,
+                    f.height,
+                    f.fps,
+                    f.pixel
+                );
             }
             reader.SetCurrentMediaType(STREAM, None, &out)?;
             let current = reader.GetCurrentMediaType(STREAM)?;
             let mut format = format_of(&current).unwrap_or_default();
-            if let Some(f) = formats.get(chosen) {
+            // O fps que o leitor entrega de fato (o anunciado só se ele não disser).
+            if format.fps == 0
+                && let Some(f) = formats.get(chosen)
+            {
                 format.fps = f.fps;
             }
             format.pixel = Pixel::Nv12;
