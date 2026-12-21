@@ -354,9 +354,9 @@ impl Frames {
     }
 }
 
-/// O maior quadro de câmera desenhado: o maior que a câmera publica, sem reduzir na CPU (o
-/// shader encaixa no bloco).
-const CAMERA_TILE: (u32, u32) = crate::camera::MAX;
+/// O maior quadro de câmera desenhado: o mesmo teto da tela (4K). A câmera vai na qualidade
+/// nativa e o shader encaixa no bloco, sem reduzir na CPU.
+const CAMERA_TILE: (u32, u32) = screen::MAX;
 
 /// O diálogo de compartilhar: as telas e janelas, as miniaturas, a aba e o som.
 #[derive(Default)]
@@ -2262,8 +2262,8 @@ impl Chat {
         ])
     }
 
-    /// Liga e para a descida das câmeras: uma por pessoa com a câmera ligada na chamada. Os
-    /// quadros já chegam do tamanho de um bloco; a sua, espelhada e no ritmo da prévia.
+    /// Liga e para a descida das câmeras: uma por pessoa com a câmera ligada na chamada, até
+    /// 1080p (o shader encaixa no bloco); a sua, espelhada.
     fn follow_cameras(&mut self) -> Task<Msg> {
         let wanted = self.call.as_ref().map(Call::camera_tracks).unwrap_or_default();
         self.camera_frames.retain(|who, _| wanted.iter().any(|(w, ..)| w == who));
@@ -2275,9 +2275,10 @@ impl Chat {
         let tasks: Vec<Task<Msg>> = wanted
             .into_iter()
             .map(|(who, key, track, mine)| {
-                let gap = if mine { screen::PREVIEW_GAP } else { Duration::ZERO };
+                // A sua câmera também no ritmo dela (até 30 fps): a prévia de 15 fps da tela
+                // deixava a imagem travando.
                 let frames = self.camera_frames.entry(who).or_default();
-                follow(frames, Feed::Camera, Some((key, track)), &limit, gap, mine)
+                follow(frames, Feed::Camera, Some((key, track)), &limit, Duration::ZERO, mine)
             })
             .collect();
         Task::batch(tasks)

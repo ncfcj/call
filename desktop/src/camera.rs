@@ -7,13 +7,12 @@
 #![cfg_attr(not(windows), allow(dead_code, reason = "a câmera só existe no Windows"))]
 
 use std::{
-    cmp::Reverse,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc,
+        mpsc::{self, SyncSender, TrySendError},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use livekit::{
@@ -38,10 +37,6 @@ use crate::{
 #[allow(unsafe_code, reason = "a câmera só existe como COM do Media Foundation")]
 mod mf;
 
-/// A maior câmera publicada: acima disso, codificar pesa muito no host e a webcam 4K é rara.
-pub const MAX: (u32, u32) = (1920, 1080);
-/// O maior fps publicado.
-pub const MAX_FPS: u32 = 30;
 /// Abaixo disso, um formato só é escolhido se não houver outro (as webcams anunciam 1080p a
 /// 5 fps sem compressão).
 const MIN_FPS: u32 = 15;
@@ -81,29 +76,20 @@ impl Format {
     fn pixels(self) -> u64 {
         u64::from(self.width) * u64::from(self.height)
     }
-
-    fn fits(self) -> bool {
-        self.width > 0 && self.height > 0 && self.width <= MAX.0 && self.height <= MAX.1
-    }
 }
 
-/// O formato padrão entre os que a câmera anuncia: o maior até 1080p, no maior fps até 30
-/// (decisão da tela, estendida à câmera: a qualidade máxima do host). Um fps baixo demais só
-/// ganha se não houver outro; no mesmo tamanho e fps, o que menos custa converter. Sem nenhum
-/// até 1080p, o menor.
+/// O formato padrão entre os que a câmera anuncia: a qualidade nativa, como na tela (decisão do
+/// Nilton, 21/12): o maior tamanho, no maior fps (se a webcam faz 1080p a 60, vai 1080p a 60).
+/// Um fps baixo demais só ganha se não houver outro; no mesmo tamanho e fps, o que menos custa
+/// converter.
 pub fn best(formats: &[Format]) -> Option<usize> {
-    let key = |f: Format| {
-        (f.fps >= MIN_FPS, f.pixels(), f.fps.min(MAX_FPS), Reverse(f.fps), f.pixel.rank())
-    };
-    let fitting = formats.iter().enumerate().filter(|(_, f)| f.fits());
-    fitting.max_by_key(|(_, f)| key(**f)).map(|(i, _)| i).or_else(|| {
-        formats
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.pixels() > 0)
-            .min_by_key(|(_, f)| (f.pixels(), Reverse(key(**f))))
-            .map(|(i, _)| i)
-    })
+    let key = |f: Format| (f.fps >= MIN_FPS, f.pixels(), f.fps, f.pixel.rank());
+    formats
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.pixels() > 0)
+        .max_by_key(|(_, f)| key(**f))
+        .map(|(i, _)| i)
 }
 
 /// Um quadro NV12 (o Y inteiro e depois o UV intercalado, com `stride` bytes por linha) em I420.
@@ -154,45 +140,99 @@ pub struct NexusLink {
     pub on_end: Box<dyn FnOnce() + Send>,
 }
 
+/// De quanto em quanto tempo o log ganha a linha do [`Meter`].
+const METER_EVERY: Duration = Duration::from_secs(30);
+
+/// O que a câmera fez desde a última linha do log: quadros que a webcam entregou, quantos foram
+/// para a sala, quantos caíram porque o codificador ainda estava ocupado com o anterior, quantos o
+/// codificador pulou (taxa) e o tempo médio de codificar. É o que separa "a webcam manda pouco"
+/// de "o PC não dá conta".
+#[derive(Default)]
+pub struct Meter {
+    captured: AtomicU64,
+    sent: AtomicU64,
+    busy: AtomicU64,
+    skipped: AtomicU64,
+    encode_us: AtomicU64,
+}
+
+impl Meter {
+    /// A linha do log com o que aconteceu em `elapsed`, zerando os contadores.
+    fn line(&self, elapsed: Duration) -> String {
+        let take = |n: &AtomicU64| n.swap(0, Ordering::Relaxed);
+        let (captured, sent, busy, skipped) =
+            (take(&self.captured), take(&self.sent), take(&self.busy), take(&self.skipped));
+        let encode_us = take(&self.encode_us);
+        let secs = elapsed.as_secs_f64().max(0.001);
+        #[allow(clippy::cast_precision_loss)] // contadores pequenos
+        let rate = |n: u64| n as f64 / secs;
+        let mut line =
+            format!("câmera: {:.1} fps da webcam, {:.1} fps enviados", rate(captured), rate(sent));
+        let encoded = sent + skipped;
+        if encoded > 0 {
+            #[allow(clippy::cast_precision_loss)]
+            let ms = encode_us as f64 / encoded as f64 / 1000.0;
+            line.push_str(&format!(
+                ", codificar {ms:.1} ms, {busy} descartados (codificador ocupado), {skipped} pulados \
+                 pelo codificador"
+            ));
+        }
+        line
+    }
+}
+
 /// Para onde vão os quadros da câmera.
 enum Sink {
     LiveKit(NativeVideoSource),
-    /// Codifica na própria thread da captura; a prévia (espelhada) vai direto à `Slot`.
+    /// Uma thread à parte codifica e manda (a captura nunca espera o codificador: quadro novo com
+    /// ele ocupado cai); a prévia (espelhada) vai direto à `Slot`, em todos os quadros.
     Nexus {
-        sender: Box<nexus_screen::Sender>,
+        frames: SyncSender<I420Buffer>,
         preview: Tap,
-        last_preview: Option<Instant>,
     },
 }
 
 impl Sink {
-    fn push(&mut self, i420: I420Buffer) {
+    fn push(&mut self, i420: I420Buffer, meter: &Meter) {
+        meter.captured.fetch_add(1, Ordering::Relaxed);
         match self {
             Self::LiveKit(video) => {
                 use livekit::webrtc::video_frame::{VideoFrame, VideoRotation};
                 video.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, i420));
+                meter.sent.fetch_add(1, Ordering::Relaxed);
             }
-            Self::Nexus { sender, preview, last_preview } => {
-                let (sy, su, _) = i420.strides();
-                let (y, u, v) = i420.data();
-                match nexus_video::Quadro::i420(
-                    i420.width(),
-                    i420.height(),
-                    (y, u, v),
-                    (sy as usize, su as usize),
-                ) {
-                    Ok(quadro) => sender.send(&quadro),
-                    Err(err) => log::debug!("câmera: quadro recusado ({err})"),
-                }
-                let now = Instant::now();
-                if preview.wanted()
-                    && last_preview.is_none_or(|t| now.duration_since(t) >= screen::PREVIEW_GAP)
-                {
-                    *last_preview = Some(now);
+            Self::Nexus { frames, preview } => {
+                if preview.wanted() {
                     let _ = preview.put(Frame::LiveKit(screen::mirror(&i420)));
+                }
+                if let Err(TrySendError::Full(_)) = frames.try_send(i420) {
+                    meter.busy.fetch_add(1, Ordering::Relaxed);
                 }
             }
         }
+    }
+}
+
+/// A thread do codificador do Nexus: até a captura largar o `SyncSender`.
+fn encode(frames: &mpsc::Receiver<I420Buffer>, mut sender: nexus_screen::Sender, meter: &Meter) {
+    while let Ok(i420) = frames.recv() {
+        let (sy, su, _) = i420.strides();
+        let (y, u, v) = i420.data();
+        let started = Instant::now();
+        match nexus_video::Quadro::i420(
+            i420.width(),
+            i420.height(),
+            (y, u, v),
+            (sy as usize, su as usize),
+        ) {
+            Ok(quadro) => {
+                let counter = if sender.send(&quadro) { &meter.sent } else { &meter.skipped };
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(err) => log::debug!("câmera: quadro recusado ({err})"),
+        }
+        let us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        meter.encode_us.fetch_add(us, Ordering::Relaxed);
     }
 }
 
@@ -242,7 +282,7 @@ pub async fn start(room: Arc<Room>, device: Option<String>) -> Result<Camera, St
                     false,
                 )))
             };
-            capture(device, &stop, &ready_tx, sink);
+            capture(device.as_deref(), &stop, &ready_tx, sink, &Meter::default());
             rt.block_on(screen::unpublish(&room, &sids));
             log::info!("câmera: desligada");
         });
@@ -250,7 +290,7 @@ pub async fn start(room: Arc<Room>, device: Option<String>) -> Result<Camera, St
     let (video, format) = ready(ready_rx).await?;
     let video = video.ok_or("a câmera não começou")?;
     let size = (format.width, format.height);
-    let fps = format.fps.clamp(1, MAX_FPS);
+    let fps = format.fps.max(1);
     let track = LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(video));
     let options = TrackPublishOptions {
         source: TrackSource::Camera,
@@ -301,17 +341,25 @@ pub async fn start_nexus(link: NexusLink, device: Option<String>) -> Result<Came
     {
         let (stop, preview) = (stop.clone(), preview.clone());
         std::thread::spawn(move || {
+            let meter = Arc::new(Meter::default());
+            let encoder_meter = meter.clone();
             let sink = |format: Format| {
-                let fps = format.fps.clamp(1, MAX_FPS);
+                let fps = format.fps.max(1);
                 let sender = nexus_screen::Sender::new(
                     nexus_screen::Out::Camera(filmadora),
                     keyframe,
                     screen::bitrate((format.width, format.height), fps),
                     fps,
                 )?;
-                Ok(Sink::Nexus { sender: Box::new(sender), preview, last_preview: None })
+                // Um quadro esperando: o mais novo chega ao codificador assim que ele termina.
+                let (frames, rx) = mpsc::sync_channel(1);
+                std::thread::Builder::new()
+                    .name("camera-codificador".into())
+                    .spawn(move || encode(&rx, sender, &encoder_meter))
+                    .map_err(|err| err.to_string())?;
+                Ok(Sink::Nexus { frames, preview })
             };
-            capture(device, &stop, &ready_tx, sink);
+            capture(device.as_deref(), &stop, &ready_tx, sink, &meter);
             on_end();
             log::info!("câmera: desligada");
         });
@@ -327,14 +375,13 @@ pub async fn start_nexus(link: NexusLink, device: Option<String>) -> Result<Came
 /// quadro até mandarem parar ou a câmera sumir. Quem chamou solta a câmera da sala depois.
 #[cfg(windows)]
 fn capture(
-    device: Option<String>,
+    device: Option<&str>,
     stop: &AtomicBool,
     ready: &mpsc::Sender<Ready>,
     sink: impl FnOnce(Format) -> Result<Sink, String>,
+    meter: &Meter,
 ) {
-    use std::time::Duration;
-
-    let mut reader = match mf::Reader::open(device.as_deref(), best) {
+    let mut reader = match mf::Reader::open(device, best) {
         Ok(reader) => reader,
         Err(err) => {
             stop.store(true, Ordering::Relaxed);
@@ -358,31 +405,34 @@ fn capture(
         Sink::Nexus { .. } => None,
     };
     let _ = ready.send(Ok((video, format)));
-    let gap = Duration::from_secs(1) / (MAX_FPS + MAX_FPS / 5);
-    let mut last: Option<Instant> = None;
+    let mut logged = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         let got = reader.next(|data, stride| {
-            if last.is_some_and(|t| t.elapsed() < gap) {
-                return;
-            }
-            last = Some(Instant::now());
             if let Some(i420) = i420_of_nv12(data, stride, size) {
-                sink.push(i420);
+                sink.push(i420, meter);
             }
         });
-        if let Err(err) = got {
+        if logged.elapsed() >= METER_EVERY {
+            log::info!("{}", meter.line(logged.elapsed()));
+            logged = Instant::now();
+        }
+        // Mandaram parar enquanto esperava o quadro (ao religar, a câmera nova toma a webcam
+        // desta e o Windows avisa aqui): não é erro.
+        if let Err(err) = got
+            && !stop.swap(true, Ordering::Relaxed)
+        {
             log::warn!("câmera: {err}");
-            stop.store(true, Ordering::Relaxed);
         }
     }
 }
 
 #[cfg(not(windows))]
 fn capture(
-    _device: Option<String>,
+    _device: Option<&str>,
     stop: &AtomicBool,
     ready: &mpsc::Sender<Ready>,
     _sink: impl FnOnce(Format) -> Result<Sink, String>,
+    _meter: &Meter,
 ) {
     stop.store(true, Ordering::Relaxed);
     let _ = ready.send(Err("a câmera só funciona no Windows".into()));
@@ -392,14 +442,35 @@ fn capture(
 mod tests {
     use livekit::webrtc::video_frame::VideoBuffer;
 
-    use super::{Format, Pixel, best, i420_of_nv12};
+    use std::{sync::atomic::Ordering, time::Duration};
+
+    use super::{Format, Meter, Pixel, best, i420_of_nv12};
+
+    #[test]
+    fn the_meter_line_says_where_the_frames_went_and_resets() {
+        let meter = Meter::default();
+        meter.captured.store(300, Ordering::Relaxed);
+        meter.sent.store(240, Ordering::Relaxed);
+        meter.busy.store(50, Ordering::Relaxed);
+        meter.skipped.store(10, Ordering::Relaxed);
+        meter.encode_us.store(250 * 40_000, Ordering::Relaxed);
+        assert_eq!(
+            meter.line(Duration::from_secs(10)),
+            "câmera: 30.0 fps da webcam, 24.0 fps enviados, codificar 40.0 ms, 50 descartados \
+             (codificador ocupado), 10 pulados pelo codificador"
+        );
+        assert_eq!(
+            meter.line(Duration::from_secs(10)),
+            "câmera: 0.0 fps da webcam, 0.0 fps enviados"
+        );
+    }
 
     fn f(width: u32, height: u32, fps: u32, pixel: Pixel) -> Format {
         Format { width, height, fps, pixel }
     }
 
     #[test]
-    fn best_is_the_biggest_up_to_1080p_at_up_to_30_fps() {
+    fn best_is_the_native_quality_biggest_then_fastest() {
         use Pixel::{Mjpeg, Nv12, Yuy2};
         // Uma webcam comum: 1080p só a 5 fps sem compressão, e a 30 em MJPEG.
         let webcam = [
@@ -409,18 +480,16 @@ mod tests {
             f(1920, 1080, 30, Mjpeg),
         ];
         assert_eq!(best(&webcam), Some(3));
-        // 4K e 60 fps ficam de fora: 1080p a 30, mesmo anunciando 1080p a 60.
+        // Nada de teto: 4K a 30 ganha; no mesmo tamanho, 60 fps ganha de 30.
         let fancy = [f(3840, 2160, 30, Mjpeg), f(1920, 1080, 60, Mjpeg), f(1920, 1080, 30, Mjpeg)];
-        assert_eq!(best(&fancy), Some(2));
-        // Só 60 fps: fica ele (a thread descarta quadros).
-        assert_eq!(best(&[f(1280, 720, 60, Nv12), f(640, 480, 30, Nv12)]), Some(0));
+        assert_eq!(best(&fancy), Some(0));
+        assert_eq!(best(&[f(1920, 1080, 30, Mjpeg), f(1920, 1080, 60, Mjpeg)]), Some(1));
         // No mesmo tamanho e fps, o que custa menos converter.
         assert_eq!(best(&[f(1280, 720, 30, Mjpeg), f(1280, 720, 30, Nv12)]), Some(1));
         // Uma câmera lenta: o maior a 15 fps ganha de um maior a 5.
         assert_eq!(best(&[f(1920, 1080, 5, Yuy2), f(1280, 720, 15, Yuy2)]), Some(1));
         assert_eq!(best(&[f(1920, 1080, 5, Yuy2)]), Some(0));
-        // Só acima de 1080p: o menor.
-        assert_eq!(best(&[f(3840, 2160, 30, Mjpeg), f(2560, 1440, 30, Mjpeg)]), Some(1));
+        assert_eq!(best(&[f(0, 0, 30, Nv12)]), None);
         assert_eq!(best(&[]), None);
     }
 
