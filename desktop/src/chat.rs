@@ -18,7 +18,7 @@ use iced::{
     futures::channel::mpsc::UnboundedSender,
     widget::{
         Column, Stack, button, center, checkbox, column, container, mouse_area, opaque, pick_list,
-        pin, progress_bar, radio, responsive, row, scrollable, sensor, slider, space, svg, text,
+        pin, progress_bar, radio, responsive, row, scrollable, slider, space, svg, text,
         text_editor, text_input, tooltip,
     },
 };
@@ -146,8 +146,6 @@ pub enum Msg {
     /// Sempre aberto, detecção de voz ou Push-to-Talk.
     Mode(InputKind),
     Noise(voice::NoiseMode),
-    /// LiveKit ou Nexus, na próxima entrada numa sala.
-    VoiceServer(voice::VoiceServer),
     /// A barra de sensibilidade mudou (desliga o automático); `ThresholdSaved` ao soltar.
     Threshold(i16),
     /// Liga ou desliga os sons de entrada e saída da sala de voz.
@@ -294,10 +292,6 @@ pub enum Msg {
     /// Um quadro novo da tela assistida ou da sua prévia, já posto para a GPU. Vem com a faixa de
     /// onde saiu e o tamanho em que chegou (antes de reduzir).
     FrameReady(Feed, String, (u32, u32)),
-    /// O tamanho do bloco da tela assistida, em pixels lógicos.
-    ScreenArea(iced::Size),
-    /// O mesmo, em pixels da tela.
-    ScreenPixels((u32, u32)),
     /// A tela assistida ocupa a janela inteira (`true`) ou volta.
     FullScreen(bool),
     /// Esc: fecha o diálogo de cima, o menu aberto ou a tela cheia.
@@ -353,10 +347,6 @@ impl Frames {
         self.slot.as_ref().filter(|_| self.received.is_some())
     }
 }
-
-/// O maior quadro de câmera desenhado: o mesmo teto da tela (4K). A câmera vai na qualidade
-/// nativa e o shader encaixa no bloco, sem reduzir na CPU.
-const CAMERA_TILE: (u32, u32) = screen::MAX;
 
 /// O diálogo de compartilhar: as telas e janelas, as miniaturas, a aba e o som.
 #[derive(Default)]
@@ -559,8 +549,6 @@ pub struct Chat {
     input_mode: InputMode,
     /// O cancelamento de ruído do microfone, e a vigia da volta automática para o Padrão.
     noise: voice::NoiseMode,
-    /// Por onde a voz passa (`voz=` no config.txt).
-    voice_server: voice::VoiceServer,
     overload: voice::Overload,
     auto_threshold: AutoThreshold,
     mic_test: Option<MicTest>,
@@ -627,10 +615,6 @@ pub struct Chat {
     pending_watch: Option<String>,
     /// O menu de opções da sua transmissão, aberto neste ponto.
     share_menu: Option<Point>,
-    /// O bloco da tela assistida, em pixels da tela, e o limite dos quadros, que segue ele: o
-    /// quadro que chega maior que o bloco é reduzido antes de subir para a GPU.
-    watch_area: Option<(u32, u32)>,
-    watch_limit: screen::Limit,
     /// O diálogo de qualidade da transmissão no ar.
     quality_open: bool,
     /// Na tela cheia, o mouse está na faixa dos controles; fora dela, eles ficam até `hud_until`.
@@ -712,7 +696,6 @@ impl Chat {
             call_keys: saved.call_keys.clone(),
             input_mode: saved.input_mode,
             noise: saved.noise,
-            voice_server: voice::VoiceServer::from_saved(saved.livekit_voice),
             overload: voice::Overload::default(),
             auto_threshold: AutoThreshold::default(),
             mic_test: None,
@@ -755,8 +738,6 @@ impl Chat {
             fullscreen: false,
             pending_watch: None,
             share_menu: None,
-            watch_area: None,
-            watch_limit: screen::Limit::new(screen::MAX),
             quality_open: false,
             hud_hover: false,
             hud_until: Instant::now(),
@@ -857,11 +838,6 @@ impl Chat {
                 voice::set_noise_mode(mode);
                 self.save_settings();
                 log::info!("voz: cancelamento de ruído {}", mode.encode());
-            }
-            Msg::VoiceServer(server) => {
-                self.voice_server = server;
-                self.save_settings();
-                log::info!("voz: servidor {server}, na próxima entrada");
             }
             Msg::Guilds(Ok(guilds)) => {
                 self.guilds = guilds;
@@ -1360,26 +1336,13 @@ impl Chat {
                         if call.watching.is_some() {
                             self.pending_watch = None;
                         }
-                        if std::mem::take(&mut call.playout_started)
-                            && let Some(audio) = call.audio()
-                        {
-                            voice::select_output(audio, &self.prefs);
-                        }
                         // A janela compartilhada fechou: os outros param de ver o AO VIVO.
                         if sharing != call.sharing() {
                             self.send_voice_state();
                         }
                     }
                     voice::Event::Speakers(ids) => call.speaking = ids.into_iter().collect(),
-                    voice::Event::Reconnecting => call.status = voice::Status::Reconnecting,
-                    // A reconexão do SDK só termina com o envio aberto (quando já publicou).
-                    voice::Event::Reconnected => call.status = voice::Status::Connected,
-                    voice::Event::Uplink(true) => {
-                        log::info!("voz: envio do áudio conectado");
-                        if let Some(audio) = call.audio() {
-                            voice::select_input(audio, &self.prefs);
-                        }
-                    }
+                    voice::Event::Uplink(true) => log::info!("voz: envio do áudio conectado"),
                     // Reconectando, o estado e o aviso ficam com a reconexão.
                     voice::Event::Uplink(false) if call.status == voice::Status::Connected => {
                         log::error!(
@@ -1393,18 +1356,14 @@ impl Chat {
                         );
                     }
                     voice::Event::Uplink(false) => {}
-                    // A sala do Nexus caiu sem você sair: entra de novo sozinho.
-                    voice::Event::Disconnected if call.nexus_room().is_some() => {
-                        return self.rejoin();
-                    }
-                    voice::Event::Disconnected if call.guild.is_none() => {
-                        let task = self.end_dm_call();
-                        self.notify("A chamada caiu: a conexão de voz fechou.");
-                        return task;
-                    }
-                    voice::Event::Disconnected => {
+                    // A sala caiu sem você sair: entra de novo sozinho (a chamada só acaba quando
+                    // você sai, fecha o app ou fica sem internet).
+                    voice::Event::Disconnected => return self.rejoin(),
+                    // O servidor tirou você (saiu por outra janela, o canal foi apagado, perdeu
+                    // a permissão): não volta. A chamada privada acaba pelo aviso do servidor.
+                    voice::Event::Removed(reason) => {
                         let task = self.leave_voice();
-                        self.notify("Você saiu da chamada de voz: a conexão caiu.");
+                        self.notify(format!("Você saiu da chamada de voz: {reason}."));
                         return task;
                     }
                 }
@@ -1586,17 +1545,6 @@ impl Chat {
                     frames.count += 1;
                 }
             }
-            Msg::ScreenArea(size) => {
-                return iced::window::latest()
-                    .and_then(iced::window::scale_factor)
-                    .map(move |scale| Msg::ScreenPixels(pixels(size, scale)));
-            }
-            Msg::ScreenPixels(area) => {
-                if area.0 >= 2 && area.1 >= 2 && self.watch_area != Some(area) {
-                    self.watch_area = Some(area);
-                    self.watch_limit.set(area);
-                }
-            }
             Msg::FullScreen(on) => return self.set_fullscreen(on),
             Msg::Escape => return self.escape(),
             Msg::PlaceCall(channel) => return self.place_call(channel),
@@ -1721,19 +1669,7 @@ impl Chat {
                 self.mic_level = None;
                 if let Some(section) = section {
                     self.section = section;
-                    // Fora da chamada, abre o áudio do sistema só para listar.
-                    let temp;
-                    let audio = match self.call.as_ref().and_then(Call::audio) {
-                        Some(audio) => Some(audio),
-                        None => {
-                            temp = livekit::PlatformAudio::new().ok();
-                            temp.as_ref()
-                        }
-                    };
-                    match audio {
-                        Some(audio) => self.audio_dialog = Some(voice::devices(audio)),
-                        None => self.notify("Não achei o áudio do sistema."),
-                    }
+                    self.audio_dialog = Some(voice::devices());
                 }
             }
             Msg::Input(device) => {
@@ -2086,20 +2022,11 @@ impl Chat {
         let session = self.voice_session;
         self.call = Some(Call::new(guild, channel, session));
         let (api, mic_open, prefs) = (self.api.clone(), self.mic_live(), self.prefs.clone());
-        // Trocar o servidor de voz vale na próxima entrada.
-        let engine = if self.voice_server.is_nexus() {
-            log::info!("voz: pela voz nova (Nexus)");
-            voice::Engine::Nexus {
-                identity: self.me.id.to_string(),
-                name: self.me.display_name.clone(),
-            }
-        } else {
-            voice::Engine::LiveKit
-        };
-        let join =
-            Task::perform(voice::connect(api, channel, mic_open, prefs, engine), move |res| {
-                Msg::VoiceJoined(session, res)
-            });
+        let (identity, name) = (self.me.id.to_string(), self.me.display_name.clone());
+        let join = Task::perform(
+            voice::connect(api, channel, mic_open, prefs, identity, name),
+            move |res| Msg::VoiceJoined(session, res),
+        );
         Task::batch([leave, join])
     }
 
@@ -2108,10 +2035,7 @@ impl Chat {
     /// internet caiu de vez ou o servidor está fora do ar.
     fn rejoin(&mut self) -> Task<Msg> {
         let (mic_open, prefs, api) = (self.mic_live(), self.prefs.clone(), self.api.clone());
-        let engine = voice::Engine::Nexus {
-            identity: self.me.id.to_string(),
-            name: self.me.display_name.clone(),
-        };
+        let (identity, name) = (self.me.id.to_string(), self.me.display_name.clone());
         let Some(call) = self.call.as_mut() else { return Task::none() };
         let share = call.share().map(|s| (s.source.clone(), s.audio, s.quality));
         let camera = call.camera_on();
@@ -2145,29 +2069,25 @@ impl Chat {
         let join = Task::perform(
             async move {
                 tokio::time::sleep(wait).await;
-                voice::connect(api, channel, mic_open, prefs, engine).await
+                voice::connect(api, channel, mic_open, prefs, identity, name).await
             },
             move |res| Msg::VoiceJoined(session, res),
         );
         Task::batch([Task::perform(close, |()| Msg::Done), join])
     }
 
-    /// Liga a câmera na sala de agora (Nexus ou LiveKit).
+    /// Liga a câmera na sala de agora.
     fn start_camera(&mut self) -> Task<Msg> {
         let Some(call) = self.call.as_ref() else { return Task::none() };
         if self.camera_pending {
             return Task::none();
         }
         let session = call.session;
-        let done = move |res| Msg::CameraStarted(session, res);
-        if let Some(room) = call.nexus_room() {
-            let Some(link) = room.camera_link() else { return Task::none() };
-            self.camera_pending = true;
-            return Task::perform(camera::start_nexus(link, None), done);
-        }
-        let Some(room) = call.room() else { return Task::none() };
+        let Some(link) = call.nexus_room().and_then(|room| room.camera_link()) else {
+            return Task::none();
+        };
         self.camera_pending = true;
-        Task::perform(camera::start(room, None), done)
+        Task::perform(camera::start_nexus(link, None), move |res| Msg::CameraStarted(session, res))
     }
 
     pub fn in_call(&self) -> bool {
@@ -2200,16 +2120,12 @@ impl Chat {
     ) -> Task<Msg> {
         let Some(call) = self.call.as_ref() else { return Task::none() };
         let session = call.session;
-        if let Some(room) = call.nexus_room() {
-            let Some(link) = room.screen_link(audio && source.window) else {
-                return Task::none();
-            };
-            return Task::perform(screen::start_nexus(link, source, audio, quality), move |res| {
-                Msg::Shared(session, res)
-            });
-        }
-        let Some(room) = call.room() else { return Task::none() };
-        Task::perform(screen::start(room, source, audio, quality), move |res| {
+        let Some(link) =
+            call.nexus_room().and_then(|room| room.screen_link(audio && source.window))
+        else {
+            return Task::none();
+        };
+        Task::perform(screen::start_nexus(link, source, audio, quality), move |res| {
             Msg::Shared(session, res)
         })
     }
@@ -2247,17 +2163,9 @@ impl Chat {
         let own = call
             .and_then(Call::share)
             .map(|share| (format!("own-{}", share.sid), share.preview.feed()));
-        let preview = screen::Limit::new(screen::PREVIEW);
         Task::batch([
-            follow(
-                &mut self.watched_frames,
-                Feed::Watched,
-                watched,
-                &self.watch_limit,
-                Duration::ZERO,
-                false,
-            ),
-            follow(&mut self.own_frames, Feed::Own, own, &preview, screen::PREVIEW_GAP, false),
+            follow(&mut self.watched_frames, Feed::Watched, watched),
+            follow(&mut self.own_frames, Feed::Own, own),
             self.follow_cameras(),
         ])
     }
@@ -2271,14 +2179,11 @@ impl Chat {
         if self.zoomed_camera.as_ref().is_some_and(|z| !wanted.iter().any(|(w, ..)| w == z)) {
             self.zoomed_camera = None;
         }
-        let limit = screen::Limit::new(CAMERA_TILE);
         let tasks: Vec<Task<Msg>> = wanted
             .into_iter()
-            .map(|(who, key, track, mine)| {
-                // A sua câmera também no ritmo dela (até 30 fps): a prévia de 15 fps da tela
-                // deixava a imagem travando.
+            .map(|(who, key, track, _mine)| {
                 let frames = self.camera_frames.entry(who).or_default();
-                follow(frames, Feed::Camera, Some((key, track)), &limit, Duration::ZERO, mine)
+                follow(frames, Feed::Camera, Some((key, track)))
             })
             .collect();
         Task::batch(tasks)
@@ -2359,7 +2264,7 @@ impl Chat {
         Task::batch([raise, if self.focused { Task::none() } else { attention(true) }])
     }
 
-    /// Avisa o servidor do canal de voz (só depois de conectado ao LiveKit) e do mute e deaf.
+    /// Avisa o servidor do canal de voz (só depois de conectado à sala) e do mute e deaf.
     fn send_voice_state(&self) {
         // A sala da conversa privada não é de servidor: o servidor sabe dela pela chamada.
         let channel_id = self
@@ -2467,7 +2372,6 @@ impl Chat {
             ptt: self.ptt.as_ref().map(|p| p.label.clone()).or(saved.ptt.clone()),
             input_mode: self.input_mode,
             noise: self.noise,
-            livekit_voice: !self.voice_server.is_nexus(),
             volumes: self.volumes.clone(),
             read: self.read.clone(),
             alerts: self.alerts,
@@ -2479,8 +2383,8 @@ impl Chat {
     }
 
     fn apply_devices(&self) {
-        if let Some(audio) = self.call.as_ref().and_then(Call::audio) {
-            voice::select_devices(audio, &self.prefs);
+        if let Some(call) = &self.call {
+            call.set_devices(&self.prefs);
         }
     }
 
@@ -3710,7 +3614,7 @@ impl Chat {
         container(side).style(|_| panel(theme::SURFACE_CARD)).into()
     }
 
-    /// Quem está num canal de voz: na chamada, a sala do LiveKit (com quem está falando); fora
+    /// Quem está num canal de voz: na chamada, a sala (com quem está falando); fora
     /// dela, o que o servidor sabe.
     fn voice_rows(&self, guild: GuildId, channel: ChannelId) -> Vec<VoiceRow> {
         let flags = |user: &str| {
@@ -3809,8 +3713,6 @@ impl Chat {
                 Some(slot) => screen_picture(slot),
                 None => center(text("Carregando a tela...").color(theme::MUTED)).into(),
             };
-        // O tamanho do bloco: os quadros são convertidos e pedidos só até ele.
-        let body = sensor(body).on_show(Msg::ScreenArea).on_resize(Msg::ScreenArea);
         // O botão direito na transmissão abre o volume dela (e o da voz de quem transmite).
         let body: Element<'_, Msg> =
             mouse_area(body).on_right_press(Msg::VolumeOpen(who.to_owned())).into();
@@ -3858,7 +3760,6 @@ impl Chat {
     fn call_controls<'a>(&self, call: Option<&Call>, leave: Msg, tip: &'a str) -> Element<'a, Msg> {
         let [mic, sound] = voice_toggles(self.controls, 44.0);
         let sharing = call.is_some_and(Call::sharing);
-        // A tela e a câmera vão pelo LiveKit ou pelo Nexus.
         let share = share_button(sharing, call.is_some_and(Call::can_share), 44.0);
         let camera_ok = call.is_some_and(Call::can_film);
         let camera = camera_button(call.is_some_and(Call::camera_on), camera_ok, 44.0);
@@ -4752,20 +4653,7 @@ impl Chat {
             .size(12)
             .color(theme::MUTED),
         );
-        let server = self.voice_server;
         let in_call = self.call.is_some();
-        let mut servers = column(voice::VoiceServer::ALL.map(|choice| {
-            radio(choice.to_string(), choice, Some(server), Msg::VoiceServer).size(16).into()
-        }))
-        .spacing(8)
-        .push(text(server.help()).size(12).color(theme::MUTED));
-        if in_call {
-            servers = servers.push(
-                text("Vale a partir da próxima vez que você entrar numa sala.")
-                    .size(12)
-                    .color(theme::MUTED),
-            );
-        }
         let test = row![
             button(if self.mic_test.is_some() { "Parar o teste" } else { "Testar microfone" })
                 .on_press_maybe((!in_call).then_some(Msg::MicTest)),
@@ -4802,7 +4690,6 @@ impl Chat {
             ),
             option("Modo de entrada", input.into()),
             option("Cancelamento de ruído", denoise.into()),
-            option("Servidor de voz", servers.into()),
             option("Seus sons de entrada e saída", self.sounds_settings()),
             option("Teste", test.into()),
         ]
@@ -6505,18 +6392,10 @@ fn toast_card(message: &str) -> Element<'_, Msg> {
         .into()
 }
 
-/// Faz `frames` seguir a faixa `wanted` (a chave e a faixa): a mesma segue descendo; outra para a
-/// de antes e começa a nova, reduzida até `limit` e com pelo menos `gap` entre os quadros. Cada
-/// quadro vai para a `slot` e vira um `FrameReady`; o próximo só sai depois que a GPU recebeu
-/// este, e enquanto isso o SDK guarda só o mais novo.
-fn follow(
-    frames: &mut Frames,
-    feed: Feed,
-    wanted: Option<(String, screen::Feed)>,
-    limit: &screen::Limit,
-    gap: Duration,
-    mirror: bool,
-) -> Task<Msg> {
+/// Faz `frames` seguir a fonte `wanted` (a chave e de onde descem os quadros): a mesma segue
+/// descendo; outra para a de antes e começa a nova. Cada quadro vai para a `slot` e vira um
+/// `FrameReady`; quem produz guarda só o mais novo até a GPU receber este.
+fn follow(frames: &mut Frames, feed: Feed, wanted: Option<(String, screen::Feed)>) -> Task<Msg> {
     let running = frames.feed.as_ref().map(|(key, _)| key.as_str());
     if running == wanted.as_ref().map(|(key, _)| key.as_str()) {
         return Task::none();
@@ -6528,17 +6407,9 @@ fn follow(
     let Some((key, source)) = wanted else { return Task::none() };
     let tag = key.clone();
     let slot = crate::video::Slot::new();
-    let stream = match source {
-        screen::Feed::LiveKit(track) => iced::futures::StreamExt::boxed(screen::frames(
-            track,
-            limit.clone(),
-            slot.clone(),
-            gap,
-            mirror,
-        )),
-        // Quem produz pelo `Tap` já entrega o quadro pronto (espelhado, se for o caso).
-        screen::Feed::Tap(tap) => iced::futures::StreamExt::boxed(tap.attach(slot.clone())),
-    };
+    // Quem produz pelo `Tap` já entrega o quadro pronto (reduzido e espelhado, se for o caso).
+    let screen::Feed::Tap(tap) = source;
+    let stream = tap.attach(slot.clone());
     let (task, handle) =
         Task::run(stream, move |received| Msg::FrameReady(feed, tag.clone(), received)).abortable();
     frames.feed = Some((key, handle.abort_on_drop()));
@@ -6552,13 +6423,6 @@ fn screen_picture<'a>(slot: &std::sync::Arc<crate::video::Slot>) -> Element<'a, 
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
-}
-
-/// `size` (pixels lógicos) em pixels da tela, na escala `scale` da janela.
-// Tamanhos de janela: positivos e bem abaixo do máximo de u32.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn pixels(size: iced::Size, scale: f32) -> (u32, u32) {
-    ((size.width * scale).round() as u32, (size.height * scale).round() as u32)
 }
 
 /// Acompanha o canal aberto: cria o texto das mensagens novas e solta o das que saíram.

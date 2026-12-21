@@ -9,9 +9,6 @@ members = [
     "web",
     "desktop",
 ]
-# Cópias do SDK do LiveKit com patch (veja vendor/README.md): não são membros, para o clippy e
-# os testes do workspace não rodarem nelas.
-exclude = ["vendor"]
 
 [workspace.package]
 version = "0.26.1"
@@ -67,13 +64,10 @@ leptos = { version = "0.8", features = ["csr"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 wasm-bindgen = "0.2"
 
-# O SDK do LiveKit 0.12.1 não expõe o volume de uma faixa remota; o patch o liga ao Rust.
 [patch.crates-io]
-webrtc-sys = { path = "vendor/webrtc-sys" }
-libwebrtc = { path = "vendor/libwebrtc" }
 # O str0m do Nexus, com a janela de NACK maior para o vídeo (vendor/LEIA.md no Nexus). Mesmo rev
 # do nexus-cliente em desktop/Cargo.toml.
-str0m = { git = "https://github.com/ncfcj/nexus", rev = "87f8907668f10d06c9d0874d613fe8aa3afef87c" }
+str0m = { git = "https://github.com/ncfcj/nexus", rev = "7d88be3f0cb281c9d51973400abf2eeb1f278d99" }
 
 # As dependências no build de desenvolvimento, sem informação de depuração: o cache de build cai
 # bem (cada versão e cada branch deixam uma cópia dele). O código do workspace continua com ela,

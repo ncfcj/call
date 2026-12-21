@@ -1,12 +1,14 @@
 //! O som de uma janela compartilhada: a captura de loopback do processo dono da janela (e dos
 //! filhos dele, onde o navegador toca o áudio), pelo WASAPI do Windows 10 2004 ou mais novo. Sai
-//! em PCM de 16 bits, 48 kHz e estéreo, no formato do `NativeAudioSource`.
+//! em PCM de 16 bits, 48 kHz e estéreo.
 //!
 //! E, junto, o pedido ao Windows para capturar a tela sem a borda amarela.
 
-/// Taxa e canais pedidos ao WASAPI (ele converte) e entregues ao WebRTC.
-pub const RATE: u32 = 48_000;
-pub const CHANNELS: u32 = 2;
+/// Taxa e canais pedidos ao WASAPI (ele converte).
+#[cfg(windows)]
+const RATE: u32 = 48_000;
+#[cfg(windows)]
+const CHANNELS: u32 = 2;
 
 /// Pede ao Windows para capturar sem a borda amarela em volta da tela ou da janela. Um app fora
 /// da loja recebe sem perguntar nada; se negar ou o Windows for antigo, a borda fica.

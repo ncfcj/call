@@ -15,15 +15,13 @@ chrono = { workspace = true, features = ["clock"] }
 log = "0.4"
 # Atualização: confere a release nova, baixa o instalador, checa a assinatura (minisign) e o roda.
 cargo-packager-updater = "0.2"
-# O livekit liga o `ring` e o reqwest o `aws-lc-rs`; com os dois, o main escolhe um.
+# Se dois provedores de criptografia entrarem pelas dependências, o main escolhe o `aws-lc-rs`.
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 # "advanced": medir o texto, para cortar nomes compridos com "..." no lugar certo.
 # "image-without-codecs": as miniaturas do diálogo de compartilhar, já em RGBA. Os quadros da
 # tela compartilhada vão direto para a GPU (desktop/src/video.rs, pelo `shader` do wgpu).
 iced = { version = "0.14", features = ["tokio", "svg", "advanced", "image-without-codecs"] }
-# Voz: o libwebrtc nativo, com o microfone e a saída pelo WASAPI e o processamento de áudio dele.
-livekit = { version = "0.12", features = ["rustls-tls-webpki-roots"] }
 # Push-to-Talk: tecla global, que funciona com o app em segundo plano.
 global-hotkey = "0.11"
 cpal = "0.18.2"
@@ -35,30 +33,40 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav
 rfd = "0.17.2"
 # Opus (o .ogg das mensagens de voz do Discord), que o symphonia 0.5 não decodifica. Rust puro.
 ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
-# A voz nova (`voz=nexus` no config.txt). O repositório é privado: no CI entra pela deploy key
-# (segredo NEXUS_SSH); no PC, pelo git de quem compila (`git-fetch-with-cli` no .cargo/config.toml).
-# O cancelamento de eco (AEC3) e a supressão clássica de ruído da voz nova, em Rust puro (a porta
-# do processamento de áudio do WebRTC), e o RNNoise do modo Avançado (o mesmo do LiveKit).
+# O cancelamento de eco (AEC3) e a supressão clássica de ruído, em Rust puro (a porta do
+# processamento de áudio do WebRTC), e o RNNoise do modo Avançado.
 sonora = "0.3"
 nnnoiseless = { version = "0.5", default-features = false }
-# Troca de taxa de qualidade (FFT) na voz nova; o audioadapter é a interface de buffers dele.
+# Troca de taxa de qualidade (FFT) na voz; o audioadapter é a interface de buffers dele.
 rubato = "5"
 audioadapter-buffers = "5"
-nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "87f8907668f10d06c9d0874d613fe8aa3afef87c", features = ["tls"] }
+# A voz, a tela e a câmera pelo Nexus. O repositório é privado: no CI entra pela deploy key
+# (segredo NEXUS_SSH); no PC, pelo git de quem compila (`git-fetch-with-cli` no .cargo/config.toml).
+nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "7d88be3f0cb281c9d51973400abf2eeb1f278d99", features = ["tls"] }
 # A tela pelo Nexus: H.264 por software (OpenH264) com o menor atraso.
-nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "87f8907668f10d06c9d0874d613fe8aa3afef87c" }
+nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "7d88be3f0cb281c9d51973400abf2eeb1f278d99" }
 
 # A sessão fica no Cofre de Credenciais do Windows.
 [target.'cfg(windows)'.dependencies]
 keyring = "4"
 # O ponto de mensagem não lida no ícone da barra de tarefas (ITaskbarList3).
-# O som da janela compartilhada (loopback de processo do WASAPI) e a captura sem a borda amarela.
+# O som da janela compartilhada (loopback de processo do WASAPI).
+# A captura da tela (Windows Graphics Capture, convertida e reduzida na GPU pelo Direct3D 11).
 # A câmera (Media Foundation).
 windows = { version = "0.62", features = [
   "Foundation",
+  "Graphics",
   "Graphics_Capture",
+  "Graphics_DirectX",
+  "Graphics_DirectX_Direct3D11",
   "Security_Authorization_AppCapabilityAccess",
   "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
   "Win32_Media_Audio",
   "Win32_Media_MediaFoundation",
   "Win32_System_Com",
@@ -66,6 +74,9 @@ windows = { version = "0.62", features = [
   "Win32_System_ProcessStatus",
   "Win32_System_Threading",
   "Win32_System_Variant",
+  "Win32_System_WinRT",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
   "Win32_UI_HiDpi",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
@@ -75,8 +86,6 @@ windows-core = "0.62"
 
 [dev-dependencies]
 uuid.workspace = true
-# O exemplo `medir_tela` entra num LiveKit local com tokens próprios.
-livekit-api = { version = "0.11", default-features = false, features = ["access-token"] }
 
 [lints]
 workspace = true

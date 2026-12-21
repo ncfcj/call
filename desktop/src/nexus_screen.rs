@@ -1,6 +1,6 @@
 //! A tela e a câmera pelo Nexus: o lado de quem assiste (decodificar e entregar o quadro mais
 //! novo) e as peças do lado de quem transmite (codificar a imagem e o som). A captura continua no
-//! [`crate::screen`] e no [`crate::camera`], as mesmas do LiveKit.
+//! [`crate::screen`] e no [`crate::camera`].
 //!
 //! O atraso manda (a meta é 10 ms de ponta a ponta): nenhum quadro espera outro. Quem assiste
 //! decodifica assim que chega e põe na `Slot` só o mais novo; se o decodificador ficar para trás,

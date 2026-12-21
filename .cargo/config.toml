@@ -1,9 +1,9 @@
-# O libwebrtc pré-compilado do LiveKit (app desktop) usa o runtime C estático (/MT). Sem isto,
-# o link no Windows falha com LNK2038 (MT_StaticRelease x MD_DynamicRelease).
+# O runtime C estático (/MT) no app desktop: o .exe não depende do Visual C++ Redistributable
+# instalado na máquina de quem usa.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
 
-# O Nexus (voz nova) é um repositório privado: o Cargo baixa pelo git do sistema, que já sabe
+# O Nexus é um repositório privado: o Cargo baixa pelo git do sistema, que já sabe
 # a senha (Gerenciador de Credenciais no Windows, a deploy key no CI).
 [net]
 git-fetch-with-cli = true
