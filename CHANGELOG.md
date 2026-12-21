@@ -8,7 +8,7 @@ existir.
 ## 0.27.0
 
 - A voz, a tela e a câmera passam a ir só pelo Nexus: a opção do LiveKit saiu de Configurações > Voz.
-- A captura da tela ficou mais leve: a imagem é convertida e reduzida na placa de vídeo.
+- A tela e a câmera usam o codificador de vídeo da placa (NVIDIA, AMD ou Intel) quando ela tem um, e a captura da tela é convertida na placa: menos CPU e menos atraso.
 - Você só baixa a tela de quem está assistindo, o que economiza a sua internet.
 - Trocar o microfone ou a saída no meio da chamada vale na hora.
 - Se você entrar na chamada por outra janela ou for tirado dela, o app avisa o motivo.

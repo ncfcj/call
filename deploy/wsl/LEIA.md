@@ -710,7 +710,9 @@ cargo run --release -p call-desktop --example medir_tela -- 3600 --qualidade 108
 ```
 
 Outras opções estão no começo de `desktop/examples/medir_tela.rs` (outra fonte, com o som da
-janela, sem a prévia). A memória do Nexus no servidor de verdade se vê no painel (7.5) ou com
+janela, sem a prévia). O codificador vai pela placa de vídeo quando ela tem um (o log do app diz
+"codificador por hardware"); para comparar com o OpenH264, rode de novo com
+`$env:CALL_CODIFICADOR = "software"`. A memória do Nexus no servidor de verdade se vê no painel (7.5) ou com
 `docker stats call-nexus-1`.
 
 ## 8. O CI da main neste PC (runners do GitHub Actions)
