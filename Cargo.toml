@@ -4,17 +4,13 @@ members = [
     "crates/proto",
     "crates/api-client",
     "crates/core",
-    "crates/voice",
     "server",
     "web",
     "desktop",
 ]
-# Cópias do SDK do LiveKit com patch (veja vendor/README.md): não são membros, para o clippy e
-# os testes do workspace não rodarem nelas.
-exclude = ["vendor"]
 
 [workspace.package]
-version = "0.26.2"
+version = "0.27.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -52,7 +48,6 @@ large_futures = "warn"
 proto = { path = "crates/proto" }
 api-client = { path = "crates/api-client" }
 call-core = { path = "crates/core" }
-voice = { path = "crates/voice" }
 
 # Compartilhadas
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
@@ -65,15 +60,11 @@ uuid = { version = "1", features = ["serde"] }
 console_error_panic_hook = "0.1"
 leptos = { version = "0.8", features = ["csr"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
-wasm-bindgen = "0.2"
 
-# O SDK do LiveKit 0.12.1 não expõe o volume de uma faixa remota; o patch o liga ao Rust.
 [patch.crates-io]
-webrtc-sys = { path = "vendor/webrtc-sys" }
-libwebrtc = { path = "vendor/libwebrtc" }
 # O str0m do Nexus, com a janela de NACK maior para o vídeo (vendor/LEIA.md no Nexus). Mesmo rev
 # do nexus-cliente em desktop/Cargo.toml.
-str0m = { git = "https://github.com/ncfcj/nexus", rev = "87f8907668f10d06c9d0874d613fe8aa3afef87c" }
+str0m = { git = "https://github.com/ncfcj/nexus", rev = "fb24b3d049fd3ea5a4ad32b371b8ef8c1e93f21a" }
 
 # As dependências no build de desenvolvimento, sem informação de depuração: o cache de build cai
 # bem (cada versão e cada branch deixam uma cópia dele). O código do workspace continua com ela,

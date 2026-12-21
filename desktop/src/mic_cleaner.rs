@@ -1,9 +1,9 @@
-//! O cancelamento de eco e de ruído do microfone na voz nova (a do Nexus), em Rust puro.
+//! O cancelamento de eco e de ruído do microfone na chamada, em Rust puro.
 //!
-//! - Eco: o AEC3 do `sonora` (o mesmo algoritmo do WebRTC que o LiveKit usa), com a mistura que
+//! - Eco: o AEC3 do `sonora` (o mesmo algoritmo do WebRTC), com a mistura que
 //!   sai na caixa de som como referência. A Etapa 0 do Nexus mediu: tira o eco tanto quanto o do
 //!   C++ (menos de 1 dB de diferença) a um quarto da CPU.
-//! - Ruído: a mesma escolha do LiveKit (`noise=` no config.txt): Desligado, Padrão (a supressão
+//! - Ruído: a escolha de Configurações > Voz (`noise=` no config.txt): Desligado, Padrão (a supressão
 //!   clássica do WebRTC, aqui a do `sonora`) ou Avançado (o RNNoise, depois do eco).
 //!
 //! Tudo a 48 kHz, em quadros de 10 ms, dentro da thread do microfone: nada é alocado por quadro.

@@ -72,8 +72,8 @@ Test-Step "bia não tira o dono da chamada (403)" ($r.Status -eq 403)
 $r = Invoke-Api DELETE "/channels/$texto/voice/participants/$caioId" $null $bia
 Test-Step "canal de texto não tem chamada (422)" ($r.Status -eq 422)
 $r = Invoke-Api DELETE "/channels/$voz/voice/participants/$caioId" $null $bia
-Test-Step "bia tira o caio da chamada, pelo LiveKit (204)" ($r.Status -eq 204) "(status $($r.Status): o LiveKit do docker compose está rodando?)"
-$r = Invoke-Api POST "/channels/$voz/voice/token" $null $caio
+Test-Step "bia tira o caio da chamada, pelo Nexus (204)" ($r.Status -eq 204) "(status $($r.Status): o Nexus local está rodando?)"
+$r = Invoke-Api POST "/channels/$voz/voice/nexus-token" $null $caio
 Test-Step "caio pode entrar de novo (token 200)" ($r.Status -eq 200)
 Close-Ws $wsAna
 

@@ -160,9 +160,9 @@ pub enum ClientEvent {
         channel_id: ChannelId,
     },
     /// Seu estado de voz: em que canal está (ou `None`) e o mute e o deaf. Mande ao conectar e a
-    /// cada mudança. A presença no canal também vem do LiveKit (webhook), que é quem decide a
-    /// saída; o aviso do client serve para o servidor saber, depois de reiniciar, quem já estava
-    /// numa chamada.
+    /// cada mudança. A presença no canal também vem do Nexus (os avisos de entrou e saiu), que é
+    /// quem decide a saída; o aviso do client serve para o servidor saber, depois de reiniciar,
+    /// quem já estava numa chamada.
     VoiceStateUpdate {
         channel_id: Option<ChannelId>,
         muted: bool,

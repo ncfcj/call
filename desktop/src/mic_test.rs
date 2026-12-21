@@ -1,6 +1,5 @@
 //! "Testar microfone" nas Configurações, fora da chamada: capta o microfone escolhido, aplica o
-//! mesmo limiar da porta da chamada e toca na saída escolhida, para a pessoa se ouvir. O áudio do
-//! LiveKit só capta dentro de uma sala, daí o `cpal` aqui.
+//! mesmo limiar da porta da chamada e toca na saída escolhida, para a pessoa se ouvir.
 
 use std::{
     collections::VecDeque,
@@ -72,7 +71,7 @@ impl Drop for MicTest {
     }
 }
 
-/// O dispositivo salvo pelo id do Windows (o mesmo do LiveKit); sumiu ou `None`, o padrão.
+/// O dispositivo salvo pelo id do Windows (o da lista de Voz); sumiu ou `None`, o padrão.
 fn find(host: &cpal::Host, id: Option<&str>, input: bool) -> Option<cpal::Device> {
     let saved = id.and_then(|id| {
         let mut devices =

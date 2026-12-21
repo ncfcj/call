@@ -1,6 +1,6 @@
 //! A tela e a câmera pelo Nexus: o lado de quem assiste (decodificar e entregar o quadro mais
 //! novo) e as peças do lado de quem transmite (codificar a imagem e o som). A captura continua no
-//! [`crate::screen`] e no [`crate::camera`], as mesmas do LiveKit.
+//! [`crate::screen`] e no [`crate::camera`].
 //!
 //! O atraso manda (a meta é 10 ms de ponta a ponta): nenhum quadro espera outro. Quem assiste
 //! decodifica assim que chega e põe na `Slot` só o mais novo; se o decodificador ficar para trás,
@@ -18,8 +18,8 @@ use std::{
 
 use nexus_cliente::{Espectador, Filmadora, ParticipanteId, Projetor};
 use nexus_video::{
-    Ajustes, Codificador, Decodificador, Erro, Imagem, Quadro, Uso, e_quadro_chave,
-    openh264::{CodificadorOpenH264, DecodificadorOpenH264},
+    Ajustes, Codificador, CodificadorAutomatico, Decodificador, Erro, Imagem, Quadro, Uso,
+    e_quadro_chave, openh264::DecodificadorOpenH264,
 };
 
 use crate::video::{Frame, Tap};
@@ -151,7 +151,7 @@ impl Out {
 /// O lado de quem transmite: codifica cada quadro capturado (da tela ou da câmera) e manda.
 pub struct Sender {
     out_to: Out,
-    encoder: CodificadorOpenH264,
+    encoder: CodificadorAutomatico,
     keyframe: Arc<AtomicBool>,
     out: Vec<u8>,
     started: Instant,
@@ -169,7 +169,14 @@ impl Sender {
             Out::Camera(_) => Uso::Camera,
         };
         let ajustes = Ajustes { taxa: u32::try_from(bitrate).unwrap_or(u32::MAX), fps };
-        let encoder = CodificadorOpenH264::novo(uso, ajustes).map_err(|e| e.to_string())?;
+        // `CALL_CODIFICADOR=software` deixa só o OpenH264 (para comparar, ou contornar um driver).
+        let hardware = std::env::var("CALL_CODIFICADOR").as_deref() != Ok("software");
+        let encoder =
+            CodificadorAutomatico::novo(uso, ajustes, hardware).map_err(|e| e.to_string())?;
+        log::info!(
+            "vídeo novo: codificador {}",
+            if encoder.usando_hardware() { "por hardware" } else { "por software (OpenH264)" }
+        );
         Ok(Self { out_to, encoder, keyframe, out: Vec::new(), started: Instant::now() })
     }
 
@@ -179,7 +186,13 @@ impl Sender {
         if self.keyframe.swap(false, Ordering::Relaxed) {
             self.encoder.pedir_quadro_chave();
         }
-        match self.encoder.codificar(frame, &mut self.out) {
+        let result = self.encoder.codificar(frame, &mut self.out);
+        if let Some(err) = self.encoder.falha_do_hardware() {
+            log::warn!(
+                "vídeo novo: o codificador por hardware falhou ({err}); seguindo no OpenH264"
+            );
+        }
+        match result {
             // Vazio: o codificador pulou o quadro para não passar da taxa.
             Ok(_) if self.out.is_empty() => false,
             Ok(_) => {
@@ -250,6 +263,8 @@ mod tests {
     };
 
     use iced::futures::StreamExt;
+
+    use nexus_video::openh264::CodificadorOpenH264;
 
     use super::*;
     use crate::video::Slot;

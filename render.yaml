@@ -26,12 +26,6 @@ services:
       # Pedidos no painel ao criar o serviço; nunca no git.
       - key: DATABASE_URL
         sync: false
-      - key: LIVEKIT_URL
-        sync: false
-      - key: LIVEKIT_API_KEY
-        sync: false
-      - key: LIVEKIT_API_SECRET
-        sync: false
       # DSN do projeto call-server no Sentry. Sem ele, o Sentry fica desligado.
       - key: SENTRY_DSN
         sync: false

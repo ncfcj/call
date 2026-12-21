@@ -46,11 +46,9 @@ fi
 export CALL_NEXUS_IPS_LOCAIS
 
 # Os serviços opcionais entram quando o arquivo de segredos deles existe: o túnel com o
-# tunnel.env (issue 05), o LiveKit com o livekit.env (livekit.sh, issue 12), o Nexus com o
-# nexus.env (nexus.sh).
+# tunnel.env (issue 05) e o Nexus com o nexus.env (nexus.sh).
 perfis=()
 [[ -f $CALL_ENV_DIR/tunnel.env ]] && perfis+=(tunel)
-[[ -f $CALL_ENV_DIR/livekit.env ]] && perfis+=(livekit)
 [[ -f $CALL_ENV_DIR/nexus.env ]] && perfis+=(nexus)
 [[ -f $CALL_ENV_DIR/portainer.ligado ]] && perfis+=(portainer)
 if ((${#perfis[@]})); then

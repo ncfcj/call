@@ -1,10 +1,10 @@
-//! Testes de integração do token de voz.
+//! Testes de integração da voz pelo Nexus: o token, os avisos, a sinalização repassada e os
+//! pedidos ao Nexus (tirar da sala e conferir a lista).
 
 mod common;
 
 use axum::{Router, http::StatusCode};
-use common::{LIVEKIT_KEY, LIVEKIT_SECRET, LIVEKIT_URL, app, call, invite_path, register};
-use livekit_api::access_token::TokenVerifier;
+use common::{NEXUS_SEGREDO, NEXUS_URL, app, call, invite_path, notice, register, send_notice};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -39,7 +39,11 @@ async fn guild(app: &Router, ana: &User) -> (Value, String, String) {
 }
 
 fn token_uri(channel: &str) -> String {
-    format!("/channels/{channel}/voice/token")
+    format!("/channels/{channel}/voice/nexus-token")
+}
+
+fn no_nexus_app(db: PgPool) -> Router {
+    common::router(common::state_with_nexus(db, None))
 }
 
 #[sqlx::test(migrations = "../migrations")]
@@ -50,26 +54,21 @@ async fn member_gets_a_token_for_the_voice_room(db: PgPool) {
 
     let r = call(&app, "POST", &token_uri(&voice), None, Some(&ana.token), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body["url"], LIVEKIT_URL);
+    assert_eq!(r.body["url"], NEXUS_URL);
     assert_eq!(r.body["expires_in"], 300);
-
-    let claims = TokenVerifier::with_api_key(LIVEKIT_KEY, LIVEKIT_SECRET)
-        .verify(r.body["token"].as_str().unwrap())
-        .expect("token assinado com a chave do LiveKit");
-    assert_eq!(claims.sub, ana.id, "identidade = id do usuário");
-    assert_eq!(claims.name, "Fulano", "nome de exibição");
-    assert_eq!(claims.video.room, voice, "sala = id do canal");
-    assert!(claims.video.room_join);
-    assert!(claims.video.can_publish() && claims.video.can_subscribe());
-    assert!(!claims.video.can_publish_data());
-    assert_eq!(
-        claims.video.can_publish_sources,
-        ["microphone", "camera", "screen_share", "screen_share_audio"],
-        "o microfone, a câmera, a tela e o som dela"
-    );
-    assert!(!claims.video.room_admin && !claims.video.room_create);
-    assert_eq!(claims.exp - claims.nbf, 300);
-    assert_eq!(claims.room_config.unwrap().max_participants, 10);
+    let mut validacao = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
+    validacao.required_spec_claims = ["exp".to_owned()].into();
+    let p = jsonwebtoken::decode::<call_server::nexus::Permissao>(
+        r.body["token"].as_str().unwrap(),
+        &jsonwebtoken::DecodingKey::from_secret(NEXUS_SEGREDO.as_bytes()).unwrap(),
+        &validacao,
+    )
+    .expect("token assinado com o segredo do Nexus")
+    .claims;
+    assert_eq!(p.sub, ana.id, "identidade = id do usuário");
+    assert_eq!(p.name, "Fulano", "nome de exibição");
+    assert_eq!(p.sala, voice, "sala = id do canal");
+    assert!(p.publicar);
 }
 
 #[sqlx::test(migrations = "../migrations")]
@@ -102,57 +101,35 @@ async fn token_is_refused_outside_voice_channels_of_my_guilds(db: PgPool) {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
 
-// O Nexus (a mídia própria em teste): o mesmo acesso do LiveKit, outro token.
-
-const NEXUS_URL: &str = "wss://nexus.exemplo/rtc";
-const NEXUS_SEGREDO: &str = "segredo-do-nexus-com-mais-de-32-bytes";
-
-fn app_com_nexus(db: PgPool) -> Router {
-    let mut state = common::state(db);
-    state.nexus = Some(std::sync::Arc::new(call_server::nexus::Nexus::new(
-        NEXUS_URL,
-        NEXUS_SEGREDO.as_bytes(),
-    )));
-    common::router(state)
-}
-
+/// A sala tem lugar para dez: o 11º não ganha token. Quem já está lá ganha (entrar de novo).
 #[sqlx::test(migrations = "../migrations")]
-async fn nexus_token_follows_the_voice_rules(db: PgPool) {
-    let app = app_com_nexus(db);
+async fn a_full_room_refuses_one_more(db: PgPool) {
+    let app = app(db);
     let ana = user(&app, "ana").await;
-    let beto = user(&app, "beto").await;
-    let (_, text, voice) = guild(&app, &ana).await;
-    let uri = |c: &str| format!("/channels/{c}/voice/nexus-token");
+    let (_, _, voice) = guild(&app, &ana).await;
+    for n in 0..10u128 {
+        let outro = uuid::Uuid::from_u128(1000 + n).to_string();
+        assert_eq!(send_notice(&app, &notice("entrou", &voice, &outro, 1)).await, StatusCode::OK);
+    }
+    let r = call(&app, "POST", &token_uri(&voice), None, Some(&ana.token), None).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.body);
 
-    let r = call(&app, "POST", &uri(&voice), None, Some(&ana.token), None).await;
+    let primeiro = uuid::Uuid::from_u128(1000).to_string();
+    send_notice(&app, &notice("saiu", &voice, &primeiro, 1)).await;
+    let r = call(&app, "POST", &token_uri(&voice), None, Some(&ana.token), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    assert_eq!(r.body["url"], NEXUS_URL);
-    let mut validacao = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
-    validacao.required_spec_claims = ["exp".to_owned()].into();
-    let p = jsonwebtoken::decode::<call_server::nexus::Permissao>(
-        r.body["token"].as_str().unwrap(),
-        &jsonwebtoken::DecodingKey::from_secret(NEXUS_SEGREDO.as_bytes()).unwrap(),
-        &validacao,
-    )
-    .expect("token assinado com o segredo do Nexus")
-    .claims;
-    assert_eq!(p.sub, ana.id);
-    assert_eq!(p.sala, voice);
-
-    let r = call(&app, "POST", &uri(&text), None, Some(&ana.token), None).await;
-    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "canal de texto: {}", r.body);
-    let r = call(&app, "POST", &uri(&voice), None, Some(&beto.token), None).await;
-    assert!(r.status.is_client_error() && r.status != StatusCode::OK, "quem não é membro");
 }
 
 #[sqlx::test(migrations = "../migrations")]
 async fn nexus_is_off_without_config(db: PgPool) {
-    let app = app(db);
+    let app = no_nexus_app(db);
     let ana = user(&app, "ana").await;
     let (_, _, voice) = guild(&app, &ana).await;
-    let uri = format!("/channels/{voice}/voice/nexus-token");
-    let r = call(&app, "POST", &uri, None, Some(&ana.token), None).await;
+    let r = call(&app, "POST", &token_uri(&voice), None, Some(&ana.token), None).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let old = format!("/channels/{voice}/voice/token");
+    let r = call(&app, "POST", &old, None, Some(&ana.token), None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "a rota do LiveKit saiu");
 }
 
 #[sqlx::test(migrations = "../migrations")]
@@ -160,7 +137,7 @@ async fn nexus_notices_need_the_signature(db: PgPool) {
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
 
-    let app = app_com_nexus(db);
+    let app = app(db);
     let corpo = r#"{"evento":"entrou","sala":"s","identidade":"42","quando":1}"#;
     let pedido = |assinatura: &str| {
         Request::post("/nexus/avisos")
@@ -207,8 +184,7 @@ async fn servir_com_nexus(db: PgPool, interno: String) -> std::net::SocketAddr {
 }
 
 async fn servir(db: PgPool, nexus: call_server::nexus::Nexus) -> std::net::SocketAddr {
-    let mut state = common::state(db);
-    state.nexus = Some(std::sync::Arc::new(nexus));
+    let state = common::state_with_nexus(db, Some(nexus));
     let ouvinte = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endereco = ouvinte.local_addr().unwrap();
     tokio::spawn(axum::serve(ouvinte, common::router(state)).into_future());
@@ -288,12 +264,142 @@ async fn nexus_signaling_is_503_when_the_nexus_is_down(db: PgPool) {
 
 #[sqlx::test(migrations = "../migrations")]
 async fn nexus_signaling_is_off_without_config(db: PgPool) {
-    let r = call(&app(db), "GET", "/nexus/rtc", None, None, None).await;
+    let r = call(&no_nexus_app(db), "GET", "/nexus/rtc", None, None, None).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrations = "../migrations")]
 async fn nexus_signaling_needs_a_websocket(db: PgPool) {
-    let r = call(&app_com_nexus(db), "GET", "/nexus/rtc", None, None, None).await;
+    let r = call(&app(db), "GET", "/nexus/rtc", None, None, None).await;
     assert!(r.status.is_client_error(), "{}", r.status);
+}
+
+/// Um Nexus de mentira para os pedidos do Call: confere a assinatura de cada pedido, guarda os
+/// pedidos e responde a presença com `presentes`.
+async fn nexus_de_pedidos(
+    presentes: Value,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+    use axum::{body::Bytes, http::HeaderMap, routing::post};
+    let pedidos = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let guardados = pedidos.clone();
+    let app = Router::new().route(
+        "/call",
+        post(move |headers: HeaderMap, corpo: Bytes| {
+            let (pedidos, presentes) = (guardados.clone(), presentes.clone());
+            async move {
+                let assinatura = headers["x-nexus-assinatura"].to_str().unwrap().to_owned();
+                if assinatura != common::sign_notice(&corpo) {
+                    return (StatusCode::UNAUTHORIZED, String::new());
+                }
+                let pedido: Value = serde_json::from_slice(&corpo).unwrap();
+                pedidos.lock().unwrap().push(pedido.clone());
+                let resposta = match pedido["pedido"].as_str().unwrap() {
+                    "remover" => json!({"resposta": "removidos", "quantos": 1}),
+                    _ => json!({"resposta": "presenca", "presentes": presentes}),
+                };
+                (StatusCode::OK, resposta.to_string())
+            }
+        }),
+    );
+    let ouvinte = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endereco = ouvinte.local_addr().unwrap();
+    tokio::spawn(axum::serve(ouvinte, app).into_future());
+    (format!("ws://{endereco}/rtc"), pedidos)
+}
+
+/// O Nexus de verdade (sem o de mentira dos outros testes) recebe o pedido de remover assinado,
+/// com a sala, a identidade e a hora.
+#[sqlx::test(migrations = "../migrations")]
+async fn removing_from_the_call_asks_the_nexus(db: PgPool) {
+    let (interno, pedidos) = nexus_de_pedidos(json!([])).await;
+    let nexus =
+        call_server::nexus::Nexus::new(NEXUS_URL, NEXUS_SEGREDO.as_bytes()).com_interno(interno);
+    let state = common::state_with_nexus(db, Some(nexus));
+    let (canal, usuario) = (uuid::Uuid::from_u128(1), uuid::Uuid::from_u128(2));
+    state.rooms.remove(proto::ChannelId(canal), proto::UserId(usuario)).await.unwrap();
+    let pedidos = pedidos.lock().unwrap().clone();
+    assert_eq!(pedidos.len(), 1);
+    assert_eq!(pedidos[0]["pedido"], "remover");
+    assert_eq!(pedidos[0]["sala"], canal.to_string());
+    assert_eq!(pedidos[0]["identidade"], usuario.to_string());
+    let agora = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    assert!(pedidos[0]["quando"].as_u64().unwrap().abs_diff(agora.as_secs()) < 5);
+}
+
+/// O Call reiniciou (ou perdeu um aviso): a conferência com a lista do Nexus põe na voz quem está
+/// lá e tira quem não está mais.
+#[sqlx::test(migrations = "../migrations")]
+async fn presence_check_fixes_the_voice_list(db: PgPool) {
+    let setup = common::state(db.clone());
+    let app = common::router(setup.clone());
+    let ana = user(&app, "ana").await;
+    let bia = user(&app, "bia").await;
+    let (guild, _, voice) = guild(&app, &ana).await;
+    let invite = invite_path(&app, &ana.token, &guild).await;
+    call(&app, "POST", &invite, None, Some(&bia.token), None).await;
+
+    // O Nexus diz que só a ana está na voz (conexão 7); o Call acha que é a bia.
+    let presentes = json!([{"sala": voice, "identidade": ana.id, "participante": 7}]);
+    let (interno, _) = nexus_de_pedidos(presentes).await;
+    let nexus =
+        call_server::nexus::Nexus::new(NEXUS_URL, NEXUS_SEGREDO.as_bytes()).com_interno(interno);
+    let mut state = common::state_with_nexus(db, Some(nexus));
+    state.voice_states = setup.voice_states.clone();
+    state.rooms_presence = setup.rooms_presence.clone();
+    send_notice(&app, &notice("entrou", &voice, &bia.id, 3)).await;
+
+    call_server::routes::sync_presence(&state).await.unwrap();
+    let guild_id = proto::GuildId(guild["id"].as_str().unwrap().parse().unwrap());
+    let na_voz: Vec<String> =
+        state.voice_states.guild(guild_id).iter().map(|v| v.user_id.to_string()).collect();
+    assert_eq!(na_voz, std::slice::from_ref(&ana.id));
+    let ana_id = proto::UserId(ana.id.parse().unwrap());
+    let voice_id = proto::ChannelId(voice.parse().unwrap());
+    assert_eq!(state.rooms_presence.snapshot(), [(voice_id, ana_id, 7)]);
+
+    // Conferir de novo não muda nada.
+    call_server::routes::sync_presence(&state).await.unwrap();
+    assert_eq!(state.rooms_presence.snapshot(), [(voice_id, ana_id, 7)]);
+}
+
+/// A saída da conexão antiga de quem já entrou de novo (outra janela, a internet piscou) não tira a
+/// pessoa da lista de voz; a saída da conexão atual tira.
+#[sqlx::test(migrations = "../migrations")]
+async fn leaving_an_old_connection_keeps_the_new_one(db: PgPool) {
+    let state = common::state(db);
+    let app = common::router(state.clone());
+    let ana = user(&app, "ana").await;
+    let (guild, _, voice) = guild(&app, &ana).await;
+    let guild_id = proto::GuildId(guild["id"].as_str().unwrap().parse().unwrap());
+    let na_voz = || state.voice_states.guild(guild_id).len();
+
+    send_notice(&app, &notice("entrou", &voice, &ana.id, 3)).await;
+    send_notice(&app, &notice("entrou", &voice, &ana.id, 5)).await;
+    send_notice(&app, &notice("saiu", &voice, &ana.id, 3)).await;
+    assert_eq!(na_voz(), 1, "a conexão 5 continua");
+    send_notice(&app, &notice("saiu", &voice, &ana.id, 5)).await;
+    assert_eq!(na_voz(), 0);
+}
+
+/// A conferência com o Nexus roda sozinha assim que o server sobe.
+#[sqlx::test(migrations = "../migrations")]
+async fn presence_check_runs_on_start(db: PgPool) {
+    let setup = common::state(db.clone());
+    let app = common::router(setup.clone());
+    let ana = user(&app, "ana").await;
+    let (_, _, voice) = guild(&app, &ana).await;
+    let presentes = json!([{"sala": voice, "identidade": ana.id, "participante": 7}]);
+    let (interno, _) = nexus_de_pedidos(presentes).await;
+    let nexus =
+        call_server::nexus::Nexus::new(NEXUS_URL, NEXUS_SEGREDO.as_bytes()).com_interno(interno);
+    let state = common::state_with_nexus(db, Some(nexus));
+
+    call_server::routes::spawn_presence_sync(state.clone());
+    for _ in 0..50 {
+        if !state.rooms_presence.snapshot().is_empty() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("a conferência não rodou");
 }

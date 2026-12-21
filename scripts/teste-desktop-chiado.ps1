@@ -1,6 +1,6 @@
 ﻿# Teste da issue 04 (desktop-ajustes): sem chiado ao desmutar ou apertar o Push-to-Talk.
 #
-# Uso (por padrão contra a produção, que tem o LiveKit):
+# Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-chiado.ps1
 #
 # Precisa de alguém ouvindo no mesmo canal de voz (a web no celular, ou outra pessoa), com fone,

@@ -486,12 +486,7 @@ impl ApiClient {
 
     // --- Voz ---------------------------------------------------------------------------------
 
-    /// `POST /channels/{id}/voice/token`
-    pub async fn voice_token(&self, channel: ChannelId) -> ApiResult<VoiceTokenResponse> {
-        self.json(Method::POST, &format!("/channels/{channel}/voice/token"), None::<&()>).await
-    }
-
-    /// `POST /channels/{id}/voice/nexus-token`: a entrada na sala do Nexus (a voz nova).
+    /// `POST /channels/{id}/voice/nexus-token`: a entrada na sala do Nexus.
     pub async fn nexus_token(&self, channel: ChannelId) -> ApiResult<VoiceTokenResponse> {
         self.json(Method::POST, &format!("/channels/{channel}/voice/nexus-token"), None::<&()>)
             .await

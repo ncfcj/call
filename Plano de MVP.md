@@ -2,6 +2,10 @@
 
 Nov 20, 2026 · @Nilton
 
+> **Atualização (12/2026):** a voz saiu do LiveKit. Voz, tela e câmera passam pelo Nexus, o nosso
+> SFU (`ncfcj/nexus`), só no app desktop; o navegador ficou sem voz. O que segue sobre o LiveKit é
+> o plano original, guardado como histórico. O estado atual está em `docs/architecture/09-voz.md`.
+
 ## Resumo e premissas
 
 Recomendação: um servidor Rust (axum + tokio + sqlx) cuida de autenticação, servidores/canais, chat via WebSocket e emissão de tokens de voz. A mídia de áudio fica num SFU pronto (LiveKit), e não em código próprio. O client principal é um app desktop nativo em Rust (iced, com o SDK Rust do LiveKit para a voz), sem WebView, para gastar o mínimo de CPU, GPU e memória. A versão web (Leptos em WebAssembly) veio primeiro e fica congelada, só com correções.

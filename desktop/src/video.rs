@@ -23,20 +23,19 @@ use iced::{
     wgpu::{self, util::DeviceExt},
     widget::shader::{self, Viewport},
 };
-use livekit::webrtc::video_frame::{I420Buffer, VideoBuffer};
 use nexus_video::Imagem;
-use tokio::sync::Notify;
 
-/// Um quadro I420 para desenhar: do LiveKit ou do decodificador do Nexus.
+/// Um quadro I420 para desenhar: da captura (a prévia da sua tela e da sua câmera) ou do
+/// decodificador do Nexus.
 pub enum Frame {
-    LiveKit(I420Buffer),
+    Own(crate::i420::I420),
     Nexus(Imagem),
 }
 
 impl Frame {
     pub fn size(&self) -> (u32, u32) {
         match self {
-            Self::LiveKit(f) => (f.width(), f.height()),
+            Self::Own(f) => (f.width(), f.height()),
             Self::Nexus(f) => (f.largura(), f.altura()),
         }
     }
@@ -44,10 +43,9 @@ impl Frame {
     /// Os três planos e o passo de cada um.
     fn planes(&self) -> [(&[u8], u32); 3] {
         match self {
-            Self::LiveKit(f) => {
-                let (sy, su, sv) = f.strides();
-                let (y, u, v) = f.data();
-                [(y, sy), (u, su), (v, sv)]
+            Self::Own(f) => {
+                let (w, cw) = (f.width(), f.chroma_width());
+                [(f.y(), w), (f.u(), cw), (f.v(), cw)]
             }
             Self::Nexus(f) => {
                 let (w, cw) = (f.largura(), f.largura().div_ceil(2));
@@ -57,14 +55,12 @@ impl Frame {
     }
 }
 
-/// O quadro mais novo de uma tela. Quem recebe [`put`](Slot::put) e espera
-/// [`wait_shown`](Slot::wait_shown) antes de mandar o próximo: nunca há mais de um quadro
-/// esperando a GPU, e se ela atrasa, o SDK pula quadros em vez de acumular.
+/// O quadro mais novo de uma tela: quem produz faz [`put`](Slot::put) e o de antes, se ainda não
+/// foi desenhado, cai. Nunca há mais de um quadro esperando a GPU.
 pub struct Slot {
     id: u64,
     frame: Mutex<Option<Frame>>,
     generation: AtomicU64,
-    shown: Notify,
 }
 
 impl fmt::Debug for Slot {
@@ -80,7 +76,6 @@ impl Slot {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             frame: Mutex::new(None),
             generation: AtomicU64::new(0),
-            shown: Notify::new(),
         })
     }
 
@@ -90,16 +85,6 @@ impl Slot {
         let old = self.frame.lock().unwrap().replace(frame);
         self.generation.fetch_add(1, Ordering::Release);
         old
-    }
-
-    /// Espera a GPU receber o último quadro posto.
-    pub async fn wait_shown(&self) {
-        self.shown.notified().await;
-    }
-
-    /// Avisa que o último quadro posto já foi usado (a GPU o recebeu): libera o próximo.
-    pub fn mark_shown(&self) {
-        self.shown.notify_one();
     }
 }
 
@@ -416,7 +401,6 @@ impl shader::Primitive for Picture {
                 upload(queue, planes, frame);
                 planes.generation = generation;
                 drop(guard);
-                slot.mark_shown();
             }
         }
         let srgb = pipeline.srgb;

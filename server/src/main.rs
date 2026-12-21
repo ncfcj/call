@@ -1,4 +1,4 @@
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{net::SocketAddr, time::Duration};
 
 use anyhow::Context;
 use sentry::integrations::tracing::{ErrorLayer, LogLayer, SpanLayer};
@@ -55,15 +55,18 @@ async fn serve() -> anyhow::Result<()> {
         &config.jwt_secret,
         config.cookie_secure,
         config.web_origins.clone(),
-        config.livekit.clone(),
+        config.nexus.clone(),
         config.message_ttl_days,
     );
     state.client_ip_header = config.client_ip_header.clone();
     state.signup_code = config.signup_code.clone();
-    state.nexus = config.nexus.clone().map(Arc::new);
+    if state.nexus.is_none() {
+        tracing::warn!("sem NEXUS_URL e NEXUS_SEGREDO: o servidor sobe sem chamada de voz");
+    }
+    routes::spawn_presence_sync(state.clone());
     let mut app = routes::router(state);
     if let Some(dir) = &config.web_dir {
-        app = routes::serve_web(app, dir, &config.livekit.url)?;
+        app = routes::serve_web(app, dir)?;
     }
     let app = app.layer(config.cors_layer()).layer(trace::layer());
 

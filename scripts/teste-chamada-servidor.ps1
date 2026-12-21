@@ -1,11 +1,12 @@
 ﻿# Teste funcional da issue 01 da chamada privada: tocar, atender e a sala de voz, no servidor.
 #
 # Três robôs (ana, bia e teo) pela API e pelo WebSocket, sem o app. Confere as rotas
-# /dms/{id}/call, os eventos CALL_RING, CALL_ACCEPTED e CALL_ENDED, e que o LiveKit aceita o
-# token da sala da conversa. O passo da chamada perdida espera os 30 s de verdade.
+# /dms/{id}/call, os eventos CALL_RING, CALL_ACCEPTED e CALL_ENDED, e o token do Nexus para a sala
+# da conversa. O passo da chamada perdida espera os 30 s de verdade.
 # Cada passo imprime OK ou FALHOU.
 #
-# Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
+# Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal, com o NEXUS_URL e o
+# NEXUS_SEGREDO do .env.example):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-chamada-servidor.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-chamada-servidor.ps1 -Api http://127.0.0.1:3001
 
@@ -55,7 +56,7 @@ $dm = (Invoke-Api POST "/dms" @{ user_id = $biaId } $ana).Body.channel_id
 $dmTeo = (Invoke-Api POST "/dms" @{ user_id = $biaId } $teo).Body.channel_id
 Test-Step "ana e teo são amigos da bia, cada um com a sua conversa" ($dm -and $dmTeo)
 $call = "/dms/$dm/call"
-$token = "/channels/$dm/voice/token"
+$token = "/channels/$dm/voice/nexus-token"
 
 Write-Host "`nQuem não é da conversa"
 Test-Step "teo não liga na conversa da ana com a bia (404)" ((Status $call $teo) -eq 404)
@@ -80,13 +81,6 @@ $ta = Invoke-Api POST $token $null $ana
 $tb = Invoke-Api POST $token $null $bia
 Test-Step "os dois pegam o token da sala" ($ta.Status -eq 200 -and $tb.Status -eq 200)
 Test-Step "teo não pega o token da sala (404)" ((Status $token $teo) -eq 404)
-$http = $ta.Body.url -replace '^ws', 'http'
-try {
-    $v = Invoke-WebRequest -UseBasicParsing "$http/rtc/validate?access_token=$($ta.Body.token)"
-    Test-Step "o LiveKit aceita o token da sala da conversa" ($v.StatusCode -eq 200)
-} catch {
-    Test-Step "o LiveKit aceita o token da sala da conversa" $false "($($_.Exception.Message))"
-}
 Test-Step "ligar de novo com a chamada em andamento (409)" ((Status $call $ana) -eq 409)
 Test-Step "bia desliga (204)" ((Status "$call/end" $bia) -eq 204)
 Test-Ended "ana recebe CALL_ENDED hung_up" (Receive-Call $a) "hung_up"

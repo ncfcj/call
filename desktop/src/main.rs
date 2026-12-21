@@ -4,12 +4,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod camera;
+mod capture;
 mod chat;
 mod chime;
 mod dm_call;
 mod ducking;
 mod friends;
 mod gateway;
+mod i420;
 mod loopback;
 mod memory;
 mod mic_cleaner;
@@ -65,7 +67,7 @@ fn main() -> iced::Result {
         report(info);
     }));
     ducking::start();
-    // Sem isso, o rustls entra em pânico ao abrir a primeira conexão TLS do LiveKit.
+    // Sem isso, o rustls entra em pânico ao abrir a primeira conexão TLS (a API e o Nexus).
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     iced::application(boot, update, view)
         .title("Call")
@@ -90,7 +92,7 @@ fn main() -> iced::Result {
 }
 
 /// Avisos e erros no console (o build de debug tem um) e em `%APPDATA%\Call\log.txt`, que é o
-/// que a versão instalada tem: o que o LiveKit conta ao conectar.
+/// que a versão instalada tem: o que a voz conta ao conectar.
 struct Logger {
     file: Mutex<Option<File>>,
 }

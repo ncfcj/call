@@ -18,7 +18,7 @@ async fn serves_the_client_without_hiding_the_api(db: PgPool) {
     std::fs::write(dir.join("index.html"), "pagina").unwrap();
     std::fs::write(dir.join("app.wasm"), "original").unwrap();
     std::fs::write(dir.join("app.wasm.gz"), "comprimido").unwrap();
-    let app = routes::serve_web(common::app(db.clone()), dir.to_str().unwrap(), "ws://lk").unwrap();
+    let app = routes::serve_web(common::app(db.clone()), dir.to_str().unwrap()).unwrap();
 
     let get = async |uri: &str| {
         let req = Request::get(uri).header(header::ACCEPT_ENCODING, "gzip").body(Body::empty());
@@ -31,7 +31,12 @@ async fn serves_the_client_without_hiding_the_api(db: PgPool) {
     assert_eq!((page.status, body.as_str()), (StatusCode::OK, "pagina"));
     assert_eq!(page.headers[header::CACHE_CONTROL], "no-cache");
 
-    assert!(page.headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap().contains("ws://lk"));
+    assert!(
+        page.headers[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("connect-src 'self';")
+    );
 
     let (wasm, body) = get("/app.wasm").await;
     assert_eq!(body, "comprimido");
@@ -45,6 +50,6 @@ async fn serves_the_client_without_hiding_the_api(db: PgPool) {
     assert_eq!(get("/users/@me").await.0.status, StatusCode::UNAUTHORIZED);
     std::fs::remove_dir_all(&dir).unwrap();
 
-    let err = routes::serve_web(common::app(db), dir.to_str().unwrap(), "ws://lk").unwrap_err();
+    let err = routes::serve_web(common::app(db), dir.to_str().unwrap()).unwrap_err();
     assert!(err.to_string().contains("WEB_DIR sem index.html"));
 }

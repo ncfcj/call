@@ -2,14 +2,14 @@
 //!
 //! Duas fontes alimentam o mapa:
 //!
-//! - **Webhook do LiveKit** (`participant_joined` e `participant_left`): é a fonte da verdade para
-//!   a presença. É ele que tira da lista quem fechou a aba ou perdeu a conexão. Cada entrada vem
-//!   com o `sid` da conexão no LiveKit; a saída só vale se for da mesma conexão. Assim, quando a
-//!   mesma pessoa entra por uma segunda aba e o LiveKit derruba a primeira, a saída da aba antiga
-//!   não a tira da lista.
-//! - **Client, pelo WebSocket** (`VOICE_STATE_UPDATE`): o mute e o deaf (o LiveKit não manda
-//!   webhook para isso) e o canal em que está. O canal declarado repõe o mapa depois que o
-//!   servidor reinicia. O client não tira ninguém de um canal que veio do webhook.
+//! - **Avisos do Nexus** (entrou e saiu, e a conferência periódica com a lista dele): são a fonte
+//!   da verdade para a presença. São eles que tiram da lista quem fechou o app ou perdeu a
+//!   conexão. Cada entrada vem com o id da conexão no Nexus (`sid`); a saída só vale se for da
+//!   mesma conexão. Assim, quando a mesma pessoa entra de novo e o Nexus derruba a conexão antiga,
+//!   a saída da antiga não a tira da lista.
+//! - **Client, pelo WebSocket** (`VOICE_STATE_UPDATE`): o mute e o deaf (o Nexus não sabe deles)
+//!   e o canal em que está. O canal declarado aparece antes do aviso do Nexus chegar. O client não
+//!   tira ninguém de um canal que veio do Nexus.
 //!
 //! Como o hub do WebSocket, só funciona com uma instância do servidor.
 
@@ -29,7 +29,7 @@ pub struct VoiceFlags {
 struct Seat {
     guild: GuildId,
     channel: ChannelId,
-    /// `sid` da conexão no LiveKit; `None` quando o lugar veio só do aviso do client.
+    /// Id da conexão no Nexus; `None` quando o lugar veio só do aviso do client.
     sid: Option<String>,
 }
 
@@ -104,11 +104,11 @@ impl VoiceStates {
         events
     }
 
-    /// O LiveKit avisou que a conexão `sid` de `user` saiu de `channel`.
-    pub fn leave(&self, channel: ChannelId, user: UserId, sid: &str) -> Option<VoiceState> {
+    /// O Nexus avisou que a conexão `sid` de `user` saiu de `channel` (`None`: qualquer conexão).
+    pub fn leave(&self, channel: ChannelId, user: UserId, sid: Option<&str>) -> Option<VoiceState> {
         let mut inner = self.inner.lock().unwrap();
         let seat = inner.seats.get(&user)?;
-        let same_connection = seat.sid.as_deref().is_none_or(|s| s == sid);
+        let same_connection = sid.is_none_or(|sid| seat.sid.as_deref().is_none_or(|s| s == sid));
         if seat.channel != channel || !same_connection {
             return None;
         }
@@ -117,7 +117,7 @@ impl VoiceStates {
     }
 
     /// O client disse que não está em chamada nenhuma. Só tira um lugar que veio do próprio
-    /// client; o que veio do webhook espera a saída pelo LiveKit (pode ser outra aba).
+    /// client; o que veio do Nexus espera o aviso de saída dele.
     pub fn leave_declared(&self, user: UserId) -> Option<VoiceState> {
         let mut inner = self.inner.lock().unwrap();
         if inner.seats.get(&user)?.sid.is_some() {
@@ -215,7 +215,7 @@ mod tests {
         assert!(v.join(g, c, u, Some("PA_1".into())).is_empty(), "entrar de novo não repete");
         assert_eq!(v.guild(g).len(), 1);
 
-        let left = v.leave(c, u, "PA_1").unwrap();
+        let left = v.leave(c, u, Some("PA_1")).unwrap();
         assert_eq!(left.channel_id, None);
         assert!(v.guild(g).is_empty());
     }
@@ -225,11 +225,11 @@ mod tests {
         let (g, c, _, u) = ids();
         let v = VoiceStates::new();
         v.join(g, c, u, Some("PA_aba1".into()));
-        // Segunda aba entra; o LiveKit derruba a primeira e avisa a saída dela depois.
+        // A pessoa entra de novo; o Nexus derruba a conexão antiga e avisa a saída dela depois.
         v.join(g, c, u, Some("PA_aba2".into()));
-        assert!(v.leave(c, u, "PA_aba1").is_none());
+        assert!(v.leave(c, u, Some("PA_aba1")).is_none());
         assert_eq!(v.guild(g).len(), 1);
-        assert!(v.leave(c, u, "PA_aba2").is_some());
+        assert!(v.leave(c, u, Some("PA_aba2")).is_some());
     }
 
     #[test]
@@ -259,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn declared_seat_is_removed_by_the_client_but_webhook_seat_is_not() {
+    fn declared_seat_is_removed_by_the_client_but_nexus_seat_is_not() {
         let (g, c, _, u) = ids();
         let v = VoiceStates::new();
         v.join(g, c, u, None);

@@ -19,20 +19,15 @@ responde() { CALL_PERGUNTAR=1 "$instalar" "$@" --sem-subir 2>&1; }
 
 echo "1. pergunta o domínio e cada valor, sem mostrar os segredos"
 export CALL_ENV_DIR=$tmp/um
-segredo='s3gr3d0|com&barra/e\contra'
-saida=$(printf '%s\n' 'não é domínio' 'Call.Exemplo.com.br' 'http://errado' 'wss://meu.livekit.cloud' \
-    'APIchave' "$segredo" 'curto' 'codigo-de-cadastro-com-mais-de-16' | responde)
+segredo='c0d1g0|com&barra/e\contra'
+saida=$(printf '%s\n' 'não é domínio' 'Call.Exemplo.com.br' 'curto' "$segredo" | responde)
 rc=$?
 confere "termina bem" '[[ $rc -eq 0 ]]'
 confere "recusa um domínio inválido e aceita o próximo, em minúsculas" \
     '[[ $saida == *"Domínio inválido"* && $(valor WEB_ORIGIN) == https://call.exemplo.com.br ]]'
-confere "recusa uma URL do LiveKit sem wss://" '[[ $saida == *"Precisa começar com wss://"* && $(valor LIVEKIT_URL) == wss://meu.livekit.cloud ]]'
-confere "grava a chave" '[[ $(valor LIVEKIT_API_KEY) == APIchave ]]'
-confere "grava o segredo com | & / \\ sem estragar" '[[ $(valor LIVEKIT_API_SECRET) == "$segredo" ]]'
-confere "recusa um código curto e grava o próximo" \
-    '[[ $saida == *"16 caracteres"* && $(valor SIGNUP_CODE) == codigo-de-cadastro-com-mais-de-16 ]]'
-confere "os segredos não aparecem na saída" \
-    '[[ $saida != *"$segredo"* && $saida != *codigo-de-cadastro-com-mais-de-16* ]]'
+confere "recusa um código curto e grava o próximo, com | & / \\ sem estragar" \
+    '[[ $saida == *"16 caracteres"* && $(valor SIGNUP_CODE) == "$segredo" ]]'
+confere "o código não aparece na saída" '[[ $saida != *"$segredo"* ]]'
 confere "não sobra PREENCHA" '! grep -q "=PREENCHA$" "$CALL_ENV_DIR/call.env"'
 confere "call.env e db.env com permissão 600" \
     '[[ $(stat -c %a "$CALL_ENV_DIR/call.env" "$CALL_ENV_DIR/db.env" | sort -u) == 600 ]]'
@@ -41,7 +36,7 @@ confere "a DATABASE_URL tem a senha do papel call" \
 
 echo "2. Enter no código gera um e o mostra uma vez"
 export CALL_ENV_DIR=$tmp/dois
-saida=$(printf '%s\n' 'wss://x.livekit.cloud' 'k' 's' '' | responde call.exemplo.com.br)
+saida=$(printf '%s\n' '' | responde call.exemplo.com.br)
 rc=$?
 codigo=$(valor SIGNUP_CODE)
 confere "termina bem, sem perguntar o domínio dado no argumento" '[[ $rc -eq 0 && $saida != *"Endereço do Call"* ]]'

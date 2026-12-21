@@ -1,6 +1,6 @@
 ﻿# Teste da etapa 4c: voz no app desktop, numa chamada com a web em outra rede.
 #
-# Uso (por padrão contra a produção, que tem o LiveKit):
+# Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-voz.ps1
 #
 # Precisa de uma segunda pessoa (ou de você mesmo) na web, de preferência no celular pelos

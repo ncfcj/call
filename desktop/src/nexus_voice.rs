@@ -1,5 +1,4 @@
-//! A "voz nova": a voz, a tela e a câmera pelo Nexus (a nossa mídia, no lugar do LiveKit), ligada
-//! em Configurações > Voz > Servidor de voz. A tela e a câmera ficam em [`crate::nexus_screen`]
+//! A voz, a tela e a câmera pelo Nexus, a nossa mídia. A tela e a câmera ficam em [`crate::nexus_screen`]
 //! (o decodificador) e no [`crate::camera`] (a captura); aqui chegam os quadros delas e o som da
 //! tela, que entra na mistura em estéreo, com volume próprio. O microfone passa pelo cancelamento de eco e de ruído de
 //! [`crate::mic_cleaner`], com a mistura tocada como referência do eco.
@@ -87,17 +86,10 @@ const SPEAKING_DB: f32 = -45.0;
 /// Quanto tempo depois do último trecho alto a pessoa ainda conta como falando.
 const SPEAKING_HOLD: Duration = Duration::from_millis(400);
 
-/// O limiar da porta do microfone em dB (o mesmo do LiveKit, pelo `voice::set_input_mode`).
+/// O limiar da porta do microfone em dB (pelo `voice::set_input_mode`).
 static THRESHOLD_DB: AtomicI16 = AtomicI16::new(i16::MIN);
 /// O nível do microfone na chamada, em centésimos de dBFS, para o medidor.
 static LEVEL: AtomicI32 = AtomicI32::new(-10_000);
-/// Há uma chamada pela voz nova: o medidor lê o [`LEVEL`] em vez do LiveKit.
-static ACTIVE: AtomicBool = AtomicBool::new(false);
-
-pub fn active() -> bool {
-    ACTIVE.load(Ordering::Relaxed)
-}
-
 pub fn set_threshold_db(db: i16) {
     THRESHOLD_DB.store(db, Ordering::Relaxed);
 }
@@ -230,10 +222,17 @@ impl Room {
             self.people().into_iter().find(|p| p.identidade == identity).map(|p| p.id)
         });
         let mut watcher = self.shared.watcher.lock().ok()?;
-        if watcher.as_ref().map(Watcher::who) != who {
-            *watcher = who.and_then(|who| {
-                let client = self.client.lock().ok()?;
-                Some(Watcher::start(who, client.as_ref()?.espectador()))
+        let before = watcher.as_ref().map(Watcher::who);
+        if before != who {
+            let client = self.client.lock().ok()?;
+            let client = client.as_ref()?;
+            if let Some(before) = before {
+                client.assistir_tela(before, false);
+            }
+            *watcher = who.map(|who| {
+                // Pede a tela ao Nexus, que começa por um quadro-chave.
+                client.assistir_tela(who, true);
+                Watcher::start(who, client.espectador())
             });
             if let Ok(mut mixer) = self.shared.mixer.lock() {
                 mixer.screen.retain(|id, _| Some(*id) == who);
@@ -297,12 +296,26 @@ impl Room {
         Some(self.client.lock().ok()?.as_ref()?.espectador())
     }
 
-    /// Espera a voz poder sair, até 15 s, como o do LiveKit.
+    /// Espera a voz poder sair, até 15 s.
     pub async fn uplink(&self) -> bool {
         let mut rx = self.uplink.clone();
         tokio::time::timeout(Duration::from_secs(15), rx.wait_for(|ok| *ok))
             .await
             .is_ok_and(|r| r.is_ok())
+    }
+
+    /// Troca o microfone e a saída no meio da chamada: fecha os de agora e abre os escolhidos.
+    pub fn set_devices(&self, prefs: &Prefs) {
+        let Ok(mut audio) = self.audio.lock() else { return };
+        let Some(falante) = self.client.lock().ok().and_then(|c| c.as_ref().map(Cliente::falante))
+        else {
+            return;
+        };
+        audio.take();
+        match start_audio(prefs, self.shared.clone(), falante) {
+            Ok(stop) => *audio = Some(stop),
+            Err(err) => log::error!("voz nova: o áudio escolhido não abriu ({err})"),
+        }
     }
 
     pub async fn close(&self) {
@@ -316,7 +329,6 @@ impl Room {
 
 impl Drop for Room {
     fn drop(&mut self) {
-        ACTIVE.store(false, Ordering::Relaxed);
         LEVEL.store(-10_000, Ordering::Relaxed);
     }
 }
@@ -338,6 +350,8 @@ pub async fn connect(
         publicar: true,
         recebe_tela: true,
         recebe_camera: true,
+        // Só a tela que você assiste desce: o [`Room::watch`] avisa o Nexus de qual é.
+        escolhe_telas: true,
     };
     let (client, avisos) = tokio::time::timeout(Duration::from_secs(20), Cliente::entrar(options))
         .await
@@ -350,7 +364,6 @@ pub async fn connect(
     let (uplink_tx, uplink) = tokio::sync::watch::channel(false);
     tokio::spawn(run(avisos, shared.clone(), events_tx, uplink_tx));
     log::info!("voz nova: na sala");
-    ACTIVE.store(true, Ordering::Relaxed);
     Ok(Room {
         me: (identity, name),
         shared,
@@ -494,6 +507,11 @@ async fn run(
                 if let Ok(mut mixer) = shared.mixer.lock() {
                     mixer.push_screen(de, &samples);
                 }
+            }
+            Aviso::Removido(reason) => {
+                log::warn!("voz nova: o servidor tirou você da sala ({reason})");
+                let _ = events.send(Event::Removed(reason));
+                return;
             }
             Aviso::Caiu(reason) => {
                 log::warn!("voz nova: a sala fechou ({reason})");
@@ -754,7 +772,7 @@ impl Incoming {
     }
 }
 
-/// O dispositivo salvo pelo id do Windows (o mesmo do LiveKit); sumiu ou `None`, o padrão.
+/// O dispositivo salvo pelo id do Windows (o da lista de Voz); sumiu ou `None`, o padrão.
 fn find(host: &cpal::Host, id: Option<&str>, input: bool) -> Option<cpal::Device> {
     let saved = id.and_then(|id| {
         let mut devices =

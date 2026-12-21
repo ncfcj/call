@@ -15,7 +15,7 @@ cada push na `main`; o check **`ci-ok`** só fica verde se todos os portões pas
 
 Fora do `ci-ok`, o workflow **CodeQL** (`.github/workflows/codeql.yml`) faz análise semântica de
 segurança em Rust, no JavaScript da ponte de voz e nos próprios workflows, a cada PR, push na
-`main` e toda quarta. Usa a suíte `security-and-quality` e ignora `web/vendor` (SDK do LiveKit).
+`main` e toda quarta. Usa a suíte `security-and-quality` e ignora o `web/dist` (o build).
 Os alertas aparecem em **Security > Code scanning** e como comentários no PR. O SonarQube Cloud
 não foi usado porque não analisa Rust.
 
@@ -55,7 +55,7 @@ Eles são cobertos pelos testes no navegador de cada etapa.
 | --- | --- |
 | RUSTSEC-2023-0071 (`rsa`) | Vem do `jsonwebtoken`, mas o projeto só usa HMAC (HS256); o código RSA nunca roda |
 | RUSTSEC-2026-0387 (`crypto-bigint`) | Idem, para ECDSA (p256/p384) |
-| RUSTSEC-2026-0543 (`chrono` sem manutenção) | Vem também do `sqlx` e da `livekit-api`; migrar só o nosso código não o remove |
+| RUSTSEC-2026-0543 (`chrono` sem manutenção) | Vem também do `sqlx`; migrar só o nosso código não o remove |
 
 O **Dependabot** (`.github/dependabot.yml`) abre PRs semanais com as atualizações do Cargo e
 das Actions, e eles passam pelos mesmos portões.

@@ -1,7 +1,7 @@
 ﻿# Teste da saída de áudio do Windows (issue 11 de .scratch\desktop-ajustes): a chamada toca com a
 # saída em 192 kHz, e o que já funcionava continua igual.
 #
-# Uso (por padrão contra a produção, que tem o LiveKit):
+# Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-saida.ps1
 #
 # Precisa de alguém falando no mesmo canal de voz (a web no celular, ou outra pessoa).

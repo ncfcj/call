@@ -1,6 +1,6 @@
 ﻿# Teste da issue 09 (desktop-ajustes): quem está na voz aparece com a bolinha de foto, como na web.
 #
-# Uso (por padrão contra a produção, que tem o LiveKit):
+# Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-bolinhas.ps1
 #
 # Precisa de alguém no mesmo canal de voz (a web no celular, ou outra pessoa), para comparar.

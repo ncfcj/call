@@ -14,14 +14,14 @@ yanked = "deny"
 ignore = [
     # rsa: ataque Marvin (tempo variável no RSA). Vem do jsonwebtoken com a feature
     # rust_crypto, mas o projeto só assina e confere tokens com HMAC (HS256): nem os tokens de
-    # sessão nem os do LiveKit usam RSA. Sem versão corrigida do rsa até agora.
+    # sessão nem os do Nexus usam RSA. Sem versão corrigida do rsa até agora.
     { id = "RUSTSEC-2023-0071", reason = "só HS256; o código RSA do jsonwebtoken nunca roda" },
     # crypto-bigint: tempo variável em operações de curva elíptica (p256/p384), também pelo
     # jsonwebtoken rust_crypto. Mesmo motivo: não usamos ES256/ES384.
     { id = "RUSTSEC-2026-0387", reason = "só HS256; ECDSA do jsonwebtoken nunca roda" },
-    # chrono sem manutenção. Vem também do sqlx e da livekit-api (pbjson-types), então trocar só
+    # chrono sem manutenção. Vem também do sqlx, então trocar só
     # no nosso código não o remove. Migração para time ou jiff anotada nas pendências do plano.
-    { id = "RUSTSEC-2026-0543", reason = "transitivo via sqlx e livekit-api; sem substituto ainda" },
+    { id = "RUSTSEC-2026-0543", reason = "transitivo via sqlx; sem substituto ainda" },
 ]
 
 # Licenças compatíveis com a MIT do projeto. Nenhuma copyleft forte (GPL/AGPL).

@@ -11,6 +11,8 @@ pub(crate) mod users;
 pub(crate) mod voice;
 mod web;
 
+pub use voice::{spawn_presence_sync, sync_presence};
+
 use std::sync::Arc;
 
 use axum::{
@@ -83,10 +85,8 @@ pub fn router(state: AppState) -> Router {
             "/channels/{id}/restrictions",
             get(channels::get_restrictions).put(channels::put_restrictions),
         )
-        .route("/channels/{id}/voice/token", post(voice::token))
         .route("/channels/{id}/voice/nexus-token", post(voice::nexus_token))
         .route("/channels/{id}/voice/participants/{user}", delete(voice::remove_participant))
-        .route("/livekit/webhook", post(voice::webhook))
         .route("/nexus/avisos", post(voice::nexus_avisos))
         .route("/nexus/rtc", get(voice::nexus_rtc))
         .route("/ws/ticket", post(ws::ticket))

@@ -125,6 +125,12 @@ impl Calls {
             .flatten()
     }
 
+    /// A chamada da conversa foi atendida e não acabou.
+    pub fn is_active(&self, channel: ChannelId) -> bool {
+        let calls = self.inner.lock().unwrap();
+        calls.get(&channel).is_some_and(|e| e.state.phase == CallPhase::Active)
+    }
+
     /// Tira a chamada atendida da conversa (a sala esvaziou).
     pub fn remove_active(&self, channel: ChannelId) -> Option<CallState> {
         let mut calls = self.inner.lock().unwrap();
@@ -230,6 +236,17 @@ mod tests {
         assert!(matches!(calls.place(other_dm, ana, teo), Err(AppError::Conflict(_))));
         assert_eq!(calls.ringing_for(bia), vec![(dm, ana)]);
         assert!(calls.ringing_for(ana).is_empty());
+    }
+
+    #[test]
+    fn only_an_answered_call_is_active() {
+        let (dm, other_dm, ana, bia, _) = ids();
+        let calls = Calls::default();
+        assert!(!calls.is_active(dm), "sem chamada");
+        calls.place(dm, ana, bia).unwrap();
+        assert!(!calls.is_active(dm), "ainda tocando");
+        calls.accept(dm, bia).unwrap();
+        assert!(calls.is_active(dm) && !calls.is_active(other_dm));
     }
 
     #[test]

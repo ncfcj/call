@@ -35,9 +35,6 @@ function Invoke-Server([hashtable]$Vars) {
     $base = @{
         DATABASE_URL       = "postgres://call:call@127.0.0.1:1/call"
         JWT_SECRET         = "segredo-de-teste-com-mais-de-32-bytes"
-        LIVEKIT_URL        = "ws://localhost:7880"
-        LIVEKIT_API_KEY    = "devkey"
-        LIVEKIT_API_SECRET = "secret"
         BIND_ADDR          = "127.0.0.1:0"
     }
     foreach ($k in $base.Keys) { $info.EnvironmentVariables[$k] = $base[$k] }

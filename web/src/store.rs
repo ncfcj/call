@@ -3,13 +3,10 @@
 //! Os componentes leem os sinais e chamam as ações. Os eventos do WebSocket entram por
 //! [`Store::apply`]. A lógica testável (histórico, digitação, backoff) fica no `call-core`.
 
-use std::{
-    collections::{HashMap, HashSet},
-    rc::Rc,
-};
+use std::collections::{HashMap, HashSet};
 
 use api_client::{ApiClient, ApiError};
-use call_core::{ConnState, MessageLog, Typing, VoiceControls};
+use call_core::{ConnState, MessageLog, Typing};
 use futures::channel::mpsc::UnboundedSender;
 use leptos::{prelude::*, task::spawn_local};
 use proto::{
@@ -18,7 +15,7 @@ use proto::{
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX},
 };
 
-use crate::{gateway, voice::VoiceState};
+use crate::gateway;
 
 pub fn now_ms() -> f64 {
     js_sys::Date::now()
@@ -50,17 +47,8 @@ pub struct Store {
     pub ws_tx: StoredValue<Option<UnboundedSender<ClientEvent>>>,
     /// Muda a cada login e logout. Tarefas de uma sessão antiga param quando o veem mudar.
     pub epoch: StoredValue<u64>,
-    /// Chamada de voz atual, se houver (ver `voice.rs`).
-    pub voice: RwSignal<Option<VoiceState>>,
-    pub voice_room: StoredValue<Option<Rc<::voice::VoiceRoom>>, LocalStorage>,
-    /// Muda a cada entrada e saída da voz; eventos de uma sala antiga são ignorados.
-    pub voice_session: StoredValue<u64>,
-    /// Mute e deaf. Valem entre chamadas e ficam guardados no navegador.
-    pub voice_controls: RwSignal<VoiceControls>,
-    /// Microfone e saída de áudio escolhidos, guardados no navegador.
-    pub audio_prefs: RwSignal<crate::voice::AudioPrefs>,
-    /// Quem está na voz em cada servidor, vindo do servidor (webhook do LiveKit e avisos dos
-    /// clients). É o que mostra quem está num canal para quem não está nele.
+    /// Quem está na voz em cada servidor, vindo do servidor (os avisos do Nexus e dos apps). O
+    /// navegador não entra na voz: só mostra quem está em cada canal.
     pub voice_states: RwSignal<HashMap<GuildId, HashMap<UserId, proto::VoiceState>>>,
 }
 
@@ -85,11 +73,6 @@ impl Store {
             notice: RwSignal::new(None),
             ws_tx: StoredValue::new(None),
             epoch: StoredValue::new(0),
-            voice: RwSignal::new(None),
-            voice_room: StoredValue::new_local(None),
-            voice_session: StoredValue::new(0),
-            voice_controls: RwSignal::new(crate::voice::load_controls()),
-            audio_prefs: RwSignal::new(crate::voice::load_prefs()),
             voice_states: RwSignal::new(HashMap::new()),
         }
     }
@@ -151,7 +134,6 @@ impl Store {
     /// Zera o estado e encerra as tarefas da sessão anterior (o WebSocket fecha).
     fn reset(self) {
         self.epoch.update_value(|e| *e += 1);
-        self.leave_voice();
         self.close_ws();
         self.me.set(None);
         self.guilds.set(Vec::new());
@@ -228,8 +210,6 @@ impl Store {
             self.send_ws(ClientEvent::Subscribe { guild_id: guild.id });
         }
         self.online.set(HashMap::new());
-        // Diz ao servidor onde está na voz (se ele reiniciou, é assim que fica sabendo).
-        self.send_voice_state();
         let channels: Vec<ChannelId> =
             self.logs.with_untracked(|logs| logs.keys().copied().collect());
         for channel in channels {
@@ -431,9 +411,6 @@ impl Store {
     pub async fn leave_guild(self, guild: GuildId) {
         match self.api().leave_guild(guild).await {
             Ok(()) => {
-                if self.voice.with_untracked(|v| v.as_ref().is_some_and(|v| v.guild == guild)) {
-                    self.leave_voice();
-                }
                 self.guilds.update(|g| g.retain(|x| x.id != guild));
                 self.online.update(|o| {
                     o.remove(&guild);

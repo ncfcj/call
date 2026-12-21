@@ -102,7 +102,7 @@ memory=4GB
 vmIdleTimeout=-1
 ```
 
-Não acrescente `networkingMode=mirrored` agora: ele só entra com o LiveKit no PC (seção 6). No
+Não acrescente `networkingMode=mirrored` agora: ele só entra com a voz no PC (seção 6). No
 modo padrão, o que escuta no `127.0.0.1` do WSL não aparece na rede de casa. Aplique com
 `wsl --shutdown`.
 
@@ -186,8 +186,6 @@ Na primeira vez, ele cria a pasta `~/call-env`, só sua, com dois arquivos:
 
 Depois ele pergunta o que falta. Os valores secretos não aparecem enquanto você digita:
 
-- a URL, a chave e o segredo do LiveKit: os mesmos do Render (painel do Render → o serviço →
-  Environment) ou novos do painel do LiveKit Cloud (Settings → Keys);
 - o `SIGNUP_CODE`, o código para criar conta: digite o do Render, ou só aperte `Enter` para gerar
   um novo, que aparece uma vez na tela.
 
@@ -617,117 +615,48 @@ volta. Depois, aponte o Render para o branch novo.
 Os arquivos `migracao-*.dump` ficam na pasta dos backups, e o `backup.sh` não os apaga. Eles têm
 tudo do banco: apague-os quando o prazo da virada terminar.
 
-## 6. O LiveKit no PC (issue 12)
+## 6. A rede de casa para a voz
 
-A voz do Call roda no próprio PC, no compose: sem o LiveKit Cloud e sem limite de minutos. O server
-entrega o endereço do LiveKit (`wss://livekit.callserver.com.br`) aos apps quando alguém entra na
-voz, então mudar algo aqui não pede release.
-
-O túnel do Cloudflare só leva a sinalização (o WebSocket). O áudio vai direto ao PC, em UDP, então
-esta parte depende da rede de casa e expõe o IP de casa a quem entra na voz.
-
-### 6.1 A rede de casa
+A voz (o Nexus, seção 7) roda no próprio PC. O túnel do Cloudflare só leva a sinalização (o
+WebSocket); a mídia vai direto ao PC, em UDP, então esta parte depende da rede de casa e expõe o IP
+de casa a quem entra na voz.
 
 1. **IP público de verdade.** No roteador (`192.168.15.1`), veja o IP da WAN/Internet. Ele precisa
    ser igual ao que `https://1.1.1.1/cdn-cgi/trace` mostra em `ip=`. Se começar com `100.64` a
    `100.127`, ou for diferente, é CGNAT: peça IP público à operadora.
 2. **IP fixo do PC na rede de casa:** reserve no DHCP do roteador o IP do PC (`192.168.15.10`),
    para o encaminhamento não se perder.
-3. **Encaminhar no roteador** para o IP do PC: **7882/UDP** (o áudio) e **7881/TCP** (a reserva
-   para quem não sai por UDP). Nenhuma outra porta.
+3. **Encaminhar no roteador** para o IP do PC só a **7892/UDP** (seção 7.1).
 4. **O WSL na rede do Windows.** No modo padrão, o Windows não repassa UDP para dentro do WSL. No
    `%UserProfile%\.wslconfig`, na seção `[wsl2]`, acrescente `networkingMode=mirrored` e aplique
    com `wsl --shutdown`. O que escuta no `127.0.0.1` continua fora da rede de casa (o
    `conferir-call-pc.ps1` confere as portas 3000 e 5432). Com o WSL espelhado, o Windows tem
    **dois** firewalls na frente do WSL: o de sempre e o do Hyper-V, que bloqueia tudo que chega por
-   padrão. Libere as duas portas nos dois, no **PowerShell (Admin)**:
+   padrão. Cada porta é liberada nos dois.
+5. **Cabo de rede**, se der: o PC serve a mídia de todos, e o Wi-Fi oscila mais.
 
-   ```powershell
-   New-NetFirewallRule -DisplayName "Call LiveKit UDP" -Direction Inbound -Protocol UDP -LocalPort 7882 -Action Allow
-   New-NetFirewallRule -DisplayName "Call LiveKit TCP" -Direction Inbound -Protocol TCP -LocalPort 7881 -Action Allow
-   New-NetFirewallHyperVRule -Name CallLiveKitUDP -DisplayName "Call LiveKit UDP" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol UDP -LocalPorts 7882 -Action Allow
-   New-NetFirewallHyperVRule -Name CallLiveKitTCP -DisplayName "Call LiveKit TCP" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 7881 -Action Allow
-   ```
+### 6.1 Limpar o LiveKit (uma vez, depois de 12/2026)
 
-5. **Cabo de rede**, se der: o PC serve o áudio de todos, e o Wi-Fi oscila mais.
+O LiveKit saiu do Call: a voz, a tela e a câmera são só pelo Nexus. O `atualizar.sh` tira o
+contêiner antigo sozinho. O resto é à mão, quando quiser:
 
-### 6.2 O nome no túnel
+- No roteador, apague o encaminhamento da **7881/TCP** e da **7882/UDP**.
+- No **PowerShell (Admin)**, apague as regras antigas dos dois firewalls:
 
-No painel do túnel, um nome público `livekit.callserver.com.br` para `http://livekit:7880`.
+  ```powershell
+  Remove-NetFirewallRule -DisplayName "Call LiveKit UDP","Call LiveKit TCP"
+  Remove-NetFirewallHyperVRule -Name CallLiveKitUDP,CallLiveKitTCP
+  ```
 
-### 6.3 Ligar
+- No painel do túnel, apague o nome público `livekit.callserver.com.br`.
+- No Ubuntu do WSL: `rm ~/call-env/livekit.env ~/call-env/livekit.yaml.sha`, e tire as linhas
+  `LIVEKIT_*` do `~/call-env/call.env` (o server não as lê mais).
+- O painel (7.5) passou a subir com o Nexus. Para ele abrir já no painel novo:
+  `cd ~/call/deploy/wsl && docker compose -p call up -d --force-recreate grafana prometheus`.
 
-```bash
-~/call/deploy/wsl/livekit.sh ligar
-```
+## 7. O Nexus no PC (a voz)
 
-Ele gera as chaves do LiveKit na primeira vez (`~/call-env/livekit.env`), aponta o `call.env` para
-`wss://livekit.callserver.com.br`, sobe o LiveKit e o painel (6.6) e recria o server. Quem estiver
-na voz naquela hora cai e entra de novo. Rodar de novo não troca as chaves. Depois disso, o
-`atualizar.sh` e o deploy pelo GitHub sobem o LiveKit junto (o `comum.sh` liga o perfil quando o
-`livekit.env` existe).
-
-O webhook vai direto do LiveKit ao server, pela rede do compose: nada a configurar em painel.
-
-Confira com alguém **de fora de casa** (outra rede, ou o celular no 4G com o client web): entrar
-na voz, falar e ouvir. De dentro de casa, a voz depende de o roteador aceitar o próprio IP público
-(NAT loopback); se só quem está fora funcionar, veja a issue 12.
-
-### 6.4 Ver o que está acontecendo
-
-```bash
-~/call/deploy/wsl/livekit.sh estado   # qual LiveKit o server usa e os contêineres
-~/call/deploy/wsl/livekit.sh salas    # as salas de voz abertas agora e quem está em cada uma
-docker compose -p call logs -f livekit
-```
-
-Quando o `livekit.yaml` muda (por exemplo, o controle de congestionamento desligado da 0.23.3), o
-`atualizar.sh` e o deploy pelo GitHub recriam o LiveKit sozinhos depois do server. Quem estiver
-na voz cai e o app entra de novo. À mão, se precisar:
-
-```bash
-cd ~/call/deploy/wsl && docker compose -p call up -d --force-recreate livekit
-```
-
-### 6.5 Testar antes (opcional)
-
-```bash
-bash ~/call/scripts/teste-livekit.sh
-```
-
-Sobe um Call de teste à parte, liga o LiveKit, confere o webhook chegando ao server, o painel e o
-`salas`. Não testa o áudio vindo da internet: isso é o roteador.
-
-### 6.6 O painel da voz (Grafana)
-
-Abra **`http://localhost:3001`** neste PC (de outro PC da casa, veja abaixo). Abre direto no
-painel **Call — voz (LiveKit)**: salas abertas, pessoas na voz, faixas, tráfego de mídia (a saída
-pesa na banda de subida de casa), perda de pacotes, nota de qualidade das conexões, CPU e memória do
-LiveKit. Atualiza a cada 10 s e guarda 30 dias.
-
-- O Prometheus lê as métricas do LiveKit a cada 15 s e não sai da rede do compose.
-- Sem login e só para ver (sem editar nem o Explore). Não há conta de admin para entrar.
-  `CALL_GRAFANA_PORTA` troca a porta.
-- O painel vem do git (`deploy/wsl/painel/grafana/dashboards/livekit.json`): para mudar, edite o
-  JSON e suba de novo.
-- O painel mostra números. Os nomes das salas e de quem está nelas estão no `livekit.sh salas` (6.4).
-
-**De outro PC da casa:** `http://192.168.15.10:3001`. Antes, no **PowerShell (Admin)**, libere a
-3001 só para a rede de casa, nos dois firewalls (o do WSL espelhado bloqueia tudo que chega). Nunca
-encaminhe a 3001 no roteador nem a ponha no túnel: o painel não tem login.
-
-```powershell
-New-NetFirewallRule -DisplayName "Call Grafana" -Direction Inbound -Protocol TCP -LocalPort 3001 -RemoteAddress 192.168.15.0/24 -Action Allow
-New-NetFirewallHyperVRule -Name CallGrafana -DisplayName "Call Grafana" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 3001 -RemoteAddresses 192.168.15.0/24 -Action Allow
-```
-
-Teste do outro PC: neste aqui, o IP da rede não alcança o WSL (só o `localhost`).
-
-## 7. O Nexus no PC (a mídia própria, em teste)
-
-O Nexus (`ncfcj/nexus`) é o servidor de mídia nosso que vai substituir o LiveKit. Por enquanto ele
-roda **ao lado** do LiveKit, com portas próprias: o desktop continua usando o LiveKit, e o Nexus
-serve para os testes com os bots dele. Ligar ou desligar o Nexus não derruba ninguém da voz.
+O Nexus (`ncfcj/nexus`) é o servidor de mídia do Call: a voz, a tela e a câmera passam por ele.
 
 ### 7.1 Antes, uma vez
 
@@ -743,7 +672,7 @@ serve para os testes com os bots dele. Ligar ou desligar o Nexus não derruba ni
    `~/.docker/config.json` dele, e o deploy automático usa esse login para baixar as imagens novas.
 
 2. **A porta da mídia.** Encaminhe no roteador **7892/UDP** para o IP do PC (`192.168.15.10`), e
-   libere nos dois firewalls, no **PowerShell (Admin)**:
+   libere nos dois firewalls (seção 6, item 4), no **PowerShell (Admin)**:
 
    ```powershell
    New-NetFirewallRule -DisplayName "Call Nexus UDP" -Direction Inbound -Protocol UDP -LocalPort 7892 -Action Allow
@@ -786,10 +715,13 @@ sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
 - O IP público vem do STUN ao subir e de novo a cada 5 minutos: se o IP de casa mudar, quem entra
   depois já recebe o novo, sem reiniciar.
 - A sinalização passa pelo server: reiniciar o server (deploy, `atualizar.sh`) derruba a
-  sinalização de quem estiver no Nexus, e o app precisa reconectar.
-- Os avisos de entrou e saiu vão direto ao server (`/nexus/avisos`), assinados com o segredo. Por
-  enquanto só aparecem no log do server.
-- As métricas entram no Prometheus do painel (6.6) como o alvo `nexus`.
+  sinalização de quem estiver na voz, e o app entra de novo sozinho.
+- Os avisos de entrou e saiu vão direto ao server (`/nexus/avisos`), assinados com o segredo: é
+  por eles que o Call sabe quem está em cada canal de voz e encerra a chamada privada que esvaziou.
+  A cada 30 s o server também pergunta ao Nexus quem está em cada sala (`POST /call`, assinado),
+  para corrigir um aviso perdido. Tirar alguém da chamada (moderação, canal apagado) usa a mesma
+  rota.
+- Sobe junto o painel da voz (7.5).
 
 ### 7.3 Deploy pelo GitHub
 
@@ -803,8 +735,8 @@ roda `nexus.sh atualizar <commit>`:
 - grava o resultado na página Deployments do repositório do Nexus.
 
 A imagem no ar fica em `~/call-env/nexus-imagem`, e o `atualizar.sh` do Call a mantém. Antes do
-primeiro deploy, o `nexus.sh ligar` usa a `main`. O server do Call não é reiniciado, mas quem
-estiver numa sala do Nexus cai e precisa entrar de novo.
+primeiro deploy, o `nexus.sh ligar` usa a `main`. O server do Call não é reiniciado; quem estiver
+na voz cai por alguns segundos e o app entra de novo sozinho.
 
 À mão, no PC: `~/call/deploy/wsl/nexus.sh atualizar <commit>`.
 
@@ -818,6 +750,52 @@ estiver numa sala do Nexus cai e precisa entrar de novo.
 Os bots rodam na rede do compose e entram pelo IP do contêiner do Nexus, então o teste mede o
 Nexus, não o caminho pela internet (esse se confere com alguém de fora de casa). O aceite da Etapa 1 do Nexus é a hora com
 5 bots **sem quadro faltando** e com a memória do Nexus estável (`docker stats call-nexus-1`).
+
+### 7.5 O painel da voz (Grafana)
+
+Abra **`http://localhost:3001`** neste PC (de outro PC da casa, veja abaixo). Abre direto no
+painel **Call — voz (Nexus)**: salas abertas, pessoas na voz, tráfego de mídia (a saída pesa na
+banda de subida de casa), pacotes por segundo (os ignorados e os envios falhos), quadros de vídeo
+repassados e pedidos de quadro-chave, e tokens recusados. Atualiza a cada 10 s e guarda 30 dias.
+
+- O Prometheus lê as métricas do Nexus a cada 15 s e não sai da rede do compose.
+- Sem login e só para ver (sem editar nem o Explore). Não há conta de admin para entrar.
+  `CALL_GRAFANA_PORTA` troca a porta.
+- O painel vem do git (`deploy/wsl/painel/grafana/dashboards/nexus.json`): para mudar, edite o
+  JSON e suba de novo.
+
+**De outro PC da casa:** `http://192.168.15.10:3001`. Antes, no **PowerShell (Admin)**, libere a
+3001 só para a rede de casa, nos dois firewalls (o do WSL espelhado bloqueia tudo que chega). Nunca
+encaminhe a 3001 no roteador nem a ponha no túnel: o painel não tem login.
+
+```powershell
+New-NetFirewallRule -DisplayName "Call Grafana" -Direction Inbound -Protocol TCP -LocalPort 3001 -RemoteAddress 192.168.15.0/24 -Action Allow
+New-NetFirewallHyperVRule -Name CallGrafana -DisplayName "Call Grafana" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 3001 -RemoteAddresses 192.168.15.0/24 -Action Allow
+```
+
+Teste do outro PC: neste aqui, o IP da rede não alcança o WSL (só o `localhost`).
+
+### 7.6 Medir a tela por 1 hora (no PC com Windows)
+
+O exemplo `medir_tela` transmite uma tela pelo Nexus e assiste a ela no mesmo processo, com o
+código real do app, e mostra a memória e os quadros por segundo a cada 2 s. No fim, o resumo diz o
+pico e quanto a memória cresceu por hora depois do primeiro minuto: perto de zero é sem vazamento.
+No repositório do Nexus e no do Call, no PowerShell:
+
+```powershell
+# Terminal 1, no ncfcj/nexus: um Nexus local
+$env:NEXUS_SEGREDO = "um-segredo-qualquer-com-mais-de-32-caracteres"
+cargo run --release -p nexus-sfu
+# Terminal 2, no ncfcj/call: 1 hora em 1080p60, com a janela do que chega, salvando o resultado
+$env:NEXUS_SEGREDO = "um-segredo-qualquer-com-mais-de-32-caracteres"
+cargo run --release -p call-desktop --example medir_tela -- 3600 --qualidade 1080x60 --janela | Tee-Object medir-tela.txt
+```
+
+Outras opções estão no começo de `desktop/examples/medir_tela.rs` (outra fonte, com o som da
+janela, sem a prévia). O codificador vai pela placa de vídeo quando ela tem um (o log do app diz
+"codificador por hardware"); para comparar com o OpenH264, rode de novo com
+`$env:CALL_CODIFICADOR = "software"`. A memória do Nexus no servidor de verdade se vê no painel (7.5) ou com
+`docker stats call-nexus-1`.
 
 ## 8. O CI da main neste PC (runners do GitHub Actions)
 

@@ -5,12 +5,9 @@ mod common;
 use std::{net::SocketAddr, time::Duration};
 
 use axum::{Router, http::StatusCode};
-use base64::{Engine, engine::general_purpose::STANDARD};
-use common::{LIVEKIT_KEY, LIVEKIT_SECRET, WEB_ORIGIN, app, call, invite_path, register};
+use common::{WEB_ORIGIN, app, call, invite_path, notice, register, send_notice};
 use futures_util::{SinkExt, StreamExt};
-use livekit_api::access_token::AccessToken;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
@@ -320,7 +317,7 @@ async fn messages_survive_a_server_restart(db: PgPool) {
     assert_eq!(history[0]["content"], "antes do restart");
 }
 
-// --- Estado de voz: webhook do LiveKit e VOICE_STATE_UPDATE -----------------------------------
+// --- Estado de voz: avisos do Nexus e VOICE_STATE_UPDATE -------------------------------------
 
 /// Canal de voz padrão do servidor.
 async fn voice_channel(server: &Server, u: &User, guild: &str) -> String {
@@ -329,47 +326,34 @@ async fn voice_channel(server: &Server, u: &User, guild: &str) -> String {
     voice["id"].as_str().unwrap().to_owned()
 }
 
-/// Webhook como o LiveKit manda: corpo JSON e um JWT com o SHA-256 do corpo.
-async fn webhook(server: &Server, body: Value, sign: bool) -> StatusCode {
-    let text = body.to_string();
-    let hash = STANDARD.encode(Sha256::digest(text.as_bytes()));
-    let jwt =
-        AccessToken::with_api_key(LIVEKIT_KEY, LIVEKIT_SECRET).with_sha256(&hash).to_jwt().unwrap();
-    let bearer = sign.then_some(jwt.as_str());
-    call(&server.app, "POST", "/livekit/webhook", Some(body), bearer, None).await.status
+/// Um aviso do Nexus: assinado como ele manda, ou com uma assinatura errada.
+async fn nexus(server: &Server, body: Value, sign: bool) -> StatusCode {
+    if sign {
+        return send_notice(&server.app, &body).await;
+    }
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    let req = Request::post("/nexus/avisos")
+        .header("x-nexus-assinatura", "AAAA")
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    server.app.clone().oneshot(req).await.unwrap().status()
 }
 
-fn participant_event(event: &str, room: &str, user: &User, sid: &str) -> Value {
-    json!({
-        "event": event,
-        "id": format!("EV_{sid}_{event}"),
-        "room": {"name": room, "sid": "RM_1"},
-        "participant": {"sid": sid, "identity": user.id},
-    })
+fn participant_event(evento: &str, room: &str, user: &User, participante: u64) -> Value {
+    notice(evento, room, &user.id, participante)
 }
 
 #[sqlx::test(migrations = "../migrations")]
-async fn webhook_requires_the_livekit_signature(db: PgPool) {
+async fn notices_require_the_nexus_signature(db: PgPool) {
     let server = serve(db).await;
     let ana = user(&server, "ana").await;
-    let body = participant_event(
-        "participant_joined",
-        "00000000-0000-0000-0000-000000000000",
-        &ana,
-        "PA_1",
-    );
-    assert_eq!(webhook(&server, body.clone(), false).await, StatusCode::UNAUTHORIZED);
-
-    // Assinatura de outro corpo: o hash não confere.
-    let other = AccessToken::with_api_key(LIVEKIT_KEY, LIVEKIT_SECRET)
-        .with_sha256("AAAA")
-        .to_jwt()
-        .unwrap();
-    let r =
-        call(&server.app, "POST", "/livekit/webhook", Some(body.clone()), Some(&other), None).await;
-    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
-
-    assert_eq!(webhook(&server, body, true).await, StatusCode::OK, "sala desconhecida é ignorada");
+    let body = participant_event("entrou", "00000000-0000-0000-0000-000000000000", &ana, 1);
+    assert_eq!(nexus(&server, body.clone(), false).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(nexus(&server, body, true).await, StatusCode::OK, "sala desconhecida é ignorada");
+    let r = call(&server.app, "POST", "/livekit/webhook", Some(json!({})), None, None).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "o webhook do LiveKit saiu");
 }
 
 #[sqlx::test(migrations = "../migrations")]
@@ -385,9 +369,9 @@ async fn members_see_who_is_in_voice_with_mute_and_deaf(db: PgPool) {
     ws_ana.subscribe(&g).await;
     ws_bia.subscribe(&g).await;
 
-    // A bia entra pelo LiveKit.
-    let joined = participant_event("participant_joined", &voice, &bia, "PA_bia1");
-    assert_eq!(webhook(&server, joined, true).await, StatusCode::OK);
+    // A bia entra pelo Nexus.
+    let joined = participant_event("entrou", &voice, &bia, 11);
+    assert_eq!(nexus(&server, joined, true).await, StatusCode::OK);
     let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
     assert_eq!(update["d"]["user_id"], bia.id.as_str());
     assert_eq!(update["d"]["channel_id"], voice.as_str());
@@ -409,18 +393,18 @@ async fn members_see_who_is_in_voice_with_mute_and_deaf(db: PgPool) {
     assert_eq!(states[0]["user_id"], bia.id.as_str());
     assert_eq!(states[0]["deafened"], true);
 
-    // A saída de uma conexão antiga (outra aba) não tira a bia; a da conexão atual tira.
-    let stale = participant_event("participant_left", &voice, &bia, "PA_bia0");
-    webhook(&server, stale, true).await;
-    let left = participant_event("participant_left", &voice, &bia, "PA_bia1");
-    webhook(&server, left, true).await;
+    // A saída de uma conexão antiga (ela entrou de novo) não tira a bia; a da conexão atual tira.
+    let stale = participant_event("saiu", &voice, &bia, 10);
+    nexus(&server, stale, true).await;
+    let left = participant_event("saiu", &voice, &bia, 11);
+    nexus(&server, left, true).await;
     let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
     assert_eq!(update["d"]["user_id"], bia.id.as_str());
     assert_eq!(update["d"]["channel_id"], Value::Null, "a primeira atualização já é a saída");
 }
 
 #[sqlx::test(migrations = "../migrations")]
-async fn room_finished_takes_everyone_out(db: PgPool) {
+async fn deleting_the_voice_channel_takes_everyone_out(db: PgPool) {
     let server = serve(db).await;
     let ana = user(&server, "ana").await;
     let bia = user(&server, "bia").await;
@@ -429,11 +413,9 @@ async fn room_finished_takes_everyone_out(db: PgPool) {
     let mut ws_ana = Client::connect(&server, &ana).await;
     ws_ana.subscribe(&g).await;
 
-    webhook(&server, participant_event("participant_joined", &voice, &bia, "PA_1"), true).await;
+    nexus(&server, participant_event("entrou", &voice, &bia, 1), true).await;
     ws_ana.next_of("VOICE_STATE_UPDATE").await;
-    let finished =
-        json!({"event": "room_finished", "id": "EV_fim", "room": {"name": voice, "sid": "RM_1"}});
-    assert_eq!(webhook(&server, finished, true).await, StatusCode::OK);
+    rest(&server, &ana, "DELETE", &format!("/channels/{voice}"), None).await;
     let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
     assert_eq!(update["d"]["user_id"], bia.id.as_str());
     assert_eq!(update["d"]["channel_id"], Value::Null);
@@ -483,7 +465,7 @@ async fn leaving_the_guild_leaves_its_voice(db: PgPool) {
     let mut ws_ana = Client::connect(&server, &ana).await;
     ws_ana.subscribe(&g).await;
 
-    webhook(&server, participant_event("participant_joined", &voice, &bia, "PA_1"), true).await;
+    nexus(&server, participant_event("entrou", &voice, &bia, 1), true).await;
     ws_ana.next_of("VOICE_STATE_UPDATE").await;
     rest(&server, &bia, "DELETE", &format!("/guilds/{g}/members/@me"), None).await;
     let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
@@ -525,7 +507,7 @@ async fn kicked_member_is_told_and_stops_receiving(db: PgPool) {
     let mut ws_bia = Client::connect(&server, &bia).await;
     ws_ana.subscribe(&g).await;
     ws_bia.subscribe(&g).await;
-    webhook(&server, participant_event("participant_joined", &voice, &bia, "PA_1"), true).await;
+    nexus(&server, participant_event("entrou", &voice, &bia, 1), true).await;
     ws_ana.next_of("VOICE_STATE_UPDATE").await;
     ws_bia.next_of("VOICE_STATE_UPDATE").await;
 

@@ -1,7 +1,7 @@
 ﻿# Teste do teto na fonte (issue 01 de .scratch\tela-melhorias): a transmissão nunca passa da
 # resolução da tela ou janela, e os nomes do diálogo de compartilhar não se encostam.
 #
-# Uso (por padrão contra a produção, que tem o LiveKit):
+# Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-tela-fonte.ps1
 #
 # Precisa de alguém no mesmo canal de voz para assistir (outra pessoa, ou outro PC).

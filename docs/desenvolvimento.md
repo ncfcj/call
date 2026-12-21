@@ -2,7 +2,8 @@
 
 MVP de chat de texto e voz estilo Discord, num monorepo Rust (um workspace Cargo).
 O servidor é o *control plane* (auth, servidores, canais, chat via WebSocket e tokens de voz);
-o áudio vai direto do client para o LiveKit. Veja o `Plano de MVP.md`.
+a voz, a tela e a câmera vão direto do app desktop para o Nexus, o nosso SFU (repositório
+`ncfcj/nexus`; veja `docs/architecture/09-voz.md`).
 
 ## Estrutura
 
@@ -11,12 +12,11 @@ o áudio vai direto do client para o LiveKit. Veja o `Plano de MVP.md`.
 | `crates/proto` | Contrato REST e eventos WS, compartilhado entre servidor e client | Nativo e wasm32 |
 | `crates/api-client` | Chamadas REST (`reqwest`; no navegador, sobre o `fetch`) | Nativo e wasm32 |
 | `crates/core` | Estado do client sem dependência de UI | Nativo e wasm32 |
-| `crates/voice` | Ponte `wasm-bindgen` com o `livekit-client` (Fase 2) | wasm32 |
 | `server/` | Binário `call-server` (axum + tokio + sqlx) | Nativo |
 | `desktop/` | App desktop nativo (iced), o client principal | Windows |
-| `web/` | UI Leptos (CSR) e build Trunk, congelada (só correções) | wasm32 |
+| `web/` | UI Leptos (CSR) e build Trunk, congelada (só correções; sem voz) | wasm32 |
 | `migrations/` | Migrations SQL, aplicadas automaticamente na subida do servidor | |
-| `docker-compose.yml` | Postgres 17 e LiveKit em modo dev | |
+| `docker-compose.yml` | Postgres 17 | |
 
 O projeto é desktop first: o `desktop/` é o client principal (Fase 4), e a web fica congelada.
 
@@ -61,7 +61,7 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 `scripts\teste-compartilhamento-de-tela.ps1` (compartilhar a tela ou uma janela e assistir à dos
 outros, com duas janelas do app),
 `scripts\teste-desktop-cpu-tela.ps1` (a CPU e a memória de quem assiste a uma tela 4K 60fps, no bloco e na tela cheia),
-`cargo run --release -p call-desktop --example medir_tela -- 120 --janela` (com `docker compose up -d livekit`: transmite a Tela 1 e assiste a ela no mesmo processo, pelo código do app, e mostra a cada 2 s a memória, os quadros que chegam e as estatísticas de envio e de recebimento; `--fonte <título>`, `--som`, `--qualidade 1080x60`, `--sem-assistir` e `--sem-previa` mudam o cenário),
+`cargo run --release -p call-desktop --example medir_tela -- 120 --janela` (com um Nexus local e o `NEXUS_SEGREDO` dele: transmite a Tela 1 e assiste a ela no mesmo processo, pelo código do app, e mostra a cada 2 s a memória e os quadros que chegam, com o resumo no fim; a medição de 1 h está no `deploy/wsl/LEIA.md`, seção 7.6),
 `scripts\teste-desktop-bolinhas.ps1` (quem está na voz com a bolinha de foto, como na web),
 `scripts\teste-desktop-novidades.ps1` (as novidades da versão na primeira abertura depois de atualizar),
 `scripts\teste-cargos.ps1` (o dono nomeia e destitui moderadores e liga os interruptores de moderação),
@@ -93,7 +93,6 @@ outros, com duas janelas do app),
 `scripts/teste-migracao.sh` (no Ubuntu do PC servidor: o migrar-banco.sh com um Postgres no papel do Neon, a ida, a recusa de um banco com tabelas, o --substituir, o --so-comparar, a volta e a senha fora da saída),
 `scripts/teste-tunel.sh` (no Ubuntu do PC servidor: o cloudflared do compose ligado pelo tunnel.env, com o token só para ele),
 `scripts/teste-deploy-github.sh` (no Ubuntu: o deploy-github.sh com um GitHub de mentira, o deployment novo publicado uma vez só, a falha sem repetir e o lock),
-`scripts/teste-livekit.sh` (no Ubuntu do PC servidor: o LiveKit do compose ligado e desligado pelo livekit.sh, as chaves geradas, o LiveKit Cloud guardado e devolvido, e o webhook chegando ao server),
 `scripts\teste-desktop-amigos.ps1` (no app, a tela de Amigos: pedir pelo nome e pelo menu de um membro, aceitar, recusar, cancelar, desfazer e a presença dos amigos),
 `scripts\teste-desktop-mensagens-privadas.ps1` (no app, conversar com um amigo: mandar, receber, o "digitando", a ordem pela última mensagem, as não lidas com o ponto no ícone da barra de tarefas e a caixa desligada depois de desfeita a amizade),
 `scripts\teste-desktop-atualizacao-silenciosa.ps1` (a atualização sem a janela do instalador: na abertura, pelo botão, ao fechar e o aviso de falha),
@@ -169,8 +168,7 @@ powershell -ExecutionPolicy Bypass -File scripts\teste-servidores.ps1
 | `teste-servidores.ps1` | Servidores, canais, convite, permissões de dono e histórico de mensagens |
 | `teste-websocket.ps1` | Ticket, heartbeat, inscrição, presença, digitação e mensagem em tempo real com três conexões |
 | `teste-client.ps1 -Convite <código>` | Um robô entra no seu servidor e conversa com você no navegador (veja abaixo) |
-| `teste-voz-token.ps1` | Token de voz: emissão, validação no próprio LiveKit e recusas |
-| `teste-chamada-servidor.ps1` | Chamada privada no servidor, com robôs: tocar ao conectar, atender e o token da sala no LiveKit, recusar, cancelar, ligações cruzadas, ocupado, perdida (30 s) e a amizade desfeita |
+| `teste-chamada-servidor.ps1` | Chamada privada no servidor, com robôs: tocar ao conectar, atender e o token da sala no Nexus, recusar, cancelar, ligações cruzadas, ocupado, perdida (30 s) e a amizade desfeita |
 | `teste-rate-limit.ps1` | Limite de tentativas (429), tamanho do corpo (413) e formato dos erros |
 | `teste-nome-de-login.ps1` | Login separado do nome público: entra pelo login, pede amizade pelo nome público e o login não aparece para os outros |
 | (manual) | Retenção de mensagens (veja abaixo) |
@@ -199,32 +197,13 @@ docker compose exec postgres psql -U call -d call -c "INSERT INTO messages (id, 
 Para conversar entre duas pessoas de verdade, use dois navegadores (ou uma janela anônima),
 porque a sessão fica num cookie por navegador.
 
-**Chamada de voz entre duas janelas.** Antes, ponha em `LIVEKIT_NODE_IP` (no `.env`) o IP desta
-máquina na rede local e rode `docker compose up -d` de novo. Com o padrão `127.0.0.1`, só o
-Chrome conecta: o Firefox recusa endereços de loopback no WebRTC e fica em "Conectando à voz...".
-Use fones de ouvido: as duas janelas usam o mesmo
-microfone, e sem fone o som de uma volta pela outra.
-
-1. Abra `http://localhost:8080` e `http://127.0.0.1:8080`. O navegador trata os dois como sites
-   diferentes, então cada um tem a própria sessão: entre com uma conta em cada.
-2. Na primeira, crie um servidor; na segunda, entre pelo código de convite.
-3. Nas duas, clique no canal de voz **Geral** e permita o microfone. O painel "Voz conectada"
-   aparece em cima do seu nome, e os dois nomes aparecem abaixo do canal.
-4. Fale: você se ouve na outra janela com um pequeno atraso, e o seu nome ganha um anel verde.
-5. Teste o mute e o deaf pelos botões 🎤 e 🎧 ao lado do seu nome (ou Ctrl+Shift+M e
-   Ctrl+Shift+D). Com o mute, a outra janela mostra 🔇 no seu nome e para de ouvir você. Com o
-   deaf, você para de ouvir a outra janela e o seu microfone fecha. Desmutar em deaf volta tudo.
-6. No ⚙ ao lado do seu nome, troque o microfone ou a saída de áudio (por exemplo, para um fone
-   USB ou Bluetooth) com a chamada aberta: a troca vale na hora e continua escolhida depois de
-   recarregar a página.
-7. Saia da chamada numa das janelas e continue olhando a barra lateral dela: a outra pessoa
-   continua aparecendo embaixo de **Geral**, com o 🔇 ou o 🎧✕ quando ela muta ou liga o deaf.
-   Quem está fora da chamada vê quem está dentro.
-8. Clique em **Sair** na janela que ficou na chamada, ou feche a aba: o nome some da outra na
-   hora.
-
-Antes desse teste, reinicie o `cargo run -p call-server` e rode `docker compose up -d`: o
-LiveKit avisa o servidor de quem entra e sai pelo webhook `POST /livekit/webhook`.
+**Chamada de voz entre duas janelas do app.** Suba um Nexus local (no repositório `ncfcj/nexus`:
+`NEXUS_SEGREDO=... cargo run -p nexus-sfu`) e ponha no `.env` do Call o `NEXUS_URL`, o
+`NEXUS_SEGREDO` e o `NEXUS_INTERNO` do `.env.example`. Abra duas janelas do app desktop, uma com
+`CALL_API_URL=http://127.0.0.1:3000` e outra com `http://localhost:3000` (cada endereço guarda a
+sua sessão, como faz o `scripts\teste-compartilhamento-de-tela.ps1`), entre com uma conta em cada
+e no mesmo canal de voz. Use fones de
+ouvido: as duas janelas usam o mesmo microfone.
 
 ## API
 
@@ -251,8 +230,9 @@ LiveKit avisa o servidor de quem entra e sai pelo webhook `POST /livekit/webhook
 | `GET/POST /channels/{id}/messages` | Bearer | Histórico paginado (`before`, `after`, `limit`) e envio de mensagem |
 | `POST /ws/ticket` | Bearer | Ticket de uso único (30 s) para abrir o WebSocket |
 | `GET /ws?ticket=...` | ticket | WebSocket do chat: `SUBSCRIBE`, `MESSAGE_CREATE`, `TYPING_START`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`, `FRIEND_UPDATE`, `FRIEND_PRESENCE`, `DM_TYPING`, `CALL_RING`, `CALL_ACCEPTED`, `CALL_ENDED` e heartbeat |
-| `POST /channels/{id}/voice/token` | Bearer | Token do LiveKit para entrar no canal de voz (membros, 5 min) ou na sala da conversa privada (os dois, só com a chamada atendida) |
-| `POST /livekit/webhook` | assinatura do LiveKit | Entrou e saiu das salas de voz; vira `VOICE_STATE_UPDATE` no WebSocket |
+| `POST /channels/{id}/voice/nexus-token` | Bearer | Token do Nexus para entrar no canal de voz (membros, 5 min, até 10 na sala; 409 cheia) ou na sala da conversa privada (os dois, só com a chamada atendida). 404 sem o Nexus configurado |
+| `GET /nexus/rtc` | token do Nexus | A sinalização da sala: o server repassa o WebSocket ao Nexus, com ping a cada 20 s |
+| `POST /nexus/avisos` | assinatura do Nexus | Entrou e saiu das salas; vira `VOICE_STATE_UPDATE` no WebSocket e encerra a chamada privada que ficou vazia por 20 s |
 
 O access token (JWT, 15 min) vai no corpo da resposta e é enviado como
 `Authorization: Bearer`. O refresh token (30 dias) fica num cookie `HttpOnly` com `Path=/auth`.
