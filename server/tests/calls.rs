@@ -390,3 +390,23 @@ async fn the_room_emptying_for_a_moment_keeps_the_call(db: PgPool) {
     let r = send(&server, &bia, &format!("/channels/{dm}/voice/nexus-token"), None).await;
     assert_eq!(r.status, StatusCode::OK, "a chamada continua");
 }
+
+/// Uma saída de uma conexão que a sala não conhece (aviso atrasado, de antes da chamada) não
+/// acaba com a chamada, mesmo com a sala vazia.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_stale_leave_keeps_the_call(db: PgPool) {
+    let server = serve(db).await;
+    let (ana, bia) = (user(&server, "ana").await, user(&server, "bia").await);
+    let dm = friends_with_dm(&server, &ana, &bia, "bia").await;
+    let mut a = Client::connect(&server, &ana).await;
+    post(&server, &ana, &format!("/dms/{dm}/call")).await;
+    post(&server, &bia, &format!("/dms/{dm}/call/accept")).await;
+    a.next_call().await;
+    a.next_call().await;
+
+    nexus(&server, &notice("saiu", &dm, &ana.id, 9)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    a.assert_no_call().await;
+    let r = send(&server, &bia, &format!("/channels/{dm}/voice/nexus-token"), None).await;
+    assert_eq!(r.status, StatusCode::OK, "a chamada continua");
+}

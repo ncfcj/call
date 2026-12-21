@@ -239,6 +239,17 @@ mod tests {
     }
 
     #[test]
+    fn only_an_answered_call_is_active() {
+        let (dm, other_dm, ana, bia, _) = ids();
+        let calls = Calls::default();
+        assert!(!calls.is_active(dm), "sem chamada");
+        calls.place(dm, ana, bia).unwrap();
+        assert!(!calls.is_active(dm), "ainda tocando");
+        calls.accept(dm, bia).unwrap();
+        assert!(calls.is_active(dm) && !calls.is_active(other_dm));
+    }
+
+    #[test]
     fn remove_between_needs_both() {
         let (dm, _, ana, bia, teo) = ids();
         let calls = Calls::default();

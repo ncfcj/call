@@ -17,7 +17,7 @@ use crate::{
     auth::AuthUser,
     calls::finish,
     error::{AppError, AppResult},
-    nexus::{Aviso, CABECALHO_ASSINATURA, NEXUS_TOKEN_TTL},
+    nexus::{Aviso, CABECALHO_ASSINATURA, NEXUS_TOKEN_TTL, Presente},
     state::AppState,
     voice::VOICE_MAX_PARTICIPANTS,
 };
@@ -184,9 +184,17 @@ fn end_call_if_still_empty(state: &AppState, channel: ChannelId) {
 pub async fn sync_presence(state: &AppState) -> anyhow::Result<()> {
     let Some(nexus) = state.nexus.clone() else { return Ok(()) };
     let theirs = nexus.presenca().await?;
-    let ours = state.rooms_presence.snapshot();
+    for notice in presence_diff(&theirs, &state.rooms_presence.snapshot()) {
+        tracing::info!(?notice, "a lista de voz não batia com a do Nexus");
+        handle_notice(state, notice).await?;
+    }
+    Ok(())
+}
+
+/// Os avisos que levam a nossa lista (`ours`: canal, usuário e conexão) até a do Nexus.
+fn presence_diff(theirs: &[Presente], ours: &[(ChannelId, UserId, u64)]) -> Vec<Aviso> {
     let mut notices = Vec::new();
-    for p in &theirs {
+    for p in theirs {
         let known = ours.iter().any(|(c, u, id)| {
             c.to_string() == p.sala && u.to_string() == p.identidade && *id == p.participante
         });
@@ -199,18 +207,14 @@ pub async fn sync_presence(state: &AppState) -> anyhow::Result<()> {
             });
         }
     }
-    for (channel, user, participante) in ours {
+    for &(channel, user, participante) in ours {
         let (sala, identidade) = (channel.to_string(), user.to_string());
         let there = theirs.iter().any(|p| p.sala == sala && p.identidade == identidade);
         if !there {
             notices.push(Aviso::Saiu { sala, identidade, participante, quando: 0 });
         }
     }
-    for notice in notices {
-        tracing::info!(?notice, "a lista de voz não batia com a do Nexus");
-        handle_notice(state, notice).await?;
-    }
-    Ok(())
+    notices
 }
 
 /// Confere a lista de voz com a do Nexus ao subir e a cada [`PRESENCE_CHECK`].
@@ -284,5 +288,44 @@ async fn voice_channel_guild(state: &AppState, channel: ChannelId) -> AppResult<
 pub fn publish_voice(state: &AppState, events: impl IntoIterator<Item = VoiceState>) {
     for update in events {
         state.hub.publish(update.guild_id, &ServerEvent::VoiceStateUpdate(update), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn presente(sala: ChannelId, identidade: UserId, participante: u64) -> Presente {
+        Presente { sala: sala.to_string(), identidade: identidade.to_string(), participante }
+    }
+
+    fn entrou(sala: ChannelId, identidade: UserId, participante: u64) -> Aviso {
+        let (sala, identidade) = (sala.to_string(), identidade.to_string());
+        Aviso::Entrou { sala, identidade, participante, quando: 0 }
+    }
+
+    #[test]
+    fn presence_diff_only_sends_what_differs() {
+        let (voz, outra) = (ChannelId(Uuid::from_u128(1)), ChannelId(Uuid::from_u128(2)));
+        let (ana, bia) = (UserId(Uuid::from_u128(3)), UserId(Uuid::from_u128(4)));
+        let iguais = [presente(voz, ana, 7)];
+        assert!(presence_diff(&iguais, &[(voz, ana, 7)]).is_empty(), "as listas batem");
+
+        // Só o canal, só a pessoa ou só a conexão diferente já é outra entrada.
+        let lado = [(voz, ana, 7)];
+        assert_eq!(presence_diff(&[presente(voz, ana, 8)], &lado), [entrou(voz, ana, 8)]);
+        let (na_outra, da_bia) = ([presente(outra, ana, 7)], [presente(voz, bia, 7)]);
+        assert_eq!(presence_diff(&na_outra, &lado)[0], entrou(outra, ana, 7));
+        assert_eq!(presence_diff(&da_bia, &lado)[0], entrou(voz, bia, 7));
+
+        // A conexão nova da ana não tira a antiga daqui: a saída dela vem por aviso.
+        assert_eq!(presence_diff(&[presente(voz, ana, 8)], &lado).len(), 1);
+        let saiu = Aviso::Saiu {
+            sala: voz.to_string(),
+            identidade: ana.to_string(),
+            participante: 7,
+            quando: 0,
+        };
+        assert_eq!(presence_diff(&[], &lado), [saiu]);
     }
 }

@@ -361,3 +361,45 @@ async fn presence_check_fixes_the_voice_list(db: PgPool) {
     call_server::routes::sync_presence(&state).await.unwrap();
     assert_eq!(state.rooms_presence.snapshot(), [(voice_id, ana_id, 7)]);
 }
+
+/// A saída da conexão antiga de quem já entrou de novo (outra janela, a internet piscou) não tira a
+/// pessoa da lista de voz; a saída da conexão atual tira.
+#[sqlx::test(migrations = "../migrations")]
+async fn leaving_an_old_connection_keeps_the_new_one(db: PgPool) {
+    let state = common::state(db);
+    let app = common::router(state.clone());
+    let ana = user(&app, "ana").await;
+    let (guild, _, voice) = guild(&app, &ana).await;
+    let guild_id = proto::GuildId(guild["id"].as_str().unwrap().parse().unwrap());
+    let na_voz = || state.voice_states.guild(guild_id).len();
+
+    send_notice(&app, &notice("entrou", &voice, &ana.id, 3)).await;
+    send_notice(&app, &notice("entrou", &voice, &ana.id, 5)).await;
+    send_notice(&app, &notice("saiu", &voice, &ana.id, 3)).await;
+    assert_eq!(na_voz(), 1, "a conexão 5 continua");
+    send_notice(&app, &notice("saiu", &voice, &ana.id, 5)).await;
+    assert_eq!(na_voz(), 0);
+}
+
+/// A conferência com o Nexus roda sozinha assim que o server sobe.
+#[sqlx::test(migrations = "../migrations")]
+async fn presence_check_runs_on_start(db: PgPool) {
+    let setup = common::state(db.clone());
+    let app = common::router(setup.clone());
+    let ana = user(&app, "ana").await;
+    let (_, _, voice) = guild(&app, &ana).await;
+    let presentes = json!([{"sala": voice, "identidade": ana.id, "participante": 7}]);
+    let (interno, _) = nexus_de_pedidos(presentes).await;
+    let nexus =
+        call_server::nexus::Nexus::new(NEXUS_URL, NEXUS_SEGREDO.as_bytes()).com_interno(interno);
+    let state = common::state_with_nexus(db, Some(nexus));
+
+    call_server::routes::spawn_presence_sync(state.clone());
+    for _ in 0..50 {
+        if !state.rooms_presence.snapshot().is_empty() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("a conferência não rodou");
+}
