@@ -22,7 +22,9 @@ runs:
         printf '%s\n' "$CHAVE" > ~/.ssh/nexus
         chmod 600 ~/.ssh/nexus
         # As chaves publicadas pelo GitHub (docs.github.com, "GitHub's SSH key fingerprints").
-        echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >> ~/.ssh/known_hosts
+        # Sem repetir a linha: no runner de casa o known_hosts fica de um job para o outro.
+        linha="github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+        grep -qxF "$linha" ~/.ssh/known_hosts 2>/dev/null || echo "$linha" >> ~/.ssh/known_hosts
         git config --global core.sshCommand "ssh -i ~/.ssh/nexus -o IdentitiesOnly=yes"
         git config --global url."ssh://git@github.com/ncfcj/nexus".insteadOf "https://github.com/ncfcj/nexus"
     # A tela pelo Nexus codifica com o OpenH264 (compilado junto). Com o nasm no PATH, ele usa as
@@ -30,5 +32,8 @@ runs:
     - if: runner.os == 'Windows'
       shell: pwsh
       run: |
-        choco install nasm --no-progress -y
+        # O runner de casa já tem o nasm (deploy/runner/instalar-windows.ps1) e roda sem admin.
+        if (-not (Test-Path "C:\Program Files\NASM\nasm.exe")) {
+          choco install nasm --no-progress -y
+        }
         "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Append

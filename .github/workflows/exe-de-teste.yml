@@ -23,7 +23,8 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' ||
       contains(github.event.head_commit.message, '[exe-de-teste]')
-    runs-on: windows-latest
+    # Na main, o runner Windows de casa quando RUNNER_CASA = "sim" (deploy/runner/LEIA.md).
+    runs-on: ${{ vars.RUNNER_CASA == 'sim' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Windows","casa"]') || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
