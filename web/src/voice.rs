@@ -113,6 +113,7 @@ impl Store {
             muted: controls.muted,
             deafened: controls.deafened,
             screen: false,
+            camera: false,
         });
     }
 

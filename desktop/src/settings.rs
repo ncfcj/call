@@ -38,6 +38,9 @@ pub struct Settings {
     /// `noise=off|standard|advanced`: o cancelamento de ruído do microfone. Sem a linha, o
     /// Avançado.
     pub noise: NoiseMode,
+    /// `voz=livekit`: a voz pelo LiveKit no lugar do Nexus (o padrão), escolhida em
+    /// Configurações > Voz. Só vai para o arquivo quando ligada.
+    pub livekit_voice: bool,
 }
 
 /// As teclas globais que atendem e recusam enquanto uma chamada toca para você, como "F9".
@@ -142,6 +145,9 @@ fn parse(text: &str) -> Settings {
             "alert_call_on_top" => settings.alerts.call_on_top = value.as_deref() != Some("0"),
             "call_accept" => settings.call_keys.accept = value,
             "call_decline" => settings.call_keys.decline = value,
+            // O Nexus é o padrão: `nexus` (de quando ele era opcional) e os modos dos exes de teste
+            // também dão nele.
+            "voz" => settings.livekit_voice = value.as_deref() == Some("livekit"),
             "noise" => {
                 settings.noise = value.as_deref().and_then(NoiseMode::decode).unwrap_or_default();
             }
@@ -175,6 +181,9 @@ fn format(settings: &Settings) -> String {
         line("noise", &Some(settings.noise.encode().to_owned())),
     ]
     .concat();
+    if settings.livekit_voice {
+        out.push_str("voz=livekit\n");
+    }
     for (user, volume) in &settings.volumes {
         out.push_str(&format!("volume.{user}={volume}\n"));
     }
@@ -203,8 +212,13 @@ mod tests {
             ringtone: Some("minha música.mp3".into()),
             call_keys: CallKeys { accept: Some("F9".into()), decline: None },
             noise: NoiseMode::Standard,
+            livekit_voice: true,
         };
         assert_eq!(parse(&format(&settings)), settings);
+        assert!(!parse("voz=nexus").livekit_voice, "quem escolheu o Nexus continua nele");
+        assert!(!parse("voz=nexus-estudio").livekit_voice, "o modo de teste vira o Nexus");
+        assert!(!parse("").livekit_voice, "sem a linha, o Nexus");
+        assert!(!format(&Settings::default()).contains("voz="), "no padrão, nem aparece");
         assert_eq!(parse("").alerts, Alerts::default(), "sem a linha, o aviso fica ligado");
         assert_eq!(parse("").noise, NoiseMode::Advanced, "sem a linha, o Avançado");
         assert_eq!(parse("").ringtone, None, "sem a linha, o toque padrão");

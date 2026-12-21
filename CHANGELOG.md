@@ -5,10 +5,51 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
-## 0.23.3
+## 0.26.2
 
 - Textos mais fáceis de ler: os botões verde e vermelho ficaram mais escuros, o cinza dos textos atenuados ficou mais claro e os títulos das seções deixaram de ser todos em maiúsculas.
 - O canal com mensagem nova aparece em negrito, no lugar do ponto ao lado do nome.
+
+## 0.26.1
+
+- A câmera vai na qualidade nativa da webcam, como a tela: o maior tamanho no maior fps que ela aguenta.
+- A sua própria câmera aparece fluida (antes a prévia ficava limitada a 15 fps).
+- A câmera fica mais fluida para os outros: a captura não espera mais o codificador.
+
+## 0.26.0
+
+- Chamada de vídeo: ligue a câmera pelo botão novo na barra da chamada, nos canais de voz e na chamada privada.
+- A câmera de cada pessoa aparece no bloco dela na chamada; a sua aparece espelhada, como num espelho.
+- Clique na câmera de alguém para ampliar, e clique de novo (ou no X) para voltar aos blocos.
+- Na lista de canais, um ícone de câmera mostra quem está com ela ligada.
+- A câmera funciona pelo Nexus (o padrão) e pelo LiveKit, e volta sozinha se a conexão piscar.
+
+## 0.25.0
+
+- A voz e a tela passam a ir pelo Nexus, o nosso servidor de mídia. O LiveKit continua como opção em Configurações > Voz (a câmera, por enquanto, só nele).
+- Dá para compartilhar a tela pelo Nexus, com o som da janela.
+- No Nexus, a voz ficou bem mais nítida (cerca de 200 kbps por pessoa falando) e ganhou cancelamento de eco e de ruído, com a mesma escolha de ruído do LiveKit.
+- A chamada pelo Nexus não cai mais sozinha depois de 2 minutos, e se a conexão piscar o app volta para a sala sozinho, com a sua tela.
+
+## 0.24.2
+
+- Em Configurações > Voz, dá para escolher o servidor de voz: o LiveKit de sempre ou o Nexus, o nosso, ainda em teste.
+- No Nexus, a voz chega nítida e gasta menos de 50 kbps por pessoa falando, mesmo em redes que perdem pacotes.
+
+## 0.24.1
+
+- Em teste: uma voz nova, pelo nosso próprio servidor de mídia, ligada só para quem põe `voz=nexus` no config.txt. Para todo mundo, nada muda.
+
+## 0.24.0
+
+- Quem assiste à sua tela vê sempre a resolução que você transmite: saiu a escolha de resolução de quem assiste.
+- Transmitir e assistir gastam menos memória e menos CPU: a imagem vai direto para a placa de vídeo, sem converter cada quadro no processador.
+- A prévia da sua própria transmissão atualiza a 15 quadros por segundo, para não pesar no seu PC.
+
+## 0.23.3
+
+- Assistir à tela de alguém fica em 1080p a 30 quadros por segundo, sem cair para uma imagem pequena e travada depois de alguns segundos (a correção é no servidor de voz).
+- Enquanto você transmite ou assiste, o app anota no log.txt quanta memória está usando, para achar um consumo exagerado se ele voltar.
 
 ## 0.23.2
 

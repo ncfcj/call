@@ -178,9 +178,9 @@ async fn handle(state: &AppState, conn: ConnId, user: UserId, text: &str) -> Opt
                 state.hub.publish(guild_id, &typing, Some(conn));
                 Ok(None)
             }
-            ClientEvent::VoiceStateUpdate { channel_id, muted, deafened, screen } => {
+            ClientEvent::VoiceStateUpdate { channel_id, muted, deafened, screen, camera } => {
                 let voice = &state.voice_states;
-                let flags = VoiceFlags { muted, deafened, screen };
+                let flags = VoiceFlags { muted, deafened, screen, camera };
                 let mut events: Vec<_> = voice.set_flags(user, flags).into_iter().collect();
                 match channel_id {
                     Some(channel_id) => {

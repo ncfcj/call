@@ -1,0 +1,331 @@
+//! A tela e a câmera pelo Nexus: o lado de quem assiste (decodificar e entregar o quadro mais
+//! novo) e as peças do lado de quem transmite (codificar a imagem e o som). A captura continua no
+//! [`crate::screen`] e no [`crate::camera`], as mesmas do LiveKit.
+//!
+//! O atraso manda (a meta é 10 ms de ponta a ponta): nenhum quadro espera outro. Quem assiste
+//! decodifica assim que chega e põe na `Slot` só o mais novo; se o decodificador ficar para trás,
+//! joga fora o que acumulou e pede um quadro-chave, em vez de mostrar a tela atrasada. A memória
+//! não cresce: as filas têm tamanho fixo e as imagens são reaproveitadas.
+
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, SyncSender, TrySendError},
+    },
+    time::Instant,
+};
+
+use nexus_cliente::{Espectador, Filmadora, ParticipanteId, Projetor};
+use nexus_video::{
+    Ajustes, Codificador, Decodificador, Erro, Imagem, Quadro, Uso, e_quadro_chave,
+    openh264::{CodificadorOpenH264, DecodificadorOpenH264},
+};
+
+use crate::video::{Frame, Tap};
+
+/// Quadros esperando o decodificador. Mais que isso, ele ficou para trás: recomeça de um
+/// quadro-chave.
+const BACKLOG: usize = 3;
+/// O tamanho da fila até o decodificador. Cheia, o quadro novo cai (e o próximo quadro-chave
+/// recupera).
+const QUEUE: usize = 8;
+
+/// A tela que você assiste: uma thread decodifica os quadros de uma pessoa e entrega o mais novo
+/// no [`Tap`]. Largar o `Watcher` para a thread.
+pub struct Watcher {
+    who: ParticipanteId,
+    frames: SyncSender<Arc<[u8]>>,
+    tap: Tap,
+}
+
+impl Watcher {
+    pub fn start(who: ParticipanteId, espectador: Espectador) -> Self {
+        Self::with(who, move || espectador.pedir_quadro_chave(who))
+    }
+
+    /// A câmera de `who`: o mesmo decodificador, com o pedido de quadro-chave da câmera.
+    pub fn start_camera(who: ParticipanteId, espectador: Espectador) -> Self {
+        Self::with(who, move || espectador.pedir_quadro_chave_da_camera(who))
+    }
+
+    /// Com quem pede o quadro-chave (`ask_key`) à parte, para os testes.
+    fn with(who: ParticipanteId, ask_key: impl Fn() + Send + 'static) -> Self {
+        let (frames, rx) = mpsc::sync_channel::<Arc<[u8]>>(QUEUE);
+        let tap = Tap::default();
+        let out = tap.clone();
+        // Quem passa a assistir começa de um quadro-chave.
+        ask_key();
+        std::thread::spawn(move || decode(&rx, &out, &ask_key));
+        Self { who, frames, tap }
+    }
+
+    pub fn who(&self) -> ParticipanteId {
+        self.who
+    }
+
+    pub fn tap(&self) -> Tap {
+        self.tap.clone()
+    }
+
+    /// Um quadro H.264 que chegou. Sem lugar na fila, cai (o decodificador vai pedir um
+    /// quadro-chave quando notar o buraco).
+    pub fn push(&self, frame: Arc<[u8]>) {
+        if let Err(TrySendError::Full(_)) = self.frames.try_send(frame) {
+            log::debug!("tela nova: decodificador atrasado, quadro descartado");
+        }
+    }
+}
+
+/// A thread do decodificador: até o `Watcher` cair.
+fn decode(rx: &mpsc::Receiver<Arc<[u8]>>, tap: &Tap, ask_key: &dyn Fn()) {
+    let mut decoder = match DecodificadorOpenH264::novo() {
+        Ok(d) => d,
+        Err(err) => {
+            log::warn!("tela nova: decodificador não abriu ({err})");
+            return;
+        }
+    };
+    let mut spare = Imagem::nova();
+    let mut waiting_key = true;
+    let mut pending = Vec::with_capacity(QUEUE);
+    while let Ok(first) = rx.recv() {
+        pending.clear();
+        pending.push(first);
+        pending.extend(rx.try_iter());
+        if pending.len() > BACKLOG {
+            // Atrasado: mostrar tudo isso deixaria a tela segundos para trás.
+            log::debug!(
+                "tela nova: {} quadros acumulados, pulando para o próximo quadro-chave",
+                pending.len()
+            );
+            waiting_key = true;
+            ask_key();
+            match pending.iter().rposition(|f| e_quadro_chave(f)) {
+                Some(key) => {
+                    pending.drain(..key);
+                }
+                None => continue,
+            }
+        }
+        for frame in &pending {
+            if waiting_key {
+                if !e_quadro_chave(frame) {
+                    continue;
+                }
+                waiting_key = false;
+            }
+            match decoder.decodificar(frame, &mut spare) {
+                Ok(true) => {
+                    let image = std::mem::take(&mut spare);
+                    if let Some(Frame::Nexus(old)) = tap.put(Frame::Nexus(image)) {
+                        spare = old;
+                    }
+                }
+                Ok(false) => {}
+                Err(Erro::Corrompido) => {
+                    waiting_key = true;
+                    ask_key();
+                }
+                Err(err) => log::warn!("tela nova: {err}"),
+            }
+        }
+    }
+}
+
+/// Por onde sai o vídeo codificado: a tela ou a câmera.
+pub enum Out {
+    Screen(Projetor),
+    Camera(Filmadora),
+}
+
+impl Out {
+    fn send(&self, frame: Vec<u8>, tempo: u64) {
+        match self {
+            Self::Screen(projetor) => projetor.mostrar(frame, tempo),
+            Self::Camera(filmadora) => filmadora.filmar(frame, tempo),
+        }
+    }
+}
+
+/// O lado de quem transmite: codifica cada quadro capturado (da tela ou da câmera) e manda.
+pub struct Sender {
+    out_to: Out,
+    encoder: CodificadorOpenH264,
+    keyframe: Arc<AtomicBool>,
+    out: Vec<u8>,
+    started: Instant,
+}
+
+impl Sender {
+    pub fn new(
+        out_to: Out,
+        keyframe: Arc<AtomicBool>,
+        bitrate: u64,
+        fps: u32,
+    ) -> Result<Self, String> {
+        let uso = match out_to {
+            Out::Screen(_) => Uso::Tela,
+            Out::Camera(_) => Uso::Camera,
+        };
+        let ajustes = Ajustes { taxa: u32::try_from(bitrate).unwrap_or(u32::MAX), fps };
+        let encoder = CodificadorOpenH264::novo(uso, ajustes).map_err(|e| e.to_string())?;
+        Ok(Self { out_to, encoder, keyframe, out: Vec::new(), started: Instant::now() })
+    }
+
+    /// Codifica e manda um quadro I420 (largura e altura pares). `false` se o quadro não saiu (o
+    /// codificador o pulou para não passar da taxa, ou recusou).
+    pub fn send(&mut self, frame: &Quadro<'_>) -> bool {
+        if self.keyframe.swap(false, Ordering::Relaxed) {
+            self.encoder.pedir_quadro_chave();
+        }
+        match self.encoder.codificar(frame, &mut self.out) {
+            // Vazio: o codificador pulou o quadro para não passar da taxa.
+            Ok(_) if self.out.is_empty() => false,
+            Ok(_) => {
+                // O relógio do vídeo (90 kHz) pela hora da captura.
+                let tempo =
+                    u64::try_from(self.started.elapsed().as_micros() * 9 / 100).unwrap_or(u64::MAX);
+                self.out_to.send(self.out.clone(), tempo);
+                true
+            }
+            Err(err) => {
+                log::warn!("vídeo novo: o codificador recusou um quadro ({err})");
+                false
+            }
+        }
+    }
+}
+
+/// O som da tela: Opus estéreo em CELT (o modo de música), 128 kbps, quadros de 20 ms. Não passa
+/// por nada da voz (porta, limiar, redução de ruído).
+pub struct SoundSender {
+    projetor: Projetor,
+    opus: ruopus::OpusEncoder,
+    pending: Vec<f32>,
+}
+
+/// 20 ms de estéreo a 48 kHz.
+const SOUND_FRAME: usize = 960 * 2;
+/// A taxa do som da tela: o máximo do Opus para música em estéreo de boa qualidade sem pesar.
+const SOUND_BITRATE: u32 = 128_000;
+
+impl SoundSender {
+    pub fn new(projetor: Projetor) -> Self {
+        let mut opus = ruopus::OpusEncoder::new(2);
+        opus.set_application(ruopus::Application::Audio);
+        opus.set_bitrate(Some(SOUND_BITRATE));
+        opus.set_bandwidth(ruopus::Bandwidth::FullBand);
+        Self { projetor, opus, pending: Vec::with_capacity(SOUND_FRAME * 2) }
+    }
+
+    /// Amostras i16 estéreo intercaladas, a 48 kHz (como o loopback do Windows entrega).
+    pub fn push(&mut self, pcm: &[i16]) {
+        self.pending.extend(pcm.iter().map(|s| f32::from(*s) / 32_768.0));
+        while self.pending.len() >= SOUND_FRAME {
+            let (opus, frame) = (&mut self.opus, &self.pending[..SOUND_FRAME]);
+            // 128 kbps em 20 ms: 320 bytes.
+            let coded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                opus.encode(frame, (SOUND_BITRATE / 400) as usize)
+            }));
+            match coded {
+                Ok(Ok(packet)) => self.projetor.tocar(packet, 960),
+                Ok(Err(err)) => log::debug!("tela nova: o Opus recusou o som ({err:?})"),
+                Err(_) => {
+                    log::warn!("tela nova: o Opus falhou no som; recomeçando o codificador");
+                    *self = Self::new(self.projetor.clone());
+                    return;
+                }
+            }
+            self.pending.drain(..SOUND_FRAME);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+
+    use iced::futures::StreamExt;
+
+    use super::*;
+    use crate::video::Slot;
+
+    const W: u32 = 320;
+    const H: u32 = 180;
+
+    /// Quadros H.264 de uma "tela" que muda a cada quadro, com chave nos `keys`.
+    fn encoded(count: usize, keys: &[usize]) -> Vec<Arc<[u8]>> {
+        let mut encoder =
+            CodificadorOpenH264::novo(Uso::Tela, Ajustes { taxa: 2_000_000, fps: 30 }).unwrap();
+        let (w, h) = (W as usize, H as usize);
+        let (mut y, u, v) = (vec![0u8; w * h], vec![128u8; w * h / 4], vec![128u8; w * h / 4]);
+        let mut out = Vec::new();
+        let mut frames = Vec::new();
+        for n in 0..count {
+            #[allow(clippy::cast_possible_truncation)]
+            y.iter_mut().enumerate().for_each(|(i, p)| *p = ((i + n * 7) % 251) as u8);
+            if keys.contains(&n) {
+                encoder.pedir_quadro_chave();
+            }
+            let quadro = Quadro::i420(W, H, (&y, &u, &v), (w, w / 2)).unwrap();
+            encoder.codificar(&quadro, &mut out).unwrap();
+            if !out.is_empty() {
+                frames.push(Arc::from(out.as_slice()));
+            }
+        }
+        frames
+    }
+
+    fn watcher() -> (Watcher, Arc<AtomicUsize>) {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let watcher = Watcher::with(ParticipanteId(7), move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+        (watcher, asked)
+    }
+
+    #[tokio::test]
+    async fn frames_arrive_in_the_slot_one_by_one() {
+        let (watcher, asked) = watcher();
+        let mut sizes = Box::pin(watcher.tap().attach(Slot::new()));
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "quem começa a assistir pede um quadro-chave");
+        for frame in encoded(20, &[]) {
+            watcher.push(frame);
+            let size = tokio::time::timeout(Duration::from_secs(2), sizes.next()).await;
+            assert_eq!(size.unwrap(), Some((W, H)));
+        }
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "sem perda, nada mais a pedir");
+    }
+
+    #[tokio::test]
+    async fn a_lost_frame_asks_for_a_key_and_the_key_recovers() {
+        let (watcher, asked) = watcher();
+        let mut sizes = Box::pin(watcher.tap().attach(Slot::new()));
+        for (n, frame) in encoded(30, &[20]).into_iter().enumerate() {
+            // O quadro 5 se perdeu: do 6 ao 19, não há referência.
+            if n == 5 {
+                continue;
+            }
+            watcher.push(frame);
+            if n >= 20 {
+                let size = tokio::time::timeout(Duration::from_secs(2), sizes.next()).await;
+                assert_eq!(size.unwrap(), Some((W, H)), "quadro {n}");
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(asked.load(Ordering::Relaxed) >= 2, "a perda devia pedir um quadro-chave");
+    }
+
+    #[test]
+    fn nobody_watching_keeps_the_frame() {
+        let tap = Tap::default();
+        assert!(!tap.wanted());
+        let back = tap.put(Frame::Nexus(Imagem::nova()));
+        assert!(matches!(back, Some(Frame::Nexus(_))), "sem ninguém, o quadro volta para quem pôs");
+    }
+}

@@ -32,6 +32,9 @@ pub struct VoiceState {
     /// Está compartilhando a tela. Ausente num servidor antigo: não.
     #[serde(default)]
     pub screen: bool,
+    /// Está com a câmera ligada. Ausente num servidor antigo: não.
+    #[serde(default)]
+    pub camera: bool,
     /// O som de entrada e o de saída que a pessoa escolheu; `None` é o padrão do app.
     #[serde(default)]
     pub join_sound: Option<SoundId>,
@@ -54,12 +57,18 @@ mod tests {
             muted: true,
             deafened: false,
             screen: true,
+            camera: true,
             join_sound: None,
             leave_sound: Some(SoundId(Uuid::nil())),
         };
         let json = serde_json::to_value(state).unwrap();
         assert_eq!(json["channel_id"], serde_json::Value::Null, "saída = canal nulo");
         assert_eq!(json["muted"], true);
-        assert_eq!(serde_json::from_value::<VoiceState>(json).unwrap(), state);
+        assert_eq!(json["camera"], true);
+        assert_eq!(serde_json::from_value::<VoiceState>(json.clone()).unwrap(), state);
+        // De um servidor antigo, sem `camera`: desligada.
+        let mut old = json;
+        old.as_object_mut().unwrap().remove("camera");
+        assert!(!serde_json::from_value::<VoiceState>(old).unwrap().camera);
     }
 }

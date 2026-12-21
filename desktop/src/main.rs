@@ -3,6 +3,7 @@
 // Sem a janela do console no build de release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod camera;
 mod chat;
 mod chime;
 mod dm_call;
@@ -10,8 +11,12 @@ mod ducking;
 mod friends;
 mod gateway;
 mod loopback;
+mod memory;
+mod mic_cleaner;
 mod mic_test;
 mod moderation;
+mod nexus_screen;
+mod nexus_voice;
 mod ptt;
 mod ringtone;
 mod screen;
@@ -20,6 +25,7 @@ mod settings;
 mod taskbar;
 mod theme;
 mod update;
+mod video;
 mod voice;
 
 use std::{

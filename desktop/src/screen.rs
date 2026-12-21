@@ -1,16 +1,19 @@
 //! Compartilhamento de tela (`.scratch/compartilhamento-de-tela`). A captura é a do próprio SDK do
 //! LiveKit (`DesktopCapturer`, Windows Graphics Capture), numa thread que entrega os quadros ao
-//! `NativeVideoSource` da faixa `Screenshare`; o som de uma janela vem do `loopback`. Quem assiste
-//! converte cada quadro recebido em RGBA para uma imagem do iced.
+//! `NativeVideoSource` da faixa `Screenshare`, numa camada só; o som de uma janela vem do
+//! `loopback`. Quem assiste recebe sempre o que o host envia e desenha os quadros com o `video`.
+//!
+//! Com o servidor de voz Nexus, a mesma captura vai para o [`crate::nexus_screen`]: os quadros
+//! viram H.264 na própria thread da captura (sem fila no meio) e saem pelo Nexus.
 
 use std::{
     fmt,
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use iced::{
@@ -18,9 +21,8 @@ use iced::{
     widget::image,
 };
 use livekit::{
-    options::{TrackPublishOptions, VideoEncoding, VideoPreset},
+    options::{TrackPublishOptions, VideoEncoding},
     prelude::{LocalAudioTrack, LocalTrack, LocalVideoTrack, Room, TrackSource},
-    track::VideoQuality,
     webrtc::{
         audio_frame::AudioFrame,
         audio_source::{AudioSourceOptions, RtcAudioSource, native::NativeAudioSource},
@@ -36,12 +38,17 @@ use livekit::{
     },
 };
 
-use crate::loopback;
+use crate::{
+    loopback, nexus_screen,
+    video::{Frame, Slot, Tap},
+};
 
 /// O maior quadro que quem assiste desenha (o da melhor qualidade).
 pub const MAX: (u32, u32) = (3840, 2160);
 /// A prévia da sua própria tela, num bloco da chamada.
 pub const PREVIEW: (u32, u32) = (640, 360);
+/// A prévia não precisa do fps da transmissão: uns 15 quadros por segundo bastam.
+pub const PREVIEW_GAP: Duration = Duration::from_millis(66);
 /// As miniaturas do diálogo de compartilhar.
 const THUMB: (u32, u32) = (320, 180);
 
@@ -119,44 +126,8 @@ impl Quality {
 }
 
 /// Uns 0,05 bit por pixel por quadro: 1080p 60 fps dá uns 6 Mbps.
-fn bitrate((w, h): (u32, u32), fps: u32) -> u64 {
+pub(crate) fn bitrate((w, h): (u32, u32), fps: u32) -> u64 {
     u64::from(w) * u64::from(h) * u64::from(fps) / 20
-}
-
-/// As camadas do simulcast de uma transmissão publicada em `size`, da menor para a maior, como
-/// o SDK as monta: com o lado maior a partir de 960 px, três (um quarto, metade e a inteira); de
-/// 480 a 959, duas; abaixo, só a inteira.
-pub fn layers(size: (u32, u32)) -> Vec<(u32, u32)> {
-    let (w, h) = size;
-    let part = |d: u32| fit(w, h, (w / d, h / d));
-    match w.max(h) {
-        960.. => vec![part(4), part(2), size],
-        480.. => vec![part(2), size],
-        _ => vec![size],
-    }
-}
-
-/// As camadas menores (sem a inteira), no fps da principal até 30 e o bitrate pela mesma regra.
-fn simulcast_presets(size: (u32, u32), fps: u32) -> Vec<VideoPreset> {
-    let fps = fps.min(30);
-    let mut all = layers(size);
-    all.pop();
-    all.into_iter()
-        .map(|(w, h)| VideoPreset::new(w, h, bitrate((w, h), fps), f64::from(fps)))
-        .collect()
-}
-
-/// A qualidade do LiveKit da camada `index` de `layers`: a de baixo é a `Low`, e assim por diante.
-pub fn layer_quality(index: usize) -> VideoQuality {
-    [VideoQuality::Low, VideoQuality::Medium, VideoQuality::High][index.min(2)]
-}
-
-/// O texto de quem assiste: a resolução que chega e a do host.
-pub fn watching_label(received: Option<(u32, u32)>, host: (u32, u32)) -> String {
-    match received {
-        Some((_, h)) => format!("Vendo em {h}p · host em {}p", host.1),
-        None => format!("Host em {}p", host.1),
-    }
 }
 
 fn kind(window: bool) -> DesktopCaptureSourceType {
@@ -227,8 +198,8 @@ fn snapshot(source: &Source) -> Option<image::Handle> {
 pub struct Share {
     stop: Arc<AtomicBool>,
     sids: Arc<Mutex<Vec<String>>>,
-    /// A sua faixa de tela, para a prévia.
-    pub preview: LocalVideoTrack,
+    /// De onde vem a prévia da sua tela.
+    pub preview: Preview,
     /// Muda a cada compartilhamento: a prévia troca junto.
     pub sid: String,
     /// Com o som da janela.
@@ -238,6 +209,31 @@ pub struct Share {
     pub quality: Quality,
     /// O tamanho da fonte, medido no primeiro quadro (`None`: não veio a tempo).
     pub source_size: Option<(u32, u32)>,
+}
+
+/// A prévia da sua tela: a faixa do LiveKit, ou a captura do Nexus entregando direto.
+#[derive(Clone)]
+pub enum Preview {
+    LiveKit(LocalVideoTrack),
+    Nexus(Tap),
+}
+
+impl Preview {
+    /// De onde descem os quadros da prévia.
+    pub fn feed(&self) -> Feed {
+        match self {
+            Self::LiveKit(track) => Feed::LiveKit(track.rtc_track()),
+            Self::Nexus(tap) => Feed::Tap(tap.clone()),
+        }
+    }
+}
+
+/// De onde descem os quadros de uma tela para a [`Slot`] do desenho.
+pub enum Feed {
+    /// Uma faixa do LiveKit, lida pelo [`frames`].
+    LiveKit(RtcVideoTrack),
+    /// Um produtor que entrega sozinho (o decodificador do Nexus, a prévia da captura).
+    Tap(Tap),
 }
 
 impl fmt::Debug for Share {
@@ -273,13 +269,24 @@ pub async fn start(
         let (stop, sids, room, source, rt) =
             (stop.clone(), sids.clone(), room.clone(), source.clone(), rt.clone());
         std::thread::spawn(move || {
-            capture(&source, quality, &stop, &ready_tx, &rt, &room, &sids);
+            let sink = |max: (u32, u32)| {
+                // A fonte de vídeo do SDK cria uma tarefa do tokio: fora do runtime, entra em
+                // pânico.
+                let _runtime = rt.enter();
+                let video =
+                    NativeVideoSource::new(VideoResolution { width: max.0, height: max.1 }, true);
+                Ok(Sink::LiveKit(video))
+            };
+            capture(&source, quality, &stop, &ready_tx, sink);
+            rt.block_on(unpublish(&room, &sids));
+            log::info!("tela: parou");
         });
     }
     let (video, source_size) = tokio::task::spawn_blocking(move || ready_rx.recv())
         .await
         .map_err(|err| err.to_string())?
         .map_err(|_| "a captura não começou".to_owned())??;
+    let video = video.ok_or("a captura não criou a fonte de vídeo")?;
     let size = source_size.map_or(quality.max(), |s| quality.size(s));
     let quality = source_size.map_or(quality, |s| quality.capped(s));
     let track = LocalVideoTrack::create_video_track("screen", RtcVideoSource::Native(video));
@@ -289,9 +296,9 @@ pub async fn start(
             max_bitrate: bitrate(size, quality.fps),
             max_framerate: f64::from(quality.fps),
         }),
-        // Quem assiste escolhe entre as camadas; sem declarar, a menor da tela sai a 3 fps.
-        simulcast: true,
-        simulcast_layers: Some(simulcast_presets(size, quality.fps)),
+        // Uma camada só, a do host: quem assiste vê o que ele envia. As camadas menores do
+        // simulcast gastavam CPU do host codificando o que quase ninguém via.
+        simulcast: false,
         ..Default::default()
     };
     let published =
@@ -304,8 +311,16 @@ pub async fn start(
         }
     };
     sids.lock().unwrap().push(sid.clone());
-    let mut share =
-        Share { stop, sids, preview: track, sid, audio: false, source, quality, source_size };
+    let mut share = Share {
+        stop,
+        sids,
+        preview: Preview::LiveKit(track),
+        sid,
+        audio: false,
+        source,
+        quality,
+        source_size,
+    };
     // A janela fechou enquanto publicava: a thread já saiu sem ver a faixa.
     if !share.live() {
         unpublish(&room, &share.sids).await;
@@ -379,7 +394,7 @@ async fn start_audio(
 }
 
 /// Tira da sala as faixas deste compartilhamento (a tela e o som dela, se houver).
-async fn unpublish(room: &Room, sids: &Mutex<Vec<String>>) {
+pub(crate) async fn unpublish(room: &Room, sids: &Mutex<Vec<String>>) {
     let local = room.local_participant();
     let mine: Vec<String> = std::mem::take(&mut *sids.lock().unwrap());
     let found: Vec<_> = local
@@ -393,22 +408,72 @@ async fn unpublish(room: &Room, sids: &Mutex<Vec<String>>) {
     }
 }
 
-/// O que a thread da captura entrega ao começar: a fonte de vídeo, já do tamanho publicado, e o
-/// tamanho medido da tela ou janela.
-type Ready = Result<(NativeVideoSource, Option<(u32, u32)>), String>;
+/// O que a thread da captura entrega ao começar: a fonte de vídeo do LiveKit (no Nexus, nada) e
+/// o tamanho medido da tela ou janela.
+type Ready = Result<(Option<NativeVideoSource>, Option<(u32, u32)>), String>;
 
-/// A thread da captura: mede a fonte no primeiro quadro, cria a fonte de vídeo do tamanho que
+/// Para onde vão os quadros capturados.
+enum Sink {
+    LiveKit(NativeVideoSource),
+    /// Codifica na própria thread da captura e manda pelo Nexus; a prévia vai direto à `Slot`.
+    Nexus {
+        sender: Box<nexus_screen::Sender>,
+        preview: Tap,
+        last_preview: Option<Instant>,
+    },
+}
+
+/// O destino dos quadros e o tamanho máximo deles, criado depois do primeiro quadro.
+type Target = Arc<Mutex<Option<(Sink, (u32, u32))>>>;
+
+impl Sink {
+    fn push(&mut self, frame: &DesktopFrame, max: (u32, u32)) {
+        match self {
+            Self::LiveKit(video) => push(video, frame, max),
+            Self::Nexus { sender, preview, last_preview } => {
+                let Some(i420) = i420_of(frame, max) else { return };
+                let (sy, su, _) = i420.strides();
+                let (y, u, v) = i420.data();
+                match nexus_video::Quadro::i420(
+                    i420.width(),
+                    i420.height(),
+                    (y, u, v),
+                    (sy as usize, su as usize),
+                ) {
+                    Ok(quadro) => {
+                        sender.send(&quadro);
+                    }
+                    Err(err) => log::debug!("tela nova: quadro recusado ({err})"),
+                }
+                // A prévia, no ritmo dela e só com alguém olhando.
+                let now = Instant::now();
+                if preview.wanted()
+                    && last_preview.is_none_or(|t| now.duration_since(t) >= PREVIEW_GAP)
+                {
+                    *last_preview = Some(now);
+                    let _ = preview.put(Frame::LiveKit(shrink(i420, PREVIEW)));
+                }
+            }
+        }
+    }
+
+    fn livekit(&self) -> Option<NativeVideoSource> {
+        match self {
+            Self::LiveKit(video) => Some(video.clone()),
+            Self::Nexus { .. } => None,
+        }
+    }
+}
+
+/// A thread da captura: mede a fonte no primeiro quadro, cria o destino (`sink`) do tamanho que
 /// cabe nela e pede um quadro a cada 1/fps s até mandarem parar ou a fonte sumir (janela
-/// fechada), e aí tira as faixas da sala.
-#[allow(clippy::too_many_arguments)]
+/// fechada).
 fn capture(
     source: &Source,
     quality: Quality,
     stop: &Arc<AtomicBool>,
     ready: &mpsc::Sender<Ready>,
-    rt: &tokio::runtime::Handle,
-    room: &Room,
-    sids: &Mutex<Vec<String>>,
+    sink: impl FnOnce((u32, u32)) -> Result<Sink, String>,
 ) {
     let mut options = DesktopCapturerOptions::new(kind(source.window));
     options.set_include_cursor(true);
@@ -420,13 +485,13 @@ fn capture(
         let _ = ready.send(Err("a janela não está mais aberta".into()));
         return;
     };
-    // Até a fonte de vídeo existir, os quadros só dizem o tamanho da tela ou janela.
-    let target: Arc<OnceLock<(NativeVideoSource, (u32, u32))>> = Arc::default();
+    // Até o destino existir, os quadros só dizem o tamanho da tela ou janela.
+    let target: Target = Arc::default();
     let seen = Arc::new(Mutex::new(None));
     let (slot, measured, ended) = (target.clone(), seen.clone(), stop.clone());
     capturer.start_capture(Some(found), move |res| match res {
-        Ok(frame) => match slot.get() {
-            Some((video, max)) => push(video, &frame, *max),
+        Ok(frame) => match slot.lock().unwrap().as_mut() {
+            Some((sink, max)) => sink.push(&frame, *max),
             None if frame.width() > 0 && frame.height() > 0 => {
                 *measured.lock().unwrap() =
                     Some((frame.width().unsigned_abs(), frame.height().unsigned_abs()));
@@ -447,12 +512,15 @@ fn capture(
     }
     let source_size = *seen.lock().unwrap();
     let max = source_size.map_or(quality.max(), |s| quality.size(s));
-    // A fonte de vídeo do SDK cria uma tarefa do tokio: fora do runtime, entra em pânico.
-    let video = {
-        let _runtime = rt.enter();
-        NativeVideoSource::new(VideoResolution { width: max.0, height: max.1 }, true)
+    let sink = match sink(max) {
+        Ok(sink) => sink,
+        Err(err) => {
+            let _ = ready.send(Err(err));
+            return;
+        }
     };
-    let _ = target.set((video.clone(), max));
+    let video = sink.livekit();
+    *target.lock().unwrap() = Some((sink, max));
     let _ = ready.send(Ok((video, source_size)));
     let step = Duration::from_secs(1) / quality.fps;
     let mut next = std::time::Instant::now();
@@ -475,8 +543,83 @@ fn capture(
         }
     }
     drop(capturer);
-    rt.block_on(unpublish(room, sids));
-    log::info!("tela: parou");
+}
+
+/// A tela publicada no Nexus, do jeito que a captura precisa: por onde mandar, quando o próximo
+/// quadro deve ser chave e o que fazer ao parar (tirar a tela da sala). A sala é do
+/// `nexus_voice`; aqui não se sabe dela.
+pub struct NexusLink {
+    pub projetor: nexus_cliente::Projetor,
+    pub keyframe: Arc<AtomicBool>,
+    pub on_end: Box<dyn FnOnce() + Send>,
+}
+
+/// Começa a capturar `source` em `quality` e a mandar pelo Nexus (`link`, publicada com o som se
+/// `audio`); com `audio` e uma janela, o som dela vai numa faixa à parte (o volume de quem
+/// assiste é separado do da voz).
+pub async fn start_nexus(
+    link: NexusLink,
+    source: Source,
+    audio: bool,
+    quality: Quality,
+) -> Result<Share, String> {
+    let with_audio = audio && source.window;
+    let NexusLink { projetor, keyframe, on_end } = link;
+    let stop = Arc::new(AtomicBool::new(false));
+    let preview = Tap::default();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    {
+        let (stop, source, preview) = (stop.clone(), source.clone(), preview.clone());
+        let projetor = projetor.clone();
+        std::thread::spawn(move || {
+            let sink = |max: (u32, u32)| {
+                let sender = nexus_screen::Sender::new(
+                    nexus_screen::Out::Screen(projetor),
+                    keyframe,
+                    bitrate(max, quality.fps),
+                    quality.fps,
+                )?;
+                Ok(Sink::Nexus { sender: Box::new(sender), preview, last_preview: None })
+            };
+            capture(&source, quality, &stop, &ready_tx, sink);
+            on_end();
+            log::info!("tela nova: parou");
+        });
+    }
+    let (_, source_size) = tokio::task::spawn_blocking(move || ready_rx.recv())
+        .await
+        .map_err(|err| err.to_string())?
+        .map_err(|_| "a captura não começou".to_owned())??;
+    let size = source_size.map_or(quality.max(), |s| quality.size(s));
+    let quality = source_size.map_or(quality, |s| quality.capped(s));
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut share = Share {
+        stop: stop.clone(),
+        sids: Arc::default(),
+        preview: Preview::Nexus(preview),
+        sid: format!("nexus-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
+        audio: false,
+        source,
+        quality,
+        source_size,
+    };
+    if with_audio {
+        match loopback::process_of(share.source.id) {
+            Some(pid) => {
+                let mut sound = nexus_screen::SoundSender::new(projetor);
+                std::thread::spawn(move || {
+                    if let Err(err) = loopback::capture(pid, &stop, |pcm| sound.push(pcm)) {
+                        log::warn!("tela nova: o som da janela parou ({err})");
+                    }
+                });
+                share.audio = true;
+            }
+            None => log::warn!("tela nova: sem o som da janela (a janela não tem processo)"),
+        }
+    }
+    let from = source_size.map_or("desconhecida".to_owned(), |(w, h)| format!("{w}x{h}"));
+    log::info!("tela nova: fonte {from}, compartilhando em {}x{} ({quality})", size.0, size.1);
+    Ok(share)
 }
 
 /// O quadro da captura (BGRA, o "ARGB" do libyuv) em I420, reduzido para caber em `max`.
@@ -565,39 +708,93 @@ fn pack((w, h): (u32, u32)) -> u64 {
     (u64::from(w) << 32) | u64::from(h)
 }
 
-/// Os quadros de uma faixa de tela, já como imagem para o iced, reduzidos até `limit`, com o
-/// tamanho em que chegaram. A fila do SDK guarda só o último: se a tela atrasa, pula quadros em
-/// vez de acumular.
+/// `i420` espelhado na horizontal: a sua câmera aparece para você como num espelho (para os
+/// outros, ela vai normal).
+pub fn mirror(i420: &I420Buffer) -> I420Buffer {
+    let (w, h) = (i420.width(), i420.height());
+    let mut out = I420Buffer::new(w, h);
+    let (sy, su, sv) = i420.strides();
+    let (y, u, v) = i420.data();
+    let (dsy, dsu, dsv) = out.strides();
+    let (dy, du, dv) = out.data_mut();
+    let (cw, ch) = (w.div_ceil(2) as usize, h.div_ceil(2) as usize);
+    let flip = |src: &[u8], s: u32, dst: &mut [u8], ds: u32, width: usize, rows: usize| {
+        for r in 0..rows {
+            let from = &src[r * s as usize..][..width];
+            let to = &mut dst[r * ds as usize..][..width];
+            for (t, f) in to.iter_mut().zip(from.iter().rev()) {
+                *t = *f;
+            }
+        }
+    };
+    flip(y, sy, dy, dsy, w as usize, h as usize);
+    flip(u, su, du, dsu, cw, ch);
+    flip(v, sv, dv, dsv, cw, ch);
+    out
+}
+
+/// Põe os quadros de uma faixa de vídeo (tela ou câmera) em `slot`, reduzidos até `limit` (e
+/// espelhados, com `mirror`), um por vez: o próximo
+/// só sai depois que a GPU recebeu o anterior, e não antes de `gap` dele. Cada quadro posto vira
+/// um item, com o tamanho em que chegou. A fila do SDK guarda só o último: se a tela atrasa, pula
+/// quadros em vez de acumular.
 pub fn frames(
     track: RtcVideoTrack,
     limit: Limit,
-) -> impl Stream<Item = (image::Handle, (u32, u32))> + Send + 'static {
-    NativeVideoStream::new(track).map(move |frame| {
-        let i420 = frame.buffer.to_i420();
-        let received = (i420.width(), i420.height());
-        (rgba(&shrink(i420, limit.get())), received)
+    slot: Arc<Slot>,
+    gap: Duration,
+    mirrored: bool,
+) -> impl Stream<Item = (u32, u32)> + Send + 'static {
+    let stream = NativeVideoStream::new(track);
+    iced::futures::stream::unfold((stream, None), move |(mut stream, last)| {
+        let (limit, slot) = (limit.clone(), slot.clone());
+        async move {
+            if last.is_some() {
+                slot.wait_shown().await;
+            }
+            loop {
+                let frame = stream.next().await?;
+                let now = Instant::now();
+                if last.is_some_and(|t: Instant| now.duration_since(t) < gap) {
+                    continue;
+                }
+                let i420 = frame.buffer.to_i420();
+                let received = (i420.width(), i420.height());
+                let shown = shrink(i420, limit.get());
+                let shown = if mirrored { mirror(&shown) } else { shown };
+                let _ = slot.put(crate::video::Frame::LiveKit(shown));
+                return Some((received, (stream, Some(now))));
+            }
+        }
     })
-}
-
-/// A camada que a "Automática" pede: a menor de `layers` (da menor para a maior, a última é a do
-/// host) que ainda enche `area`, o bloco na tela em pixels, sem esticar. Sem nenhuma que encha,
-/// a maior.
-pub fn auto_layer(layers: &[(u32, u32)], area: (u32, u32)) -> usize {
-    let Some(&(w, h)) = layers.last() else { return 0 };
-    let shown = fit(w, h, area);
-    // O `fit` arredonda para par: 2 px de folga.
-    layers
-        .iter()
-        .position(|&(lw, lh)| lw + 2 >= shown.0 && lh + 2 >= shown.1)
-        .unwrap_or(layers.len() - 1)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Limit, PREVIEW, QUALITIES, Quality, VideoQuality, auto_layer, bitrate, fit, layer_quality,
-        layers, simulcast_presets, watching_label,
-    };
+    use livekit::webrtc::video_frame::{I420Buffer, VideoBuffer};
+
+    use super::{Limit, PREVIEW, QUALITIES, Quality, bitrate, fit, mirror};
+
+    #[test]
+    fn mirror_flips_each_row_of_each_plane() {
+        let mut i420 = I420Buffer::new(4, 2);
+        {
+            let (sy, _, _) = i420.strides();
+            let (y, u, v) = i420.data_mut();
+            y[..4].copy_from_slice(&[1, 2, 3, 4]);
+            y[sy as usize..sy as usize + 4].copy_from_slice(&[5, 6, 7, 8]);
+            u[..2].copy_from_slice(&[10, 11]);
+            v[..2].copy_from_slice(&[20, 21]);
+        }
+        let out = mirror(&i420);
+        let (sy, _, _) = out.strides();
+        let (y, u, v) = out.data();
+        assert_eq!(&y[..4], &[4, 3, 2, 1]);
+        assert_eq!(&y[sy as usize..sy as usize + 4], &[8, 7, 6, 5]);
+        assert_eq!(&u[..2], &[11, 10]);
+        assert_eq!(&v[..2], &[21, 20]);
+        assert_eq!((out.width(), out.height()), (4, 2));
+    }
 
     #[test]
     fn fit_keeps_small_sizes_and_shrinks_big_ones_without_distortion() {
@@ -652,54 +849,6 @@ mod tests {
         // O bitrate segue o publicado: 4K numa tela 1440p gasta o de 1440p.
         let asked = q(2160, 60);
         assert_eq!(bitrate(asked.size((2560, 1440)), 60), bitrate(q(1440, 60).max(), 60));
-    }
-
-    #[test]
-    fn layers_follow_the_published_size_like_the_sdk() {
-        assert_eq!(layers((3840, 2160)), [(960, 540), (1920, 1080), (3840, 2160)]);
-        assert_eq!(layers((2560, 1440)), [(640, 360), (1280, 720), (2560, 1440)]);
-        assert_eq!(layers((3440, 1440)), [(860, 360), (1720, 720), (3440, 1440)]);
-        assert_eq!(layers((800, 600)), [(400, 300), (800, 600)]);
-        assert_eq!(layers((400, 300)), [(400, 300)]);
-        // Nunca acima do host: a maior é a publicada.
-        for size in [(3840, 2160), (1920, 1080), (800, 600), (400, 300)] {
-            assert_eq!(layers(size).last(), Some(&size));
-            assert!(layers(size).windows(2).all(|w| w[0].1 < w[1].1));
-        }
-        // As menores vão ao SDK sem a inteira, a no máximo 30 fps.
-        let presets = simulcast_presets((3840, 2160), 60);
-        let sizes: Vec<_> = presets.iter().map(|p| (p.width, p.height)).collect();
-        assert_eq!(sizes, [(960, 540), (1920, 1080)]);
-        assert!(presets.iter().all(|p| p.encoding.max_framerate == 30.0));
-        assert_eq!(presets[1].encoding.max_bitrate, bitrate((1920, 1080), 30));
-        assert!(simulcast_presets((400, 300), 30).is_empty());
-        assert_eq!(layer_quality(0), VideoQuality::Low);
-        assert_eq!(layer_quality(2), VideoQuality::High);
-    }
-
-    #[test]
-    fn watching_label_says_what_arrives_and_what_the_host_sends() {
-        assert_eq!(
-            watching_label(Some((1280, 720)), (2560, 1440)),
-            "Vendo em 720p · host em 1440p"
-        );
-        assert_eq!(watching_label(None, (2560, 1440)), "Host em 1440p");
-    }
-
-    #[test]
-    fn auto_layer_picks_the_smallest_that_fills_the_block() {
-        let host = layers((1920, 1080));
-        assert_eq!(host, [(480, 270), (960, 540), (1920, 1080)]);
-        // Um bloco pequeno não precisa da 1080p.
-        assert_eq!(auto_layer(&host, (400, 225)), 0);
-        assert_eq!(auto_layer(&host, (800, 450)), 1);
-        assert_eq!(auto_layer(&host, (960, 540)), 1);
-        assert_eq!(auto_layer(&host, (1200, 675)), 2);
-        // Maior que o host (tela cheia em 4K): a maior, sem esticar.
-        assert_eq!(auto_layer(&host, (3840, 2160)), 2);
-        // Um bloco alto e estreito: quem manda é a largura.
-        assert_eq!(auto_layer(&host, (900, 2000)), 1);
-        assert_eq!(auto_layer(&[(1280, 720)], (300, 200)), 0);
     }
 
     #[test]

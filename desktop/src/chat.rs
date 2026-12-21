@@ -22,7 +22,6 @@ use iced::{
         text_editor, text_input, tooltip,
     },
 };
-use livekit::{prelude::TrackDimension, webrtc::prelude::RtcVideoTrack};
 use proto::{
     Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
     CreateInviteRequest, Dm, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
@@ -34,6 +33,7 @@ use proto::{
 };
 
 use crate::{
+    camera,
     chime::{self, Chime},
     dm_call::{self, DmCall},
     friends, gateway,
@@ -146,6 +146,8 @@ pub enum Msg {
     /// Sempre aberto, detecção de voz ou Push-to-Talk.
     Mode(InputKind),
     Noise(voice::NoiseMode),
+    /// LiveKit ou Nexus, na próxima entrada numa sala.
+    VoiceServer(voice::VoiceServer),
     /// A barra de sensibilidade mudou (desliga o automático); `ThresholdSaved` ao soltar.
     Threshold(i16),
     /// Liga ou desliga os sons de entrada e saída da sala de voz.
@@ -279,17 +281,19 @@ pub enum Msg {
     /// Resposta de compartilhar, na chamada `session`.
     Shared(u64, Result<screen::Share, String>),
     StopShare,
+    /// Liga ou desliga a sua câmera na chamada.
+    ToggleCamera,
+    /// Amplia a câmera de alguém (pela identidade) na área grande, ou volta aos blocos.
+    ZoomCamera(Option<String>),
+    /// Resposta de ligar a câmera, na chamada `session`.
+    CameraStarted(u64, Result<camera::Camera, String>),
     /// Assiste à tela de alguém (pela identidade) ou para (`None`).
     Watch(Option<String>),
     /// "Assistir à transmissão" no menu de alguém: entra no canal dele, se precisar, e assiste.
     WatchUser(GuildId, UserId),
-    /// O botão da resolução da tela assistida: abre o menu das camadas no cursor.
-    WatchMenu,
-    /// A camada pedida da tela assistida (o índice em `screen::layers`), ou a automática (`None`).
-    WatchLayer(Option<usize>),
-    /// Um quadro da tela assistida ou da sua prévia, já na GPU: pode trocar o que aparece sem
-    /// piscar. Vem com a faixa de onde saiu e o tamanho em que chegou (antes de reduzir).
-    FrameReady(Feed, String, Option<iced::advanced::image::Allocation>, (u32, u32)),
+    /// Um quadro novo da tela assistida ou da sua prévia, já posto para a GPU. Vem com a faixa de
+    /// onde saiu e o tamanho em que chegou (antes de reduzir).
+    FrameReady(Feed, String, (u32, u32)),
     /// O tamanho do bloco da tela assistida, em pixels lógicos.
     ScreenArea(iced::Size),
     /// O mesmo, em pixels da tela.
@@ -317,22 +321,42 @@ pub enum Feed {
     Watched,
     /// A prévia da sua.
     Own,
+    /// A câmera de alguém (ou a sua), no bloco da pessoa.
+    Camera,
 }
 
-/// Os quadros de uma tela na tela. Um quadro grande sobe para a GPU em segundo plano, e o iced
-/// não desenha nada até ele chegar: trocar a imagem a cada quadro piscava. Aqui o quadro novo só
-/// aparece depois de alocado, e o de antes fica até lá.
+/// Os quadros de uma tela na tela. Eles ficam na `slot`, que o `video::Screen` desenha direto
+/// na GPU; a mensagem de cada um só faz o iced redesenhar.
 ///
-/// Os quadros descem numa `Task` (converte, aloca e só então vira mensagem), não numa
-/// `Subscription`: assim cada quadro custa um ciclo do iced (view, layout e redesenho), não dois.
+/// Os quadros descem numa `Task`, não numa `Subscription`: assim cada quadro custa um ciclo do
+/// iced (view, layout e redesenho), não dois.
 #[derive(Default)]
 struct Frames {
-    shown: Option<iced::advanced::image::Allocation>,
+    /// Onde a faixa deixa o quadro mais novo; nova a cada faixa.
+    slot: Option<std::sync::Arc<crate::video::Slot>>,
     /// O tamanho em que o quadro mostrado chegou, antes de reduzir para o bloco.
     received: Option<(u32, u32)>,
     /// A faixa descendo e a tarefa dela, que para quando o `Handle` cai.
     feed: Option<(String, iced::task::Handle)>,
+    /// Quadros mostrados até agora, para o log da memória.
+    count: u64,
 }
+
+impl Frames {
+    /// A faixa `key` é a que está descendo aqui.
+    fn playing(&self, key: &str) -> bool {
+        self.feed.as_ref().is_some_and(|(k, _)| k == key)
+    }
+
+    /// O quadro para desenhar, depois que o primeiro chegou.
+    fn shown(&self) -> Option<&std::sync::Arc<crate::video::Slot>> {
+        self.slot.as_ref().filter(|_| self.received.is_some())
+    }
+}
+
+/// O maior quadro de câmera desenhado: o mesmo teto da tela (4K). A câmera vai na qualidade
+/// nativa e o shader encaixa no bloco, sem reduzir na CPU.
+const CAMERA_TILE: (u32, u32) = screen::MAX;
 
 /// O diálogo de compartilhar: as telas e janelas, as miniaturas, a aba e o som.
 #[derive(Default)]
@@ -535,6 +559,8 @@ pub struct Chat {
     input_mode: InputMode,
     /// O cancelamento de ruído do microfone, e a vigia da volta automática para o Padrão.
     noise: voice::NoiseMode,
+    /// Por onde a voz passa (`voz=` no config.txt).
+    voice_server: voice::VoiceServer,
     overload: voice::Overload,
     auto_threshold: AutoThreshold,
     mic_test: Option<MicTest>,
@@ -584,28 +610,27 @@ pub struct Chat {
     preview: Option<Ringer>,
     /// O diálogo de compartilhar aberto.
     share_picker: Option<SharePicker>,
+    /// A câmera está ligando: outro clique espera.
+    camera_pending: bool,
     /// A tela assistida e a prévia da sua.
     watched_frames: Frames,
     own_frames: Frames,
+    /// As câmeras ligadas na chamada, pela identidade de cada pessoa.
+    camera_frames: HashMap<String, Frames>,
+    /// A câmera ampliada (identidade). Divide a área grande com a tela assistida: uma por vez.
+    zoomed_camera: Option<String>,
+    /// A última anotação da memória no log, com a tela no ar ou assistindo.
+    memory_log: Option<Instant>,
     /// A tela assistida toma a janela toda.
     fullscreen: bool,
     /// Assistir a esta pessoa assim que a tela dela aparecer na sala (entrou para assistir).
     pending_watch: Option<String>,
     /// O menu de opções da sua transmissão, aberto neste ponto.
     share_menu: Option<Point>,
-    /// O menu da resolução da tela assistida, aberto neste ponto.
-    watch_menu: Option<Point>,
-    /// A camada pedida e a faixa (sid) em que vale: outra transmissão volta à automática.
-    watch_layer: Option<(String, usize)>,
-    /// O bloco da tela assistida, em pixels da tela, e o limite dos quadros, que segue ele.
+    /// O bloco da tela assistida, em pixels da tela, e o limite dos quadros, que segue ele: o
+    /// quadro que chega maior que o bloco é reduzido antes de subir para a GPU.
     watch_area: Option<(u32, u32)>,
     watch_limit: screen::Limit,
-    /// A faixa cuja camada já foi acertada (pela automática ou pela escolha). Volta a `None`
-    /// quando o bloco muda de tamanho ou a sala muda, e a automática pede de novo.
-    layer_for: Option<String>,
-    /// A última camada que a automática pediu, e em que faixa: redimensionar a janela sem mudar
-    /// de camada não pede de novo.
-    auto_sent: Option<(String, usize)>,
     /// O diálogo de qualidade da transmissão no ar.
     quality_open: bool,
     /// Na tela cheia, o mouse está na faixa dos controles; fora dela, eles ficam até `hud_until`.
@@ -616,8 +641,16 @@ pub struct Chat {
 /// O aviso de digitação vale 8 s nos outros clients; reenvia um pouco antes.
 const TYPING_RESEND: Duration = Duration::from_secs(7);
 const NOTICE_TTL: Duration = Duration::from_secs(6);
+/// De quanto em quanto tempo a memória vai para o log com a tela no ar ou assistindo.
+const MEMORY_LOG_EVERY: Duration = Duration::from_secs(30);
 /// Quanto os controles da tela cheia ficam depois que o mouse sai de perto deles.
 const HUD_LINGER: Duration = Duration::from_secs(3);
+
+/// Por quanto tempo o app tenta voltar para a sala do Nexus depois de a conexão cair.
+const REJOIN_FOR: Duration = Duration::from_secs(120);
+
+/// A primeira espera antes de entrar de novo; dobra a cada tentativa, até 16 vezes ela.
+const REJOIN_FIRST_WAIT: Duration = Duration::from_millis(500);
 /// A faixa de baixo da tela cheia que mostra os controles quando o mouse chega.
 const HUD_ZONE: f32 = 140.0;
 const TOAST_TTL: Duration = Duration::from_secs(2);
@@ -679,6 +712,7 @@ impl Chat {
             call_keys: saved.call_keys.clone(),
             input_mode: saved.input_mode,
             noise: saved.noise,
+            voice_server: voice::VoiceServer::from_saved(saved.livekit_voice),
             overload: voice::Overload::default(),
             auto_threshold: AutoThreshold::default(),
             mic_test: None,
@@ -712,17 +746,17 @@ impl Chat {
             ringtone: None,
             preview: None,
             share_picker: None,
+            camera_pending: false,
             watched_frames: Frames::default(),
             own_frames: Frames::default(),
+            camera_frames: HashMap::new(),
+            zoomed_camera: None,
+            memory_log: None,
             fullscreen: false,
             pending_watch: None,
             share_menu: None,
-            watch_menu: None,
-            watch_layer: None,
             watch_area: None,
             watch_limit: screen::Limit::new(screen::MAX),
-            layer_for: None,
-            auto_sent: None,
             quality_open: false,
             hud_hover: false,
             hud_until: Instant::now(),
@@ -779,7 +813,6 @@ impl Chat {
         // Quem você assistia parou (ou você saiu da voz): a tela cheia acaba junto.
         let windowed = self.set_fullscreen(self.fullscreen);
         let feeds = self.follow_screens();
-        self.auto_layer();
         let task = Task::batch([task, self.sync_read(), windowed, feeds]);
         let messages = self
             .selected_channel
@@ -816,6 +849,7 @@ impl Chat {
                         );
                     }
                 }
+                self.log_memory();
             }
             Msg::Noise(mode) => {
                 self.noise = mode;
@@ -823,6 +857,11 @@ impl Chat {
                 voice::set_noise_mode(mode);
                 self.save_settings();
                 log::info!("voz: cancelamento de ruído {}", mode.encode());
+            }
+            Msg::VoiceServer(server) => {
+                self.voice_server = server;
+                self.save_settings();
+                log::info!("voz: servidor {server}, na próxima entrada");
             }
             Msg::Guilds(Ok(guilds)) => {
                 self.guilds = guilds;
@@ -1264,6 +1303,7 @@ impl Chat {
                 match (current, result) {
                     (Some(call), Ok(handle)) => {
                         let uplink = handle.clone().uplink();
+                        let rejoin = call.rejoin.take();
                         // Entrou para assistir: a tela já entra na primeira leitura da sala.
                         if let Some(who) = &self.pending_watch {
                             call.watching = Some(who.clone());
@@ -1275,9 +1315,25 @@ impl Chat {
                         self.send_voice_state();
                         // O mute ou a tecla podem ter mudado enquanto conectava.
                         self.apply_mic();
-                        return Task::perform(uplink, move |ok| {
+                        let uplink = Task::perform(uplink, move |ok| {
                             Msg::Voice(session, voice::Event::Uplink(ok))
                         });
+                        // Voltou depois de a conexão cair: a tela e a câmera que estavam no ar
+                        // voltam junto.
+                        let Some(rejoin) = rejoin else { return uplink };
+                        log::info!("voz nova: reconectou na tentativa {}", rejoin.attempt);
+                        let share = match rejoin.share {
+                            Some((source, audio, quality)) => {
+                                self.start_share(source, audio, quality)
+                            }
+                            None => Task::none(),
+                        };
+                        let camera = if rejoin.camera { self.start_camera() } else { Task::none() };
+                        return Task::batch([uplink, share, camera]);
+                    }
+                    (Some(call), Err(err)) if call.rejoin.is_some() => {
+                        log::warn!("voz nova: a reconexão falhou ({err})");
+                        return self.rejoin();
                     }
                     (Some(_), Err(err)) => {
                         self.call = None;
@@ -1292,8 +1348,6 @@ impl Chat {
                 let Some(call) = self.call.as_mut().filter(|c| c.session == session) else {
                     return Task::none();
                 };
-                // A sala mudou (por exemplo, o host trocou a qualidade): a automática confere.
-                self.layer_for = None;
                 match event {
                     voice::Event::Changed => {
                         let sharing = call.sharing();
@@ -1339,6 +1393,10 @@ impl Chat {
                         );
                     }
                     voice::Event::Uplink(false) => {}
+                    // A sala do Nexus caiu sem você sair: entra de novo sozinho.
+                    voice::Event::Disconnected if call.nexus_room().is_some() => {
+                        return self.rejoin();
+                    }
                     voice::Event::Disconnected if call.guild.is_none() => {
                         let task = self.end_dm_call();
                         self.notify("A chamada caiu: a conexão de voz fechou.");
@@ -1450,13 +1508,45 @@ impl Chat {
                     self.send_voice_state();
                 }
             }
+            Msg::ToggleCamera => {
+                let Some(call) = self.call.as_mut() else { return Task::none() };
+                if call.camera_on() {
+                    call.set_camera(None);
+                    call.refresh(self.controls.deafened, &self.volumes);
+                    self.send_voice_state();
+                    return Task::none();
+                }
+                return self.start_camera();
+            }
+            Msg::CameraStarted(session, res) => {
+                self.camera_pending = false;
+                match (self.call.as_mut().filter(|c| c.session == session), res) {
+                    (Some(call), Ok(camera)) => {
+                        call.set_camera(Some(camera));
+                        call.refresh(self.controls.deafened, &self.volumes);
+                        self.send_voice_state();
+                    }
+                    // Saiu da voz enquanto ligava.
+                    (None, Ok(camera)) => camera.stop(),
+                    (_, Err(err)) => {
+                        log::error!("câmera: não ligou ({err})");
+                        self.notify(format!("Não consegui ligar a câmera: {err}"));
+                    }
+                }
+            }
+            Msg::ZoomCamera(who) => {
+                // Tela e câmera dividem a área grande: ampliar a câmera para de assistir.
+                if who.is_some() && self.call.as_ref().is_some_and(|c| c.watching.is_some()) {
+                    let _ = self.handle(Msg::Watch(None));
+                }
+                self.zoomed_camera = who;
+            }
             Msg::Watch(who) => {
+                if who.is_some() {
+                    self.zoomed_camera = None;
+                }
                 self.watched_frames = Frames::default();
                 self.pending_watch = None;
-                self.watch_menu = None;
-                self.watch_layer = None;
-                self.layer_for = None;
-                self.auto_sent = None;
                 if let Some(call) = &mut self.call {
                     call.watching = who;
                     call.refresh(self.controls.deafened, &self.volumes);
@@ -1485,31 +1575,15 @@ impl Chat {
                     return join;
                 }
             }
-            Msg::WatchMenu => {
-                let _ = self.handle(Msg::CloseMenu);
-                self.watch_menu = Some(self.cursor);
-            }
-            Msg::WatchLayer(choice) => {
-                self.watch_menu = None;
-                self.watch_layer = None;
-                self.layer_for = None;
-                self.auto_sent = None;
-                // A automática fica com o `auto_layer`, no fim do ciclo.
-                if let (Some(publication), Some(i)) =
-                    (self.call.as_ref().and_then(Call::watched_publication), choice)
-                {
-                    let quality = screen::layer_quality(i);
-                    publication.set_video_quality(quality);
-                    self.watch_layer = Some((publication.sid().to_string(), i));
-                    log::info!("tela: pedindo a camada {quality:?}");
-                }
-            }
-            Msg::FrameReady(feed, key, allocation, received) => {
-                let frames = self.frames_mut(feed);
-                let current = frames.feed.as_ref().is_some_and(|(k, _)| *k == key);
-                if current && allocation.is_some() {
-                    frames.shown = allocation;
+            Msg::FrameReady(feed, key, received) => {
+                let frames = match feed {
+                    Feed::Watched => Some(&mut self.watched_frames),
+                    Feed::Own => Some(&mut self.own_frames),
+                    Feed::Camera => self.camera_frames.values_mut().find(|f| f.playing(&key)),
+                };
+                if let Some(frames) = frames.filter(|f| f.playing(&key)) {
                     frames.received = Some(received);
+                    frames.count += 1;
                 }
             }
             Msg::ScreenArea(size) => {
@@ -1521,7 +1595,6 @@ impl Chat {
                 if area.0 >= 2 && area.1 >= 2 && self.watch_area != Some(area) {
                     self.watch_area = Some(area);
                     self.watch_limit.set(area);
-                    self.layer_for = None;
                 }
             }
             Msg::FullScreen(on) => return self.set_fullscreen(on),
@@ -1950,7 +2023,6 @@ impl Chat {
             }
             Msg::CloseMenu => {
                 self.share_menu = None;
-                self.watch_menu = None;
                 self.guild_menu = None;
                 self.volume_open = None;
                 self.member_menu = None;
@@ -2014,10 +2086,88 @@ impl Chat {
         let session = self.voice_session;
         self.call = Some(Call::new(guild, channel, session));
         let (api, mic_open, prefs) = (self.api.clone(), self.mic_live(), self.prefs.clone());
-        let join = Task::perform(voice::connect(api, channel, mic_open, prefs), move |res| {
-            Msg::VoiceJoined(session, res)
-        });
+        // Trocar o servidor de voz vale na próxima entrada.
+        let engine = if self.voice_server.is_nexus() {
+            log::info!("voz: pela voz nova (Nexus)");
+            voice::Engine::Nexus {
+                identity: self.me.id.to_string(),
+                name: self.me.display_name.clone(),
+            }
+        } else {
+            voice::Engine::LiveKit
+        };
+        let join =
+            Task::perform(voice::connect(api, channel, mic_open, prefs, engine), move |res| {
+                Msg::VoiceJoined(session, res)
+            });
         Task::batch([leave, join])
+    }
+
+    /// A conexão com o Nexus caiu (ou a volta falhou): solta a sala antiga e tenta entrar de novo,
+    /// com espera crescente. A chamada só acaba depois de [`REJOIN_FOR`] sem conseguir: aí a
+    /// internet caiu de vez ou o servidor está fora do ar.
+    fn rejoin(&mut self) -> Task<Msg> {
+        let (mic_open, prefs, api) = (self.mic_live(), self.prefs.clone(), self.api.clone());
+        let engine = voice::Engine::Nexus {
+            identity: self.me.id.to_string(),
+            name: self.me.display_name.clone(),
+        };
+        let Some(call) = self.call.as_mut() else { return Task::none() };
+        let share = call.share().map(|s| (s.source.clone(), s.audio, s.quality));
+        let camera = call.camera_on();
+        let rejoin = call.rejoin.get_or_insert_with(|| voice::Rejoin {
+            since: Instant::now(),
+            attempt: 0,
+            share: None,
+            camera: false,
+        });
+        if share.is_some() {
+            rejoin.share = share;
+        }
+        rejoin.camera |= camera;
+        if rejoin.since.elapsed() > REJOIN_FOR {
+            log::error!("voz nova: {} tentativas sem voltar; saindo da chamada", rejoin.attempt);
+            let task = if call.guild.is_none() { self.end_dm_call() } else { self.leave_voice() };
+            self.notify("A chamada caiu: sem conexão com o servidor de voz há 2 minutos.");
+            return task;
+        }
+        let wait = REJOIN_FIRST_WAIT * (1 << rejoin.attempt.min(4));
+        rejoin.attempt += 1;
+        log::warn!(
+            "voz nova: a conexão caiu; entrando de novo em {wait:?} (tentativa {})",
+            rejoin.attempt
+        );
+        self.voice_session += 1;
+        let session = self.voice_session;
+        let close = call.drop_room(session);
+        let channel = call.channel;
+        self.send_voice_state();
+        let join = Task::perform(
+            async move {
+                tokio::time::sleep(wait).await;
+                voice::connect(api, channel, mic_open, prefs, engine).await
+            },
+            move |res| Msg::VoiceJoined(session, res),
+        );
+        Task::batch([Task::perform(close, |()| Msg::Done), join])
+    }
+
+    /// Liga a câmera na sala de agora (Nexus ou LiveKit).
+    fn start_camera(&mut self) -> Task<Msg> {
+        let Some(call) = self.call.as_ref() else { return Task::none() };
+        if self.camera_pending {
+            return Task::none();
+        }
+        let session = call.session;
+        let done = move |res| Msg::CameraStarted(session, res);
+        if let Some(room) = call.nexus_room() {
+            let Some(link) = room.camera_link() else { return Task::none() };
+            self.camera_pending = true;
+            return Task::perform(camera::start_nexus(link, None), done);
+        }
+        let Some(room) = call.room() else { return Task::none() };
+        self.camera_pending = true;
+        Task::perform(camera::start(room, None), done)
     }
 
     pub fn in_call(&self) -> bool {
@@ -2048,65 +2198,90 @@ impl Chat {
         audio: bool,
         quality: screen::Quality,
     ) -> Task<Msg> {
-        let Some((room, session)) = self.call.as_ref().and_then(|c| Some((c.room()?, c.session)))
-        else {
-            return Task::none();
-        };
+        let Some(call) = self.call.as_ref() else { return Task::none() };
+        let session = call.session;
+        if let Some(room) = call.nexus_room() {
+            let Some(link) = room.screen_link(audio && source.window) else {
+                return Task::none();
+            };
+            return Task::perform(screen::start_nexus(link, source, audio, quality), move |res| {
+                Msg::Shared(session, res)
+            });
+        }
+        let Some(room) = call.room() else { return Task::none() };
         Task::perform(screen::start(room, source, audio, quality), move |res| {
             Msg::Shared(session, res)
         })
     }
 
-    fn frames_mut(&mut self, feed: Feed) -> &mut Frames {
-        match feed {
-            Feed::Watched => &mut self.watched_frames,
-            Feed::Own => &mut self.own_frames,
+    /// Com a tela no ar ou assistindo, anota a memória do app no log a cada [`MEMORY_LOG_EVERY`],
+    /// com os quadros mostrados: um vazamento aparece no `log.txt` de quem reclamar.
+    fn log_memory(&mut self) {
+        let busy = self.call.as_ref().is_some_and(|c| c.share().is_some() || c.watching.is_some());
+        if !busy {
+            self.memory_log = None;
+            return;
         }
+        let now = Instant::now();
+        let Some(last) = self.memory_log else {
+            self.memory_log = Some(now);
+            return;
+        };
+        if now.duration_since(last) < MEMORY_LOG_EVERY {
+            return;
+        }
+        self.memory_log = Some(now);
+        let mb = crate::memory::private_bytes().map_or(0, crate::memory::mb);
+        log::info!(
+            "memória: {mb} MB (quadros mostrados: prévia {}, assistida {})",
+            self.own_frames.count,
+            self.watched_frames.count
+        );
     }
 
     /// Liga, troca ou para a descida dos quadros da tela assistida e da sua prévia, conforme a
     /// chamada. Roda a cada ciclo; só faz algo quando a faixa muda.
     fn follow_screens(&mut self) -> Task<Msg> {
         let call = self.call.as_ref();
-        let watched =
-            call.and_then(Call::watched_track).map(|(sid, track)| (sid, track.rtc_track()));
+        let watched = call.and_then(Call::watched_feed);
         let own = call
             .and_then(Call::share)
-            .map(|share| (format!("own-{}", share.sid), share.preview.rtc_track()));
+            .map(|share| (format!("own-{}", share.sid), share.preview.feed()));
         let preview = screen::Limit::new(screen::PREVIEW);
         Task::batch([
-            follow(&mut self.watched_frames, Feed::Watched, watched, &self.watch_limit),
-            follow(&mut self.own_frames, Feed::Own, own, &preview),
+            follow(
+                &mut self.watched_frames,
+                Feed::Watched,
+                watched,
+                &self.watch_limit,
+                Duration::ZERO,
+                false,
+            ),
+            follow(&mut self.own_frames, Feed::Own, own, &preview, screen::PREVIEW_GAP, false),
+            self.follow_cameras(),
         ])
     }
 
-    /// A resolução "Automática": pede ao servidor a menor camada da tela assistida que enche o
-    /// bloco dela. Uma vez por faixa e por tamanho do bloco.
-    fn auto_layer(&mut self) {
-        let Some(area) = self.watch_area else { return };
-        if self.layer_for.is_some() || self.call.as_ref().is_none_or(|c| c.watching.is_none()) {
-            return;
+    /// Liga e para a descida das câmeras: uma por pessoa com a câmera ligada na chamada, até
+    /// 1080p (o shader encaixa no bloco); a sua, espelhada.
+    fn follow_cameras(&mut self) -> Task<Msg> {
+        let wanted = self.call.as_ref().map(Call::camera_tracks).unwrap_or_default();
+        self.camera_frames.retain(|who, _| wanted.iter().any(|(w, ..)| w == who));
+        // A câmera ampliada desligou (ou a pessoa saiu): volta aos blocos.
+        if self.zoomed_camera.as_ref().is_some_and(|z| !wanted.iter().any(|(w, ..)| w == z)) {
+            self.zoomed_camera = None;
         }
-        let Some(publication) = self.call.as_ref().and_then(Call::watched_publication) else {
-            return;
-        };
-        let sid = publication.sid().to_string();
-        // Escolhida no menu: fica a escolha.
-        if self.watch_layer.as_ref().is_none_or(|(s, _)| *s != sid) {
-            let TrackDimension(w, h) = publication.dimension();
-            if w == 0 || h == 0 {
-                return;
-            }
-            let index = screen::auto_layer(&screen::layers((w, h)), area);
-            let sent = Some((sid.clone(), index));
-            if self.auto_sent != sent {
-                let quality = screen::layer_quality(index);
-                publication.set_video_quality(quality);
-                log::info!("tela: automática pede a camada {quality:?} para {}x{}", area.0, area.1);
-                self.auto_sent = sent;
-            }
-        }
-        self.layer_for = Some(sid);
+        let limit = screen::Limit::new(CAMERA_TILE);
+        let tasks: Vec<Task<Msg>> = wanted
+            .into_iter()
+            .map(|(who, key, track, mine)| {
+                // A sua câmera também no ritmo dela (até 30 fps): a prévia de 15 fps da tela
+                // deixava a imagem travando.
+                let frames = self.camera_frames.entry(who).or_default();
+                follow(frames, Feed::Camera, Some((key, track)), &limit, Duration::ZERO, mine)
+            })
+            .collect();
+        Task::batch(tasks)
     }
 
     /// Liga ou desliga a tela cheia da tela assistida (a janela do app também fica cheia).
@@ -2197,6 +2372,7 @@ impl Chat {
             muted: self.controls.muted,
             deafened: self.controls.deafened,
             screen: self.call.as_ref().is_some_and(Call::sharing),
+            camera: self.call.as_ref().is_some_and(Call::camera_on),
         });
     }
 
@@ -2291,6 +2467,7 @@ impl Chat {
             ptt: self.ptt.as_ref().map(|p| p.label.clone()).or(saved.ptt.clone()),
             input_mode: self.input_mode,
             noise: self.noise,
+            livekit_voice: !self.voice_server.is_nexus(),
             volumes: self.volumes.clone(),
             read: self.read.clone(),
             alerts: self.alerts,
@@ -2981,8 +3158,7 @@ impl Chat {
             .or_else(|| self.channel_menu_view())
             .or_else(|| self.friend_menu_view())
             .or_else(|| self.volume_menu())
-            .or_else(|| self.share_menu_view())
-            .or_else(|| self.watch_menu_view());
+            .or_else(|| self.share_menu_view());
         if layers.len() == 1
             && let Some(menu) = menu
         {
@@ -3132,63 +3308,6 @@ impl Chat {
             .spacing(2)
             .into()
         }))
-    }
-
-    /// O menu da resolução da tela assistida: a que chega, a do host e as camadas dele.
-    fn watch_menu_view(&self) -> Option<Element<'_, Msg>> {
-        let at = self.watch_menu?;
-        let publication = self.call.as_ref()?.watched_publication()?;
-        let TrackDimension(w, h) = publication.dimension();
-        let sid = publication.sid().to_string();
-        let chosen = self.watch_layer.as_ref().filter(|(s, _)| *s == sid).map(|(_, i)| *i);
-        let label = screen::watching_label(self.watched_size(), (w, h));
-        let layers = screen::layers((w, h));
-        #[allow(clippy::cast_precision_loss)]
-        let height = 60.0 + 32.0 * (layers.len() + 1) as f32;
-        Some(menu_at(at, height, move || {
-            let entry = |name: String, choice: Option<usize>| {
-                button(text(name).size(13))
-                    .width(Length::Fill)
-                    .padding([6, 8])
-                    .on_press(Msg::WatchLayer(choice))
-                    .style(move |t, st| row_button(t, st, chosen == choice))
-            };
-            let mut list = column![
-                text("Resolução").font(bold()),
-                text(label.clone()).size(12).color(theme::MUTED),
-                entry("Automática".to_owned(), None),
-            ]
-            .spacing(2);
-            for (i, (_, lh)) in layers.iter().enumerate().rev() {
-                list = list.push(entry(format!("{lh}p"), Some(i)));
-            }
-            list.into()
-        }))
-    }
-
-    /// O tamanho do quadro da tela assistida que está na tela.
-    fn watched_size(&self) -> Option<(u32, u32)> {
-        self.watched_frames.received
-    }
-
-    /// O botão com a resolução que chega da tela assistida. Desligado quando o host não manda
-    /// camadas (uma versão antiga do app).
-    fn watch_quality_button<'a>(&self, call: &Call) -> Element<'a, Msg> {
-        let label = self.watched_size().map_or("...".to_owned(), |(_, h)| format!("{h}p"));
-        let layered = call.watched_publication().is_some_and(|p| p.simulcasted());
-        let tip = if layered {
-            "Resolução que você vê"
-        } else {
-            "Quem transmite usa uma versão sem escolha de resolução"
-        };
-        bar_tip(
-            button(center(text(label).size(13).font(bold())))
-                .height(44)
-                .padding([0, 14])
-                .on_press_maybe(layered.then_some(Msg::WatchMenu))
-                .style(theme::secondary_button),
-            tip,
-        )
     }
 
     /// O menu do botão direito num membro da lista: as ações de moderação que você pode fazer,
@@ -3623,6 +3742,7 @@ impl Chat {
                         screen: p
                             .screen
                             .then(|| (!p.local).then(|| Msg::Watch(Some(p.identity.clone())))),
+                        camera: p.camera,
                     }
                 })
                 .collect();
@@ -3647,6 +3767,7 @@ impl Chat {
                             screen: s
                                 .screen
                                 .then(|| other.then_some(Msg::WatchUser(guild, s.user_id))),
+                            camera: s.camera,
                         }
                     })
                     .collect()
@@ -3658,18 +3779,40 @@ impl Chat {
 
     /// A tela que você assiste, com de quem é. Na tela cheia (`full`), ocupa a janela, com o
     /// botão de sair dela.
+    /// A câmera ampliada no lugar dos blocos, com o nome e o X de voltar. Clicar nela também volta.
+    fn camera_view(&self) -> Option<Element<'_, Msg>> {
+        let who = self.zoomed_camera.as_deref()?;
+        let slot = self.camera_frames.get(who)?.shown()?;
+        let call = self.call.as_ref()?;
+        let name = call.participants.iter().find(|p| p.identity == who).map_or("", |p| &p.name);
+        let top = row![
+            text!("Câmera de {name}").size(16).font(bold()),
+            space().width(Length::Fill),
+            round_button(
+                X,
+                "Voltar aos blocos",
+                Msg::ZoomCamera(None),
+                theme::secondary_button,
+                32.0
+            ),
+        ]
+        .align_y(iced::Alignment::Center);
+        let body = mouse_area(screen_picture(slot))
+            .on_press(Msg::ZoomCamera(None))
+            .interaction(iced::mouse::Interaction::Pointer);
+        Some(column![top, body].spacing(12).height(Length::Fill).into())
+    }
+
     fn screen_view(&self, full: bool) -> Option<Element<'_, Msg>> {
         let call = self.call.as_ref()?;
         let who = call.watching.as_deref()?;
         let name = call.participants.iter().find(|p| p.identity == who).map_or("", |p| &p.name);
-        let body: Element<'_, Msg> = match &self.watched_frames.shown {
-            Some(frame) => iced::widget::image(frame.handle().clone())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .content_fit(iced::ContentFit::Contain)
-                .into(),
-            None => center(text("Carregando a tela...").color(theme::MUTED)).into(),
-        };
+        let frames = &self.watched_frames;
+        let body: Element<'_, Msg> =
+            match frames.slot.as_ref().filter(|_| frames.received.is_some()) {
+                Some(slot) => screen_picture(slot),
+                None => center(text("Carregando a tela...").color(theme::MUTED)).into(),
+            };
         // O tamanho do bloco: os quadros são convertidos e pedidos só até ele.
         let body = sensor(body).on_show(Msg::ScreenArea).on_resize(Msg::ScreenArea);
         // O botão direito na transmissão abre o volume dela (e o da voz de quem transmite).
@@ -3719,11 +3862,13 @@ impl Chat {
     fn call_controls<'a>(&self, call: Option<&Call>, leave: Msg, tip: &'a str) -> Element<'a, Msg> {
         let [mic, sound] = voice_toggles(self.controls, 44.0);
         let sharing = call.is_some_and(Call::sharing);
-        let share = share_button(sharing, call.is_some_and(|c| c.room().is_some()), 44.0);
-        let mut controls = row![mic, sound, share].spacing(8);
-        if let Some(call) = call.filter(|c| c.watching.is_some()) {
+        // A tela e a câmera vão pelo LiveKit ou pelo Nexus.
+        let share = share_button(sharing, call.is_some_and(Call::can_share), 44.0);
+        let camera_ok = call.is_some_and(Call::can_film);
+        let camera = camera_button(call.is_some_and(Call::camera_on), camera_ok, 44.0);
+        let mut controls = row![mic, sound, camera, share].spacing(8);
+        if call.is_some_and(|c| c.watching.is_some()) {
             controls = controls
-                .push(self.watch_quality_button(call))
                 .push(round_button(
                     SCREEN_OFF,
                     "Parar de assistir",
@@ -3776,29 +3921,23 @@ impl Chat {
             let label = if seat.here { label } else { label.color(theme::MUTED) };
             let badge =
                 sharing.then(|| live((!seat.me).then(|| Msg::Watch(Some(seat.identity.clone())))));
-            // A sua tela no ar aparece no seu bloco, como prévia.
+            // A sua tela no ar aparece no seu bloco, como prévia; senão, a câmera da pessoa.
             let preview = self
                 .own_frames
-                .shown
-                .as_ref()
-                .filter(|_| seat.me && voice.is_some_and(|c| c.share().is_some()));
+                .shown()
+                .filter(|_| seat.me && voice.is_some_and(|c| c.share().is_some()))
+                .or_else(|| self.camera_frames.get(&seat.identity).and_then(Frames::shown));
             let inner: Element<'a, Msg> = match preview {
                 Some(frame) => {
                     let mut name = row![label].spacing(8).align_y(iced::Alignment::Center);
                     if let Some(badge) = badge {
                         name = name.push(badge);
                     }
-                    column![
-                        iced::widget::image(frame.handle().clone())
-                            .width(Length::Fill)
-                            .height(Length::Fill)
-                            .content_fit(iced::ContentFit::Contain),
-                        name,
-                    ]
-                    .spacing(6)
-                    .padding(8)
-                    .align_x(iced::Alignment::Center)
-                    .into()
+                    column![screen_picture(frame), name,]
+                        .spacing(6)
+                        .padding(8)
+                        .align_x(iced::Alignment::Center)
+                        .into()
                 }
                 None => {
                     let side = (tile_h * 0.3).max(48.0);
@@ -3830,13 +3969,21 @@ impl Chat {
             // Botão direito no bloco de outra pessoa na sala: o volume dela (e assistir).
             let in_room =
                 voice.is_some_and(|c| c.participants.iter().any(|p| p.identity == seat.identity));
-            if in_room && !seat.me {
-                mouse_area(block).on_right_press(Msg::VolumeOpen(seat.identity)).into()
-            } else {
-                block.into()
+            // Clicar na câmera de alguém a amplia.
+            let camera =
+                self.camera_frames.get(&seat.identity).is_some_and(|f| f.shown().is_some());
+            let mut area = mouse_area(block);
+            if camera {
+                area = area
+                    .on_press(Msg::ZoomCamera(Some(seat.identity.clone())))
+                    .interaction(iced::mouse::Interaction::Pointer);
             }
+            if in_room && !seat.me {
+                area = area.on_right_press(Msg::VolumeOpen(seat.identity));
+            }
+            area.into()
         };
-        let tiles: Element<'a, Msg> = match self.screen_view(false) {
+        let tiles: Element<'a, Msg> = match self.screen_view(false).or_else(|| self.camera_view()) {
             Some(screen) => screen,
             None => {
                 let mut grid = Column::new().spacing(8).align_x(iced::Alignment::Center);
@@ -3981,8 +4128,9 @@ impl Chat {
             if call.guild.is_some() { "Ir para o servidor" } else { "Ir para a chamada" },
             tooltip::Position::Top,
         );
-        let share = share_button(call.sharing(), call.room().is_some(), 32.0);
-        row![go, share, hang_up(msg, leave, 32.0)]
+        let share = share_button(call.sharing(), call.can_share(), 32.0);
+        let camera = camera_button(call.camera_on(), call.can_film(), 32.0);
+        row![go, camera, share, hang_up(msg, leave, 32.0)]
             .spacing(6)
             .align_y(iced::Alignment::Center)
             .into()
@@ -4608,7 +4756,20 @@ impl Chat {
             .size(12)
             .color(theme::MUTED),
         );
+        let server = self.voice_server;
         let in_call = self.call.is_some();
+        let mut servers = column(voice::VoiceServer::ALL.map(|choice| {
+            radio(choice.to_string(), choice, Some(server), Msg::VoiceServer).size(16).into()
+        }))
+        .spacing(8)
+        .push(text(server.help()).size(12).color(theme::MUTED));
+        if in_call {
+            servers = servers.push(
+                text("Vale a partir da próxima vez que você entrar numa sala.")
+                    .size(12)
+                    .color(theme::MUTED),
+            );
+        }
         let test = row![
             button(if self.mic_test.is_some() { "Parar o teste" } else { "Testar microfone" })
                 .on_press_maybe((!in_call).then_some(Msg::MicTest)),
@@ -4645,6 +4806,7 @@ impl Chat {
             ),
             option("Modo de entrada", input.into()),
             option("Cancelamento de ruído", denoise.into()),
+            option("Servidor de voz", servers.into()),
             option("Seus sons de entrada e saída", self.sounds_settings()),
             option("Teste", test.into()),
         ]
@@ -5477,6 +5639,8 @@ struct VoiceRow {
     member: Option<UserId>,
     /// Está compartilhando a tela: o que o "AO VIVO" faz (nada, no seu).
     screen: Option<Option<Msg>>,
+    /// Está com a câmera ligada.
+    camera: bool,
 }
 
 pub fn bold() -> Font {
@@ -5568,6 +5732,8 @@ const HANGUP: &[u8] = include_bytes!("../assets/hangup.svg");
 const MIC: &[u8] = include_bytes!("../assets/mic.svg");
 const SCREEN: &[u8] = include_bytes!("../assets/screen.svg");
 const SCREEN_OFF: &[u8] = include_bytes!("../assets/screen-off.svg");
+const CAMERA: &[u8] = include_bytes!("../assets/camera.svg");
+const CAMERA_OFF: &[u8] = include_bytes!("../assets/camera-off.svg");
 const FULLSCREEN: &[u8] = include_bytes!("../assets/fullscreen.svg");
 const FULLSCREEN_EXIT: &[u8] = include_bytes!("../assets/fullscreen-exit.svg");
 const MIC_OFF: &[u8] = include_bytes!("../assets/mic-off.svg");
@@ -5648,6 +5814,23 @@ fn share_button<'a>(sharing: bool, enabled: bool, side: f32) -> Element<'a, Msg>
             .on_press_maybe(enabled.then_some(msg))
             .style(if sharing { theme::danger_button } else { theme::success_button }),
         if sharing { "Opções da transmissão" } else { "Compartilhar a tela" },
+    )
+}
+
+/// Ligar a câmera, ou, ligada (destacada), desligar. Desligado até a voz conectar.
+fn camera_button<'a>(on: bool, enabled: bool, side: f32) -> Element<'a, Msg> {
+    bar_tip(
+        button(center(icon(
+            if on { CAMERA } else { CAMERA_OFF },
+            side * 0.5,
+            Some(iced::Color::WHITE),
+        )))
+        .width(side)
+        .height(side)
+        .padding(0)
+        .on_press_maybe(enabled.then_some(Msg::ToggleCamera))
+        .style(if on { theme::success_button } else { theme::secondary_button }),
+        if on { "Desligar a câmera" } else { "Ligar a câmera" },
     )
 }
 
@@ -6034,6 +6217,13 @@ fn voice_member<'a>(row: &VoiceRow) -> Element<'a, Msg> {
     if let Some(flag) = flag {
         line = line.push(text(flag).size(12).color(theme::MUTED));
     }
+    if row.camera {
+        line = line.push(tip(
+            icon(CAMERA, 14.0, Some(theme::MUTED)),
+            "Câmera ligada",
+            tooltip::Position::Top,
+        ));
+    }
     if let Some(watch) = &row.screen {
         line = line.push(live(watch.clone()));
     }
@@ -6331,30 +6521,52 @@ fn toast_card(message: &str) -> Element<'_, Msg> {
 }
 
 /// Faz `frames` seguir a faixa `wanted` (a chave e a faixa): a mesma segue descendo; outra para a
-/// de antes e começa a nova, reduzida até `limit`. Cada quadro é convertido, alocado na GPU e só
-/// então vira um `FrameReady`; enquanto um aloca, o SDK guarda só o mais novo.
+/// de antes e começa a nova, reduzida até `limit` e com pelo menos `gap` entre os quadros. Cada
+/// quadro vai para a `slot` e vira um `FrameReady`; o próximo só sai depois que a GPU recebeu
+/// este, e enquanto isso o SDK guarda só o mais novo.
 fn follow(
     frames: &mut Frames,
     feed: Feed,
-    wanted: Option<(String, RtcVideoTrack)>,
+    wanted: Option<(String, screen::Feed)>,
     limit: &screen::Limit,
+    gap: Duration,
+    mirror: bool,
 ) -> Task<Msg> {
     let running = frames.feed.as_ref().map(|(key, _)| key.as_str());
     if running == wanted.as_ref().map(|(key, _)| key.as_str()) {
         return Task::none();
     }
-    // Largar o `Handle` para a descida de antes.
+    // Largar o `Handle` para a descida de antes, e a slot com o último quadro dela.
     frames.feed = None;
-    let Some((key, track)) = wanted else { return Task::none() };
+    frames.slot = None;
+    frames.received = None;
+    let Some((key, source)) = wanted else { return Task::none() };
     let tag = key.clone();
-    let (task, handle) = Task::run(screen::frames(track, limit.clone()), |frame| frame)
-        .then(|(image, received)| {
-            iced_runtime::image::allocate(image).map(move |res| (res.ok(), received))
-        })
-        .map(move |(allocation, received)| Msg::FrameReady(feed, tag.clone(), allocation, received))
-        .abortable();
+    let slot = crate::video::Slot::new();
+    let stream = match source {
+        screen::Feed::LiveKit(track) => iced::futures::StreamExt::boxed(screen::frames(
+            track,
+            limit.clone(),
+            slot.clone(),
+            gap,
+            mirror,
+        )),
+        // Quem produz pelo `Tap` já entrega o quadro pronto (espelhado, se for o caso).
+        screen::Feed::Tap(tap) => iced::futures::StreamExt::boxed(tap.attach(slot.clone())),
+    };
+    let (task, handle) =
+        Task::run(stream, move |received| Msg::FrameReady(feed, tag.clone(), received)).abortable();
     frames.feed = Some((key, handle.abort_on_drop()));
+    frames.slot = Some(slot);
     task
+}
+
+/// A tela de uma `slot`, desenhada pela GPU, ocupando o bloco sem distorcer.
+fn screen_picture<'a>(slot: &std::sync::Arc<crate::video::Slot>) -> Element<'a, Msg> {
+    iced::widget::shader(crate::video::Screen(slot.clone()))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 /// `size` (pixels lógicos) em pixels da tela, na escala `scale` da janela.

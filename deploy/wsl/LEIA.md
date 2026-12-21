@@ -363,6 +363,88 @@ Com o socket do Docker, quem entra no Portainer manda no PC: senha forte, a port
 Desligar: `rm ~/call-env/portainer.ligado && docker rm -f call-portainer-1` (os dados ficam no
 volume `call_portainer`).
 
+### 3.10 O terminal do Ubuntu de outro PC da rede (SSH)
+
+O console do Portainer só entra nos contêineres. Para rodar comandos no Ubuntu do servidor (o
+`atualizar.sh`, o `nexus.sh`, um `cat ~/call-env/...`) de outro PC, use SSH. Quem entra por ele
+manda no PC, igual ao Portainer: **só chave, nunca senha**, a porta só para 192.168.15.0/24 e
+**nunca** no túnel nem no roteador. A porta é a **2222**: com o WSL espelhado, a 22 brigaria com um
+SSH do próprio Windows.
+
+1. **No outro PC** (PowerShell comum), crie a chave e copie a parte pública. Dê uma senha à chave
+   quando ela pedir: se alguém copiar o arquivo, sem a senha ele não serve. Se o PowerShell não
+   conhecer o `ssh-keygen`, falta o Cliente OpenSSH do Windows: instale num PowerShell como
+   administrador com `Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0` e abra outro
+   PowerShell.
+
+   ```powershell
+   ssh-keygen -t ed25519 -C "Nilton-Desktop"
+   Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub | Set-Clipboard
+   ```
+
+   A área de transferência é deste PC, não do servidor: leve a linha `.pub` até lá por e-mail ou
+   chat. Ela não é segredo. A outra (`id_ed25519`)
+   nunca sai deste PC.
+
+2. **No servidor, no Ubuntu**, instale o SSH, cole a chave e feche a senha:
+
+   ```bash
+   sudo apt install -y openssh-server
+   mkdir -p ~/.ssh && chmod 700 ~/.ssh
+   echo 'ssh-ed25519 AAAA... Nilton-Desktop' >> ~/.ssh/authorized_keys   # a linha inteira do .pub
+   chmod 600 ~/.ssh/authorized_keys
+   cat ~/.ssh/authorized_keys       # só as linhas ssh-ed25519, nada perdido
+   sudo tee /etc/ssh/sshd_config.d/10-call.conf >/dev/null <<EOF
+   Port 2222
+   PasswordAuthentication no
+   KbdInteractiveAuthentication no
+   PermitRootLogin no
+   AllowUsers $USER
+   EOF
+   sudo systemctl disable --now ssh.socket && sudo systemctl enable --now ssh.service
+   sudo sshd -t && sudo ss -tlnp | grep 2222
+   ```
+
+   O `sshd -t` não pode mostrar erro, e a última linha precisa mostrar o `sshd` na 2222. O
+   `ssh.service` no lugar do `ssh.socket` faz a porta valer sem truque e sobe sozinho com o WSL.
+
+3. **No servidor, no PowerShell como administrador**, libere a 2222 só para a rede de casa. Com o
+   WSL espelhado, precisa das duas regras:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Call SSH" -Direction Inbound -Protocol TCP -LocalPort 2222 -RemoteAddress 192.168.15.0/24 -Action Allow
+   New-NetFirewallHyperVRule -Name CallSSH -DisplayName "Call SSH" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 2222 -RemoteAddresses 192.168.15.0/24 -Action Allow
+   ```
+
+4. **No outro PC**, dê um apelido ao servidor: o PowerShell abaixo cria o `%UserProfile%\.ssh\config`.
+   Troque `USUARIO` pelo usuário do Ubuntu (`whoami` no servidor):
+
+   ```powershell
+   @"
+   Host servidor
+       HostName 192.168.15.10
+       Port 2222
+       User USUARIO
+   "@ | Set-Content -Encoding ascii $env:USERPROFILE\.ssh\config
+   ```
+
+   Teste: `ssh servidor` abre o terminal do Ubuntu (na primeira vez ele pergunta se confia no
+   servidor: `yes`). Um comando só, sem abrir o terminal:
+
+   ```powershell
+   ssh servidor "cat ~/call-env/nexus-imagem"
+   ssh servidor "~/call/deploy/wsl/nexus.sh estado"
+   ```
+
+   Comandos com `sudo` pedem a senha do Ubuntu; para eles, `ssh -t servidor "sudo ..."`.
+
+Conferir que a senha está fechada, do outro PC: `ssh -o PubkeyAuthentication=no servidor` precisa
+responder `Permission denied (publickey)`, sem pedir senha.
+
+Outro PC novo: repita o passo 1 nele e acrescente a linha `.pub` dele no `authorized_keys`. Tirar
+um PC: apague a linha dele. Desligar tudo: `sudo systemctl disable --now ssh.service` e
+`Remove-NetFirewallRule -DisplayName "Call SSH"; Remove-NetFirewallHyperVRule -Name CallSSH`.
+
 ## 4. O backup do banco (issue 06)
 
 O banco mora no disco virtual do WSL: reinstalar a distro o apaga. Por isso, todo dia de madrugada,
@@ -599,6 +681,14 @@ na voz, falar e ouvir. De dentro de casa, a voz depende de o roteador aceitar o 
 docker compose -p call logs -f livekit
 ```
 
+Quando o `livekit.yaml` muda (por exemplo, o controle de congestionamento desligado da 0.23.3), o
+`atualizar.sh` e o deploy pelo GitHub recriam o LiveKit sozinhos depois do server. Quem estiver
+na voz cai e o app entra de novo. À mão, se precisar:
+
+```bash
+cd ~/call/deploy/wsl && docker compose -p call up -d --force-recreate livekit
+```
+
 ### 6.5 Testar antes (opcional)
 
 ```bash
@@ -632,3 +722,106 @@ New-NetFirewallHyperVRule -Name CallGrafana -DisplayName "Call Grafana" -Directi
 ```
 
 Teste do outro PC: neste aqui, o IP da rede não alcança o WSL (só o `localhost`).
+
+## 7. O Nexus no PC (a mídia própria, em teste)
+
+O Nexus (`ncfcj/nexus`) é o servidor de mídia nosso que vai substituir o LiveKit. Por enquanto ele
+roda **ao lado** do LiveKit, com portas próprias: o desktop continua usando o LiveKit, e o Nexus
+serve para os testes com os bots dele. Ligar ou desligar o Nexus não derruba ninguém da voz.
+
+### 7.1 Antes, uma vez
+
+1. **Entrar no registro de imagens do GitHub.** O repositório do Nexus é privado, então a imagem
+   (`ghcr.io/ncfcj/nexus-sfu`) também é. Crie um token clássico em GitHub > Settings > Developer
+   settings > Personal access tokens, só com **`read:packages`**, e no Ubuntu do WSL:
+
+   ```bash
+   docker login ghcr.io -u ncfcj   # cole o token como senha
+   ```
+
+   Faça com o mesmo usuário do WSL que roda o `call-deploy` (o da seção 3.8): o login fica no
+   `~/.docker/config.json` dele, e o deploy automático usa esse login para baixar as imagens novas.
+
+2. **A porta da mídia.** Encaminhe no roteador **7892/UDP** para o IP do PC (`192.168.15.10`), e
+   libere nos dois firewalls, no **PowerShell (Admin)**:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Call Nexus UDP" -Direction Inbound -Protocol UDP -LocalPort 7892 -Action Allow
+   New-NetFirewallHyperVRule -Name CallNexusUDP -DisplayName "Call Nexus UDP" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol UDP -LocalPorts 7892 -Action Allow
+   ```
+
+3. **O token do deploy vendo o Nexus.** No GitHub > Settings > Developer settings > Fine-grained
+   tokens, edite o token do deploy (seção 3.8) e, em **Repository access**, acrescente o
+   `ncfcj/nexus`. A permissão é a mesma (**Deployments: Read and write**). O valor do token não
+   muda, então o `github.env` continua igual.
+
+4. **A chave de leitura do Nexus.** O app desktop depende do `nexus-cliente`, e o Cargo resolve o
+   workspace inteiro, então o build do server também baixa o `ncfcj/nexus`. Ele usa a mesma deploy
+   key do CI (a `nexus-deploy`, só leitura; a pública fica em Nexus > Settings > Deploy keys).
+   Copie a privada para o WSL, com o usuário do `call-deploy`:
+
+   ```bash
+   cp /mnt/c/caminho/da/nexus-deploy ~/call-env/nexus-deploy && chmod 600 ~/call-env/nexus-deploy
+   ```
+
+   Sem ela, o `atualizar.sh` para antes de compilar e avisa. A chave entra no build como segredo
+   (`nexus_ssh` no `compose.yaml`) e não fica na imagem.
+
+O túnel não ganha nome novo: os apps abrem a sinalização em `wss://callserver.com.br/nexus/rtc`, e
+o server repassa para o `nexus:7890` dentro do compose. Só a mídia (UDP) chega direto no Nexus.
+
+### 7.2 Ligar
+
+```bash
+~/call/deploy/wsl/nexus.sh ligar
+```
+
+Ele gera o segredo na primeira vez (`~/call-env/nexus.env`), põe `NEXUS_URL` e `NEXUS_SEGREDO` no
+`call.env`, sobe o Nexus e recria o server. Depois disso, o `atualizar.sh` e o deploy pelo GitHub
+sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
+
+- Além do IP público, o Nexus anuncia o IP do PC na rede de casa e o do próprio contêiner
+  (`CALL_NEXUS_IPS_LOCAIS`, calculado pelo `comum.sh`). O roteador da Vivo não devolve para dentro
+  o que vai ao IP público, então quem está em casa (e os bots do teste) entra por eles.
+- O IP público vem do STUN ao subir e de novo a cada 5 minutos: se o IP de casa mudar, quem entra
+  depois já recebe o novo, sem reiniciar.
+- A sinalização passa pelo server: reiniciar o server (deploy, `atualizar.sh`) derruba a
+  sinalização de quem estiver no Nexus, e o app precisa reconectar.
+- Os avisos de entrou e saiu vão direto ao server (`/nexus/avisos`), assinados com o segredo. Por
+  enquanto só aparecem no log do server.
+- As métricas entram no Prometheus do painel (6.6) como o alvo `nexus`.
+
+### 7.3 Deploy pelo GitHub
+
+No repositório do Nexus: **Actions → Deploy → Run workflow** (padrão: o último commit da main). O
+workflow confere que o commit está na main com a CI verde, publica a imagem
+`ghcr.io/ncfcj/nexus-sfu:sha-xxxxxxx` e cria um deployment. Em até 1 minuto, o `call-deploy` do PC
+roda `nexus.sh atualizar <commit>`:
+
+- baixa a imagem do commit e recria o contêiner do Nexus com ela;
+- se ela não ficar saudável em 60 s, volta para a anterior;
+- grava o resultado na página Deployments do repositório do Nexus.
+
+A imagem no ar fica em `~/call-env/nexus-imagem`, e o `atualizar.sh` do Call a mantém. Antes do
+primeiro deploy, o `nexus.sh ligar` usa a `main`. O server do Call não é reiniciado, mas quem
+estiver numa sala do Nexus cai e precisa entrar de novo.
+
+À mão, no PC: `~/call/deploy/wsl/nexus.sh atualizar <commit>`.
+
+### 7.4 Testar
+
+```bash
+~/call/deploy/wsl/nexus.sh estado          # o contêiner, o IP anunciado e as métricas
+~/call/deploy/wsl/nexus.sh teste 60 5      # 5 bots por 60 minutos, e o que cada um recebeu
+```
+
+Os bots rodam na rede do compose e entram pelo IP do contêiner do Nexus, então o teste mede o
+Nexus, não o caminho pela internet (esse se confere com alguém de fora de casa). O aceite da Etapa 1 do Nexus é a hora com
+5 bots **sem quadro faltando** e com a memória do Nexus estável (`docker stats call-nexus-1`).
+
+## 8. O CI da main neste PC (runners do GitHub Actions)
+
+Os jobs da `main` do Call e do Nexus podem rodar aqui em vez de nos runners do GitHub: um runner
+no Ubuntu do WSL e outro no Windows, para cada repositório. O passo a passo está em
+[`deploy/runner/LEIA.md`](../runner/LEIA.md). Antes, suba a memória do WSL (seção 2.4): compilar o
+Call pede mais que 4 GB.

@@ -7,9 +7,8 @@ cada push na `main`; o check **`ci-ok`** só fica verde se todos os portões pas
 
 | Job | Garante | Ferramenta | Falha quando |
 | --- | --- | --- | --- |
-| `lint` | Formatação e análise estática nos dois alvos (nativo e wasm32) | `rustfmt`, `clippy` com `[workspace.lints]` | Código fora do formato ou qualquer aviso do clippy |
+| `lint` | Formatação e análise estática (alvo nativo; o app do navegador saiu do CI em 12/12/2026) | `rustfmt`, `clippy` com `[workspace.lints]` | Código fora do formato ou qualquer aviso do clippy |
 | `test` | 100% dos testes passando, unitários e de integração com Postgres; mede a cobertura | `cargo test` via `cargo-llvm-cov` | Qualquer teste falhar |
-| `web` | O client compila em release para o navegador | `trunk` | O build falhar |
 | `supply-chain` | Dependências sem vulnerabilidade conhecida, com licença compatível, só do crates.io | `cargo-deny` (`deny.toml`) | Vulnerabilidade, crate sem manutenção, licença fora da lista, origem desconhecida |
 | `mutation` | Os testes pegam mudanças no código: nenhuma mutação sobrevive | `cargo-mutants` (`.cargo/mutants.toml`) | Alguma mutação não for pega por nenhum teste |
 | `ci-ok` | Resumo para a proteção de branch | Actions | Qualquer job acima não passar |
