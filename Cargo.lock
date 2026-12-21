@@ -830,6 +830,7 @@ dependencies = [
  "keyring",
  "log",
  "nexus-cliente",
+ "nexus-proto",
  "nexus-video",
  "nnnoiseless",
  "proto",

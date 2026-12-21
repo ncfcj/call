@@ -86,6 +86,8 @@ windows-core = "0.62"
 
 [dev-dependencies]
 uuid.workspace = true
+# O exemplo `medir_tela` assina os tokens do Nexus sozinho, sem o servidor do Call.
+nexus-proto = { git = "https://github.com/ncfcj/nexus", rev = "7d88be3f0cb281c9d51973400abf2eeb1f278d99" }
 
 [lints]
 workspace = true
