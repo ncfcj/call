@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::http::{HeaderName, HeaderValue};
 use sqlx::PgPool;
@@ -8,10 +8,14 @@ use crate::{
     calls::Calls,
     limit::Limits,
     nexus::Nexus,
-    voice::{LiveKit, RoomAdmin},
+    voice::{NoRooms, RoomAdmin, Rooms},
     voice_state::VoiceStates,
     ws::{hub::Hub, ticket::Tickets},
 };
+
+/// Quanto a sala de uma chamada privada pode ficar vazia antes de a chamada acabar: o tempo de o
+/// app entrar de novo depois de a internet piscar.
+pub const EMPTY_ROOM_GRACE: Duration = Duration::from_secs(20);
 
 /// Estado compartilhado entre os handlers. Clonar é barato (tudo pesado está atrás de `Arc`).
 #[derive(Clone)]
@@ -23,11 +27,14 @@ pub struct AppState {
     pub web_origins: Arc<Vec<HeaderValue>>,
     pub tickets: Arc<Tickets>,
     pub hub: Arc<Hub>,
-    pub livekit: Arc<LiveKit>,
-    /// O Nexus, quando configurado (a mídia própria, ainda em teste).
+    /// O Nexus (voz, tela e câmera). Sem ele, não há chamada.
     pub nexus: Option<Arc<Nexus>>,
-    /// Quem tira as pessoas das salas: o próprio LiveKit, ou um de mentira nos testes.
+    /// Quem tira as pessoas das salas: o próprio Nexus, ou um de mentira nos testes.
     pub rooms: Arc<dyn RoomAdmin>,
+    /// Quem está em cada sala do Nexus (canais de voz e chamadas privadas).
+    pub rooms_presence: Arc<Rooms>,
+    /// Por quanto tempo a sala de uma chamada privada pode ficar vazia antes de a chamada acabar.
+    pub empty_room_grace: Duration,
     pub voice_states: Arc<VoiceStates>,
     /// Chamadas privadas tocando ou atendidas.
     pub calls: Arc<Calls>,
@@ -46,7 +53,7 @@ impl AppState {
         jwt_secret: &str,
         cookie_secure: bool,
         web_origins: Vec<HeaderValue>,
-        livekit: LiveKit,
+        nexus: Option<Nexus>,
         message_ttl_days: u32,
     ) -> Self {
         Self {
@@ -56,9 +63,13 @@ impl AppState {
             web_origins: Arc::new(web_origins),
             tickets: Arc::new(Tickets::new()),
             hub: Arc::new(Hub::new()),
-            rooms: Arc::new(livekit.clone()),
-            livekit: Arc::new(livekit),
-            nexus: None,
+            rooms: match &nexus {
+                Some(nexus) => Arc::new(nexus.clone()),
+                None => Arc::new(NoRooms),
+            },
+            nexus: nexus.map(Arc::new),
+            rooms_presence: Arc::default(),
+            empty_room_grace: EMPTY_ROOM_GRACE,
             voice_states: Arc::new(VoiceStates::new()),
             calls: Arc::default(),
             limits: Arc::default(),

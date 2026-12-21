@@ -1,7 +1,9 @@
+use std::time::Duration;
+
 use axum::{
     Json,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, StatusCode},
 };
 use proto::{
     CallEndReason, ChannelId, ChannelKind, GuildId, ServerEvent, UserId, VoiceState,
@@ -17,25 +19,12 @@ use crate::{
     error::{AppError, AppResult},
     nexus::{Aviso, CABECALHO_ASSINATURA, NEXUS_TOKEN_TTL},
     state::AppState,
-    voice::VOICE_TOKEN_TTL,
+    voice::VOICE_MAX_PARTICIPANTS,
 };
 
-/// `POST /channels/{id}/voice/token`: confere que o usuário é membro do servidor, ou que está
-/// na chamada atendida da conversa privada, e emite um token do LiveKit para a sala do canal.
-/// O token é assinado aqui, sem chamar o LiveKit.
-pub async fn token(
-    State(state): State<AppState>,
-    AuthUser(user): AuthUser,
-    Path(channel): Path<ChannelId>,
-) -> AppResult<Json<VoiceTokenResponse>> {
-    let me = may_enter_voice(&state, user, channel).await?;
-    let token = state.livekit.join_token(&me, channel)?;
-    Ok(Json(VoiceTokenResponse {
-        url: state.livekit.url.clone(),
-        token,
-        expires_in: VOICE_TOKEN_TTL.as_secs(),
-    }))
-}
+/// De quanto em quanto tempo o servidor confere a lista de voz com a do Nexus: acerta o que um
+/// aviso perdido (o Call reiniciando, por exemplo) deixou para trás.
+pub const PRESENCE_CHECK: Duration = Duration::from_secs(30);
 
 /// O limite de tokens e quem pode entrar na voz de `channel`: membro do servidor sem timeout, num
 /// canal de voz, ou alguém na chamada atendida da conversa privada. Devolve o usuário.
@@ -57,11 +46,15 @@ async fn may_enter_voice(
         }
         MessagePlace::Dm { .. } => {}
     }
+    if state.rooms_presence.count_without(channel, user) >= VOICE_MAX_PARTICIPANTS {
+        return Err(AppError::Conflict("a chamada está cheia"));
+    }
     find_user(&state.db, user).await?.ok_or(AppError::Unauthorized)
 }
 
-/// `POST /channels/{id}/voice/nexus-token`: o mesmo do token do LiveKit, para o Nexus (a mídia
-/// própria, em teste). Sem o Nexus configurado, 404.
+/// `POST /channels/{id}/voice/nexus-token`: confere que o usuário é membro do servidor, ou que está
+/// na chamada atendida da conversa privada, e emite o token do Nexus para a sala do canal. O token
+/// é assinado aqui, sem chamar o Nexus. Sem o Nexus configurado, 404.
 pub async fn nexus_token(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
@@ -109,8 +102,6 @@ pub async fn nexus_rtc(
 }
 
 /// `POST /nexus/avisos`: entrou e saiu, vindos do servidor do Nexus. Sem a assinatura certa, 401.
-/// Por enquanto só vão para o log: o mapa de voz continua vindo do LiveKit até o desktop usar o
-/// Nexus.
 pub async fn nexus_avisos(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -119,71 +110,128 @@ pub async fn nexus_avisos(
     let nexus = state.nexus.as_ref().ok_or(AppError::NotFound)?;
     let assinatura = headers.get(CABECALHO_ASSINATURA).and_then(|v| v.to_str().ok()).unwrap_or("");
     let aviso = nexus.receber_aviso(&body, assinatura).ok_or(AppError::Unauthorized)?;
-    match aviso {
-        Aviso::Entrou { sala, identidade, .. } => {
-            tracing::info!(%sala, %identidade, "Nexus: entrou");
-        }
-        Aviso::Saiu { sala, identidade, .. } => {
-            tracing::info!(%sala, %identidade, "Nexus: saiu");
-        }
-    }
+    handle_notice(&state, aviso).await?;
     Ok(StatusCode::OK)
 }
 
-/// `POST /livekit/webhook`: eventos do LiveKit. Sem a assinatura certa, 401.
+/// Um aviso do Nexus (ou um que a conferência com a lista dele montou).
 ///
-/// Usa `participant_joined`, `participant_left`, `participant_connection_aborted` e
-/// `room_finished` para manter o mapa de voz e avisar os membros pelo WebSocket. A sala de uma
-/// conversa privada não entra no mapa de voz: o `room_finished` dela encerra a chamada. Responde 200
-/// também para eventos que ignora, senão o LiveKit tenta de novo.
-pub async fn webhook(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: String,
-) -> AppResult<StatusCode> {
-    let auth = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let event = state.livekit.receive_webhook(&body, auth).ok_or(AppError::Unauthorized)?;
-
-    // A sala tem o id do canal de voz, e a identidade é o id do usuário.
-    let channel = event.room.as_ref().and_then(|r| Uuid::parse_str(&r.name).ok()).map(ChannelId);
-    let participant = event.participant.as_ref();
-    let user = participant.and_then(|p| Uuid::parse_str(&p.identity).ok()).map(UserId);
-    let sid = participant.map(|p| p.sid.clone()).unwrap_or_default();
-    let Some(channel) = channel else { return Ok(StatusCode::OK) };
-
-    let events = match (event.event.as_str(), user) {
-        ("participant_joined", Some(user)) => match voice_channel_guild(&state, channel).await? {
-            // Um token emitido antes da expulsão ou do timeout ainda entra: sai de novo.
-            Some(guild) if !may_join(&state, guild, user).await? => {
-                remove_from_room(&state, channel, user);
-                Vec::new()
-            }
-            Some(guild) => {
-                // Os sons vão no evento de entrada; o webhook só chega uma vez por conexão.
-                let sounds = super::sounds::load(&state.db, user).await?;
-                state.voice_states.set_sounds(user, sounds);
-                state.voice_states.join(guild, channel, user, Some(sid))
-            }
-            None => Vec::new(),
-        },
-        ("participant_left" | "participant_connection_aborted", Some(user)) => {
-            state.voice_states.leave(channel, user, &sid).into_iter().collect()
-        }
-        ("room_finished", _) => {
-            if let Some(call) = state.calls.remove_active(channel) {
-                finish(&state, channel, &call, CallEndReason::HungUp);
-            }
-            state.voice_states.clear_channel(channel)
-        }
-        _ => Vec::new(),
+/// A sala tem o id do canal, e a identidade é o id do usuário. Num canal de voz, a entrada e a
+/// saída atualizam a lista de voz e avisam os membros pelo WebSocket. A sala de uma conversa
+/// privada não entra na lista de voz: quando ela fica vazia (e continua vazia por
+/// [`AppState::empty_room_grace`]), a chamada acaba.
+pub async fn handle_notice(state: &AppState, aviso: Aviso) -> AppResult<()> {
+    let (Aviso::Entrou { sala, identidade, participante, .. }
+    | Aviso::Saiu { sala, identidade, participante, .. }) = &aviso;
+    let (Ok(channel), Ok(user)) = (Uuid::parse_str(sala), Uuid::parse_str(identidade)) else {
+        return Ok(());
     };
-    tracing::debug!(event = %event.event, %channel, "webhook do LiveKit");
-    publish_voice(&state, events);
-    Ok(StatusCode::OK)
+    let (channel, user, participante) = (ChannelId(channel), UserId(user), *participante);
+    let events = match aviso {
+        Aviso::Entrou { .. } => {
+            tracing::info!(%channel, %user, participante, "entrou na voz");
+            state.rooms_presence.joined(channel, user, participante);
+            match voice_channel_guild(state, channel).await? {
+                // Um token emitido antes da expulsão ou do timeout ainda entra: sai de novo.
+                Some(guild) if !may_join(state, guild, user).await? => {
+                    remove_from_room(state, channel, user);
+                    Vec::new()
+                }
+                Some(guild) => {
+                    // Os sons vão no evento de entrada; o aviso só chega uma vez por conexão.
+                    let sounds = super::sounds::load(&state.db, user).await?;
+                    state.voice_states.set_sounds(user, sounds);
+                    state.voice_states.join(guild, channel, user, Some(participante.to_string()))
+                }
+                None => Vec::new(),
+            }
+        }
+        Aviso::Saiu { .. } => {
+            tracing::info!(%channel, %user, participante, "saiu da voz");
+            if state.rooms_presence.left(channel, user, participante)
+                && state.rooms_presence.is_empty(channel)
+            {
+                end_call_if_still_empty(state, channel);
+            }
+            let sid = participante.to_string();
+            let sid = if participante == 0 { None } else { Some(sid.as_str()) };
+            state.voice_states.leave(channel, user, sid).into_iter().collect()
+        }
+    };
+    publish_voice(state, events);
+    Ok(())
+}
+
+/// A sala da conversa privada ficou vazia: se continuar assim pelo tempo de tolerância (alguém
+/// pode estar entrando de novo depois de a internet piscar), a chamada atendida acaba.
+fn end_call_if_still_empty(state: &AppState, channel: ChannelId) {
+    if !state.calls.is_active(channel) {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(state.empty_room_grace).await;
+        if state.rooms_presence.is_empty(channel)
+            && let Some(call) = state.calls.remove_active(channel)
+        {
+            finish(&state, channel, &call, CallEndReason::HungUp);
+        }
+    });
+}
+
+/// Confere a lista de voz com a do Nexus: quem está lá e não aqui entra, quem está aqui e não lá
+/// sai. Se o Nexus não responder, não mexe em nada.
+pub async fn sync_presence(state: &AppState) -> anyhow::Result<()> {
+    let Some(nexus) = state.nexus.clone() else { return Ok(()) };
+    let theirs = nexus.presenca().await?;
+    let ours = state.rooms_presence.snapshot();
+    let mut notices = Vec::new();
+    for p in &theirs {
+        let known = ours.iter().any(|(c, u, id)| {
+            c.to_string() == p.sala && u.to_string() == p.identidade && *id == p.participante
+        });
+        if !known {
+            notices.push(Aviso::Entrou {
+                sala: p.sala.clone(),
+                identidade: p.identidade.clone(),
+                participante: p.participante,
+                quando: 0,
+            });
+        }
+    }
+    for (channel, user, participante) in ours {
+        let (sala, identidade) = (channel.to_string(), user.to_string());
+        let there = theirs.iter().any(|p| p.sala == sala && p.identidade == identidade);
+        if !there {
+            notices.push(Aviso::Saiu { sala, identidade, participante, quando: 0 });
+        }
+    }
+    for notice in notices {
+        tracing::info!(?notice, "a lista de voz não batia com a do Nexus");
+        handle_notice(state, notice).await?;
+    }
+    Ok(())
+}
+
+/// Confere a lista de voz com a do Nexus ao subir e a cada [`PRESENCE_CHECK`].
+pub fn spawn_presence_sync(state: AppState) {
+    if state.nexus.is_none() {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(PRESENCE_CHECK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            if let Err(err) = sync_presence(&state).await {
+                tracing::warn!("não conferiu a lista de voz com o Nexus: {err:#}");
+            }
+        }
+    });
 }
 
 /// `DELETE /channels/{id}/voice/participants/{user}`: tira alguém da chamada. A pessoa pode entrar
-/// de novo; o `VoiceStates` atualiza pelo webhook de saída.
+/// de novo; o `VoiceStates` atualiza pelo aviso de saída do Nexus.
 pub async fn remove_participant(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
@@ -203,12 +251,12 @@ pub async fn remove_participant(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Tira `user` da sala de `channel` no LiveKit sem esperar a resposta. Uma falha fica no log.
+/// Tira `user` da sala de `channel` no Nexus sem esperar a resposta. Uma falha fica no log.
 pub fn remove_from_room(state: &AppState, channel: ChannelId, user: UserId) {
     let removal = state.rooms.remove(channel, user);
     tokio::spawn(async move {
         if let Err(err) = removal.await {
-            tracing::warn!(error = %err, %channel, %user, "não tirou da sala do LiveKit");
+            tracing::warn!(error = %err, %channel, %user, "não tirou da sala do Nexus");
         }
     });
 }

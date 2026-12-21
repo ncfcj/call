@@ -1,6 +1,6 @@
 [package]
 name = "call-server"
-description = "API e control plane do MVP: auth, servidores, canais, chat via WebSocket e tokens de voz."
+description = "API e control plane do MVP: auth, servidores, canais, chat via WebSocket e a voz pelo Nexus."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -35,8 +35,8 @@ tokio-tungstenite = "0.30"
 tower-http = { version = "0.7", features = ["cors", "fs", "set-header", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
-livekit-api = { version = "0.11", default-features = false, features = ["access-token", "webhooks", "services", "rustls-tls-webpki-roots"] }
-livekit-protocol = "0.9"
+# Os pedidos ao Nexus, dentro do compose (HTTP, sem TLS).
+reqwest.workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1"

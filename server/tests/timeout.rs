@@ -1,16 +1,13 @@
-//! Testes de integração da governança 03: timeout com prazo e remover da chamada, com o LiveKit
-//! de mentira no lugar da API.
+//! Testes de integração da governança 03: timeout com prazo e remover da chamada, com o Nexus
+//! de mentira no lugar do `/call` dele.
 
 mod common;
 
 use std::sync::Arc;
 
 use axum::{Router, http::StatusCode};
-use base64::{Engine, engine::general_purpose::STANDARD};
-use common::{FakeRooms, LIVEKIT_KEY, LIVEKIT_SECRET, Reply, call, invite_path, register, router};
-use livekit_api::access_token::AccessToken;
+use common::{FakeRooms, Reply, call, invite_path, notice, register, router, send_notice};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
 struct User {
@@ -82,7 +79,8 @@ impl Setup {
     }
 
     async fn voice_token(&self, u: &User) -> Reply {
-        send(&self.app, u, "POST", &format!("/channels/{}/voice/token", self.voice), None).await
+        send(&self.app, u, "POST", &format!("/channels/{}/voice/nexus-token", self.voice), None)
+            .await
     }
 
     async fn remove_from_call(&self, by: &User, target: &User, channel: &str) -> StatusCode {
@@ -104,21 +102,10 @@ impl Setup {
         assert_eq!(send(&self.app, &self.ana, "PUT", &uri, body).await.status, StatusCode::OK);
     }
 
-    /// Webhook como o LiveKit manda: corpo JSON e um JWT com o SHA-256 do corpo.
+    /// O aviso de entrada do Nexus, assinado como ele manda.
     async fn joined(&self, u: &User) {
-        let body = json!({
-            "event": "participant_joined",
-            "id": format!("EV_{}", u.id),
-            "room": {"name": self.voice, "sid": "RM_1"},
-            "participant": {"sid": format!("PA_{}", u.id), "identity": u.id},
-        });
-        let hash = STANDARD.encode(Sha256::digest(body.to_string().as_bytes()));
-        let jwt = AccessToken::with_api_key(LIVEKIT_KEY, LIVEKIT_SECRET)
-            .with_sha256(&hash)
-            .to_jwt()
-            .unwrap();
-        let r = call(&self.app, "POST", "/livekit/webhook", Some(body), Some(&jwt), None).await;
-        assert_eq!(r.status, StatusCode::OK);
+        let body = notice("entrou", &self.voice, &u.id, 1);
+        assert_eq!(send_notice(&self.app, &body).await, StatusCode::OK);
     }
 
     fn removed(&self, u: &User) -> (String, String) {
@@ -215,7 +202,7 @@ async fn timeout_takes_the_person_out_of_the_call(db: PgPool) {
 }
 
 #[sqlx::test(migrations = "../migrations")]
-async fn remove_from_call_calls_livekit_with_room_and_identity(db: PgPool) {
+async fn remove_from_call_asks_the_nexus_with_room_and_identity(db: PgPool) {
     let s = setup(db).await;
     assert_eq!(
         s.remove_from_call(&s.caio, &s.bia, &s.voice).await,

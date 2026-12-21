@@ -7,6 +7,7 @@ use std::{
     net::SocketAddr,
     pin::Pin,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use axum::{
@@ -15,24 +16,22 @@ use axum::{
     extract::connect_info::MockConnectInfo,
     http::{HeaderValue, Request, StatusCode, header},
 };
-use call_server::{
-    routes,
-    state::AppState,
-    voice::{LiveKit, RoomAdmin},
-};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use call_server::{nexus::Nexus, routes, state::AppState, voice::RoomAdmin};
+use hmac::{Hmac, KeyInit, Mac};
 use http_body_util::BodyExt;
 use proto::{ChannelId, UserId};
 use serde_json::{Value, json};
+use sha2::Sha256;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
 /// Origem aceita no upgrade do WebSocket nos testes.
 pub const WEB_ORIGIN: &str = "http://localhost:8080";
 
-/// Chaves do `livekit-server --dev` (as mesmas do docker compose).
-pub const LIVEKIT_URL: &str = "ws://localhost:7880";
-pub const LIVEKIT_KEY: &str = "devkey";
-pub const LIVEKIT_SECRET: &str = "secret";
+/// O Nexus dos testes: os tokens e os avisos usam este segredo; nada chama a rede.
+pub const NEXUS_URL: &str = "wss://nexus.exemplo/rtc";
+pub const NEXUS_SEGREDO: &str = "segredo-do-nexus-com-mais-de-32-bytes";
 
 const SECRET: &str = "segredo-de-teste-com-mais-de-32-bytes";
 
@@ -44,7 +43,7 @@ pub fn router(state: AppState) -> Router {
     routes::router(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))))
 }
 
-/// LiveKit de mentira: guarda cada remoção (sala, identidade) em vez de chamar a API.
+/// Nexus de mentira: guarda cada remoção (sala, identidade) em vez de chamar o `/call` dele.
 #[derive(Default)]
 pub struct FakeRooms {
     pub removed: Mutex<Vec<(String, String)>>,
@@ -67,23 +66,54 @@ impl RoomAdmin for FakeRooms {
     }
 }
 
-/// O estado dos testes, sempre com o LiveKit de mentira (nenhum teste chama a rede).
+/// O estado dos testes, sempre com o Nexus de mentira (nenhum teste chama a rede).
 pub fn state(db: PgPool) -> AppState {
     state_with_rooms(db).0
 }
 
 pub fn state_with_rooms(db: PgPool) -> (AppState, Arc<FakeRooms>) {
-    let mut state = AppState::new(
-        db,
-        SECRET,
-        true,
-        vec![HeaderValue::from_static(WEB_ORIGIN)],
-        LiveKit::new(LIVEKIT_URL, LIVEKIT_KEY, LIVEKIT_SECRET),
-        30,
-    );
+    let nexus = Nexus::new(NEXUS_URL, NEXUS_SEGREDO.as_bytes());
+    let mut state = state_with_nexus(db, Some(nexus));
     let rooms = Arc::new(FakeRooms::default());
     state.rooms = rooms.clone();
     (state, rooms)
+}
+
+/// O estado com este Nexus (ou sem nenhum). A chamada privada acaba assim que a sala esvazia.
+pub fn state_with_nexus(db: PgPool, nexus: Option<Nexus>) -> AppState {
+    let mut state =
+        AppState::new(db, SECRET, true, vec![HeaderValue::from_static(WEB_ORIGIN)], nexus, 30);
+    state.empty_room_grace = Duration::ZERO;
+    state
+}
+
+/// Um aviso do Nexus: `evento` é `entrou` ou `saiu`; `sala` é o canal e `identidade` o usuário.
+pub fn notice(evento: &str, sala: &str, identidade: &str, participante: u64) -> Value {
+    json!({
+        "evento": evento,
+        "sala": sala,
+        "identidade": identidade,
+        "participante": participante,
+        "quando": 1,
+    })
+}
+
+/// A assinatura que o Nexus põe num aviso: HMAC-SHA256 do corpo, em base64 url.
+pub fn sign_notice(body: &[u8]) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(NEXUS_SEGREDO.as_bytes()).unwrap();
+    mac.update(body);
+    URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+}
+
+/// Manda um aviso assinado ao `/nexus/avisos`, como o Nexus manda.
+pub async fn send_notice(app: &Router, body: &Value) -> StatusCode {
+    let body = body.to_string();
+    let req = Request::post("/nexus/avisos")
+        .header("x-nexus-assinatura", sign_notice(body.as_bytes()))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .unwrap();
+    app.clone().oneshot(req).await.unwrap().status()
 }
 
 pub struct Reply {

@@ -900,10 +900,9 @@ dependencies = [
  "hmac 0.13.0",
  "http-body-util",
  "jsonwebtoken 12.0.0",
- "livekit-api",
- "livekit-protocol",
  "proto",
  "rand 0.10.4",
+ "reqwest 0.13.5",
  "sentry",
  "serde",
  "serde_json",
@@ -4223,27 +4222,17 @@ version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9ddeff67bdf0847650e19afb76dfa7deda8c8281f2cabfa2b1b00b30ea8074f3"
 dependencies = [
- "base64 0.21.7",
- "chrono",
  "http",
  "livekit-protocol",
- "livekit-region",
- "livekit-signaling",
  "livekit-token",
  "log",
  "pbjson-types",
- "progenitor-client",
  "prost",
  "rand 0.9.5",
- "reqwest 0.13.5",
- "rustls",
  "serde",
- "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
- "tokio",
  "url",
- "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -5960,21 +5949,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
-name = "progenitor-client"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6aa13eb6d9499a851512ec8fa3280f586be059682da4f05d953924be45d736f0"
-dependencies = [
- "bytes",
- "futures-core",
- "percent-encoding",
- "reqwest 0.13.5",
- "serde",
- "serde_json",
- "serde_urlencoded",
-]
-
-[[package]]
 name = "prost"
 version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6531,18 +6505,15 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
- "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
- "tokio-util",
  "tower",
  "tower-http 0.6.11",
  "tower-service",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm-streams 0.5.0",
  "web-sys",
 ]
 

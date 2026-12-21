@@ -72,7 +72,7 @@ async fn logged_in_routes_are_limited_per_user(db: PgPool) {
     let cases = [
         ("/ws/ticket".to_owned(), 30, None),
         (format!("{missing}/messages"), 10, Some(json!({"content": "oi"}))),
-        (format!("{missing}/voice/token"), 10, None),
+        (format!("{missing}/voice/nexus-token"), 10, None),
     ];
     for (uri, burst, body) in cases {
         let mut last = StatusCode::OK;

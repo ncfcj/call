@@ -70,7 +70,7 @@ async fn friends_talk_in_one_conversation(db: PgPool) {
     assert_eq!(list.body[0]["last_message_id"], last);
 
     // A sala de voz da conversa só abre com uma chamada atendida (`tests/calls.rs`).
-    let r = send(&app, &ana, "POST", &format!("/channels/{channel}/voice/token"), None).await;
+    let r = send(&app, &ana, "POST", &format!("/channels/{channel}/voice/nexus-token"), None).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
 

@@ -6,16 +6,12 @@ mod common;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{Router, http::StatusCode};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use call_server::calls::Calls;
 use common::{
-    FakeRooms, LIVEKIT_KEY, LIVEKIT_SECRET, Reply, WEB_ORIGIN, call, register, router,
-    state_with_rooms,
+    FakeRooms, Reply, WEB_ORIGIN, call, notice, register, router, send_notice, state_with_rooms,
 };
 use futures_util::StreamExt;
-use livekit_api::access_token::AccessToken;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
@@ -157,7 +153,7 @@ async fn ring_accept_and_both_get_the_room_token(db: PgPool) {
         Client::connect(&server, &bia).await,
         Client::connect(&server, &teo).await,
     );
-    let token = format!("/channels/{dm}/voice/token");
+    let token = format!("/channels/{dm}/voice/nexus-token");
 
     assert_eq!(post(&server, &ana, &format!("/dms/{dm}/call")).await, StatusCode::NO_CONTENT);
     for c in [&mut a, &mut b] {
@@ -278,7 +274,7 @@ async fn cross_calls_become_one_accepted_call(db: PgPool) {
         assert_eq!(c.next_call().await["t"], "CALL_RING");
         assert_eq!(c.next_call().await["t"], "CALL_ACCEPTED");
     }
-    let r = send(&server, &bia, &format!("/channels/{dm}/voice/token"), None).await;
+    let r = send(&server, &bia, &format!("/channels/{dm}/voice/nexus-token"), None).await;
     assert_eq!(r.status, StatusCode::OK);
     // Atendida antes do tempo limite: não acaba como missed.
     tokio::time::sleep(RING_TIMEOUT).await;
@@ -336,15 +332,9 @@ async fn connecting_while_it_rings_gets_the_ring(db: PgPool) {
     assert_eq!(b.next_call().await["t"], "CALL_ACCEPTED");
 }
 
-/// Webhook como o LiveKit manda: corpo JSON e um JWT com o SHA-256 do corpo.
-async fn webhook(server: &Server, body: &Value) {
-    let text = body.to_string();
-    let hash = STANDARD.encode(Sha256::digest(text.as_bytes()));
-    let jwt =
-        AccessToken::with_api_key(LIVEKIT_KEY, LIVEKIT_SECRET).with_sha256(&hash).to_jwt().unwrap();
-    let r =
-        call(&server.app, "POST", "/livekit/webhook", Some(body.clone()), Some(&jwt), None).await;
-    assert_eq!(r.status, StatusCode::OK);
+/// Um aviso do Nexus, assinado como ele manda.
+async fn nexus(server: &Server, body: &Value) {
+    assert_eq!(send_notice(&server.app, body).await, StatusCode::OK);
 }
 
 #[sqlx::test(migrations = "../migrations")]
@@ -361,18 +351,42 @@ async fn the_room_emptying_ends_the_call_without_voice_states(db: PgPool) {
         c.next_call().await;
     }
 
-    let joined = json!({
-        "event": "participant_joined",
-        "id": "EV_1",
-        "room": {"name": dm, "sid": "RM_1"},
-        "participant": {"sid": "PA_1", "identity": ana.id},
-    });
-    webhook(&server, &joined).await;
+    nexus(&server, &notice("entrou", &dm, &ana.id, 1)).await;
+    nexus(&server, &notice("entrou", &dm, &bia.id, 2)).await;
+    // Uma conexão antiga da ana saindo não conta, nem a bia saindo com a ana ainda lá.
+    nexus(&server, &notice("saiu", &dm, &ana.id, 9)).await;
+    nexus(&server, &notice("saiu", &dm, &bia.id, 2)).await;
     a.assert_no_call().await;
 
-    let finished =
-        json!({"event": "room_finished", "id": "EV_2", "room": {"name": dm, "sid": "RM_1"}});
-    webhook(&server, &finished).await;
+    nexus(&server, &notice("saiu", &dm, &ana.id, 1)).await;
     assert_eq!(a.next_call().await, ended(&dm, "hung_up"));
     assert_eq!(b.next_call().await, ended(&dm, "hung_up"));
+}
+
+/// Quem cai e volta logo (a internet piscou) não acaba com a chamada: a sala vazia espera um
+/// pouco antes.
+#[sqlx::test(migrations = "../migrations")]
+async fn the_room_emptying_for_a_moment_keeps_the_call(db: PgPool) {
+    let (mut state, rooms) = state_with_rooms(db);
+    state.empty_room_grace = Duration::from_millis(400);
+    let app = router(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, app.clone()).into_future());
+    let server = Server { app, addr, rooms };
+    let (ana, bia) = (user(&server, "ana").await, user(&server, "bia").await);
+    let dm = friends_with_dm(&server, &ana, &bia, "bia").await;
+    let mut a = Client::connect(&server, &ana).await;
+    post(&server, &ana, &format!("/dms/{dm}/call")).await;
+    post(&server, &bia, &format!("/dms/{dm}/call/accept")).await;
+    a.next_call().await;
+    a.next_call().await;
+
+    nexus(&server, &notice("entrou", &dm, &ana.id, 1)).await;
+    nexus(&server, &notice("saiu", &dm, &ana.id, 1)).await;
+    nexus(&server, &notice("entrou", &dm, &ana.id, 2)).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    a.assert_no_call().await;
+    let r = send(&server, &bia, &format!("/channels/{dm}/voice/nexus-token"), None).await;
+    assert_eq!(r.status, StatusCode::OK, "a chamada continua");
 }

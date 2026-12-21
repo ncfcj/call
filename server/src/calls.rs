@@ -125,6 +125,12 @@ impl Calls {
             .flatten()
     }
 
+    /// A chamada da conversa foi atendida e não acabou.
+    pub fn is_active(&self, channel: ChannelId) -> bool {
+        let calls = self.inner.lock().unwrap();
+        calls.get(&channel).is_some_and(|e| e.state.phase == CallPhase::Active)
+    }
+
     /// Tira a chamada atendida da conversa (a sala esvaziou).
     pub fn remove_active(&self, channel: ChannelId) -> Option<CallState> {
         let mut calls = self.inner.lock().unwrap();

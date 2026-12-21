@@ -16,9 +16,8 @@ pub struct Config {
     pub jwt_secret: String,
     /// `Secure` no cookie de refresh. Só desligue em desenvolvimento sem HTTPS.
     pub cookie_secure: bool,
-    /// LiveKit: URL que os clients usam e as chaves para assinar os tokens de voz.
-    pub livekit: crate::voice::LiveKit,
-    /// Nexus, a mídia própria em teste: só com `NEXUS_URL` e `NEXUS_SEGREDO` juntos.
+    /// Nexus, a voz, a tela e a câmera: só com `NEXUS_URL` e `NEXUS_SEGREDO` juntos. Sem ele, o
+    /// servidor sobe sem chamada.
     pub nexus: Option<crate::nexus::Nexus>,
     /// Dias até uma mensagem ser apagada de vez.
     pub message_ttl_days: u32,
@@ -79,12 +78,6 @@ impl Config {
             Some(other) => bail!("COOKIE_SECURE deve ser true ou false, não {other:?}"),
         };
 
-        let livekit = crate::voice::LiveKit::new(
-            var("LIVEKIT_URL").context("defina LIVEKIT_URL (ex.: ws://localhost:7880)")?,
-            var("LIVEKIT_API_KEY").context("defina LIVEKIT_API_KEY")?,
-            var("LIVEKIT_API_SECRET").context("defina LIVEKIT_API_SECRET")?,
-        );
-
         let nexus = match (var("NEXUS_URL"), var("NEXUS_SEGREDO")) {
             (None, None) => None,
             (Some(url), Some(segredo)) if segredo.len() >= 32 => {
@@ -133,7 +126,6 @@ impl Config {
             web_origins,
             jwt_secret,
             cookie_secure,
-            livekit,
             nexus,
             message_ttl_days,
             web_dir: var("WEB_DIR"),
@@ -165,9 +157,6 @@ mod tests {
         HashMap::from([
             ("DATABASE_URL", "postgres://x".to_owned()),
             ("JWT_SECRET", SECRET.to_owned()),
-            ("LIVEKIT_URL", "ws://localhost:7880".to_owned()),
-            ("LIVEKIT_API_KEY", "devkey".to_owned()),
-            ("LIVEKIT_API_SECRET", "secret".to_owned()),
         ])
     }
 
@@ -190,7 +179,7 @@ mod tests {
             ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"]
         );
         assert!(c.cookie_secure, "Secure por padrão");
-        assert_eq!(c.livekit.url, "ws://localhost:7880");
+        assert!(c.nexus.is_none(), "sem o Nexus, sem chamada");
         assert_eq!(c.database_url, "postgres://x");
         assert_eq!(c.jwt_secret, SECRET);
     }
@@ -259,9 +248,7 @@ mod tests {
 
     #[test]
     fn required_variables_must_exist() {
-        for name in
-            ["DATABASE_URL", "JWT_SECRET", "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"]
-        {
+        for name in ["DATABASE_URL", "JWT_SECRET"] {
             let mut v = base();
             v.remove(name);
             assert!(err(&v).contains(name), "faltando {name}");
