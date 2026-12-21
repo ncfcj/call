@@ -75,7 +75,7 @@ Test-Step "para a lu, vocês são amigos" ($amigos.Count -eq 1)
 $euId = $amigos[0].user.id
 
 Write-Host ""
-Write-Host "2. Clique na $lu, em 'MENSAGENS DIRETAS'." -ForegroundColor Cyan
+Write-Host "2. Clique na $lu, em 'Mensagens diretas'." -ForegroundColor Cyan
 Confirm-Step "abriu a conversa com a $lu, vazia, com a caixa 'Mensagem (Enter envia)' embaixo"
 $ws = Connect-Ws (Get-Token $lu)
 $dm = Open-Dm $lu $euId
@@ -94,7 +94,7 @@ Test-Step "a lu vê a sua resposta na conversa" ($ultima.author.id -eq $euId -an
 
 Write-Host ""
 Write-Host "3. A ordem da lista segue a última mensagem." -ForegroundColor Cyan
-Confirm-Step "em 'MENSAGENS DIRETAS', a $lu está acima do $teo (vocês acabaram de conversar)"
+Confirm-Step "em 'Mensagens diretas', a $lu está acima do $teo (vocês acabaram de conversar)"
 $r = Send-Dm $teo $euId "e aí, sumido"
 Test-Step "o teo manda uma mensagem (201)" ($r.Status -eq 201) "(status $($r.Status))"
 Confirm-Step "o $teo mandou uma mensagem e subiu para cima da $lu, com um 1 vermelho ao lado do nome"

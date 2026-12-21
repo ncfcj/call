@@ -13,6 +13,11 @@ existir.
 - Trocar o microfone ou a saída no meio da chamada vale na hora.
 - Se você entrar na chamada por outra janela ou for tirado dela, o app avisa o motivo.
 
+## 0.26.2
+
+- Textos mais fáceis de ler: os botões verde e vermelho ficaram mais escuros, o cinza dos textos atenuados ficou mais claro e os títulos das seções deixaram de ser todos em maiúsculas.
+- O canal com mensagem nova aparece em negrito, no lugar do ponto ao lado do nome.
+
 ## 0.26.1
 
 - A câmera vai na qualidade nativa da webcam, como a tela: o maior tamanho no maior fps que ela aguenta.

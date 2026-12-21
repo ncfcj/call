@@ -361,6 +361,88 @@ Com o socket do Docker, quem entra no Portainer manda no PC: senha forte, a port
 Desligar: `rm ~/call-env/portainer.ligado && docker rm -f call-portainer-1` (os dados ficam no
 volume `call_portainer`).
 
+### 3.10 O terminal do Ubuntu de outro PC da rede (SSH)
+
+O console do Portainer só entra nos contêineres. Para rodar comandos no Ubuntu do servidor (o
+`atualizar.sh`, o `nexus.sh`, um `cat ~/call-env/...`) de outro PC, use SSH. Quem entra por ele
+manda no PC, igual ao Portainer: **só chave, nunca senha**, a porta só para 192.168.15.0/24 e
+**nunca** no túnel nem no roteador. A porta é a **2222**: com o WSL espelhado, a 22 brigaria com um
+SSH do próprio Windows.
+
+1. **No outro PC** (PowerShell comum), crie a chave e copie a parte pública. Dê uma senha à chave
+   quando ela pedir: se alguém copiar o arquivo, sem a senha ele não serve. Se o PowerShell não
+   conhecer o `ssh-keygen`, falta o Cliente OpenSSH do Windows: instale num PowerShell como
+   administrador com `Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0` e abra outro
+   PowerShell.
+
+   ```powershell
+   ssh-keygen -t ed25519 -C "Nilton-Desktop"
+   Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub | Set-Clipboard
+   ```
+
+   A área de transferência é deste PC, não do servidor: leve a linha `.pub` até lá por e-mail ou
+   chat. Ela não é segredo. A outra (`id_ed25519`)
+   nunca sai deste PC.
+
+2. **No servidor, no Ubuntu**, instale o SSH, cole a chave e feche a senha:
+
+   ```bash
+   sudo apt install -y openssh-server
+   mkdir -p ~/.ssh && chmod 700 ~/.ssh
+   echo 'ssh-ed25519 AAAA... Nilton-Desktop' >> ~/.ssh/authorized_keys   # a linha inteira do .pub
+   chmod 600 ~/.ssh/authorized_keys
+   cat ~/.ssh/authorized_keys       # só as linhas ssh-ed25519, nada perdido
+   sudo tee /etc/ssh/sshd_config.d/10-call.conf >/dev/null <<EOF
+   Port 2222
+   PasswordAuthentication no
+   KbdInteractiveAuthentication no
+   PermitRootLogin no
+   AllowUsers $USER
+   EOF
+   sudo systemctl disable --now ssh.socket && sudo systemctl enable --now ssh.service
+   sudo sshd -t && sudo ss -tlnp | grep 2222
+   ```
+
+   O `sshd -t` não pode mostrar erro, e a última linha precisa mostrar o `sshd` na 2222. O
+   `ssh.service` no lugar do `ssh.socket` faz a porta valer sem truque e sobe sozinho com o WSL.
+
+3. **No servidor, no PowerShell como administrador**, libere a 2222 só para a rede de casa. Com o
+   WSL espelhado, precisa das duas regras:
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Call SSH" -Direction Inbound -Protocol TCP -LocalPort 2222 -RemoteAddress 192.168.15.0/24 -Action Allow
+   New-NetFirewallHyperVRule -Name CallSSH -DisplayName "Call SSH" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 2222 -RemoteAddresses 192.168.15.0/24 -Action Allow
+   ```
+
+4. **No outro PC**, dê um apelido ao servidor: o PowerShell abaixo cria o `%UserProfile%\.ssh\config`.
+   Troque `USUARIO` pelo usuário do Ubuntu (`whoami` no servidor):
+
+   ```powershell
+   @"
+   Host servidor
+       HostName 192.168.15.10
+       Port 2222
+       User USUARIO
+   "@ | Set-Content -Encoding ascii $env:USERPROFILE\.ssh\config
+   ```
+
+   Teste: `ssh servidor` abre o terminal do Ubuntu (na primeira vez ele pergunta se confia no
+   servidor: `yes`). Um comando só, sem abrir o terminal:
+
+   ```powershell
+   ssh servidor "cat ~/call-env/nexus-imagem"
+   ssh servidor "~/call/deploy/wsl/nexus.sh estado"
+   ```
+
+   Comandos com `sudo` pedem a senha do Ubuntu; para eles, `ssh -t servidor "sudo ..."`.
+
+Conferir que a senha está fechada, do outro PC: `ssh -o PubkeyAuthentication=no servidor` precisa
+responder `Permission denied (publickey)`, sem pedir senha.
+
+Outro PC novo: repita o passo 1 nele e acrescente a linha `.pub` dele no `authorized_keys`. Tirar
+um PC: apague a linha dele. Desligar tudo: `sudo systemctl disable --now ssh.service` e
+`Remove-NetFirewallRule -DisplayName "Call SSH"; Remove-NetFirewallHyperVRule -Name CallSSH`.
+
 ## 4. O backup do banco (issue 06)
 
 O banco mora no disco virtual do WSL: reinstalar a distro o apaga. Por isso, todo dia de madrugada,
