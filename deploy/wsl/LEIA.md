@@ -736,3 +736,10 @@ estiver numa sala do Nexus cai e precisa entrar de novo.
 Os bots rodam na rede do compose e entram pelo IP do contêiner do Nexus, então o teste mede o
 Nexus, não o caminho pela internet (esse se confere com alguém de fora de casa). O aceite da Etapa 1 do Nexus é a hora com
 5 bots **sem quadro faltando** e com a memória do Nexus estável (`docker stats call-nexus-1`).
+
+## 8. O CI da main neste PC (runners do GitHub Actions)
+
+Os jobs da `main` do Call e do Nexus podem rodar aqui em vez de nos runners do GitHub: um runner
+no Ubuntu do WSL e outro no Windows, para cada repositório. O passo a passo está em
+[`deploy/runner/LEIA.md`](../runner/LEIA.md). Antes, suba a memória do WSL (seção 2.4): compilar o
+Call pede mais que 4 GB.

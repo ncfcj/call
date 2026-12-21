@@ -22,11 +22,15 @@ env:
   CARGO_TERM_COLOR: always
   DATABASE_URL: postgres://call:call@localhost:5432/call
 
+# Onde roda: PRs sempre nos runners do GitHub. A main (push, agendamento ou à mão) roda no runner
+# do servidor de casa quando a variável RUNNER_CASA do repositório vale "sim" (Settings → Secrets
+# and variables → Actions → Variables); sem ela, ou com outro valor, volta para o GitHub. Assim um
+# PR de fora nunca chega ao servidor. Veja deploy/runner/LEIA.md.
 jobs:
   # Formatação e análise estática (clippy com as regras de [workspace.lints]). O app do navegador
   # (web/, alvo wasm32) saiu do CI em 12/12/2026: o foco é o desktop.
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_CASA == 'sim' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","casa"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -38,6 +42,8 @@ jobs:
           chave: ${{ secrets.NEXUS_SSH }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Cabeçalhos do glib (o libwebrtc do app desktop compila contra eles)
+        # No runner de casa eles já vêm instalados (deploy/runner/instalar-linux.sh), sem sudo.
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev libasound2-dev
       - run: cargo fmt --all --check
       - name: Novidades da versão no CHANGELOG.md (a release precisa delas)
@@ -50,7 +56,7 @@ jobs:
 
   # Todos os testes (unitários e de integração com Postgres) precisam passar. Mede a cobertura.
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_CASA == 'sim' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","casa"]') || 'ubuntu-latest' }}
     services:
       postgres:
         # Espelho da AWS da imagem oficial: o Docker Hub recusa (429) os downloads anônimos do CI.
@@ -80,6 +86,8 @@ jobs:
         with:
           tool: cargo-llvm-cov
       - name: Cabeçalhos do glib (o libwebrtc do app desktop compila contra eles)
+        # No runner de casa eles já vêm instalados (deploy/runner/instalar-linux.sh), sem sudo.
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev libasound2-dev
       - name: Testes com cobertura
         run: cargo llvm-cov --workspace --lcov --output-path lcov.info
@@ -98,7 +106,7 @@ jobs:
 
   # Dependências: vulnerabilidades conhecidas (RustSec), licenças, crates banidos e origens.
   supply-chain:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_CASA == 'sim' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","casa"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       # Direto no runner: o contêiner do cargo-deny-action não instala a toolchain que o
@@ -115,7 +123,7 @@ jobs:
   # Teste de mutação: muda o código de propósito e exige que algum teste falhe.
   # Em PRs, só nas linhas alteradas; no agendamento semanal, no workspace inteiro.
   mutation:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_CASA == 'sim' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","casa"]') || 'ubuntu-latest' }}
     timeout-minutes: 90
     services:
       postgres:
@@ -147,6 +155,8 @@ jobs:
         with:
           tool: cargo-mutants
       - name: Cabeçalhos do glib (o libwebrtc do app desktop compila contra eles)
+        # No runner de casa eles já vêm instalados (deploy/runner/instalar-linux.sh), sem sudo.
+        if: runner.environment == 'github-hosted'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev libasound2-dev
       - name: Mutação nas linhas alteradas pelo PR
         if: github.event_name == 'pull_request'
@@ -180,7 +190,7 @@ jobs:
   ci-ok:
     if: always()
     needs: [lint, test, supply-chain, mutation]
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_CASA == 'sim' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","casa"]') || 'ubuntu-latest' }}
     steps:
       - name: Todos os portões passaram
         run: |
