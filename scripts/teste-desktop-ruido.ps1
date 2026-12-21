@@ -1,7 +1,7 @@
 ﻿# Teste do cancelamento de ruído (issue 02 de .scratch\cancelamento-de-ruido): os modos Desligado,
 # Padrão e Avançado na aba Áudio, trocados no meio da chamada.
 #
-# Uso (por padrão contra a produção, que tem o LiveKit):
+# Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-ruido.ps1
 #
 # Precisa de alguém ouvindo no mesmo canal de voz (a web no celular, ou outra pessoa), de fone.

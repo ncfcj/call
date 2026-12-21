@@ -41,10 +41,7 @@ confere "a senha do papel call foi para a DATABASE_URL" \
     'grep -q "^DATABASE_URL=postgres://call:$(sed -n "s/^CALL_DB_PASSWORD=//p" "$CALL_ENV_DIR/db.env")@db:5432/call$" "$CALL_ENV_DIR/call.env"'
 
 echo "2. com valores de teste, instalar.sh sobe tudo"
-sed -i -e 's|^LIVEKIT_URL=PREENCHA|LIVEKIT_URL=ws://localhost:7880|' \
-    -e 's|^LIVEKIT_API_KEY=PREENCHA|LIVEKIT_API_KEY=devkey|' \
-    -e 's|^LIVEKIT_API_SECRET=PREENCHA|LIVEKIT_API_SECRET=secret|' \
-    -e 's|^SIGNUP_CODE=PREENCHA|SIGNUP_CODE=codigo-de-teste-123456|' "$CALL_ENV_DIR/call.env"
+sed -i -e 's|^SIGNUP_CODE=PREENCHA|SIGNUP_CODE=codigo-de-teste-123456|' "$CALL_ENV_DIR/call.env"
 "$wsl/instalar.sh" </dev/null
 rc=$?
 confere "instalar.sh termina bem" '[[ $rc -eq 0 ]]'

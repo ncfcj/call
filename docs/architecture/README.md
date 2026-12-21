@@ -14,6 +14,6 @@ um diagrama desatualizado engana mais do que a falta dele.
 | [07-websocket.md](07-websocket.md) | Ticket, eventos, inscrição por servidor, presença e o hub de fan-out |
 | [08-client.md](08-client.md) | Sessão no client, reconexão com backoff, histórico e as telas |
 | [../qualidade.md](../qualidade.md) | Portões do CI: análise estática, testes, mutação e dependências |
-| [09-voz.md](09-voz.md) | Token de voz, ponte com o `livekit-client` e a chamada no client (Fase 2, em andamento) |
+| [09-voz.md](09-voz.md) | Voz, tela e câmera pelo Nexus: o token, a sinalização, quem está em cada canal e a chamada no app |
 
-A visão geral do MVP, com o LiveKit e a hospedagem, está no `Plano de MVP.md`.
+A visão geral do MVP e a hospedagem estão no `Plano de MVP.md` (a voz saiu do LiveKit para o Nexus em 12/2026).

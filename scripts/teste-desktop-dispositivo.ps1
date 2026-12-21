@@ -1,7 +1,7 @@
 ﻿# Teste da issue 07 (desktop-ajustes): o microfone e a saída salvos funcionam ao entrar na voz, sem
 # precisar trocar e destrocar nas Configurações.
 #
-# Uso (por padrão contra a produção, que tem o LiveKit):
+# Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-dispositivo.ps1
 #
 # Precisa de alguém no mesmo canal de voz (a web no celular, ou outra pessoa) para ouvir você e

@@ -1,10 +1,10 @@
 #!/bin/bash
-# O Nexus no PC: a mídia própria que vai substituir o LiveKit (repositório ncfcj/nexus). Roda ao
-# lado do LiveKit, com portas próprias, enquanto o desktop não usa o Nexus. Guia: LEIA.md, seção 7.
+# O Nexus no PC: a mídia própria do Call, com a voz, a tela e a câmera (repositório ncfcj/nexus).
+# Guia: LEIA.md, seção 7.
 # Uso: deploy/wsl/nexus.sh ligar | estado | teste [minutos] [bots] | atualizar <commit>
 #
 #   ligar   gera o segredo na primeira vez (~/call-env/nexus.env), põe NEXUS_URL e NEXUS_SEGREDO no
-#           call.env, sobe o Nexus e recria o server. Pode rodar de novo. Não mexe no LiveKit.
+#           call.env, sobe o Nexus (e o painel da voz) e recria o server. Pode rodar de novo.
 #   estado  mostra o contêiner e as métricas do Nexus.
 #   atualizar  troca o Nexus pela imagem de um commit (ghcr.io/ncfcj/nexus-sfu:sha-xxxxxxx) e volta
 #           para a anterior se a nova não ficar saudável. O deploy-github.sh chama este a cada
@@ -95,7 +95,7 @@ ligar() {
         define NEXUS_SEGREDO "$segredo"
         recria_server
     fi
-    echo "Nexus ligado: o server entrega $url no token do Nexus. O LiveKit continua igual."
+    echo "Nexus ligado: o server entrega $url no token do Nexus."
     echo "Precisa, fora daqui: ${CALL_NEXUS_UDP:-7892}/UDP aberta no roteador e nos firewalls para"
     echo "este PC (LEIA.md, seção 7). O túnel não muda: a sinalização passa pelo server."
 }

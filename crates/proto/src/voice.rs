@@ -1,19 +1,20 @@
-//! Voz: o token para entrar numa sala do LiveKit.
+//! Voz: o token para entrar numa sala do Nexus.
 //!
-//! O áudio nunca passa pelo call-server. O client pede um token (`POST
-//! /channels/{id}/voice/token`) e conecta direto ao LiveKit com ele. A sala do LiveKit tem o
-//! nome do id do canal de voz, e a identidade do participante é o id do usuário.
+//! A mídia nunca passa pelo call-server. O app pede um token (`POST
+//! /channels/{id}/voice/nexus-token`) e abre a sinalização com ele (o server a repassa ao Nexus);
+//! a mídia vai direto ao Nexus. A sala tem o nome do id do canal de voz, e a identidade do
+//! participante é o id do usuário.
 
 use serde::{Deserialize, Serialize};
 
 use crate::{ChannelId, GuildId, SoundId, UserId};
 
-/// Resposta de `POST /channels/{id}/voice/token`.
+/// Resposta de `POST /channels/{id}/voice/nexus-token`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceTokenResponse {
-    /// URL WebSocket do LiveKit (`ws://` em desenvolvimento, `wss://` em produção).
+    /// URL WebSocket da sinalização (`ws://` em desenvolvimento, `wss://` em produção).
     pub url: String,
-    /// JWT do LiveKit. Vale só para entrar: depois de conectado, o LiveKit renova sozinho.
+    /// JWT do Nexus. Vale só para entrar: a sala não pede de novo depois de conectado.
     pub token: String,
     /// Segundos até o token deixar de servir para entrar.
     pub expires_in: u64,

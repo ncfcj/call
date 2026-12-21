@@ -1,7 +1,7 @@
 ﻿# Teste do limiar do microfone (issues 01 e 02 de .scratch\limiar-do-microfone): o modo de entrada
 # na aba Áudio, a barra de sensibilidade com o medidor e o "Testar microfone".
 #
-# Uso (por padrão contra a produção, que tem o LiveKit):
+# Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-limiar.ps1
 #
 # A primeira parte é sozinho, com fone. A segunda precisa de alguém ouvindo no mesmo canal de voz

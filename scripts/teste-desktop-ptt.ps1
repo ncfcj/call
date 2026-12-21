@@ -1,6 +1,6 @@
 ﻿# Teste da etapa 4f: Push-to-Talk no app desktop, numa chamada com a web.
 #
-# Uso (por padrão contra a produção, que tem o LiveKit):
+# Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-ptt.ps1
 #
 # Precisa de alguém (ou de você mesmo, no celular) na web, no mesmo canal de voz, para ouvir

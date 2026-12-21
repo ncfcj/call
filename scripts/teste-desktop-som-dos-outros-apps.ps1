@@ -1,7 +1,7 @@
 ﻿# Teste do som dos outros apps (issues 13 e 14 de .scratch\desktop-ajustes): na chamada, o Windows não
 # abaixa o jogo e a música, mesmo com "Atividade de comunicação" no padrão (reduzir 80%).
 #
-# Uso (por padrão contra a produção, que tem o LiveKit):
+# Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-som-dos-outros-apps.ps1
 #
 # Precisa de alguém no mesmo canal de voz (a web no celular, ou outra pessoa).

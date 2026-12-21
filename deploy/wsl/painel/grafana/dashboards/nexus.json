@@ -1,9 +1,9 @@
 {
-  "uid": "call-livekit",
-  "title": "Call — voz (LiveKit)",
+  "uid": "call-nexus",
+  "title": "Call — voz (Nexus)",
   "tags": [
     "call",
-    "livekit"
+    "nexus"
   ],
   "timezone": "browser",
   "refresh": "10s",
@@ -46,7 +46,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(livekit_room_total)",
+          "expr": "sum(nexus_salas)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -87,7 +87,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(livekit_participant_total)",
+          "expr": "sum(nexus_participantes)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -98,7 +98,7 @@
     },
     {
       "type": "stat",
-      "title": "Faixas publicadas",
+      "title": "Entradas (24 h)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -128,7 +128,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(livekit_track_published_total)",
+          "expr": "sum(increase(nexus_entradas_total[24h]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -139,7 +139,7 @@
     },
     {
       "type": "stat",
-      "title": "CPU do LiveKit",
+      "title": "Mídia enviada",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -152,7 +152,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit",
+          "unit": "bps",
           "noValue": "0"
         },
         "overrides": []
@@ -169,7 +169,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "rate(process_cpu_seconds_total{job=\"livekit\"}[1m])",
+          "expr": "sum(rate(nexus_udp_bytes_enviados_total[1m])) * 8",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -180,7 +180,7 @@
     },
     {
       "type": "stat",
-      "title": "Memória do LiveKit",
+      "title": "Quadros de vídeo por segundo",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -193,7 +193,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "bytes",
+          "unit": "short",
           "noValue": "0"
         },
         "overrides": []
@@ -210,7 +210,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "process_resident_memory_bytes{job=\"livekit\"}",
+          "expr": "sum(rate(nexus_quadros_repassados_total[1m]))",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -221,7 +221,7 @@
     },
     {
       "type": "stat",
-      "title": "LiveKit no ar",
+      "title": "Nexus no ar",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -235,22 +235,7 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "0",
-          "mappings": [
-            {
-              "type": "value",
-              "options": {
-                "0": {
-                  "text": "fora",
-                  "color": "red"
-                },
-                "1": {
-                  "text": "sim",
-                  "color": "green"
-                }
-              }
-            }
-          ]
+          "noValue": "0"
         },
         "overrides": []
       },
@@ -266,7 +251,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "up{job=\"livekit\"}",
+          "expr": "up{job=\"nexus\"}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -278,7 +263,6 @@
     {
       "type": "timeseries",
       "title": "Salas e pessoas",
-      "description": "",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -291,10 +275,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "custom": {
-            "fillOpacity": 10
-          }
+          "unit": "short"
         },
         "overrides": []
       },
@@ -310,7 +291,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(livekit_room_total) or vector(0)",
+          "expr": "sum(nexus_salas) or vector(0)",
           "legendFormat": "salas",
           "datasource": {
             "type": "prometheus",
@@ -319,7 +300,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum(livekit_participant_total) or vector(0)",
+          "expr": "sum(nexus_participantes) or vector(0)",
           "legendFormat": "pessoas",
           "datasource": {
             "type": "prometheus",
@@ -331,8 +312,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Faixas",
-      "description": "",
+      "title": "Tráfego de mídia",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -345,10 +325,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "custom": {
-            "fillOpacity": 10
-          }
+          "unit": "bps"
         },
         "overrides": []
       },
@@ -364,8 +341,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (kind) (livekit_track_published_total)",
-          "legendFormat": "publicadas {{kind}}",
+          "expr": "sum(rate(nexus_udp_bytes_recebidos_total[1m])) * 8",
+          "legendFormat": "recebido",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -373,8 +350,8 @@
         },
         {
           "refId": "B",
-          "expr": "sum by (kind) (livekit_track_subscribed_total)",
-          "legendFormat": "assinadas {{kind}}",
+          "expr": "sum(rate(nexus_udp_bytes_enviados_total[1m])) * 8",
+          "legendFormat": "enviado",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -385,8 +362,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Tráfego de mídia",
-      "description": "Bits por segundo que entram (incoming) e saem (outgoing) do LiveKit. A saída pesa na banda de subida de casa.",
+      "title": "Pacotes por segundo",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -399,10 +375,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "bps",
-          "custom": {
-            "fillOpacity": 10
-          }
+          "unit": "pps"
         },
         "overrides": []
       },
@@ -418,8 +391,35 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (direction) (rate(livekit_packet_bytes[1m])) * 8",
-          "legendFormat": "{{direction}}",
+          "expr": "sum(rate(nexus_udp_pacotes_recebidos_total[1m]))",
+          "legendFormat": "recebidos",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(nexus_udp_pacotes_enviados_total[1m]))",
+          "legendFormat": "enviados",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(nexus_udp_pacotes_ignorados_total[1m]))",
+          "legendFormat": "ignorados",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rate(nexus_udp_envios_falhos_total[1m]))",
+          "legendFormat": "envios falhos",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -430,8 +430,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Pacotes por segundo",
-      "description": "",
+      "title": "Vídeo",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -444,10 +443,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "pps",
-          "custom": {
-            "fillOpacity": 10
-          }
+          "unit": "short"
         },
         "overrides": []
       },
@@ -463,8 +459,17 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (direction) (rate(livekit_packet_total[1m]))",
-          "legendFormat": "{{direction}}",
+          "expr": "sum(rate(nexus_quadros_repassados_total[1m]))",
+          "legendFormat": "quadros repassados/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(nexus_pedidos_de_quadro_chave_total[1m]))",
+          "legendFormat": "pedidos de quadro-chave/s",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -475,8 +480,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Perda e retransmissão",
-      "description": "NACK: pedidos de pacote perdido. Subindo junto com reclamações de voz picotada, a rede está perdendo pacotes.",
+      "title": "Tokens recusados",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -489,10 +493,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "custom": {
-            "fillOpacity": 10
-          }
+          "unit": "short"
         },
         "overrides": []
       },
@@ -508,17 +509,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (direction) (rate(livekit_nack_total[1m]))",
-          "legendFormat": "NACK {{direction}}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "sum(rate(livekit_pli_total[1m]))",
-          "legendFormat": "PLI",
+          "expr": "sum(increase(nexus_tokens_recusados_total[5m]))",
+          "legendFormat": "em 5 min",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -526,51 +518,6 @@
         }
       ],
       "id": 11
-    },
-    {
-      "type": "timeseries",
-      "title": "Qualidade da conexão (média)",
-      "description": "Nota de qualidade que o LiveKit dá às conexões (de 1 a 5, maior é melhor).",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 20,
-        "w": 12,
-        "h": 8
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "fillOpacity": 10
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "multi"
-        }
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "sum(rate(livekit_quality_score_sum[5m])) / sum(rate(livekit_quality_score_count[5m]))",
-          "legendFormat": "nota",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ],
-      "id": 12
     }
   ]
 }

@@ -1,7 +1,7 @@
 ﻿# Teste da issue 08 (desktop-ajustes): a janela do app tem um tamanho mínimo (960×600) em que
 # tudo continua visível.
 #
-# Uso (por padrão contra a produção, que tem o LiveKit):
+# Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-janela.ps1
 
 param([string]$Api = "https://callserver.com.br")

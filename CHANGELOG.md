@@ -5,6 +5,14 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.27.0
+
+- A voz, a tela e a câmera passam a ir só pelo Nexus: a opção do LiveKit saiu de Configurações > Voz.
+- A captura da tela ficou mais leve: a imagem é convertida e reduzida na placa de vídeo.
+- Você só baixa a tela de quem está assistindo, o que economiza a sua internet.
+- Trocar o microfone ou a saída no meio da chamada vale na hora.
+- Se você entrar na chamada por outra janela ou for tirado dela, o app avisa o motivo.
+
 ## 0.26.1
 
 - A câmera vai na qualidade nativa da webcam, como a tela: o maior tamanho no maior fps que ela aguenta.

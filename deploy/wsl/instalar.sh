@@ -71,32 +71,10 @@ grava() {
 }
 falta() { grep -q "^$1=PREENCHA$" "$CALL_ENV_DIR/call.env"; }
 
-# $1 chave, $2 pergunta, $3 "secreto" para não ecoar, $4 regex de validação, $5 explicação.
-pergunta() {
-    local valor
-    falta "$1" || return 0
-    while true; do
-        if [[ $3 == secreto ]]; then
-            read -rsp "$2: " valor
-            echo
-        else
-            read -rp "$2: " valor
-        fi
-        [[ $valor =~ $4 ]] && break
-        echo "  $5" >&2
-    done
-    grava "$1" "$valor"
-}
-
 if [[ -n $perguntar ]] && grep -q '=PREENCHA$' "$CALL_ENV_DIR/call.env"; then
     echo
-    echo "Os valores do call.env. Os do LiveKit estão no painel do LiveKit Cloud (Settings → Keys) ou"
-    echo "no Render (o serviço → Environment). Os marcados como secretos não aparecem enquanto digita."
-    pergunta LIVEKIT_URL "URL do LiveKit (wss://...)" '' '^wss?://[^[:space:]]+$' \
-        "Precisa começar com wss:// (ou ws://)."
-    pergunta LIVEKIT_API_KEY "LIVEKIT_API_KEY" '' '^[^[:space:]]+$' "Não pode ficar vazio nem ter espaço."
-    pergunta LIVEKIT_API_SECRET "LIVEKIT_API_SECRET (secreto)" secreto '^[^[:space:]]+$' \
-        "Não pode ficar vazio nem ter espaço."
+    echo "Os valores do call.env. Os marcados como secretos não aparecem enquanto digita. A voz (o"
+    echo "Nexus) entra depois, pelo nexus.sh (LEIA.md, seção 7)."
     if falta SIGNUP_CODE; then
         read -rsp "SIGNUP_CODE, o código para criar conta (secreto; Enter gera um): " codigo
         echo

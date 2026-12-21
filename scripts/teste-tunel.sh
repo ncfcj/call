@@ -44,9 +44,10 @@ saida=$(cd "$wsl" && COMPOSE_PROFILES=tunel timeout 60 docker compose run --rm -
 confere "reclama do token, sem pedir login" \
     'grep -qi "token" <<<"$saida" && ! grep -qi "cert.pem" <<<"$saida"'
 
-echo "4. com tunnel.env e livekit.env, os dois perfis"
-touch "$CALL_ENV_DIR/livekit.env"
-confere "cloudflared, db, livekit e server" '[[ $(servicos) == "cloudflared db livekit server " ]]'
+echo "4. com tunnel.env e nexus.env, os dois perfis (o Nexus com o painel)"
+touch "$CALL_ENV_DIR/nexus.env"
+confere "cloudflared, db, grafana, nexus, prometheus e server" \
+    '[[ $(servicos) == "cloudflared db grafana nexus prometheus server " ]]'
 
 echo
 if ((falhas)); then
