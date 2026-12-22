@@ -43,7 +43,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::{
     mic_cleaner::{Cleaner, FarEnd},
     nexus_screen::Watcher,
-    remote::{self, Guest, Host, News},
+    remote::{self, Grant, Guest, Host, News},
     voice::{Event, Prefs, stream_volume_key},
 };
 
@@ -323,19 +323,15 @@ impl Room {
     /// Deixa `guest` controlar o `monitor` compartilhado. O corte abre antes de a permissão
     /// sair: se ele falhar, o pedido é recusado. Espera a faixa abrir: não chame na thread da
     /// janela.
-    pub fn allow_control(
-        self: &Arc<Self>,
-        guest: ParticipanteId,
-        name: &str,
-        monitor: u64,
-    ) -> Result<(), String> {
+    pub fn allow_control(self: &Arc<Self>, grant: &Grant) -> Result<(), String> {
+        let guest = grant.guest;
         let room = Arc::downgrade(self);
         let on_cut = move || {
             if let Some(room) = room.upgrade() {
                 room.take_back();
             }
         };
-        match Host::start(guest, name, monitor, on_cut) {
+        match Host::grant(grant, on_cut) {
             Ok(host) => {
                 if let Ok(mut slot) = self.shared.host.lock() {
                     *slot = Some(host);
@@ -483,6 +479,9 @@ pub async fn connect(
 fn start_guest(host: ParticipanteId, controlador: Controlador) -> Arc<Guest> {
     let guest = Arc::new(Guest::new(host, Box::new(move |acao| controlador.agir(acao))));
     let weak = Arc::downgrade(&guest);
+    // Abrir o gancho espera a thread dele: fora da tarefa da sala, que leva a voz.
+    let keys = guest.clone();
+    tokio::task::spawn_blocking(move || keys.listen_keys());
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(remote::MOVE_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

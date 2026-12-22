@@ -34,7 +34,7 @@ Uma pessoa controla por vez. Um pedido com outra pessoa no controle avisa que es
 | | O quê |
 | --- | --- |
 | **Primeira versão** | Pedir, permitir e cortar; mouse (mover, clicar, arrastar, rolar) e teclado; a faixa e o atalho do host; aviso nas janelas que não dá para controlar |
-| **Segunda versão** | Área de transferência de texto; cursor desenhado no convidado, sem o atraso do vídeo; reabrir o Call como administrador, para controlar janelas de administrador |
+| **Segunda versão** | Área de transferência de texto; cursor desenhado no convidado, sem o atraso do vídeo |
 | **Fora, sem data** | Acesso sem ninguém no host, transferência de arquivos, controlar o UAC e a tela de bloqueio, controlar só uma janela, gamepad (é o `jogo-remoto`) |
 
 ## Regras de segurança
@@ -49,8 +49,9 @@ desligar:
 - A identidade vem da conexão: o Nexus carimba o remetente. O que o convidado escrever sobre si na
   mensagem é ignorado.
 - **O convidado não mexe no próprio Call do host.** Clique e rolagem sobre uma janela do Call são
-  descartados, e um arrasto não entra nela; tecla com o Call em primeiro plano, também. Assim ele
-  não aceita pedidos nem escreve em nome do host pelo app. O mouse olha só a janela sob o cursor:
+  descartados, e um arrasto não entra nela. A moldura fica livre (mover, redimensionar, minimizar),
+  para tirar a janela da frente; o X, não. Com o Call em primeiro plano, só passam as teclas que
+  levam para fora dele (Windows, Alt+Tab, Ctrl+Esc, Ctrl+Shift+Esc). Assim ele não aceita pedidos nem escreve em nome do host pelo app. O mouse olha só a janela sob o cursor:
   o host acabou de clicar em Permitir, então o Call sempre começa em primeiro plano.
 - O corte vive no host, numa thread própria: funciona com a rede caída ou a janela do Call travada.
   Se o atalho não puder ser registrado (outro programa já o usa), o controle não começa e o app
@@ -184,6 +185,21 @@ Regressão: sem ninguém controlando, nenhum gancho existe e a CPU da tela e do 
 - **Alcance da primeira versão:** com o host presente, que permite cada vez, e sem janelas de
   administrador. O instalador não muda. Janelas de administrador e o acesso sem ninguém no
   computador podem entrar depois.
+
+## Decisões do Nilton (22/12/2026), depois do primeiro teste
+
+- O convidado move a janela do Call do host.
+- Permitir em verde e Recusar em vermelho.
+- Atalhos como Ctrl+Shift+Esc vão para o computador controlado: pelo teclado ou pelo menu de atalhos.
+- O host pode incluir os **programas de administrador** em cada permissão. O Call abre um ajudante
+  como administrador, com a confirmação do Windows, só para aquele controle; o app em si não muda de
+  nível e a chamada não cai (`desktop/src/remote/admin.rs`).
+- Oferecer o controle abre uma pergunta no host, com o que isso permite, e outra no convidado. O
+  aceite começa na hora: o host já permitiu ao oferecer.
+
+O UAC e a tela de bloqueio continuam fora: ficam numa área separada do Windows, e quem está no
+computador responde. Para abrir algo como administrador sem o UAC, o convidado usa o Gerenciador de
+Tarefas (Executar nova tarefa, com privilégios de administrador).
 
 ## Propostas que ele ainda pode mudar
 

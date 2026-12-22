@@ -1,16 +1,22 @@
-//! O lado do Windows do host: o mouse pelo `SendInput` ([`Pc`]) e a faixa "está controlando" com
-//! o corte ([`Strip`]).
+//! O lado do Windows: no host, o mouse e o teclado pelo `SendInput` ([`Pc`]), a faixa "está
+//! controlando" com o corte ([`Strip`]) e o ajudante de administrador ([`admin`]); no convidado, o
+//! gancho do teclado ([`Keyboard`]).
 //!
 //! A faixa é uma janela do Win32 com thread própria, e não do iced: ela continua respondendo com a
 //! janela do Call travada ou minimizada. O atalho e o gancho que percebe o mouse do host são da
 //! mesma thread, e existem só enquanto alguém controla.
 #![allow(unsafe_code, reason = "o mouse, a faixa e o atalho só existem no Win32")]
 
+#[path = "admin.rs"]
+mod admin;
+
 use std::{
     cell::OnceCell,
-    sync::{Arc, mpsc},
-    time::Duration,
+    sync::{Arc, Weak, mpsc},
+    time::{Duration, Instant},
 };
+
+pub use admin::{elevate, help};
 
 use nexus_cliente::{Botao, Posicao};
 use windows::{
@@ -22,38 +28,53 @@ use windows::{
             EndPaint, FW_SEMIBOLD, FillRect, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
             PAINTSTRUCT, ScreenToClient, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
         },
-        System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentProcessId},
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Threading::{GetCurrentProcessId, GetCurrentThreadId},
+        },
         UI::{
             HiDpi::{
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
                 SetThreadDpiAwarenessContext,
             },
             Input::KeyboardAndMouse::{
-                INPUT, INPUT_0, INPUT_MOUSE, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
-                MOUSE_EVENT_FLAGS, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
-                MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
+                INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+                KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC_EX,
+                MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOUSE_EVENT_FLAGS,
+                MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+                MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
                 MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
-                MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, RegisterHotKey,
-                SendInput, UnregisterHotKey, VK_F11,
+                MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyW,
+                RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_F11, VK_NUMLOCK,
+                VK_PACKET, VK_PAUSE, VK_RSHIFT,
             },
             WindowsAndMessaging::{
                 CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-                GetClientRect, GetMessageW, GetSystemMetrics, GetWindowThreadProcessId, HHOOK,
-                HTCAPTION, HTCLIENT, HWND_TOPMOST, IDC_ARROW, LLMHF_INJECTED, LoadCursorW, MSG,
-                MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage, RegisterClassExW,
-                SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN,
-                SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-                SetTimer, SetWindowPos, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL,
-                WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDOWN,
-                WM_NCHITTEST, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-                WS_EX_TOPMOST, WS_POPUP, WindowFromPoint, XBUTTON1, XBUTTON2,
+                GetClassNameW, GetClientRect, GetForegroundWindow, GetMessageW, GetShellWindow,
+                GetSystemMetrics, GetWindowThreadProcessId, HHOOK, HTBOTTOMRIGHT, HTCAPTION,
+                HTCLIENT, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HWND_TOPMOST, IDC_ARROW,
+                KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, LLMHF_INJECTED,
+                LoadCursorW, MSG, MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage,
+                PostThreadMessageW, RegisterClassExW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+                SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW,
+                SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW,
+                UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WM_APP,
+                WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDOWN, WM_NCHITTEST, WM_PAINT, WM_QUIT,
+                WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                WindowFromPoint, XBUTTON1, XBUTTON2,
             },
         },
     },
-    core::w,
+    core::{PCWSTR, w},
 };
 
-use super::{CUT_KEYS, Mouse, Pixels, Shared, absolute, pixel};
+use super::{CUT_KEYS, Guest, Input, Key, Pixels, Shared, Under, absolute, pixel};
+
+/// Vai em tudo que o app injeta: o gancho do convidado não devolve o que veio do outro lado.
+const OURS: usize = 0x4341_4C4C;
+/// A classe da janela da faixa.
+const STRIP_CLASS: PCWSTR = w!("CallControleRemoto");
 
 /// A largura e a altura da faixa, e a largura do botão, em 100% de escala.
 const WIDTH: i32 = 620;
@@ -81,14 +102,30 @@ fn pixels(r: RECT) -> Pixels {
 
 // --- O mouse -------------------------------------------------------------------------------------
 
-/// O mouse deste computador, preso ao monitor compartilhado.
+/// O mouse e o teclado deste computador; o mouse, preso ao monitor compartilhado.
 pub struct Pc {
     monitor: u64,
+    /// O processo do Call. No ajudante de administrador, é outro processo.
+    app: u32,
 }
 
 impl Pc {
-    pub fn new(monitor: u64) -> Self {
-        Self { monitor }
+    pub fn new(monitor: u64, app: u32) -> Self {
+        Self { monitor, app }
+    }
+
+    /// A pessoa acabou de clicar em Permitir: o Call sai do primeiro plano, senão as teclas do
+    /// convidado seriam para ele, e descartadas.
+    pub fn leave_call(&self) {
+        if self.call_focused() {
+            let _ = unsafe { SetForegroundWindow(GetShellWindow()) };
+        }
+    }
+
+    /// Se a janela é do Call ou do ajudante dele.
+    fn is_call(&self, window: HWND) -> bool {
+        let process = process_of(window);
+        process == self.app || process == unsafe { GetCurrentProcessId() }
     }
 
     fn pixel(&self, at: Posicao) -> Option<(i32, i32)> {
@@ -111,6 +148,43 @@ impl Pc {
     }
 }
 
+fn process_of(window: HWND) -> u32 {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) };
+    process
+}
+
+/// A parte da janela do Call em `p`. Sem resposta dela, vale como o conteúdo.
+fn part_of_call(window: HWND, p: POINT) -> Under {
+    let mut name = [0; 32];
+    let len = unsafe { GetClassNameW(window, &mut name) };
+    let len = usize::try_from(len).unwrap_or(0);
+    if len == 0 || name[..len] == *unsafe { STRIP_CLASS.as_wide() } {
+        return Under::Call;
+    }
+    let at = LPARAM(isize::try_from((p.y & 0xFFFF) << 16 | (p.x & 0xFFFF)).unwrap_or(0));
+    let mut hit = 0;
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            window,
+            WM_NCHITTEST,
+            WPARAM(0),
+            at,
+            SMTO_ABORTIFHUNG,
+            50,
+            Some(&raw mut hit),
+        )
+    };
+    let hit = u32::try_from(hit).unwrap_or(0);
+    let border = (HTLEFT..=HTBOTTOMRIGHT).contains(&hit);
+    match hit {
+        _ if sent.0 == 0 => Under::Call,
+        HTCAPTION | HTMINBUTTON | HTMAXBUTTON => Under::Frame,
+        _ if border => Under::Frame,
+        _ => Under::Call,
+    }
+}
+
 fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
     let mi = MOUSEINPUT {
         dx,
@@ -118,7 +192,7 @@ fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
         mouseData: data.cast_unsigned(),
         dwFlags: flags,
         time: 0,
-        dwExtraInfo: 0,
+        dwExtraInfo: OURS,
     };
     INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } }
 }
@@ -129,21 +203,41 @@ fn send(inputs: &[INPUT]) {
     let sent = unsafe { SendInput(inputs, size) };
     if sent as usize != inputs.len() {
         let err = windows::core::Error::from_thread();
-        log::warn!("controle remoto: o Windows recusou o mouse ({err})");
+        log::warn!("controle remoto: o Windows recusou o comando ({err})");
     }
 }
 
-impl Mouse for Pc {
-    fn allowed(&self, at: Posicao) -> bool {
+impl Input for Pc {
+    fn under(&self, at: Posicao) -> Under {
         // As coordenadas valem para a escala real de cada monitor. É por thread, e barato.
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        let Some((x, y)) = self.pixel(at) else { return false };
-        let mut process = 0;
-        unsafe {
-            let window = WindowFromPoint(POINT { x, y });
-            GetWindowThreadProcessId(window, Some(&raw mut process));
-            process != GetCurrentProcessId()
+        // Sem o monitor, nada é aplicado.
+        let Some((x, y)) = self.pixel(at) else { return Under::Call };
+        let p = POINT { x, y };
+        let window = unsafe { WindowFromPoint(p) };
+        if self.is_call(window) { part_of_call(window, p) } else { Under::Other }
+    }
+
+    fn call_focused(&self) -> bool {
+        self.is_call(unsafe { GetForegroundWindow() })
+    }
+
+    fn key(&mut self, key: Key, down: bool) {
+        let mut flags: KEYBD_EVENT_FLAGS = KEYEVENTF_SCANCODE;
+        if key.extended {
+            flags |= KEYEVENTF_EXTENDEDKEY;
         }
+        if !down {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        let ki = KEYBDINPUT {
+            wVk: VIRTUAL_KEY(0),
+            wScan: key.code,
+            dwFlags: flags,
+            time: 0,
+            dwExtraInfo: OURS,
+        };
+        send(&[INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }]);
     }
 
     fn go(&mut self, at: Posicao) {
@@ -241,7 +335,7 @@ fn strip_thread(state: State, monitor: u64, opened: &mpsc::Sender<Result<isize, 
     STATE.with(|s| {
         let _ = s.set(state);
     });
-    let (window, hook) = match open_window(monitor) {
+    let (window, hooks) = match open_window(monitor) {
         Ok(open) => open,
         Err(err) => {
             let _ = opened.send(Err(err));
@@ -256,11 +350,13 @@ fn strip_thread(state: State, monitor: u64, opened: &mpsc::Sender<Result<isize, 
     while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.0 > 0 {
         unsafe { DispatchMessageW(&raw const msg) };
     }
-    let _ = unsafe { UnhookWindowsHookEx(hook) };
+    for hook in hooks {
+        let _ = unsafe { UnhookWindowsHookEx(hook) };
+    }
 }
 
-/// A janela, o atalho e o gancho, nessa ordem; ela só aparece com os três prontos.
-fn open_window(monitor: u64) -> Result<(HWND, HHOOK), String> {
+/// A janela, o atalho e os ganchos, nessa ordem; ela só aparece com todos prontos.
+fn open_window(monitor: u64) -> Result<(HWND, [HHOOK; 2]), String> {
     let failed = |what: &str| {
         let what = what.to_owned();
         move |err: windows::core::Error| format!("{what} ({err})")
@@ -284,7 +380,7 @@ fn open_window(monitor: u64) -> Result<(HWND, HHOOK), String> {
             lpfnWndProc: Some(strip_proc),
             hInstance: module,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            lpszClassName: w!("CallControleRemoto"),
+            lpszClassName: STRIP_CLASS,
             ..WNDCLASSEXW::default()
         };
         // Da segunda vez em diante a classe já existe: o `CreateWindowExW` diz se falta algo.
@@ -292,7 +388,7 @@ fn open_window(monitor: u64) -> Result<(HWND, HHOOK), String> {
         let style: WINDOW_EX_STYLE = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
         let window = CreateWindowExW(
             style,
-            w!("CallControleRemoto"),
+            STRIP_CLASS,
             w!("Controle remoto do Call"),
             WS_POPUP,
             area.x + (area.width - width) / 2,
@@ -312,17 +408,22 @@ fn open_window(monitor: u64) -> Result<(HWND, HHOOK), String> {
             let _ = DestroyWindow(window);
             return Err(format!("outro programa já usa o atalho {CUT_KEYS}, que corta o controle"));
         }
-        let hook = match SetWindowsHookExW(WH_MOUSE_LL, Some(host_mouse), Some(module), 0) {
-            Ok(hook) => hook,
-            Err(err) => {
+        let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(host_mouse), Some(module), 0);
+        let keys = SetWindowsHookExW(WH_KEYBOARD_LL, Some(host_keys), Some(module), 0);
+        let hooks = match (mouse, keys) {
+            (Ok(mouse), Ok(keys)) => [mouse, keys],
+            (mouse, keys) => {
+                for hook in [mouse, keys].into_iter().flatten() {
+                    let _ = UnhookWindowsHookEx(hook);
+                }
                 let _ = DestroyWindow(window);
-                return Err(format!("não dá para perceber o seu mouse ({err})"));
+                return Err("não dá para perceber o seu mouse e o seu teclado".into());
             }
         };
         on_top(window);
         // Outra janela "sempre no topo" pode cobrir a faixa: ela volta a cada segundo.
         SetTimer(Some(window), 1, 1000, None);
-        Ok((window, hook))
+        Ok((window, hooks))
     }
 }
 
@@ -360,6 +461,131 @@ unsafe extern "system" fn host_mouse(code: i32, wparam: WPARAM, lparam: LPARAM) 
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// O mesmo para o teclado do host.
+unsafe extern "system" fn host_keys(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        // Com `code` >= 0, o Windows garante um `KBDLLHOOKSTRUCT` aqui.
+        let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        if !event.flags.contains(LLKHF_INJECTED) {
+            STATE.with(|s| {
+                if let Some(state) = s.get() {
+                    state.shared.host_moved();
+                }
+            });
+        }
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+// --- O teclado do convidado ----------------------------------------------------------------------
+
+/// O gancho do teclado de quem controla, na thread dele. Largar tira.
+pub struct Keyboard {
+    thread: u32,
+}
+
+thread_local! {
+    static GUEST: OnceCell<Weak<Guest>> = const { OnceCell::new() };
+}
+
+impl Keyboard {
+    pub fn open(guest: Weak<Guest>) -> Result<Self, String> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("teclado do controle".into())
+            .spawn(move || keyboard_thread(guest, &tx))
+            .map_err(|err| err.to_string())?;
+        let thread = rx.recv_timeout(OPEN_IN).map_err(|_| "sem resposta".to_owned())??;
+        Ok(Self { thread })
+    }
+}
+
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        let _ = unsafe { PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+fn keyboard_thread(guest: Weak<Guest>, opened: &mpsc::Sender<Result<u32, String>>) {
+    GUEST.with(|g| {
+        let _ = g.set(guest);
+    });
+    let hook = unsafe {
+        GetModuleHandleW(None)
+            .and_then(|m| SetWindowsHookExW(WH_KEYBOARD_LL, Some(guest_keys), Some(m.into()), 0))
+    };
+    let hook = match hook {
+        Ok(hook) => hook,
+        Err(err) => {
+            let _ = opened.send(Err(err.to_string()));
+            return;
+        }
+    };
+    unsafe { SetTimer(None, 0, 200, None) };
+    let mut msg = MSG::default();
+    // Cria a fila da thread antes de alguém mandar o WM_QUIT: o `SetTimer` já criou.
+    if opened.send(Ok(unsafe { GetCurrentThreadId() })).is_ok() {
+        while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.0 > 0 {
+            let Some(guest) = GUEST.with(|g| g.get().and_then(Weak::upgrade)) else { break };
+            // Trocou de janela, ou apareceu a tela do Ctrl+Alt+Del (que esconde as solturas).
+            if msg.message == WM_TIMER && !call_in_front() {
+                guest.release(Instant::now());
+            }
+        }
+    }
+    let _ = unsafe { UnhookWindowsHookEx(hook) };
+}
+
+fn call_in_front() -> bool {
+    unsafe { process_of(GetForegroundWindow()) == GetCurrentProcessId() }
+}
+
+unsafe extern "system" fn guest_keys(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        // Com `code` >= 0, o Windows garante um `KBDLLHOOKSTRUCT` aqui.
+        let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        let guest = GUEST.with(|g| g.get().and_then(Weak::upgrade));
+        if event.dwExtraInfo != OURS
+            && let Some(guest) = guest
+            && catch_key(&guest, event)
+        {
+            return LRESULT(1);
+        }
+    }
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// Manda a tecla ao outro computador. `true` se ela é de lá.
+fn catch_key(guest: &Guest, event: &KBDLLHOOKSTRUCT) -> bool {
+    let vk = VIRTUAL_KEY(u16::try_from(event.vkCode).unwrap_or(0));
+    let focused = call_in_front();
+    // Sem código físico que dê para imitar: não vai, mas também não age aqui.
+    // O 0x21D é o Ctrl que o Windows inventa junto do AltGr; o outro lado inventa o dele.
+    if vk == VK_PAUSE || event.scanCode == 0x21D {
+        return focused && guest.typing();
+    }
+    if vk == VK_PACKET {
+        return false;
+    }
+    let mut key = Key {
+        code: u16::try_from(event.scanCode & 0xFF).unwrap_or(0),
+        extended: event.flags.contains(LLKHF_EXTENDED),
+    };
+    // O gancho marca estas duas como estendidas, e o `SendInput` não as aceita assim.
+    if vk == VK_RSHIFT || vk == VK_NUMLOCK {
+        key.extended = false;
+    }
+    if key.code == 0 {
+        let scan = unsafe { MapVirtualKeyW(event.vkCode, MAPVK_VK_TO_VSC_EX) };
+        key.code = u16::try_from(scan & 0xFF).unwrap_or(0);
+        key.extended = scan & 0xFF00 == 0xE000;
+        if key.code == 0 {
+            return false;
+        }
+    }
+    guest.key(key, !event.flags.contains(LLKHF_UP), focused, Instant::now())
 }
 
 /// O botão "Parar", à direita da faixa.

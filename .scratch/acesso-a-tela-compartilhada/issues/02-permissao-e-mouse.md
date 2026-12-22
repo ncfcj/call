@@ -1,4 +1,4 @@
-# Permissão, mouse e corte no app
+# Permissão, mouse, teclado e corte no app
 
 Status: ready-for-human
 Prioridade: média
@@ -11,7 +11,12 @@ rolar. Ver a spec, "Ordem do trabalho", item 2. O corte sai junto do mouse.
 
 - As regras em `desktop/src/remote.rs`, testadas no Linux; o mouse, a faixa e o atalho em
   `desktop/src/remote/windows.rs`.
-- A prioridade do host já vale para o mouse dele (pausa de 1 s). O teclado dele entra na etapa 3.
+- O teclado vai pelo código físico, com um gancho que só existe durante o controle. Clicar na imagem
+  o leva; clicar fora ou Ctrl+Alt+Shift+Q o traz de volta. O Push-to-Talk também vai para o outro
+  lado enquanto isso.
+- A prioridade do host vale para o mouse e o teclado dele (pausa de 1 s).
+- O ajudante de administrador, `desktop/src/remote/admin.rs`: mouse, teclado, faixa e atalho num
+  processo elevado, ligado ao app por dois canais que conferem quem está do outro lado.
 - Na tela cheia, controlando, os botões da chamada vão para a beirada de cima: embaixo fica a barra
   de tarefas do outro computador.
 

@@ -1,4 +1,4 @@
-﻿# Teste do controle remoto da tela (acesso-a-tela-compartilhada, etapa 2): pedir, recusar,
+﻿# Teste do controle remoto da tela (acesso-a-tela-compartilhada, etapas 2 e 3): pedir, recusar,
 # permitir, usar o mouse, cortar pela faixa e pelo atalho, e o que o convidado não pode fazer.
 #
 # Precisa de DOIS computadores com esta versão do Call, na mesma chamada, e do Nexus com o
@@ -42,11 +42,38 @@ Write-Host ""
 Write-Host "4. O host manda mais." -ForegroundColor Cyan
 Write-Host "   Com o convidado mexendo sem parar, mexa no mouse do host."
 Confirm-Step "o convidado parou de mexer e voltou cerca de 1 segundo depois"
-Write-Host "   No convidado, tente clicar na janela do Call do host e no botão Parar da faixa."
-Confirm-Step "o ponteiro passa por cima, mas nenhum clique funciona no Call nem na faixa"
+Write-Host "   No convidado, tente clicar nos botões do Call do host, no X dele e em Parar, na faixa."
+Confirm-Step "o ponteiro passa por cima, mas nenhum clique funciona ali"
+Write-Host "   No convidado, arraste a janela do Call do host pela barra de título e minimize."
+Confirm-Step "a janela do Call do host andou e minimizou"
 
 Write-Host ""
-Write-Host "5. Cortar." -ForegroundColor Cyan
+Write-Host "5. Teclado." -ForegroundColor Cyan
+Write-Host "   No convidado, abra o Bloco de Notas do host, clique na imagem e digite: ação, Çç, @ # / ?, com Shift e AltGr."
+Confirm-Step "o texto saiu certo (com o mesmo layout de teclado nos dois) e a borda da imagem ficou verde"
+Write-Host "   Ainda no convidado: Alt+Tab, tecla Windows, Ctrl+C e Ctrl+V, e segure uma letra."
+Confirm-Step "tudo agiu no host, nada no convidado, e nenhuma tecla ficou presa"
+Write-Host "   Aperte Ctrl+Shift+Esc. Depois, feche e mande o mesmo pelo menu do botão de teclado."
+Confirm-Step "o Gerenciador de Tarefas abriu no host nas duas vezes"
+Write-Host "   Aperte Ctrl+Alt+Shift+Q e digite no chat do Call do convidado."
+Confirm-Step "o texto saiu no chat do convidado, e não no host"
+Write-Host "   No host, clique em Parar."
+
+Write-Host ""
+Write-Host "6. Oferecer e programas de administrador." -ForegroundColor Cyan
+Write-Host "   No host, botão direito no convidado, Oferecer o controle. No convidado, recuse."
+Confirm-Step "o convidado viu a pergunta, e em até 30 segundos o host soube que ele não aceitou"
+Write-Host "   Ofereça de novo com 'Incluir programas de administrador'. O convidado aceita, e o host confirma no aviso do Windows."
+Confirm-Step "o controle começou sem perguntar de novo ao host, e a chamada não caiu"
+Write-Host "   No convidado, abra o Gerenciador de Tarefas do host, clique e digite nele, e use Executar nova tarefa com privilégios de administrador."
+Confirm-Step "o Gerenciador de Tarefas obedeceu e o programa abriu como administrador"
+Write-Host "   Com ele em foco, aperte Ctrl+Alt+Shift+F11 no host."
+Confirm-Step "cortou, a faixa sumiu e não sobrou um segundo call-desktop.exe no Gerenciador de Tarefas"
+Write-Host "   Ofereça de novo com administrador e recuse o aviso do Windows."
+Confirm-Step "o controle não começou e o Call disse por quê"
+
+Write-Host ""
+Write-Host "7. Cortar." -ForegroundColor Cyan
 Write-Host "   Minimize o Call do host e clique em Parar, na faixa."
 Confirm-Step "a faixa sumiu, o convidado não mexe mais em nada e foi avisado"
 Write-Host "   Peça e permita de novo. Com o convidado arrastando uma janela, aperte Ctrl+Alt+Shift+F11 no host."
@@ -55,7 +82,7 @@ Write-Host "   Peça e permita de novo. Com o convidado segurando o botão do mo
 Confirm-Step "em cerca de 1 segundo o botão soltou no host"
 
 Write-Host ""
-Write-Host "6. Acabar por outros caminhos." -ForegroundColor Cyan
+Write-Host "8. Acabar por outros caminhos." -ForegroundColor Cyan
 Write-Host "   Com a rede de volta, peça e permita de novo. No host, troque só a qualidade da transmissão."
 Confirm-Step "o controle continuou"
 Write-Host "   No host, pare de transmitir."

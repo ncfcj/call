@@ -41,7 +41,7 @@ use crate::{
     mic_test::MicTest,
     moderation::{self, Item},
     ptt::{self, Ptt},
-    remote::{self, Ask},
+    remote::{self, Ask, Shortcut},
     ringtone::{self, Clip, Ringer},
     screen,
     settings::{self, Alerts, Settings},
@@ -311,8 +311,17 @@ pub enum Msg {
     Restream(screen::Quality),
     /// O botão de controle da tela assistida: pede, desiste do pedido ou larga.
     ToggleControl,
-    /// Oferece o controle do seu computador a alguém da chamada.
+    /// Abre a pergunta para oferecer o controle do seu computador a alguém da chamada.
     OfferControl(ParticipanteId),
+    /// Oferece (`true`) ou desiste.
+    ConfirmOffer(bool),
+    /// Aceita (`true`) ou recusa o controle que ofereceram a você.
+    AnswerOffer(bool),
+    /// Inclui os programas de administrador no que você vai permitir.
+    ControlAdmin(bool),
+    /// Abre ou fecha o menu de atalhos para o computador que você controla.
+    ShortcutMenu,
+    SendShortcut(Shortcut),
     /// Permite (`true`) ou recusa o pedido de controle.
     AnswerControl(ParticipanteId, bool),
     /// A faixa de quem controla abriu, ou por que não, na chamada `session`.
@@ -628,6 +637,12 @@ pub struct Chat {
     fullscreen: bool,
     /// Assistir a esta pessoa assim que a tela dela aparecer na sala (entrou para assistir).
     pending_watch: Option<String>,
+    /// A quem você está para oferecer o controle.
+    control_offer: Option<remote::Person>,
+    /// Marcado na pergunta: o controle alcança os programas de administrador.
+    control_admin: bool,
+    /// O menu de atalhos do controle remoto, aberto neste ponto.
+    shortcut_menu: Option<Point>,
     /// O menu de opções da sua transmissão, aberto neste ponto.
     share_menu: Option<Point>,
     /// O diálogo de qualidade da transmissão no ar.
@@ -756,6 +771,9 @@ impl Chat {
             fullscreen: false,
             pending_watch: None,
             share_menu: None,
+            control_offer: None,
+            control_admin: false,
+            shortcut_menu: None,
             quality_open: false,
             hud_hover: false,
             hud_until: Instant::now(),
@@ -1516,20 +1534,49 @@ impl Chat {
             }
             Msg::OfferControl(guest) => {
                 self.volume_open = None;
-                if let Some(call) = &self.call
+                self.control_admin = false;
+                self.control_offer = self
+                    .call
+                    .as_ref()
+                    .map(|call| remote::Person { id: guest, name: call.name_of(guest) });
+            }
+            Msg::ConfirmOffer(confirm) => {
+                let admin = std::mem::take(&mut self.control_admin);
+                let Some(guest) = self.control_offer.take().filter(|_| confirm) else {
+                    return Task::none();
+                };
+                let Some(call) = &mut self.call else { return Task::none() };
+                let Some(room) = call.nexus_room() else { return Task::none() };
+                room.offer_control(guest.id);
+                self.toast = Some((
+                    format!("Controle oferecido. Esperando {} aceitar.", guest.name),
+                    Instant::now() + NOTICE_TTL,
+                ));
+                call.control.offered(guest, admin, Instant::now());
+            }
+            Msg::AnswerOffer(accept) => {
+                let Some(call) = &mut self.call else { return Task::none() };
+                if let Some(host) = call.control.take_offer().filter(|_| accept)
                     && let Some(room) = call.nexus_room()
                 {
-                    room.offer_control(guest);
-                    let name = call.name_of(guest);
-                    self.toast = Some((
-                        format!(
-                            "Se {name} estiver assistindo à sua tela, já pode pedir o controle."
-                        ),
-                        Instant::now() + NOTICE_TTL,
-                    ));
+                    room.ask_control(host.id);
+                    call.control.asked(host);
+                }
+                return attention(false);
+            }
+            Msg::ControlAdmin(on) => self.control_admin = on,
+            Msg::ShortcutMenu => {
+                let _ = self.handle(Msg::CloseMenu);
+                self.shortcut_menu = Some(self.cursor);
+            }
+            Msg::SendShortcut(shortcut) => {
+                self.shortcut_menu = None;
+                if let Some(guest) = self.call.as_ref().and_then(Call::guest) {
+                    guest.shortcut(shortcut, Instant::now());
                 }
             }
             Msg::AnswerControl(guest, allow) => {
+                let admin = std::mem::take(&mut self.control_admin);
                 let Some(call) = &mut self.call else { return Task::none() };
                 let Some(room) = call.nexus_room() else { return Task::none() };
                 let monitor = call.shared_monitor().filter(|_| allow);
@@ -1541,13 +1588,19 @@ impl Chat {
                     return attention(false);
                 };
                 let session = call.session;
+                let grant = remote::Grant { guest, name: person.name, monitor, admin };
+                if admin {
+                    self.toast = Some((
+                        "Confirme no aviso do Windows para incluir os programas de administrador."
+                            .to_owned(),
+                        Instant::now() + NOTICE_TTL,
+                    ));
+                }
                 let start = Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || {
-                            room.allow_control(guest, &person.name, monitor)
-                        })
-                        .await
-                        .unwrap_or_else(|err| Err(err.to_string()))
+                        tokio::task::spawn_blocking(move || room.allow_control(&grant))
+                            .await
+                            .unwrap_or_else(|err| Err(err.to_string()))
                     },
                     move |res| Msg::ControlReady(session, guest, res),
                 );
@@ -2066,6 +2119,7 @@ impl Chat {
             }
             Msg::CloseMenu => {
                 self.share_menu = None;
+                self.shortcut_menu = None;
                 self.guild_menu = None;
                 self.volume_open = None;
                 self.member_menu = None;
@@ -2171,6 +2225,8 @@ impl Chat {
         self.voice_session += 1;
         let session = self.voice_session;
         let close = call.drop_room(session);
+        self.control_offer = None;
+        self.control_admin = false;
         let channel = call.channel;
         self.send_voice_state();
         let join = Task::perform(
@@ -2191,6 +2247,11 @@ impl Chat {
         }
         let mut control = std::mem::take(&mut call.control);
         let notice = control.apply(news, Instant::now(), |id| call.name_of(id));
+        // O pedido é o aceite da sua oferta: você já permitiu.
+        let accepted = match news {
+            remote::News::Request(guest) => control.accepted(guest).map(|admin| (guest, admin)),
+            _ => None,
+        };
         call.control = control;
         match (notice, news) {
             // O seu controle acabou sem você querer.
@@ -2198,10 +2259,18 @@ impl Chat {
             (Some(notice), _) => self.toast = Some((notice, Instant::now() + NOTICE_TTL)),
             (None, _) => {}
         }
+        if let Some((guest, admin)) = accepted {
+            self.control_admin = admin;
+            return self.handle(Msg::AnswerControl(guest, true));
+        }
         match news {
-            // O pedido espera 30 s: pisca na barra de tarefas para quem está em outro app.
-            remote::News::Request(_) => attention(true),
-            remote::News::HostEnded(..) => attention(false),
+            // Espera 30 s: pisca na barra de tarefas para quem está em outro app.
+            remote::News::Request(_) | remote::News::Offer(_) => attention(true),
+            remote::News::HostEnded(..) => {
+                // A marca era para quem pedia: não fica para o próximo.
+                self.control_admin = false;
+                attention(false)
+            }
             _ => Task::none(),
         }
     }
@@ -2210,12 +2279,24 @@ impl Chat {
     fn refuse_late_requests(&mut self) -> bool {
         let Some(call) = &mut self.call else { return false };
         let late = call.control.expired(Instant::now());
+        let asked = call.control.offer().is_some();
+        let ignored = call.control.expired_offer(Instant::now());
+        let closed = !late.is_empty() || (asked && call.control.offer().is_none());
         if let Some(room) = call.nexus_room() {
             for person in &late {
                 room.refuse_control(person.id);
             }
         }
-        !late.is_empty()
+        if closed {
+            self.control_admin = false;
+        }
+        if let Some(guest) = ignored {
+            self.toast = Some((
+                format!("{} não aceitou o controle.", guest.name),
+                Instant::now() + NOTICE_TTL,
+            ));
+        }
+        closed
     }
 
     /// Liga a câmera na sala de agora.
@@ -2240,6 +2321,8 @@ impl Chat {
     pub fn leave_voice(&mut self) -> Task<Msg> {
         let Some(call) = self.call.take() else { return Task::none() };
         self.volume_open = None;
+        self.control_offer = None;
+        self.control_admin = false;
         self.pending_watch = None;
         self.watched_frames = Frames::default();
         self.send_voice_state();
@@ -2562,6 +2645,10 @@ impl Chat {
             return Task::none();
         } else if let Some(guest) = self.control_request() {
             Msg::AnswerControl(guest.id, false)
+        } else if self.control_offered().is_some() {
+            Msg::AnswerOffer(false)
+        } else if self.control_offer.is_some() {
+            Msg::ConfirmOffer(false)
         } else if self.quality_open {
             Msg::QualityDialog(false)
         } else if self.share_picker.is_some() {
@@ -3183,6 +3270,11 @@ impl Chat {
         self.call.as_ref()?.control.request()
     }
 
+    /// Quem ofereceu o controle a você, para responder agora.
+    fn control_offered(&self) -> Option<&remote::Person> {
+        self.call.as_ref()?.control.offer()
+    }
+
     pub fn view(&self) -> Element<'_, Msg> {
         // Na tela cheia, a tela assistida ocupa tudo; os menus e diálogos continuam por cima.
         let base = match self.fullscreen.then(|| self.screen_view(true)).flatten() {
@@ -3228,7 +3320,11 @@ impl Chat {
             layers.push(modal(quality_dialog(share.quality, share.source_size)));
         }
         if let Some(guest) = self.control_request() {
-            layers.push(modal(control_dialog(guest)));
+            layers.push(modal(control_dialog(guest, self.control_admin, false)));
+        } else if let Some(host) = self.control_offered() {
+            layers.push(modal(offered_dialog(host)));
+        } else if let Some(guest) = self.control_offer.as_ref().filter(|_| self.call.is_some()) {
+            layers.push(modal(control_dialog(guest, self.control_admin, true)));
         }
         // Atendido aqui, o diálogo some enquanto a sala conecta.
         if let Some(call) = self.dm_call.as_ref().filter(|c| c.ringing_me() && !c.mine) {
@@ -3240,7 +3336,8 @@ impl Chat {
             .or_else(|| self.channel_menu_view())
             .or_else(|| self.friend_menu_view())
             .or_else(|| self.volume_menu())
-            .or_else(|| self.share_menu_view());
+            .or_else(|| self.share_menu_view())
+            .or_else(|| self.shortcut_menu_view());
         if layers.len() == 1
             && let Some(menu) = menu
         {
@@ -3371,6 +3468,20 @@ impl Chat {
                     msg,
                     Some(theme::DANGER),
                 ));
+            }
+            col.into()
+        }))
+    }
+
+    /// Os atalhos que o Windows costuma guardar para si, para mandar ao computador controlado.
+    fn shortcut_menu_view(&self) -> Option<Element<'_, Msg>> {
+        let at = self.shortcut_menu?;
+        self.call.as_ref()?.guest()?;
+        Some(menu_at(at, 60.0 + 30.0 * Shortcut::ALL.len() as f32, move || {
+            let mut col = column![text("Enviar atalho").font(bold())].spacing(2);
+            for shortcut in Shortcut::ALL {
+                let send = Msg::SendShortcut(shortcut);
+                col = col.push(menu_item(shortcut.label(), send, false));
             }
             col.into()
         }))
@@ -3918,13 +4029,34 @@ impl Chat {
         // O botão direito na transmissão abre o volume dela (e o da voz de quem transmite).
         let body: Element<'_, Msg> =
             mouse_area(body).on_right_press(Msg::VolumeOpen(who.to_owned())).into();
-        let controlling = call.guest().is_some();
+        let guest = call.guest();
+        let controlling = guest.is_some();
+        let typing = guest.is_some_and(|g| g.typing());
+        // A borda diz para onde vão as teclas.
+        let body: Element<'_, Msg> = match controlling {
+            true => container(body)
+                .padding(2)
+                .style(move |_| container::Style {
+                    border: Border {
+                        color: if typing { theme::ONLINE } else { theme::DIVIDER },
+                        width: 2.0,
+                        ..Border::default()
+                    },
+                    ..container::Style::default()
+                })
+                .into(),
+            false => body,
+        };
+        let hint = match (controlling, typing) {
+            (false, _) => String::new(),
+            (true, false) => "  ·  você controla; clique na imagem para usar o teclado".to_owned(),
+            (true, true) => {
+                format!("  ·  você controla, com o teclado; {} o solta", remote::RELEASE_KEYS)
+            }
+        };
         if !full {
-            let title = match controlling {
-                true => format!("Tela de {name}  ·  você está controlando"),
-                false => format!("Tela de {name}"),
-            };
-            let top = text(title).size(16).font(bold());
+            let top = row![text!("Tela de {name}").size(16).font(bold()), text(hint).size(13)]
+                .align_y(iced::Alignment::Center);
             return Some(column![top, body].spacing(12).height(Length::Fill).into());
         }
         // A tela cheia: só a imagem, e os controles da chamada embaixo, que somem sozinhos e
@@ -3939,7 +4071,12 @@ impl Chat {
                 None => (Msg::EndCall, "Desligar"),
             };
             let bar = column![
-                text!("Tela de {name}  ·  Esc sai da tela cheia").size(12).color(theme::MUTED),
+                text!(
+                    "Tela de {name}{}",
+                    if controlling { hint } else { "  ·  Esc sai da tela cheia".to_owned() }
+                )
+                .size(12)
+                .color(theme::MUTED),
                 self.call_controls(Some(call), leave, tip),
             ]
             .spacing(8)
@@ -3976,6 +4113,15 @@ impl Chat {
         let mut controls = row![mic, sound, camera, share].spacing(8);
         if let Some(ask) = call.and_then(|c| Some(c.control.ask(c.watched()?.id?))) {
             controls = controls.push(control_button(ask, 44.0));
+            if ask == Ask::Release {
+                controls = controls.push(round_button(
+                    KEYBOARD,
+                    "Enviar um atalho, como Ctrl+Shift+Esc",
+                    Msg::ShortcutMenu,
+                    theme::secondary_button,
+                    44.0,
+                ));
+            }
         }
         if call.is_some_and(|c| c.watching.is_some()) {
             controls = controls
@@ -5840,6 +5986,7 @@ const PHONE_BADGE: &[u8] = include_bytes!("../assets/phone-badge.svg");
 const HANGUP: &[u8] = include_bytes!("../assets/hangup.svg");
 const MIC: &[u8] = include_bytes!("../assets/mic.svg");
 const POINTER: &[u8] = include_bytes!("../assets/pointer.svg");
+const KEYBOARD: &[u8] = include_bytes!("../assets/keyboard.svg");
 const SCREEN: &[u8] = include_bytes!("../assets/screen.svg");
 const SCREEN_OFF: &[u8] = include_bytes!("../assets/screen-off.svg");
 const CAMERA: &[u8] = include_bytes!("../assets/camera.svg");
@@ -6538,12 +6685,60 @@ fn member_rows(any: bool, rows: Vec<Element<'_, Msg>>) -> Element<'_, Msg> {
 }
 
 /// "Fulano está ligando", com Atender e Recusar, no estilo dos outros diálogos.
-/// Alguém quer controlar o seu computador. Diz com todas as letras o que isso deixa fazer.
-fn control_dialog(guest: &remote::Person) -> Element<'_, Msg> {
-    let name = guest.name.as_str();
+/// Alguém ofereceu o controle do computador dele.
+fn offered_dialog(host: &remote::Person) -> Element<'_, Msg> {
+    let name = host.name.as_str();
     container(
         column![
-            text!("{name} quer controlar o seu computador").size(18).font(bold()),
+            text!("{name} quer que você controle o computador").size(18).font(bold()),
+            text!("Se você aceitar, o seu mouse e o seu teclado passam a mexer no computador de {name}, pela tela que você assiste.")
+                .size(14),
+            answer_buttons("Recusar", Msg::AnswerOffer(false), "Aceitar", Msg::AnswerOffer(true)),
+        ]
+        .spacing(12),
+    )
+    .padding(24)
+    .width(440)
+    .style(|_| card_style())
+    .into()
+}
+
+/// Não em vermelho e sim em verde, à direita.
+fn answer_buttons<'a>(no: &'a str, on_no: Msg, yes: &'a str, on_yes: Msg) -> Element<'a, Msg> {
+    row![
+        space().width(Length::Fill),
+        button(no).padding([6, 14]).on_press(on_no).style(theme::danger_button),
+        button(yes).padding([6, 14]).on_press(on_yes).style(theme::success_button),
+    ]
+    .spacing(8)
+    .into()
+}
+
+/// Alguém quer controlar o seu computador ou, com `offering`, você vai oferecer. Diz com todas as
+/// letras o que isso deixa fazer.
+fn control_dialog(guest: &remote::Person, admin: bool, offering: bool) -> Element<'_, Msg> {
+    let name = guest.name.as_str();
+    let title = match offering {
+        true => format!("Oferecer o controle do seu computador a {name}?"),
+        false => format!("{name} quer controlar o seu computador"),
+    };
+    let answers = match offering {
+        true => answer_buttons(
+            "Cancelar",
+            Msg::ConfirmOffer(false),
+            "Oferecer",
+            Msg::ConfirmOffer(true),
+        ),
+        false => answer_buttons(
+            "Recusar",
+            Msg::AnswerControl(guest.id, false),
+            "Permitir",
+            Msg::AnswerControl(guest.id, true),
+        ),
+    };
+    container(
+        column![
+            text(title).size(18).font(bold()),
             text!(
                 "{name} vai poder abrir, apagar e mudar qualquer coisa, como se estivesse aí. Só \
                  permita se você conhece a pessoa e combinou isso com ela."
@@ -6555,18 +6750,16 @@ fn control_dialog(guest: &remote::Person) -> Element<'_, Msg> {
             )
             .size(13)
             .color(theme::MUTED),
-            row![
-                space().width(Length::Fill),
-                button("Recusar")
-                    .padding([6, 14])
-                    .on_press(Msg::AnswerControl(guest.id, false))
-                    .style(theme::secondary_button),
-                button("Permitir")
-                    .padding([6, 14])
-                    .on_press(Msg::AnswerControl(guest.id, true))
-                    .style(theme::danger_button),
-            ]
-            .spacing(8),
+            checkbox(admin)
+                .label("Incluir programas de administrador")
+                .on_toggle(Msg::ControlAdmin),
+            text(
+                "O Windows vai pedir a sua confirmação. Vale só para este controle. Os avisos de \
+                 permissão do próprio Windows continuam sendo respondidos só por você."
+            )
+            .size(13)
+            .color(theme::MUTED),
+            answers,
         ]
         .spacing(12),
     )

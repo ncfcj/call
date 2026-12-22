@@ -2,9 +2,9 @@
 //! Windows nem iced. Quem compartilha é o host; quem controla é o convidado.
 //!
 //! - [`Control`]: em que pé está o controle na chamada, para a tela do app.
-//! - [`Guest`]: o mouse do convidado virando ações, no ritmo certo.
-//! - [`Host`]: as ações virando mouse no host, numa thread própria, e a faixa com o corte
-//!   ([`strip`]), noutra. Nenhuma das duas depende da janela do app, que pode estar travada ou
+//! - [`Guest`]: o mouse e o teclado do convidado virando ações, no ritmo certo.
+//! - [`Host`]: as ações virando mouse e teclado no host, numa thread própria, e a faixa com o
+//!   corte, noutra. Nenhuma das duas depende da janela do app, que pode estar travada ou
 //!   minimizada.
 //!
 //! Não existe controle sem o corte: sem a faixa e o atalho, o [`Host::start`] falha.
@@ -12,10 +12,11 @@
 use std::{
     collections::HashSet,
     sync::{
-        Arc, LazyLock, Mutex,
+        Arc, LazyLock, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError, Sender},
     },
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -31,6 +32,12 @@ mod platform;
 /// O atalho que corta o controle, como aparece para a pessoa. O F12 não serve: o Windows o
 /// reserva para depuradores (documentação do `RegisterHotKey`).
 pub const CUT_KEYS: &str = "Ctrl+Alt+Shift+F11";
+
+/// O atalho que devolve o teclado do convidado ao computador dele, sem encerrar o controle.
+pub const RELEASE_KEYS: &str = "Ctrl+Alt+Shift+Q";
+
+/// O argumento com que o app abre a si mesmo como administrador, só para aplicar o controle.
+pub const ADMIN_ARG: &str = "--controle-admin";
 
 /// Sem resposta do host neste tempo, o pedido é recusado.
 const ANSWER_IN: Duration = Duration::from_secs(30);
@@ -87,6 +94,11 @@ pub struct Control {
     allowed: Option<Person>,
     /// Quem controla o seu computador, e desde quando.
     controller: Option<(Person, Instant)>,
+    /// A quem você ofereceu o controle, desde quando, e se inclui os programas de administrador:
+    /// o pedido dessa pessoa já está respondido.
+    offered: Option<(Person, Instant, bool)>,
+    /// Quem ofereceu o controle a você, esperando a sua resposta.
+    offer: Option<(Person, Instant)>,
 }
 
 /// O que o botão da tela assistida faz agora.
@@ -127,6 +139,38 @@ impl Control {
             return None;
         }
         self.requests.first().map(|(p, _)| p)
+    }
+
+    /// Você ofereceu o controle a `guest`, já sabendo o que ele permite.
+    pub fn offered(&mut self, guest: Person, admin: bool, now: Instant) {
+        self.offered = Some((guest, now, admin));
+    }
+
+    /// O pedido de `guest` é o aceite da sua oferta? Devolve se inclui os programas de
+    /// administrador. Vale uma vez só.
+    pub fn accepted(&mut self, guest: ParticipanteId) -> Option<bool> {
+        self.offered.take_if(|(p, ..)| p.id == guest).map(|(.., admin)| admin)
+    }
+
+    /// A oferta valia para a tela que estava no ar.
+    pub fn withdraw_offer(&mut self) {
+        self.offered = None;
+    }
+
+    /// Quem ofereceu o controle a você, para a pergunta na tela.
+    pub fn offer(&self) -> Option<&Person> {
+        self.offer.as_ref().map(|(p, _)| p)
+    }
+
+    pub fn take_offer(&mut self) -> Option<Person> {
+        self.offer.take().map(|(p, _)| p)
+    }
+
+    /// Vence as ofertas sem resposta. Devolve quem não aceitou a sua.
+    pub fn expired_offer(&mut self, now: Instant) -> Option<Person> {
+        let old = |at: Instant| now.duration_since(at) >= ANSWER_IN;
+        self.offer.take_if(|(_, at)| old(*at));
+        self.offered.take_if(|(_, at, _)| old(*at)).map(|(p, ..)| p)
     }
 
     /// Respondeu ao pedido de `guest`. Devolve quem é, se ele ainda esperava.
@@ -187,14 +231,17 @@ impl Control {
                 }
                 None
             }
-            News::Offer(id) => Some(format!(
-                "{} ofereceu o controle do computador. Para aceitar, clique em \"Pedir controle\".",
-                name(id)
-            )),
+            News::Offer(id) => {
+                self.offer = Some((person(id), now));
+                None
+            }
             News::Controlling(id) => {
                 self.asked = None;
                 self.controlling = Some(person(id));
-                Some(format!("Você está controlando o computador de {}.", name(id)))
+                Some(format!(
+                    "Você está controlando o computador de {}. Clique na imagem para usar também o teclado.",
+                    name(id)
+                ))
             }
             News::Controlled(id) => {
                 let guest = self.allowed.take().unwrap_or_else(|| person(id));
@@ -307,17 +354,92 @@ pub fn absolute((x, y): (i32, i32), desk: Pixels) -> (i32, i32) {
 
 // --- O convidado ---------------------------------------------------------------------------------
 
-/// O mouse do convidado virando ações. Quem manda é o widget da tela, direto da thread da
-/// janela: um ciclo do iced por movimento atrasaria tudo.
+/// Uma tecla física: o código dela (scan code) e se é das estendidas (as setas, o Windows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Key {
+    pub code: u16,
+    pub extended: bool,
+}
+
+impl Key {
+    const ESC: Self = Self::plain(0x01);
+    const TAB: Self = Self::plain(0x0F);
+    const Q: Self = Self::plain(0x10);
+    const CTRL: Self = Self::plain(0x1D);
+    const D: Self = Self::plain(0x20);
+    const SHIFT: Self = Self::plain(0x2A);
+    const ALT: Self = Self::plain(0x38);
+    const WIN: Self = Self { code: 0x5B, extended: true };
+
+    const fn plain(code: u16) -> Self {
+        Self { code, extended: false }
+    }
+
+    fn ctrl(self) -> bool {
+        self.code == 0x1D
+    }
+
+    fn alt(self) -> bool {
+        self.code == 0x38
+    }
+
+    fn shift(self) -> bool {
+        !self.extended && matches!(self.code, 0x2A | 0x36)
+    }
+
+    fn win(self) -> bool {
+        self.extended && matches!(self.code, 0x5B | 0x5C)
+    }
+}
+
+/// Um atalho do menu, para quando o teclado não está indo para o outro computador.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    TaskManager,
+    StartMenu,
+    SwitchWindow,
+    Desktop,
+}
+
+impl Shortcut {
+    pub const ALL: [Self; 4] =
+        [Self::TaskManager, Self::StartMenu, Self::SwitchWindow, Self::Desktop];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TaskManager => "Ctrl+Shift+Esc (Gerenciador de Tarefas)",
+            Self::StartMenu => "Tecla Windows (menu Iniciar)",
+            Self::SwitchWindow => "Alt+Tab (trocar de janela)",
+            Self::Desktop => "Windows+D (área de trabalho)",
+        }
+    }
+
+    fn keys(self) -> &'static [Key] {
+        match self {
+            Self::TaskManager => &[Key::CTRL, Key::SHIFT, Key::ESC],
+            Self::StartMenu => &[Key::WIN],
+            Self::SwitchWindow => &[Key::ALT, Key::TAB],
+            Self::Desktop => &[Key::WIN, Key::D],
+        }
+    }
+}
+
+/// O mouse e o teclado do convidado virando ações. Quem manda é o widget da tela e o gancho do
+/// teclado, direto: um ciclo do iced por movimento atrasaria tudo.
 pub struct Guest {
     /// O computador controlado.
     pub host: ParticipanteId,
     send: Box<dyn Fn(Acao) + Send + Sync>,
     hand: Mutex<Hand>,
+    /// O gancho do teclado, que existe só enquanto você controla.
+    hook: OnceLock<platform::Keyboard>,
 }
 
 struct Hand {
     held: Vec<Botao>,
+    keys: Vec<Key>,
+    /// O teclado vai para o outro computador (com a janela do Call em foco).
+    typing: bool,
     at: Posicao,
     /// O movimento mais novo ainda não mandado.
     pending: bool,
@@ -336,12 +458,79 @@ impl Guest {
     pub fn new(host: ParticipanteId, send: Box<dyn Fn(Acao) + Send + Sync>) -> Self {
         let hand = Hand {
             held: Vec::new(),
+            keys: Vec::new(),
+            typing: false,
             at: Posicao::default(),
             pending: false,
             moved: None,
             spoke: Instant::now(),
         };
-        Self { host, send, hand: Mutex::new(hand) }
+        Self { host, send, hand: Mutex::new(hand), hook: OnceLock::new() }
+    }
+
+    /// Liga o gancho do teclado. Sem ele, o mouse e o menu de atalhos seguem funcionando.
+    pub fn listen_keys(self: &Arc<Self>) {
+        match platform::Keyboard::open(Arc::downgrade(self)) {
+            Ok(hook) => {
+                let _ = self.hook.set(hook);
+            }
+            Err(err) => log::error!("controle remoto: o teclado não vai para o outro lado ({err})"),
+        }
+    }
+
+    /// O teclado está indo para o outro computador.
+    pub fn typing(&self) -> bool {
+        self.hand.lock().is_ok_and(|h| h.typing)
+    }
+
+    /// Clicou na imagem (`true`) ou fora dela.
+    pub fn set_typing(&self, on: bool, now: Instant) {
+        if let Ok(mut hand) = self.hand.lock() {
+            hand.typing = on;
+            if !on {
+                self.release_hand(&mut hand, now);
+            }
+        }
+    }
+
+    /// Uma tecla de verdade, com a janela do Call em foco (`focused`) ou não. `true`: ela é do
+    /// outro computador, e nada neste deve recebê-la.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn key(&self, key: Key, down: bool, focused: bool, now: Instant) -> bool {
+        let Ok(mut hand) = self.hand.lock() else { return false };
+        if !down {
+            // A que foi apertada aqui antes, solta aqui.
+            if !hand.keys.contains(&key) {
+                return false;
+            }
+            hand.keys.retain(|k| *k != key);
+        } else if !hand.typing || !focused {
+            return false;
+        } else {
+            let any = |is: fn(Key) -> bool| hand.keys.iter().any(|k| is(*k));
+            if key == Key::Q && any(Key::ctrl) && any(Key::alt) && any(Key::shift) {
+                hand.typing = false;
+                self.release_hand(&mut hand, now);
+                return true;
+            }
+            // Segurada, a tecla repete: a repetição também vai.
+            if !hand.keys.contains(&key) {
+                hand.keys.push(key);
+            }
+        }
+        self.say(&mut hand, key_action(key, down), now);
+        true
+    }
+
+    /// Aperta e solta um atalho inteiro.
+    pub fn shortcut(&self, shortcut: Shortcut, now: Instant) {
+        let Ok(mut hand) = self.hand.lock() else { return };
+        for key in shortcut.keys() {
+            self.say(&mut hand, key_action(*key, true), now);
+        }
+        for key in shortcut.keys().iter().rev() {
+            self.say(&mut hand, key_action(*key, false), now);
+        }
     }
 
     pub fn holding(&self) -> bool {
@@ -395,19 +584,26 @@ impl Guest {
 
     /// Solta tudo: a janela perdeu o foco.
     pub fn release(&self, now: Instant) {
-        let Ok(mut hand) = self.hand.lock() else { return };
-        if hand.held.is_empty() {
+        if let Ok(mut hand) = self.hand.lock() {
+            self.release_hand(&mut hand, now);
+        }
+    }
+
+    fn release_hand(&self, hand: &mut Hand, now: Instant) {
+        if hand.held.is_empty() && hand.keys.is_empty() {
             return;
         }
         hand.held.clear();
-        self.say(&mut hand, Acao::SoltarTudo, now);
+        hand.keys.clear();
+        self.say(hand, Acao::SoltarTudo, now);
     }
 
     /// Roda a cada [`MOVE_EVERY`]: manda o movimento que esperava e o sinal de que você segue aí.
     pub fn tick(&self, now: Instant) {
         let Ok(mut hand) = self.hand.lock() else { return };
         self.flush(&mut hand, now);
-        if !hand.held.is_empty() && now.duration_since(hand.spoke) >= STILL_HERE {
+        let holding = !hand.held.is_empty() || !hand.keys.is_empty();
+        if holding && now.duration_since(hand.spoke) >= STILL_HERE {
             self.say(&mut hand, Acao::Presente, now);
         }
     }
@@ -431,10 +627,28 @@ impl Guest {
 
 // --- O host --------------------------------------------------------------------------------------
 
-/// O mouse do computador, para o [`Injector`]. No Windows, o `SendInput`.
-pub trait Mouse {
-    /// Se o ponto não está sobre uma janela do Call: o convidado não mexe no app do host.
-    fn allowed(&self, at: Posicao) -> bool;
+fn key_action(key: Key, down: bool) -> Acao {
+    Acao::Tecla { codigo: key.code, estendida: key.extended, apertada: down }
+}
+
+/// O que está sob um ponto da tela, para o convidado não mexer no app do host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Under {
+    /// Outro programa, ou a área de trabalho.
+    Other,
+    /// A moldura da janela do Call: a barra de título, as bordas, minimizar e maximizar. Dá para
+    /// tirar a janela da frente, sem mexer no que há dentro.
+    Frame,
+    /// O conteúdo do Call, o X dele ou a faixa do controle.
+    Call,
+}
+
+/// O mouse e o teclado do computador, para o [`Injector`]. No Windows, o `SendInput`.
+pub trait Input {
+    fn under(&self, at: Posicao) -> Under;
+    /// O Call está em primeiro plano: as teclas iriam para ele.
+    fn call_focused(&self) -> bool;
+    fn key(&mut self, key: Key, down: bool);
     fn go(&mut self, at: Posicao);
     /// Aperta ou solta, levando o ponteiro para `at` antes (`None`: onde ele estiver).
     fn button(&mut self, button: Botao, down: bool, at: Option<Posicao>);
@@ -442,15 +656,33 @@ pub trait Mouse {
 }
 
 /// Aplica as ações de quem controla, com as regras do host.
-struct Injector<M: Mouse> {
+struct Injector<M: Input> {
     mouse: M,
     held: Vec<Botao>,
+    keys: Vec<Key>,
+    /// O arrasto começou na moldura do Call: a janela está sendo movida.
+    moving_call: bool,
     heard: Instant,
 }
 
-impl<M: Mouse> Injector<M> {
+impl<M: Input> Injector<M> {
     fn new(mouse: M, now: Instant) -> Self {
-        Self { mouse, held: Vec::new(), heard: now }
+        Self { mouse, held: Vec::new(), keys: Vec::new(), moving_call: false, heard: now }
+    }
+
+    fn allowed(&self, at: Posicao) -> bool {
+        self.moving_call || self.mouse.under(at) != Under::Call
+    }
+
+    /// Com o Call em primeiro plano, só passa o que leva para fora dele: a tecla Windows,
+    /// Alt+Tab, Ctrl+Esc e Ctrl+Shift+Esc.
+    fn key_allowed(&self, key: Key) -> bool {
+        if !self.mouse.call_focused() || key.ctrl() || key.alt() || key.shift() || key.win() {
+            return true;
+        }
+        let any = |is: fn(Key) -> bool| self.keys.iter().any(|k| is(*k));
+        let (ctrl, alt, win) = (any(Key::ctrl), any(Key::alt), any(Key::win));
+        !win && ((key == Key::TAB && alt && !ctrl) || (key == Key::ESC && ctrl && !alt))
     }
 
     /// `host_moved`: há quanto tempo o host mexeu no mouse dele.
@@ -464,12 +696,19 @@ impl<M: Mouse> Injector<M> {
         match action {
             Acao::Mover(at) => {
                 // Um arrasto não entra no Call: soltar um arquivo nele seria agir pelo host.
-                if self.held.is_empty() || self.mouse.allowed(at) {
+                if self.held.is_empty() || (self.allowed(at) && !self.enters_frame(at)) {
                     self.mouse.go(at);
                 }
             }
             Acao::Botao { botao, apertado: true, posicao } => {
-                if !self.held.contains(&botao) && self.mouse.allowed(posicao) {
+                if self.held.contains(&botao) {
+                    return;
+                }
+                let under = self.mouse.under(posicao);
+                // Na moldura, só o esquerdo: o direito abre o menu com "Fechar".
+                let frame = under == Under::Frame && botao == Botao::Esquerdo;
+                if under == Under::Other || (frame && self.held.is_empty()) {
+                    self.moving_call = frame;
                     self.held.push(botao);
                     self.mouse.button(botao, true, Some(posicao));
                 }
@@ -477,19 +716,36 @@ impl<M: Mouse> Injector<M> {
             Acao::Botao { botao, apertado: false, posicao } => {
                 if self.held.contains(&botao) {
                     self.held.retain(|b| *b != botao);
-                    let at = self.mouse.allowed(posicao).then_some(posicao);
-                    self.mouse.button(botao, false, at);
+                    let free = self.allowed(posicao) && !self.enters_frame(posicao);
+                    self.mouse.button(botao, false, free.then_some(posicao));
+                    self.moving_call &= !self.held.is_empty();
                 }
             }
             Acao::Rolar { horizontal, vertical, posicao } => {
-                if self.mouse.allowed(posicao) {
+                if self.mouse.under(posicao) == Under::Other {
                     self.mouse.scroll(horizontal, vertical, posicao);
                 }
             }
             Acao::SoltarTudo => self.release(),
-            // O teclado chega na etapa 3 da spec.
-            Acao::Presente | Acao::Tecla { .. } => {}
+            Acao::Tecla { codigo, estendida, apertada } => {
+                let key = Key { code: codigo, extended: estendida };
+                if apertada && self.key_allowed(key) {
+                    if !self.keys.contains(&key) {
+                        self.keys.push(key);
+                    }
+                    self.mouse.key(key, true);
+                } else if !apertada && self.keys.contains(&key) {
+                    self.keys.retain(|k| *k != key);
+                    self.mouse.key(key, false);
+                }
+            }
+            Acao::Presente => {}
         }
+    }
+
+    /// Um arrasto de fora chegando à moldura do Call.
+    fn enters_frame(&self, at: Posicao) -> bool {
+        !self.moving_call && self.mouse.under(at) == Under::Frame
     }
 
     /// Sem sinal do convidado com algo apertado, ou o host mexeu: solta tudo.
@@ -504,11 +760,15 @@ impl<M: Mouse> Injector<M> {
         for button in std::mem::take(&mut self.held) {
             self.mouse.button(button, false, None);
         }
+        self.moving_call = false;
+        for key in std::mem::take(&mut self.keys).into_iter().rev() {
+            self.mouse.key(key, false);
+        }
     }
 }
 
 /// Nada fica apertado, qualquer que seja o fim.
-impl<M: Mouse> Drop for Injector<M> {
+impl<M: Input> Drop for Injector<M> {
     fn drop(&mut self) {
         self.release();
     }
@@ -517,18 +777,28 @@ impl<M: Mouse> Drop for Injector<M> {
 /// O que a faixa, o gancho do mouse e a thread que aplica as ações dividem.
 pub struct Shared {
     cut: AtomicBool,
-    /// Quando o host mexeu no mouse, em ms desde a primeira leitura do relógio (0: nunca).
+    /// Quando o host mexeu no mouse ou no teclado, em ms desde a primeira leitura do relógio (0: nunca).
     host_moved: AtomicU64,
 }
 
 static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 impl Shared {
+    fn new() -> Arc<Self> {
+        Arc::new(Self { cut: AtomicBool::new(false), host_moved: AtomicU64::new(0) })
+    }
+
+    /// O controle acabou deste lado.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn ended(&self) -> bool {
+        self.cut.load(Ordering::SeqCst)
+    }
+
     fn now_ms() -> u64 {
         u64::try_from(CLOCK.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    /// O host mexeu no mouse de verdade (não o convidado, pelo app).
+    /// O host mexeu no mouse ou no teclado de verdade (não o convidado, pelo app).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn host_moved(&self) {
         self.host_moved.store(Self::now_ms().max(1), Ordering::Relaxed);
@@ -545,23 +815,51 @@ pub struct Host {
     pub guest: ParticipanteId,
     actions: Sender<Acao>,
     shared: Arc<Shared>,
-    _strip: platform::Strip,
+    /// `None` quando quem tem a faixa é o ajudante de administrador.
+    _strip: Option<platform::Strip>,
+    /// A thread das ações, ou a que as leva ao ajudante.
+    thread: Option<JoinHandle<()>>,
+}
+
+/// O que a pessoa permitiu.
+#[derive(Debug, Clone)]
+pub struct Grant {
+    pub guest: ParticipanteId,
+    pub name: String,
+    /// O monitor compartilhado (o `HMONITOR`).
+    pub monitor: u64,
+    /// Alcança também os programas de administrador.
+    pub admin: bool,
 }
 
 impl Host {
+    /// Começa o controle que a pessoa permitiu: aqui mesmo ou, com os programas de administrador,
+    /// pelo ajudante, que o Windows abre depois de a pessoa confirmar.
+    pub fn grant(grant: &Grant, on_cut: impl Fn() + Send + 'static) -> Result<Self, String> {
+        if !grant.admin {
+            let app = std::process::id();
+            return Self::start(grant.guest, &grant.name, grant.monitor, app, on_cut);
+        }
+        let end = Shared::new();
+        let (actions, inbox) = mpsc::channel();
+        let thread = platform::elevate(grant, inbox, end.clone(), Box::new(on_cut))?;
+        Ok(Self { guest: grant.guest, actions, shared: end, _strip: None, thread: Some(thread) })
+    }
+
     /// Abre a faixa "`name` está controlando" no `monitor` compartilhado, registra o atalho e
     /// deixa `guest` mexer no mouse. `on_cut` roda na thread da faixa quando a pessoa corta; nada
     /// mais é aplicado a partir dali, com ou sem rede.
     ///
-    /// Espera a faixa abrir: não chame na thread da janela.
+    /// `app` é o processo do Call, que o convidado não pode tocar. Espera a faixa abrir: não
+    /// chame na thread da janela.
     pub fn start(
         guest: ParticipanteId,
         name: &str,
         monitor: u64,
+        app: u32,
         on_cut: impl Fn() + Send + 'static,
     ) -> Result<Self, String> {
-        let shared =
-            Arc::new(Shared { cut: AtomicBool::new(false), host_moved: AtomicU64::new(0) });
+        let shared = Shared::new();
         let (actions, inbox) = mpsc::channel();
         let cut = {
             let (shared, actions) = (shared.clone(), actions.clone());
@@ -574,13 +872,24 @@ impl Host {
         };
         let label = format!("{name} está controlando o seu computador");
         let strip = platform::Strip::open(label, monitor, shared.clone(), Box::new(cut))?;
-        let mouse = platform::Pc::new(monitor);
+        let mouse = platform::Pc::new(monitor, app);
+        mouse.leave_call();
         let state = shared.clone();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("controle".into())
             .spawn(move || run(mouse, &inbox, &state))
             .map_err(|err| err.to_string())?;
-        Ok(Self { guest, actions, shared, _strip: strip })
+        Ok(Self { guest, actions, shared, _strip: Some(strip), thread: Some(thread) })
+    }
+
+    /// Encerra e espera soltar tudo: o ajudante chama antes de o processo acabar.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn finish(mut self) {
+        let thread = self.thread.take();
+        drop(self);
+        if let Some(thread) = thread {
+            let _ = thread.join();
+        }
     }
 
     /// Uma ação do convidado, na ordem em que chegou.
@@ -596,8 +905,23 @@ impl Drop for Host {
     }
 }
 
+/// O app aberto pelo próprio Call como administrador ([`ADMIN_ARG`]): aplica as ações que ele
+/// manda e sai. `false` se este não é o caso.
+pub fn run_helper() -> bool {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() != Some(ADMIN_ARG) {
+        return false;
+    }
+    if let (Some(pipe), Some(app)) = (args.next(), args.next().and_then(|a| a.parse().ok()))
+        && let Err(err) = platform::help(&pipe, app)
+    {
+        log::error!("controle remoto: o ajudante de administrador parou ({err})");
+    }
+    true
+}
+
 /// A thread das ações, até o corte.
-fn run(mouse: impl Mouse, inbox: &mpsc::Receiver<Acao>, shared: &Shared) {
+fn run(mouse: impl Input, inbox: &mpsc::Receiver<Acao>, shared: &Shared) {
     let mut injector = Injector::new(mouse, Instant::now());
     loop {
         let next = inbox.recv_timeout(Duration::from_millis(100));
@@ -782,9 +1106,10 @@ mod tests {
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [down]);
     }
 
-    /// Anota o que faria; a metade de cima da tela é uma janela do Call.
+    /// Anota o que faria. No alto da tela há uma janela do Call, com a moldura; o `bool` diz se
+    /// ela está em primeiro plano.
     #[derive(Clone, Default)]
-    struct Fake(Arc<Mutex<Vec<String>>>);
+    struct Fake(Arc<Mutex<Vec<String>>>, bool);
 
     impl Fake {
         fn done(&self) -> Vec<String> {
@@ -795,9 +1120,19 @@ mod tests {
         }
     }
 
-    impl Mouse for Fake {
-        fn allowed(&self, at: Posicao) -> bool {
-            at.y >= 100
+    impl Input for Fake {
+        fn under(&self, at: Posicao) -> Under {
+            match at.y {
+                0..10 => Under::Frame,
+                10..100 => Under::Call,
+                _ => Under::Other,
+            }
+        }
+        fn call_focused(&self) -> bool {
+            self.1
+        }
+        fn key(&mut self, key: Key, down: bool) {
+            self.note(format!("{} {:x}", if down { "+" } else { "-" }, key.code));
         }
         fn go(&mut self, at: Posicao) {
             self.note(format!("vai {}", at.y));
@@ -823,6 +1158,98 @@ mod tests {
         i.apply(Acao::Mover(pos(0, 50)), now, None);
         i.apply(press(false, pos(0, 50)), now, None);
         assert_eq!(fake.done(), ["aperta Some(200)", "solta None"]);
+    }
+
+    #[test]
+    fn the_guest_can_move_the_hosts_call_window_by_its_frame() {
+        let (fake, now) = (Fake::default(), Instant::now());
+        let mut i = Injector::new(fake.clone(), now);
+        i.apply(press(true, pos(0, 5)), now, None);
+        i.apply(Acao::Mover(pos(0, 50)), now, None);
+        i.apply(press(false, pos(0, 60)), now, None);
+        assert_eq!(fake.done(), ["aperta Some(5)", "vai 50", "solta Some(60)"]);
+        // Solto, o conteúdo volta a ser proibido.
+        i.apply(press(true, pos(0, 60)), now, None);
+        let right = Acao::Botao { botao: Botao::Direito, apertado: true, posicao: pos(0, 5) };
+        i.apply(right, now, None);
+        assert!(fake.done().is_empty());
+    }
+
+    fn keys(i: &mut Injector<Fake>, keys: &[Key], now: Instant) {
+        for key in keys {
+            i.apply(key_action(*key, true), now, None);
+        }
+        for key in keys.iter().rev() {
+            i.apply(key_action(*key, false), now, None);
+        }
+    }
+
+    #[test]
+    fn with_the_call_in_front_only_the_way_out_works() {
+        let (fake, now) = (Fake(Arc::default(), true), Instant::now());
+        let mut i = Injector::new(fake.clone(), now);
+        keys(&mut i, &[Key::Q], now);
+        keys(&mut i, &[Key::ALT, Key::plain(0x3E)], now); // Alt+F4
+        keys(&mut i, &[Key::WIN, Key::D], now);
+        assert_eq!(fake.done(), ["+ 38", "- 38", "+ 5b", "- 5b"]);
+        keys(&mut i, Shortcut::TaskManager.keys(), now);
+        assert_eq!(fake.done(), ["+ 1d", "+ 2a", "+ 1", "- 1", "- 2a", "- 1d"]);
+        keys(&mut i, Shortcut::SwitchWindow.keys(), now);
+        assert_eq!(fake.done(), ["+ 38", "+ f", "- f", "- 38"]);
+    }
+
+    #[test]
+    fn a_dropped_guest_leaves_no_key_down() {
+        let (fake, now) = (Fake::default(), Instant::now());
+        let mut i = Injector::new(fake.clone(), now);
+        i.apply(key_action(Key::CTRL, true), now, None);
+        i.apply(key_action(Key::Q, true), now, None);
+        i.apply(key_action(Key::Q, true), now, None);
+        i.tick(now + SILENCE, None);
+        assert_eq!(fake.done(), ["+ 1d", "+ 10", "+ 10", "- 10", "- 1d"]);
+    }
+
+    #[test]
+    fn keys_go_only_after_a_click_and_with_the_focus() {
+        let (g, rx) = guest();
+        let now = Instant::now();
+        assert!(!g.key(Key::D, true, true, now));
+        g.set_typing(true, now);
+        assert!(!g.key(Key::D, false, true, now), "apertada aqui, solta aqui");
+        assert!(!g.key(Key::D, true, false, now), "outro programa em foco");
+        assert!(g.key(Key::D, true, true, now));
+        assert!(g.key(Key::D, false, false, now), "a soltura acompanha o aperto");
+        let sent: Vec<_> = rx.try_iter().collect();
+        assert_eq!(sent, [key_action(Key::D, true), key_action(Key::D, false)]);
+    }
+
+    #[test]
+    fn the_release_shortcut_gives_the_keyboard_back() {
+        let (g, rx) = guest();
+        let now = Instant::now();
+        g.set_typing(true, now);
+        for key in [Key::CTRL, Key::ALT, Key::SHIFT, Key::Q] {
+            assert!(g.key(key, true, true, now));
+        }
+        assert!(!g.typing());
+        assert_eq!(rx.try_iter().last(), Some(Acao::SoltarTudo));
+        assert!(!g.key(Key::D, true, true, now));
+    }
+
+    #[test]
+    fn an_accepted_offer_answers_that_request_once() {
+        let (mut c, now) = (Control::default(), Instant::now());
+        c.offered(Person { id: BIA, name: "Bia".into() }, true, now);
+        assert_eq!(c.accepted(ANA), None);
+        assert_eq!(c.accepted(BIA), Some(true));
+        assert_eq!(c.accepted(BIA), None);
+        c.offered(Person { id: BIA, name: "Bia".into() }, false, now);
+        assert_eq!(c.expired_offer(now + ANSWER_IN).map(|p| p.id), Some(BIA));
+        assert_eq!(c.accepted(BIA), None);
+        c.apply(News::Offer(ANA), now, name);
+        assert_eq!(c.offer().map(|p| p.id), Some(ANA));
+        c.expired_offer(now + ANSWER_IN);
+        assert_eq!(c.offer(), None);
     }
 
     #[test]
@@ -856,10 +1283,10 @@ mod tests {
     #[test]
     fn after_the_cut_nothing_is_applied() {
         let fake = Fake::default();
-        let shared = Shared { cut: AtomicBool::new(false), host_moved: AtomicU64::new(0) };
+        let shared = Shared::new();
         let (tx, rx) = mpsc::channel();
         std::thread::scope(|s| {
-            let (mouse, shared) = (fake.clone(), &shared);
+            let (mouse, shared) = (fake.clone(), &*shared);
             let thread = s.spawn(move || run(mouse, &rx, shared));
             tx.send(press(true, pos(0, 200))).unwrap();
             while fake.0.lock().unwrap().is_empty() {

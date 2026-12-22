@@ -286,6 +286,9 @@ impl Call {
         let screen =
             |s: &Option<Share>| s.as_ref().filter(|s| !s.source.window).map(|s| s.source.id);
         let same = screen(&self.share).is_some() && screen(&self.share) == screen(&share);
+        if !same {
+            self.control.withdraw_offer();
+        }
         if self.control.hosting()
             && !same
             && let Some(room) = self.nexus_room()

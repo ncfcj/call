@@ -177,6 +177,8 @@ impl Control {
                 false
             }
             Event::Mouse(mouse::Event::ButtonPressed(button)) => {
+                // Clicar na imagem leva o teclado também; clicar fora dela o traz de volta.
+                guest.set_typing(at.is_some(), now);
                 let (Some(button), Some(at)) = (remote_button(*button), at) else { return false };
                 guest.button(button, true, Some(at), now);
                 true
