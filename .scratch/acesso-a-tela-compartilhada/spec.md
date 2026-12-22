@@ -1,69 +1,191 @@
-# Acesso à tela compartilhada (estilo AnyDesk e TeamViewer)
+# Controle remoto da tela (estilo TeamViewer e AnyDesk)
 
-Status: needs-triage
-Prioridade: baixa (25; nem urgente nem importante) — depende do compartilhamento de tela; risco de segurança alto
-Depende de: `compartilhamento-de-tela`
+Status: ready-for-agent
+Prioridade: média (25; o Nilton pediu para começar em 21/12/2026)
+Depende de: nada (a tela e a chamada já rodam no Nexus desde a v0.27.0)
 Bloqueia: `jogo-remoto` (reaproveita a permissão e o envio de comandos)
+
+Reescrita em 21/12/2026. O rascunho anterior era para o LiveKit, que saiu do projeto. O que está
+como **[palpite]** é julgamento a confirmar por teste ou pelo Nilton.
 
 ## Objetivo
 
-Quem compartilha a tela (o host) dá a uma pessoa que está assistindo o controle do mouse e do
-teclado do seu computador. O host autoriza cada sessão e pode tirar o acesso na hora.
+Quem compartilha a tela (o **host**) entrega o mouse e o teclado do computador a uma pessoa que
+está assistindo (o **convidado**). O host autoriza cada vez e corta quando quiser.
 
-> Pergunta em aberto: "acesso ao conteúdo da tela" é isso (controlar o computador) ou outra coisa,
-> como anotar ou apontar na tela sem controlar? Esta spec assume o controle, a ideia anotada antes
-> no plano. Confirmar ao aprofundar.
+## Como a pessoa usa
 
-## Escopo inicial
+1. O host compartilha uma **tela inteira**, no canal de voz ou na chamada privada.
+2. O convidado assiste e clica em **Pedir controle**, na barra da tela assistida.
+3. O host vê "Bia quer controlar o seu computador", com o que isso permite, e escolhe **Permitir**
+   ou **Recusar**. Sem resposta em 30 s, vale como recusa. O host também pode oferecer o controle
+   pelo menu de quem está assistindo; o convidado ainda clica para começar.
+4. O convidado clica na imagem e passa a usar o mouse e o teclado. Uma borda na imagem mostra que o
+   teclado está indo para o outro computador; **Ctrl+Alt+Shift+Q** solta o teclado sem encerrar.
+5. No host, uma faixa pequena, sempre por cima de tudo, diz "Bia está controlando" com o botão
+   **Parar**. O atalho **Ctrl+Alt+Shift+F12** faz o mesmo de qualquer lugar.
+6. Acaba quando qualquer um dos dois para, quando o compartilhamento termina, quando o convidado
+   deixa de assistir ou quando um dos dois sai ou cai da chamada. Voltar pede autorização de novo.
 
-- Pedir o controle (quem assiste) e liberar ou negar (o host), uma pessoa por vez.
-- Mouse (mover, clicar, rolar) e teclado sobre a tela compartilhada.
-- Indicador sempre visível no host de quem está controlando, e um atalho local que corta o acesso
-  na hora.
+Uma pessoa controla por vez. Um pedido com outra pessoa no controle avisa que está ocupado.
 
-## Pontos de atenção
+## O que entra em cada versão
 
-- **Segurança é o centro da funcionalidade.** Controle remoto é acesso total ao computador do host.
-  Regras mínimas: nunca liberar sem um clique do host; a liberação vale só para aquela sessão de
-  compartilhamento; o atalho de corte é local e nenhum comando remoto o desliga; o acesso cai
-  sozinho ao parar o compartilhamento ou sair da chamada; comandos só são aceitos de quem foi
-  liberado (conferir a identidade do LiveKit, não um campo da mensagem).
-- **Envio dos comandos.** Pelo canal de dados do LiveKit: confiável para cliques e teclas, sem
-  garantia para o movimento do mouse. Coordenadas relativas à tela ou janela compartilhada.
-- **Aplicar no host.** `SendInput` do Windows. Compartilhando só uma janela, os comandos precisam
-  ficar presos a ela.
-- **Teclado.** Layouts diferentes entre as duas máquinas (ABNT2 e US). Mandar códigos físicos de
-  tecla ou caracteres; decidir. Atalhos do próprio convidado (Alt+Tab, tecla Windows) não chegam ao
-  app dele sem um gancho de teclado.
-- **Latência.** Passa pelo SFU, então há um atraso perceptível. Serve para ajudar alguém e para
-  trabalho, não para jogo (isso é o `jogo-remoto`).
-- **Web congelada.** Só funciona entre dois apps desktop.
+| | O quê |
+| --- | --- |
+| **Primeira versão** | Pedir, permitir e cortar; mouse (mover, clicar, arrastar, rolar) e teclado; a faixa e o atalho do host; aviso nas janelas que não dá para controlar |
+| **Segunda versão** | Área de transferência de texto; cursor desenhado no convidado, sem o atraso do vídeo; reabrir o Call como administrador, para controlar janelas de administrador |
+| **Fora, sem data** | Acesso sem ninguém no host, transferência de arquivos, controlar o UAC e a tela de bloqueio, controlar só uma janela, gamepad (é o `jogo-remoto`) |
 
-## Possíveis impossibilidades
+## Regras de segurança
 
-- **Janelas de administrador e o UAC.** O Windows não deixa um programa comum mandar comandos a
-  uma janela de administrador (UIPI), e a tela do UAC, a de bloqueio e o Ctrl+Alt+Del ficam na área
-  de trabalho segura, que nenhum app comum controla. Contornar exige rodar como administrador ou um
-  serviço do sistema; fica fora do escopo.
+Controlar o mouse e o teclado é ter o computador inteiro. Estas regras não têm opção para
+desligar:
+
+- Só um clique do host libera, e a liberação vale para aquele compartilhamento. Não existe
+  "sempre permitir esta pessoa".
+- **O app do host decide.** Ele confere quem mandou cada comando e se essa pessoa está liberada
+  naquele momento. O servidor também só repassa comandos de quem foi liberado, como segunda barreira.
+- A identidade vem da conexão: o Nexus carimba o remetente. O que o convidado escrever sobre si na
+  mensagem é ignorado.
+- **O convidado não mexe no próprio Call do host.** Comando com o cursor sobre uma janela do Call,
+  ou com ela em primeiro plano, é descartado. Assim ele não aceita pedidos nem escreve em nome do
+  host pelo app.
+- O corte vive no host, numa thread própria: funciona com a rede caída ou a janela do Call travada.
+  Se o atalho não puder ser registrado (outro programa já o usa), o controle não começa e o app
+  diz por quê.
+- **O host tem prioridade.** Mexeu no mouse ou no teclado de verdade, os comandos do convidado
+  pausam por 1 s **[palpite]**.
+- Nenhuma tecla fica presa: ao cortar, cair ou perder o foco, o host solta tudo o que o convidado
+  tinha apertado.
+- O log do host guarda quem controlou, quando começou e por que acabou. Nunca as teclas.
+
+O risco que sobra é o golpe do "suporte técnico", em que alguém convence a pessoa a permitir. O
+texto do pedido diz com clareza: "Bia vai poder abrir, apagar e digitar qualquer coisa".
+
+## O que o Windows não deixa
+
+- **Janelas de administrador.** O `SendInput` só alcança programas do mesmo nível de permissão ou
+  menor, e [não informa que foi barrado por isso](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput).
+  O app precisa comparar o nível da janela em primeiro plano com o dele e avisar os dois lados:
+  "esta janela é de administrador; o Call não consegue controlá-la".
+- **O UAC e a tela de bloqueio.** Ficam numa área separada do Windows. O AnyDesk sem elevação
+  [tem o mesmo limite](https://support.anydesk.com/docs/administrative-privileges-and-elevation-uac):
+  a tela apaga até a pessoa responder no computador. Passar disso exige um serviço do Windows
+  instalado com administrador; o nosso instalador é por usuário, sem administrador.
+- **Ctrl+Alt+Del** não chega ao app do convidado nem pode ser imitado no host.
 - **Jogos com antitrapaça** podem ignorar ou punir comandos sintéticos.
+- **Antivírus** podem desconfiar de um programa sem assinatura que lê o teclado e injeta comandos
+  **[palpite]**. Conta a favor da `assinatura-do-instalador`.
 
-## Muda o que já existe
+## Como funciona
 
-Nada fora do compartilhamento de tela.
+### O caminho dos comandos
+
+Convidado → Nexus → host, pela conexão da chamada. Já existe um canal de dados confiável chamado
+"controle", aberto pelo servidor em toda conexão e ainda sem uso.
+
+| O quê | Por onde | Por quê |
+| --- | --- | --- |
+| Pedir, permitir, recusar, encerrar | Sinalização (WebSocket) | O servidor precisa saber quem está liberado |
+| Cliques, teclas, rolagem | Canal "controle", confiável e em ordem | Um clique perdido ou repetido estraga o uso |
+| Movimento do mouse | Canal novo "ponteiro", sem reenvio e sem ordem | Uma posição velha não serve; reenviar só atrasa |
+
+- Todo clique leva a posição junto: perder um movimento nunca faz clicar no lugar errado.
+- Uma sequência única numera os dois canais, e o host descarta movimento mais velho que o último
+  clique.
+- O movimento sai no máximo a cada 8 ms, só com a posição mais nova.
+- Com tecla ou botão apertado, o convidado manda um sinal a cada 300 ms. Sem nada por 1 s, o host
+  solta tudo.
+- O servidor limita a quantidade e o tamanho das mensagens de cada pessoa.
+
+### Coordenadas
+
+O convidado manda a posição como fração da imagem (0 a 65535 em cada eixo), já sem as faixas pretas.
+O host converte para o monitor compartilhado dentro da área de trabalho inteira
+(`MOUSEEVENTF_ABSOLUTE` com `MOUSEEVENTF_VIRTUALDESK`). Funciona com resoluções e escalas diferentes,
+vários monitores e monitor à esquerda do principal. O ponteiro não sai do monitor compartilhado.
+
+### Teclado
+
+Vai o **código físico da tecla**, e o layout do host decide o caractere, como se o teclado estivesse
+ligado nele. Atalhos funcionam sempre. Com layouts diferentes (ABNT2 num lado, US no outro), alguns
+símbolos trocam; mandar o caractere fica para depois, se incomodar.
+
+Alt+Tab e a tecla Windows só chegam ao outro computador com um gancho de teclado no convidado. Ele
+existe só enquanto o convidado controla e a janela do Call está em foco.
+
+### Só tela inteira
+
+O rascunho anterior previa prender os comandos a uma janela. O mouse até dá para limitar; o teclado
+não: Alt+Tab ou a tecla Windows saem da janela na hora. Prometer essa barreira seria falso. Ao
+compartilhar uma janela, o botão explica: "para dar o controle, compartilhe a tela inteira".
+
+### Onde mexe
+
+| Lugar | Mudança |
+| --- | --- |
+| `nexus-proto` | Mensagens de pedir, responder e encerrar; o formato dos comandos; um campo no `Entrar` que diz se o app entende controle, como o `recebe_camera` |
+| `nexus-transporte` | Canal sem reenvio na interface `Conexao` (o `str0m` já oferece), com teste no contrato |
+| `nexus-sfu` | Quem está liberado para quem, repasse com o remetente carimbado, limite de taxa |
+| `nexus-cliente` | Métodos e avisos do controle |
+| `nexus-controle` (novo) | A máquina de estados da permissão, coordenadas e teclas apertadas, sem Windows: tudo testável no Linux |
+| `call-desktop` | `SendInput`, gancho de teclado, faixa do host, botões e avisos |
+
+A faixa do host é uma janela pequena do Windows com thread própria, porque o app usa uma janela só
+do iced e ela pode estar minimizada.
+
+Versões antigas do app seguem funcionando: quem não entende controle não recebe pedidos, e o botão
+aparece desligado com o motivo. O banco e a API do Call não mudam. O servidor do Nexus precisa de
+deploy antes da release do app.
+
+## Atraso
+
+O que a pessoa sente é o comando ir e a imagem voltar. A ida é pequena perto do vídeo. Meta
+**[palpite]**: do clique à imagem mudar, até 100 ms na rede local. A segunda issue já mede isso; se
+passar muito, o gargalo é o vídeo, e a conversa volta para a tela, não para o controle.
+
+## Ordem do trabalho
+
+1. **Nexus:** protocolo, canal sem reenvio, regra de quem está liberado, repasse. Testes na rede
+   simulada.
+2. **Permissão e mouse no app:** pedir, permitir, cortar, a faixa e o atalho, mover, clicar e rolar.
+   Medir o atraso.
+3. **Teclado:** códigos físicos, gancho, teclas presas, prioridade do host.
+4. **Limites do Windows:** aviso de janela de administrador, antivírus, vários monitores e escalas.
+5. **Segunda versão:** cada item da tabela vira uma issue própria.
+
+O corte sai junto do mouse, na 2: em nenhum momento existe controle sem o corte.
 
 ## Plano de testes
 
 Automatizados:
 
-- Permissão: uma máquina de estados (pedido, liberado, negado, revogado, encerrado) com teste de
-  cada transição; um comando de quem não foi liberado é descartado; parar o compartilhamento
-  revoga.
-- Tradução de coordenadas (tela e janela, escalas diferentes) e de teclas, com casos fixos.
+- Permissão: cada transição; comando de quem não foi liberado cai no servidor e no host; parar de
+  compartilhar, deixar de assistir, sair e cair revogam; dois pedidos ao mesmo tempo.
+- Rede simulada com 5% de perda e reordenação: cliques e teclas chegam todos, uma vez e em ordem;
+  movimento atrasado é descartado.
+- Coordenadas: faixas pretas, escalas, monitor à esquerda (posição negativa), cantos.
+- Teclas: queda com Ctrl apertado solta o Ctrl; autorrepetição não acumula.
+- App antigo na mesma sala não recebe nada novo e continua na chamada.
 
-Funcional (`scripts/teste-acesso-a-tela.ps1`): pedir e negar; pedir e liberar; controlar o mouse e
-digitar num bloco de notas do host; cortar pelo atalho local e ver os comandos pararem na hora;
-parar o compartilhamento e ver o acesso cair; tentar controlar uma janela de administrador e ver
-que não funciona, sem travar nada; um terceiro na chamada não consegue mandar comandos.
+Funcional no Windows (`scripts/teste-controle-remoto.ps1`), com dois computadores: recusar; permitir
+e digitar no Bloco de Notas; cortar pelo atalho e pela faixa com o Call minimizado; puxar o cabo no
+meio de um arraste; abrir o Gerenciador de Tarefas e ver o aviso; tentar clicar no Call do host.
 
-Regressão: a comum, mais o teste do compartilhamento de tela: sem liberação, nada muda para quem
-compartilha.
+Aceite: controlar o computador de outra pessoa por 30 minutos, com o corte funcionando todas as
+vezes.
+
+Regressão: sem ninguém controlando, nenhum gancho existe e a CPU da tela e do jogo não muda.
+
+## Decisões do Nilton (21/12/2026)
+
+- **Alcance da primeira versão:** com o host presente, que permite cada vez, e sem janelas de
+  administrador. O instalador não muda. Janelas de administrador e o acesso sem ninguém no
+  computador podem entrar depois.
+
+## Propostas que ele ainda pode mudar
+
+- Os atalhos (Ctrl+Alt+Shift+F12 corta, Ctrl+Alt+Shift+Q solta o teclado).
+- A pausa de 1 s quando o host mexe, ou os dois usarem ao mesmo tempo.
+- Só tela inteira.
