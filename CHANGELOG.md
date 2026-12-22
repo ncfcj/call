@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.28.0
+
+- Um som curto toca quando chega mensagem nova, privada ou de um canal, se você não estiver com a conversa aberta na tela. Dá para desligar cada um em Configurações > Notificações.
+- O aviso de mensagem não lida aparece também nos servidores que você ainda não abriu desde que o app iniciou.
+
 ## 0.27.1
 
 - A câmera e a tela dos outros não ficam mais travadas num quadro: se a imagem se perde no caminho, o app pede de novo até ela voltar.

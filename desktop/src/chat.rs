@@ -261,6 +261,8 @@ pub enum Msg {
     RingtonePicked(Option<std::path::PathBuf>),
     /// O toque decodificado (o nome do arquivo e o áudio), ou por que não serve.
     RingtoneLoaded(String, Result<Arc<Clip>, String>),
+    /// Toca o som de mensagem nova, para ouvir nas Configurações.
+    PreviewMessageSound,
     /// Toca ou para o toque nas Configurações.
     PreviewRingtone,
     /// Volta ao toque padrão.
@@ -510,7 +512,9 @@ pub struct Chat {
     /// O som sendo enviado.
     sound_busy: Option<SoundKind>,
     /// O último som de entrada ou saída de cada pessoa.
-    chime_throttle: chime::Throttle,
+    chime_throttle: chime::Throttle<UserId>,
+    /// O último som de mensagem nova de cada conversa ou canal.
+    message_throttle: chime::Throttle<ChannelId>,
     typing: Typing,
     selected_guild: Option<GuildId>,
     selected_channel: Option<ChannelId>,
@@ -670,6 +674,7 @@ impl Chat {
             sound_cache: HashMap::new(),
             sound_busy: None,
             chime_throttle: chime::Throttle::default(),
+            message_throttle: chime::Throttle::default(),
             typing: Typing::default(),
             selected_guild: None,
             selected_channel: None,
@@ -844,9 +849,14 @@ impl Chat {
                 for guild in &self.guilds {
                     self.send_ws(ClientEvent::Subscribe { guild_id: guild.id });
                 }
+                // Os canais de todos: sem eles, uma mensagem de um servidor ainda não aberto não
+                // tem como ser reconhecida (nem marca o ícone dele).
+                let mut tasks: Vec<_> =
+                    self.guilds.iter().skip(1).map(|g| self.load_channels(g.id)).collect();
                 if let Some(first) = self.guilds.first() {
-                    return self.select_guild(first.id);
+                    tasks.push(self.select_guild(first.id));
                 }
+                return Task::batch(tasks);
             }
             Msg::Channels(guild, Ok(channels)) => {
                 self.channels.insert(guild, channels);
@@ -1751,6 +1761,7 @@ impl Chat {
                 self.input_mode.threshold_db = db;
                 self.apply_input_mode();
             }
+            Msg::PreviewMessageSound => self.play_clip(chime::message_clip()),
             Msg::PreviewSound(kind) => {
                 let chime = if kind == SoundKind::Join { Chime::Join } else { Chime::Leave };
                 return self.play_sound(chime, self.my_sounds.get(kind).map(|s| s.id));
@@ -2315,6 +2326,31 @@ impl Chat {
         Task::batch(ids.into_iter().map(|id| self.fetch_sound(id, None)))
     }
 
+    /// O som de mensagem nova, se esta for para tocar.
+    fn message_sound(&mut self, message: &Message, mine: bool) {
+        let channel = message.channel_id;
+        // Um canal desconhecido é a conversa que um amigo acabou de abrir, ou um canal de servidor
+        // criado há pouco.
+        let private = self.dms.iter().any(|d| d.channel_id == channel)
+            || (self.guild_of(channel).is_none()
+                && message.author.as_ref().is_some_and(|a| {
+                    friends::relation_with(&self.friends, a.id) == Relation::Friend
+                }));
+        let incoming = chime::Incoming {
+            mine,
+            text: message.kind == MessageKind::Text,
+            private,
+            // A tela cheia de quem você assiste cobre a conversa.
+            on_screen: self.focused && !self.fullscreen && self.selected_channel == Some(channel),
+            deafened: self.controls.deafened,
+        };
+        if chime::message_sounds(self.alerts, incoming)
+            && self.message_throttle.allow(channel, Instant::now())
+        {
+            self.play_clip(chime::message_clip());
+        }
+    }
+
     fn play_clip(&self, clip: Arc<Clip>) {
         ringtone::play_once(self.prefs.output.clone(), clip, 1.0);
     }
@@ -2590,6 +2626,7 @@ impl Chat {
                     }
                 }
                 let mine = message.author.as_ref().is_some_and(|a| a.id == self.me.id);
+                self.message_sound(&message, mine);
                 if let Some(dm) = self.dms.iter_mut().find(|d| d.channel_id == channel) {
                     dm.last_message_id = dm.last_message_id.max(Some(message.id));
                     // Sem a conversa carregada, a página traz esta e as outras não lidas.
@@ -4178,6 +4215,19 @@ impl Chat {
             switch("Mensagens privadas no ícone da barra de tarefas", a.taskbar, |a, v| a
                 .taskbar =
                 v,),
+            space().height(8),
+            text("Som de mensagem nova").size(16).font(bold()),
+            text("Não toca na conversa que você está vendo, nem com o som desligado.")
+                .size(12)
+                .color(theme::MUTED),
+            switch("Tocar nas mensagens privadas", a.sound_private, |a, v| a.sound_private = v),
+            switch("Tocar nos canais de texto em servidores", a.sound_servers, |a, v| {
+                a.sound_servers = v;
+            }),
+            button(text("Ouvir").size(13))
+                .padding([6, 12])
+                .on_press(Msg::PreviewMessageSound)
+                .style(theme::secondary_button),
         ]
         .spacing(12)
         .into()
