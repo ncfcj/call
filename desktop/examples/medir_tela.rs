@@ -203,6 +203,7 @@ async fn setup(o: &Options) -> (screen::Share, Option<video::Tap>) {
     let link = screen::NexusLink {
         projetor: host.publicar_tela(o.audio && source.window),
         clock: host.relogio(),
+        budget: host.banda(),
         keyframe,
         on_end: Box::new({
             let host = host.clone();

@@ -4161,7 +4161,7 @@ checksum = "60993920e071b0c9b66f14e2b32740a4e27ffc82854dcd72035887f336a09a28"
 [[package]]
 name = "nexus-cliente"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=a57f5e83525a36ef9d7ee142fd36d2d881334471#a57f5e83525a36ef9d7ee142fd36d2d881334471"
+source = "git+https://github.com/ncfcj/nexus?rev=812a52576ff1d8215516e3d9e5b1aa88d5b8693a#812a52576ff1d8215516e3d9e5b1aa88d5b8693a"
 dependencies = [
  "futures-util",
  "nexus-proto",
@@ -4175,7 +4175,7 @@ dependencies = [
 [[package]]
 name = "nexus-proto"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=a57f5e83525a36ef9d7ee142fd36d2d881334471#a57f5e83525a36ef9d7ee142fd36d2d881334471"
+source = "git+https://github.com/ncfcj/nexus?rev=812a52576ff1d8215516e3d9e5b1aa88d5b8693a#812a52576ff1d8215516e3d9e5b1aa88d5b8693a"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
@@ -4188,7 +4188,7 @@ dependencies = [
 [[package]]
 name = "nexus-transporte"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=a57f5e83525a36ef9d7ee142fd36d2d881334471#a57f5e83525a36ef9d7ee142fd36d2d881334471"
+source = "git+https://github.com/ncfcj/nexus?rev=812a52576ff1d8215516e3d9e5b1aa88d5b8693a#812a52576ff1d8215516e3d9e5b1aa88d5b8693a"
 dependencies = [
  "str0m",
  "thiserror 2.0.21",
@@ -4197,9 +4197,10 @@ dependencies = [
 [[package]]
 name = "nexus-video"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=a57f5e83525a36ef9d7ee142fd36d2d881334471#a57f5e83525a36ef9d7ee142fd36d2d881334471"
+source = "git+https://github.com/ncfcj/nexus?rev=812a52576ff1d8215516e3d9e5b1aa88d5b8693a#812a52576ff1d8215516e3d9e5b1aa88d5b8693a"
 dependencies = [
  "openh264",
+ "openh264-sys2",
  "thiserror 2.0.21",
  "windows 0.62.2",
  "windows-core 0.62.2",
@@ -7279,7 +7280,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "str0m"
 version = "0.26.0"
-source = "git+https://github.com/ncfcj/nexus?rev=a57f5e83525a36ef9d7ee142fd36d2d881334471#a57f5e83525a36ef9d7ee142fd36d2d881334471"
+source = "git+https://github.com/ncfcj/nexus?rev=812a52576ff1d8215516e3d9e5b1aa88d5b8693a#812a52576ff1d8215516e3d9e5b1aa88d5b8693a"
 dependencies = [
  "arrayvec",
  "base64ct",

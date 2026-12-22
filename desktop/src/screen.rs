@@ -325,6 +325,8 @@ pub struct NexusLink {
     pub projetor: nexus_cliente::Projetor,
     /// A hora comum da sala, para marcar a captura de cada quadro.
     pub clock: nexus_cliente::Relogio,
+    /// Quanto vídeo cabe na rede: a taxa segue ela.
+    pub budget: nexus_cliente::Banda,
     pub keyframe: Arc<AtomicBool>,
     pub on_end: Box<dyn FnOnce() + Send>,
 }
@@ -339,7 +341,7 @@ pub async fn start_nexus(
     quality: Quality,
 ) -> Result<Share, String> {
     let with_audio = audio && source.window;
-    let NexusLink { projetor, clock, keyframe, on_end } = link;
+    let NexusLink { projetor, clock, budget, keyframe, on_end } = link;
     let stop = Arc::new(AtomicBool::new(false));
     let preview = Tap::default();
     let (ready_tx, ready_rx) = mpsc::channel();
@@ -350,6 +352,7 @@ pub async fn start_nexus(
             let sink = |max: (u32, u32)| {
                 let sender = nexus_screen::Sender::new(
                     nexus_screen::Out::Screen(projetor, Shots::new(clock)),
+                    budget,
                     keyframe,
                     bitrate(max, quality.fps),
                     quality.fps,

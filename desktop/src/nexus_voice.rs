@@ -33,7 +33,7 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use nexus_cliente::{
-    Aviso, Cliente, Controlador, Espectador, Falante, Filmadora, Opcoes, Participante,
+    Aviso, Banda, Cliente, Controlador, Espectador, Falante, Filmadora, Opcoes, Participante,
     ParticipanteId, Projetor, Relogio, TipoDePublicacao,
 };
 use proto::ChannelId;
@@ -182,11 +182,12 @@ impl Room {
     /// Publica a sua tela (e, com `audio`, o som dela) e devolve o que a captura precisa. Ao
     /// parar, tira a tela da sala, a não ser que outra já a tenha substituído.
     pub fn screen_link(self: &Arc<Self>, audio: bool) -> Option<crate::screen::NexusLink> {
-        let (projetor, clock, owner) = self.publish_screen(audio)?;
+        let (projetor, clock, budget, owner) = self.publish_screen(audio)?;
         let room = Arc::downgrade(self);
         Some(crate::screen::NexusLink {
             projetor,
             clock,
+            budget,
             keyframe: self.shared.keyframe.clone(),
             on_end: Box::new(move || {
                 if let Some(room) = room.upgrade() {
@@ -199,14 +200,15 @@ impl Room {
     /// Começa a publicar a sua tela (e, com `audio`, o som dela), ou passa a ser dona da que já
     /// está no ar (trocar de janela não republica). O [`Projetor`] manda os quadros; o número
     /// é o da dona, para o [`unpublish_screen`](Self::unpublish_screen).
-    fn publish_screen(&self, audio: bool) -> Option<(Projetor, Relogio, u64)> {
+    fn publish_screen(&self, audio: bool) -> Option<(Projetor, Relogio, Banda, u64)> {
         let client = self.client.lock().ok()?;
         let client = client.as_ref()?;
-        let (projetor, clock) = (client.publicar_tela(audio), client.relogio());
+        let (projetor, clock, budget) =
+            (client.publicar_tela(audio), client.relogio(), client.banda());
         let owner = self.screen_owner.fetch_add(1, Ordering::Relaxed) + 1;
         // A tela nova (ou a mesma, com outra janela) começa por um quadro-chave.
         self.shared.keyframe.store(true, Ordering::Relaxed);
-        Some((projetor, clock, owner))
+        Some((projetor, clock, budget, owner))
     }
 
     /// Para de publicar a sua tela e o som dela, se `owner` ainda é a dona.
@@ -256,15 +258,17 @@ impl Room {
     /// Publica a sua câmera e devolve o que a captura precisa. Ao parar, tira a câmera da sala, a
     /// não ser que outra já a tenha substituído.
     pub fn camera_link(self: &Arc<Self>) -> Option<crate::camera::NexusLink> {
-        let filmadora: Filmadora = {
+        let (filmadora, budget): (Filmadora, Banda) = {
             let client = self.client.lock().ok()?;
-            client.as_ref()?.publicar_camera()
+            let client = client.as_ref()?;
+            (client.publicar_camera(), client.banda())
         };
         let owner = self.camera_owner.fetch_add(1, Ordering::Relaxed) + 1;
         self.shared.camera_keyframe.store(true, Ordering::Relaxed);
         let room = Arc::downgrade(self);
         Some(crate::camera::NexusLink {
             filmadora,
+            budget,
             keyframe: self.shared.camera_keyframe.clone(),
             on_end: Box::new(move || {
                 if let Some(room) = room.upgrade()
