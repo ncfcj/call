@@ -20,6 +20,7 @@ mod moderation;
 mod nexus_screen;
 mod nexus_voice;
 mod ptt;
+mod remote;
 mod ringtone;
 mod screen;
 mod session;

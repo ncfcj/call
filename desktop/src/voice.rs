@@ -12,13 +12,13 @@ use api_client::ApiClient;
 use call_core::{InputMode, ui::device_options};
 use cpal::traits::{DeviceTrait, HostTrait};
 use iced::{Subscription, futures::stream};
-use nexus_cliente::TipoDePublicacao;
+use nexus_cliente::{ParticipanteId, TipoDePublicacao};
 use proto::{ChannelId, GuildId};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::{
     camera::Camera,
-    nexus_voice,
+    nexus_voice, remote,
     screen::{Feed, Share},
 };
 
@@ -36,6 +36,8 @@ pub enum Status {
 pub struct Participant {
     /// O id do usuário, como o servidor põe no token.
     pub identity: String,
+    /// O número da pessoa na sala, de quando ela entrou; `None` é você.
+    pub id: Option<ParticipanteId>,
     pub name: String,
     pub local: bool,
     pub mic: bool,
@@ -106,6 +108,8 @@ pub enum Event {
     Removed(String),
     /// Resposta do [`Handle::uplink`]: a conexão de envio abriu (`true`) ou não.
     Uplink(bool),
+    /// O controle remoto mudou.
+    Control(remote::News),
 }
 
 /// A chamada atual.
@@ -129,6 +133,8 @@ pub struct Call {
     pub watching: Option<String>,
     /// A conexão com o Nexus caiu sem você sair: o app está entrando de novo sozinho.
     pub rejoin: Option<Rejoin>,
+    /// O controle remoto nesta sala.
+    pub control: remote::Control,
 }
 
 /// A volta para a sala do Nexus depois de a conexão cair. A chamada continua na tela, como
@@ -160,6 +166,7 @@ impl Call {
             camera: None,
             watching: None,
             rejoin: None,
+            control: remote::Control::default(),
         }
     }
 
@@ -171,6 +178,7 @@ impl Call {
         self.speaking.clear();
         self.set_share(None);
         self.set_camera(None);
+        self.control = remote::Control::default();
         let handle = self.handle.take();
         async move {
             if let Some(handle) = handle {
@@ -198,6 +206,7 @@ impl Call {
         let (identity, name) = room.me();
         let mut list = vec![Participant {
             identity,
+            id: None,
             name,
             local: true,
             mic: self.mic_open,
@@ -213,6 +222,7 @@ impl Call {
                 screen_audio: has(TipoDePublicacao::SomDaTela),
                 name: if p.nome.is_empty() { p.identidade.clone() } else { p.nome },
                 identity: p.identidade,
+                id: Some(p.id),
                 local: false,
                 mic: true,
             }
@@ -272,9 +282,52 @@ impl Call {
 
     /// A tela começou (`Some`) ou parou: a anterior para a captura e sai da sala.
     pub fn set_share(&mut self, share: Option<Share>) {
+        // A permissão vale para o que estava no ar; trocar só a qualidade não a tira.
+        let screen =
+            |s: &Option<Share>| s.as_ref().filter(|s| !s.source.window).map(|s| s.source.id);
+        let same = screen(&self.share).is_some() && screen(&self.share) == screen(&share);
+        if self.control.hosting()
+            && !same
+            && let Some(room) = self.nexus_room()
+        {
+            room.take_back();
+        }
         if let Some(old) = std::mem::replace(&mut self.share, share) {
             old.stop();
         }
+        self.announce_control();
+    }
+
+    /// O monitor no ar, se a tela pode ser controlada: só uma tela inteira.
+    pub fn shared_monitor(&self) -> Option<u64> {
+        self.share().filter(|s| !s.source.window).map(|s| s.source.id)
+    }
+
+    /// Diz à sala se a sua tela pode ser controlada.
+    pub fn announce_control(&self) {
+        if self.share().is_some()
+            && let Some(room) = self.nexus_room()
+        {
+            room.set_controllable(self.shared_monitor().is_some());
+        }
+    }
+
+    /// Quem é `id` na sala, pelo nome.
+    pub fn name_of(&self, id: ParticipanteId) -> String {
+        let person = self.participants.iter().find(|p| p.id == Some(id));
+        person.map_or_else(|| "alguém".to_owned(), |p| p.name.clone())
+    }
+
+    /// De quem é a tela que você assiste.
+    pub fn watched(&self) -> Option<&Participant> {
+        let who = self.watching.as_ref()?;
+        self.participants.iter().find(|p| &p.identity == who)
+    }
+
+    /// Quem leva o seu mouse, se você controla o computador da tela que assiste.
+    pub fn guest(&self) -> Option<Arc<remote::Guest>> {
+        let host = self.watched()?.id?;
+        self.control.controls(host).then(|| self.nexus_room()?.guest()).flatten()
     }
 
     /// Dá para ligar a câmera: conectado.

@@ -37,6 +37,8 @@ mod loopback;
 mod memory;
 #[path = "../src/nexus_screen.rs"]
 mod nexus_screen;
+#[path = "../src/remote.rs"]
+mod remote;
 #[path = "../src/screen.rs"]
 mod screen;
 #[path = "../src/video.rs"]
@@ -130,6 +132,7 @@ fn entrar(o: &Options, identity: &str, recebe_tela: bool) -> Opcoes {
         recebe_tela,
         recebe_camera: false,
         escolhe_telas: true,
+        controle: false,
     }
 }
 
@@ -353,7 +356,7 @@ mod window {
     fn view(app: &App) -> Element<'_, Msg> {
         let pic = |i: usize| -> Element<'_, Msg> {
             match app.slots[i].as_ref().filter(|_| app.shown[i]) {
-                Some(slot) => shader(video::Screen(slot.clone()))
+                Some(slot) => shader(video::Screen { slot: slot.clone(), control: None })
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .into(),

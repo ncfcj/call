@@ -23,7 +23,7 @@ está assistindo (o **convidado**). O host autoriza cada vez e corta quando quis
 4. O convidado clica na imagem e passa a usar o mouse e o teclado. Uma borda na imagem mostra que o
    teclado está indo para o outro computador; **Ctrl+Alt+Shift+Q** solta o teclado sem encerrar.
 5. No host, uma faixa pequena, sempre por cima de tudo, diz "Bia está controlando" com o botão
-   **Parar**. O atalho **Ctrl+Alt+Shift+F12** faz o mesmo de qualquer lugar.
+   **Parar**. O atalho **Ctrl+Alt+Shift+F11** faz o mesmo de qualquer lugar.
 6. Acaba quando qualquer um dos dois para, quando o compartilhamento termina, quando o convidado
    deixa de assistir ou quando um dos dois sai ou cai da chamada. Voltar pede autorização de novo.
 
@@ -48,9 +48,10 @@ desligar:
   naquele momento. O servidor também só repassa comandos de quem foi liberado, como segunda barreira.
 - A identidade vem da conexão: o Nexus carimba o remetente. O que o convidado escrever sobre si na
   mensagem é ignorado.
-- **O convidado não mexe no próprio Call do host.** Comando com o cursor sobre uma janela do Call,
-  ou com ela em primeiro plano, é descartado. Assim ele não aceita pedidos nem escreve em nome do
-  host pelo app.
+- **O convidado não mexe no próprio Call do host.** Clique e rolagem sobre uma janela do Call são
+  descartados, e um arrasto não entra nela; tecla com o Call em primeiro plano, também. Assim ele
+  não aceita pedidos nem escreve em nome do host pelo app. O mouse olha só a janela sob o cursor:
+  o host acabou de clicar em Permitir, então o Call sempre começa em primeiro plano.
 - O corte vive no host, numa thread própria: funciona com a rede caída ou a janela do Call travada.
   Se o atalho não puder ser registrado (outro programa já o usa), o controle não começa e o app
   diz por quê.
@@ -129,8 +130,8 @@ compartilhar uma janela, o botão explica: "para dar o controle, compartilhe a t
 | `nexus-transporte` | Canal sem reenvio na interface `Conexao` (o `str0m` já oferece), com teste no contrato |
 | `nexus-sfu` | Quem está liberado para quem, repasse com o remetente carimbado, limite de taxa |
 | `nexus-cliente` | Métodos e avisos do controle |
-| `nexus-controle` (novo) | A máquina de estados da permissão, coordenadas e teclas apertadas, sem Windows: tudo testável no Linux |
-| `call-desktop` | `SendInput`, gancho de teclado, faixa do host, botões e avisos |
+| `desktop/src/remote.rs` | A máquina de estados da permissão, coordenadas e botões apertados, sem Windows: tudo testável no Linux |
+| `desktop/src/remote/windows.rs` | `SendInput`, gancho de teclado, faixa do host, botões e avisos |
 
 A faixa do host é uma janela pequena do Windows com thread própria, porque o app usa uma janela só
 do iced e ela pode estar minimizada.
@@ -186,6 +187,7 @@ Regressão: sem ninguém controlando, nenhum gancho existe e a CPU da tela e do 
 
 ## Propostas que ele ainda pode mudar
 
-- Os atalhos (Ctrl+Alt+Shift+F12 corta, Ctrl+Alt+Shift+Q solta o teclado).
+- Os atalhos (Ctrl+Alt+Shift+F11 corta, Ctrl+Alt+Shift+Q solta o teclado). O corte era F12, mas
+  [o Windows reserva essa tecla para depuradores](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerhotkey).
 - A pausa de 1 s quando o host mexe, ou os dois usarem ao mesmo tempo.
 - Só tela inteira.
