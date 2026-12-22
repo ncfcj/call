@@ -28,7 +28,7 @@ pub struct Settings {
     pub updating: Option<String>,
     /// `read.<id da conversa>=<id da mensagem>`: a última mensagem lida de cada conversa privada.
     pub read: BTreeMap<ChannelId, MessageId>,
-    /// `alert_servers`, `alert_friends` e `alert_taskbar` (`1` ou `0`).
+    /// As linhas `alert_*` (`1` ou `0`).
     pub alerts: Alerts,
     /// O nome do arquivo escolhido como toque da chamada; a cópia fica em [`ringtone_path`].
     /// Sem ela, o toque padrão.
@@ -59,11 +59,22 @@ pub struct Alerts {
     pub taskbar: bool,
     /// `alert_call_on_top`: a chamada recebida traz o Call para cima dos outros apps.
     pub call_on_top: bool,
+    /// `alert_sound_private`: o som de mensagem nova nas conversas privadas.
+    pub sound_private: bool,
+    /// `alert_sound_servers`: o mesmo som nos canais de texto dos servidores.
+    pub sound_servers: bool,
 }
 
 impl Default for Alerts {
     fn default() -> Self {
-        Self { servers: true, friends: true, taskbar: true, call_on_top: true }
+        Self {
+            servers: true,
+            friends: true,
+            taskbar: true,
+            call_on_top: true,
+            sound_private: true,
+            sound_servers: true,
+        }
     }
 }
 
@@ -140,6 +151,12 @@ fn parse(text: &str) -> Settings {
             "alert_friends" => settings.alerts.friends = value.as_deref() != Some("0"),
             "alert_taskbar" => settings.alerts.taskbar = value.as_deref() != Some("0"),
             "alert_call_on_top" => settings.alerts.call_on_top = value.as_deref() != Some("0"),
+            "alert_sound_private" => {
+                settings.alerts.sound_private = value.as_deref() != Some("0");
+            }
+            "alert_sound_servers" => {
+                settings.alerts.sound_servers = value.as_deref() != Some("0");
+            }
             "call_accept" => settings.call_keys.accept = value,
             "call_decline" => settings.call_keys.decline = value,
             "noise" => {
@@ -170,6 +187,8 @@ fn format(settings: &Settings) -> String {
         line("alert_friends", &Some(u8::from(settings.alerts.friends).to_string())),
         line("alert_taskbar", &Some(u8::from(settings.alerts.taskbar).to_string())),
         line("alert_call_on_top", &Some(u8::from(settings.alerts.call_on_top).to_string())),
+        line("alert_sound_private", &Some(u8::from(settings.alerts.sound_private).to_string())),
+        line("alert_sound_servers", &Some(u8::from(settings.alerts.sound_servers).to_string())),
         line("call_accept", &settings.call_keys.accept),
         line("call_decline", &settings.call_keys.decline),
         line("noise", &Some(settings.noise.encode().to_owned())),
@@ -199,7 +218,14 @@ mod tests {
             updating: Some("0.11.0".into()),
             read: [(ChannelId(uuid::Uuid::from_u128(1)), MessageId(uuid::Uuid::from_u128(2)))]
                 .into(),
-            alerts: Alerts { servers: false, friends: true, taskbar: false, call_on_top: false },
+            alerts: Alerts {
+                servers: false,
+                friends: true,
+                taskbar: false,
+                call_on_top: false,
+                sound_private: true,
+                sound_servers: false,
+            },
             ringtone: Some("minha música.mp3".into()),
             call_keys: CallKeys { accept: Some("F9".into()), decline: None },
             noise: NoiseMode::Standard,

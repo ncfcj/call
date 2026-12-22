@@ -42,6 +42,7 @@ confirmar ou trocar.
 | 9 | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | Reaproveita o pipeline seguro de imagem do 10; sai junto do nome exibido |
 | 9 | Nome exibido editável nas Configurações; cadastro sem ele; trocar o `@` e o login | `nome-exibido/spec.md` | Junto do perfil; o login separado já saiu na v0.23.0. needs-triage |
 | 32 | App na bandeja do sistema: abrir o Call e sair da conta pelo ícone perto do relógio | `bandeja-do-sistema/spec.md` | Pedido seu; sem ela, fechar a janela perde mensagens e chamadas. needs-triage; fase 1 só o ícone e o menu. O sair da conta segue o 41 |
+| 42 | Som de mensagem nova | `som-de-mensagem/spec.md` | Pedido seu em 21/12. A 01 (o som e os interruptores) sai na v0.28.0 e espera o teste no Windows; a 02 (som próprio e silenciar) é needs-triage |
 | 34 | Links no chat | `links-no-chat/spec.md` | Pequena e esperada em qualquer chat. needs-triage |
 | 29 | Visual dos canais: o resto (tokens, estados, ícones, o bloco da chamada) | `visual-dos-canais/spec.md` | Depois das escolhas do 28; o bloco já nasce pronto para o vídeo. needs-triage |
 | 15 | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | Segue as escolhas do 28, que é a 6b e a 6c |
