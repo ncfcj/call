@@ -1,6 +1,6 @@
 # Controle remoto da tela (estilo TeamViewer e AnyDesk)
 
-Status: needs-info
+Status: ready-for-agent
 Prioridade: média (25; o Nilton pediu para começar em 21/12/2026)
 Depende de: nada (a tela e a chamada já rodam no Nexus desde a v0.27.0)
 Bloqueia: `jogo-remoto` (reaproveita a permissão e o envio de comandos)
@@ -178,11 +178,14 @@ vezes.
 
 Regressão: sem ninguém controlando, nenhum gancho existe e a CPU da tela e do jogo não muda.
 
-## Em aberto, com o Nilton
+## Decisões do Nilton (21/12/2026)
 
-- **O alcance da primeira versão:** com o host presente e sem janelas de administrador
-  (recomendado), já com janelas de administrador, ou já com acesso sem ninguém no computador, que
-  pede serviço do Windows, instalador com administrador, senha e 2FA próprios.
+- **Alcance da primeira versão:** com o host presente, que permite cada vez, e sem janelas de
+  administrador. O instalador não muda. Janelas de administrador e o acesso sem ninguém no
+  computador podem entrar depois.
+
+## Propostas que ele ainda pode mudar
+
 - Os atalhos (Ctrl+Alt+Shift+F12 corta, Ctrl+Alt+Shift+Q solta o teclado).
-- A pausa quando o host mexe: 1 s, ou os dois usam ao mesmo tempo, como no TeamViewer
-  **[palpite]**.
+- A pausa de 1 s quando o host mexe, ou os dois usarem ao mesmo tempo.
+- Só tela inteira.
