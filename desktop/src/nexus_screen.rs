@@ -4,7 +4,8 @@
 //!
 //! O atraso manda (a meta é 10 ms de ponta a ponta): nenhum quadro espera outro. Quem assiste
 //! decodifica assim que chega e põe na `Slot` só o mais novo; se o decodificador ficar para trás,
-//! joga fora o que acumulou e pede um quadro-chave, em vez de mostrar a tela atrasada. A memória
+//! pula o que pode ser pulado e, se nem assim alcança, joga fora o que acumulou e pede um
+//! quadro-chave, em vez de mostrar a tela atrasada. A memória
 //! não cresce: as filas têm tamanho fixo e as imagens são reaproveitadas.
 
 use std::{
@@ -18,8 +19,8 @@ use std::{
 
 use nexus_cliente::{Banda, Espectador, Filmadora, ParticipanteId, Projetor, Relogio};
 use nexus_video::{
-    Ajustes, Codificador, CodificadorAutomatico, Decodificador, Erro, Imagem, Quadro, Uso,
-    e_quadro_chave, openh264::DecodificadorOpenH264,
+    Ajustes, Codificador, CodificadorAutomatico, Decodificador, DecodificadorAutomatico, Erro,
+    Imagem, Quadro, Uso, e_dispensavel, e_quadro_chave,
 };
 
 use crate::{
@@ -27,12 +28,14 @@ use crate::{
     video::{Frame, Tap},
 };
 
-/// Quadros esperando o decodificador. Mais que isso, ele ficou para trás: recomeça de um
-/// quadro-chave.
-const BACKLOG: usize = 3;
-/// O tamanho da fila até o decodificador. Cheia, o quadro novo cai (e o próximo quadro-chave
-/// recupera).
-const QUEUE: usize = 8;
+/// Um quadro esperando o decodificador há mais que isto: ele ficou para trás, e recomeça de um
+/// quadro-chave. Com menos, ele alcança pulando os quadros de que nenhum outro depende: vários de
+/// uma vez são só a rede que segurou e soltou, e recomeçar por isso virava um slideshow (o
+/// quadro-chave é grande, e atrás dele chegam mais vários de uma vez).
+const LATE: Duration = Duration::from_millis(250);
+/// O tamanho da fila até o decodificador: meio segundo a 60 fps. Cheia, o quadro novo cai (e o
+/// próximo quadro-chave recupera).
+const QUEUE: usize = 32;
 /// Sem imagem depois de pedir um quadro-chave, de quanto em quanto tempo pedir de novo. O pedido
 /// ou o próprio quadro-chave podem se perder no caminho, e o Nexus ignora pedidos a menos de
 /// 300 ms um do outro: pedir uma vez só deixava o vídeo parado para sempre.
@@ -126,13 +129,17 @@ fn decode(
     latency: Option<&Arc<Latency>>,
     ask_key: &dyn Fn(),
 ) {
-    let mut decoder = match DecodificadorOpenH264::novo() {
+    // `CALL_DECODIFICADOR=software` deixa só o OpenH264 (para comparar, ou contornar um driver).
+    let hardware = std::env::var("CALL_DECODIFICADOR").as_deref() != Ok("software");
+    let mut decoder = match DecodificadorAutomatico::novo(hardware) {
         Ok(d) => d,
         Err(err) => {
             log::warn!("tela nova: decodificador não abriu ({err})");
             return;
         }
     };
+    let kind = if decoder.usando_hardware() { "hardware" } else { "software (OpenH264)" };
+    log::info!("vídeo novo: decodificador por {kind}");
     let mut spare = Imagem::nova();
     // Sem referência: só um quadro-chave serve.
     let mut waiting_key = true;
@@ -163,12 +170,14 @@ fn decode(
         pending.clear();
         pending.push(first);
         pending.extend(rx.try_iter());
-        if pending.len() > BACKLOG {
-            // Atrasado: mostrar tudo isso deixaria a tela segundos para trás.
-            log::debug!(
-                "tela nova: {} quadros acumulados, pulando para o próximo quadro-chave",
-                pending.len()
-            );
+        if pending[0].complete.elapsed() > LATE {
+            // Atrasado: mostrar tudo isso deixaria a tela cada vez mais para trás.
+            if stall.is_none() {
+                log::info!(
+                    "tela nova: {} quadros acumulados, pulando para o próximo quadro-chave",
+                    pending.len()
+                );
+            }
             waiting_key = true;
             match pending.iter().rposition(|f| e_quadro_chave(&f.data)) {
                 Some(key) => {
@@ -184,14 +193,22 @@ fn decode(
                 }
             }
         }
-        for frame in &pending {
+        let newest = pending.len() - 1;
+        for (n, frame) in pending.iter().enumerate() {
+            if n < newest && e_dispensavel(&frame.data) {
+                continue;
+            }
             if waiting_key {
                 if !e_quadro_chave(&frame.data) {
                     continue;
                 }
                 waiting_key = false;
             }
-            match decoder.decodificar(&frame.data, &mut spare) {
+            let decoded = decoder.decodificar(&frame.data, &mut spare);
+            if let Some(err) = decoder.falha_do_hardware() {
+                log::warn!("vídeo novo: a placa de vídeo não decodifica, segue o OpenH264 ({err})");
+            }
+            match decoded {
                 Ok(true) => {
                     if let Some(stall) = stall.take().filter(|s| s.retries > 0) {
                         log::info!(
@@ -475,6 +492,22 @@ mod tests {
         assert_eq!(asked.load(Ordering::Relaxed), 1, "sem perda, nada mais a pedir");
     }
 
+    /// A rede segurou e soltou vários de uma vez: a imagem alcança o último, sem recomeçar.
+    #[tokio::test]
+    async fn a_burst_catches_up_without_a_key() {
+        let (watcher, asked) = watcher();
+        let mut sizes = Box::pin(watcher.tap().attach(Slot::new()));
+        for burst in encoded(48, &[]).chunks(12) {
+            for frame in burst {
+                watcher.push(frame.clone(), Instant::now());
+            }
+            let size = tokio::time::timeout(Duration::from_secs(2), sizes.next()).await;
+            assert_eq!(size.unwrap(), Some((W, H)));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(asked.load(Ordering::Relaxed), 1, "nada se perdeu, nada a pedir");
+    }
+
     #[tokio::test]
     async fn a_lost_frame_asks_for_a_key_and_the_key_recovers() {
         let (watcher, asked) = watcher();
@@ -482,7 +515,7 @@ mod tests {
         let frames = encoded(30, &[20]);
         // Um quadro de que os outros dependem (metade deles pode sumir sem falta) se perdeu: até o
         // 19, não há referência.
-        let lost = (5..).find(|n| !nexus_video::e_dispensavel(&frames[*n])).unwrap();
+        let lost = (5..).find(|n| !e_dispensavel(&frames[*n])).unwrap();
         for (n, frame) in frames.into_iter().enumerate() {
             if n == lost {
                 continue;

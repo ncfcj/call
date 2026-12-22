@@ -64,7 +64,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json"] }
 [patch.crates-io]
 # O str0m do Nexus, com a janela de NACK maior para o vídeo (vendor/LEIA.md no Nexus). Mesmo rev
 # do nexus-cliente em desktop/Cargo.toml.
-str0m = { git = "https://github.com/ncfcj/nexus", rev = "472e439f916473174be8b5eae124c326b878ae34" }
+str0m = { git = "https://github.com/ncfcj/nexus", rev = "812a52576ff1d8215516e3d9e5b1aa88d5b8693a" }
 
 # As dependências no build de desenvolvimento, sem informação de depuração: o cache de build cai
 # bem (cada versão e cada branch deixam uma cópia dele). O código do workspace continua com ela,
