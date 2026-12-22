@@ -4017,6 +4017,8 @@ impl Chat {
         let call = self.call.as_ref()?;
         let who = call.watching.as_deref()?;
         let name = call.participants.iter().find(|p| p.identity == who).map_or("", |p| &p.name);
+        let latency = call.nexus_room().and_then(|room| room.watched_latency_ms());
+        let latency = latency.map_or(String::new(), |ms| format!("  ·  {ms} ms de atraso"));
         let frames = &self.watched_frames;
         let body: Element<'_, Msg> =
             match frames.slot.as_ref().filter(|_| frames.received.is_some()) {
@@ -4055,8 +4057,12 @@ impl Chat {
             }
         };
         if !full {
-            let top = row![text!("Tela de {name}").size(16).font(bold()), text(hint).size(13)]
-                .align_y(iced::Alignment::Center);
+            let top = row![
+                text!("Tela de {name}").size(16).font(bold()),
+                text(latency).size(12).color(theme::MUTED),
+                text(hint).size(13),
+            ]
+            .align_y(iced::Alignment::Center);
             return Some(column![top, body].spacing(12).height(Length::Fill).into());
         }
         // A tela cheia: só a imagem, e os controles da chamada embaixo, que somem sozinhos e
@@ -4072,7 +4078,7 @@ impl Chat {
             };
             let bar = column![
                 text!(
-                    "Tela de {name}{}",
+                    "Tela de {name}{latency}{}",
                     if controlling { hint } else { "  ·  Esc sai da tela cheia".to_owned() }
                 )
                 .size(12)

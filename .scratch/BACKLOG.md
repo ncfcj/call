@@ -24,7 +24,7 @@ confirmar ou trocar.
 
 | # | O quê | Onde | Por que aqui |
 | --- | --- | --- | --- |
-| 42 | Tela em tempo real: tirar o atraso de mais de 1 s de quem assiste | `atraso-da-tela/spec.md` | Você pediu em 21/12, e o controle remoto (25) depende disso. Em seis issues, começando por medir o atraso no app; ready-for-agent |
+| 43 | Tela em tempo real: tirar o atraso de mais de 1 s de quem assiste | `atraso-da-tela/spec.md` | Você pediu em 21/12, e o controle remoto (25) depende disso. Em seis issues, começando por medir o atraso no app; ready-for-agent |
 | 17 | Chamada de vídeo: câmera nos canais de voz e na chamada privada | `chamada-de-video/spec.md` | O foco que você pediu em 09/12. Em quatro issues; a 01 (captura) está em andamento. O limite de câmeras por sala espera a subida de casa |
 | 40 | O som dos outros apps abaixa na chamada com outra pessoa | `desktop-ajustes/issues/14` | Bug que quem usa sente em toda chamada a dois. needs-info: espera as linhas "Ducking:" do log.txt de quem reportou |
 | 38 | Monitor externo do `/health`, com alerta | `servidor-em-casa/issues/07` | O servidor roda no PC de casa e hoje ninguém avisa se ele cair. needs-info: falta você escolher o serviço |
