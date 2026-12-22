@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.27.1
+
+- A câmera e a tela dos outros não ficam mais travadas num quadro: se a imagem se perde no caminho, o app pede de novo até ela voltar.
+
 ## 0.27.0
 
 - A voz, a tela e a câmera passam a ir só pelo Nexus: a opção do LiveKit saiu de Configurações > Voz.
