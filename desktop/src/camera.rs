@@ -97,6 +97,8 @@ pub struct Camera {
 /// `nexus_voice`; aqui não se sabe dela.
 pub struct NexusLink {
     pub filmadora: Filmadora,
+    /// Quanto vídeo cabe na rede: a taxa segue ela.
+    pub budget: nexus_cliente::Banda,
     pub keyframe: Arc<AtomicBool>,
     pub on_end: Box<dyn FnOnce() + Send>,
 }
@@ -219,7 +221,7 @@ fn log_started(format: Format) {
 
 /// Liga a câmera `device` (ou a primeira, se ela sumiu) e manda pelo Nexus (`link`).
 pub async fn start_nexus(link: NexusLink, device: Option<String>) -> Result<Camera, String> {
-    let NexusLink { filmadora, keyframe, on_end } = link;
+    let NexusLink { filmadora, budget, keyframe, on_end } = link;
     let stop = Arc::new(AtomicBool::new(false));
     let preview = Tap::default();
     let (ready_tx, ready_rx) = mpsc::channel();
@@ -232,6 +234,7 @@ pub async fn start_nexus(link: NexusLink, device: Option<String>) -> Result<Came
                 let fps = format.fps.max(1);
                 let sender = nexus_screen::Sender::new(
                     nexus_screen::Out::Camera(filmadora),
+                    budget,
                     keyframe,
                     screen::bitrate((format.width, format.height), fps),
                     fps,

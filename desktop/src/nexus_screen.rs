@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nexus_cliente::{Espectador, Filmadora, ParticipanteId, Projetor, Relogio};
+use nexus_cliente::{Banda, Espectador, Filmadora, ParticipanteId, Projetor, Relogio};
 use nexus_video::{
     Ajustes, Codificador, CodificadorAutomatico, Decodificador, Erro, Imagem, Quadro, Uso,
     e_quadro_chave, openh264::DecodificadorOpenH264,
@@ -239,9 +239,46 @@ impl Out {
     }
 }
 
+/// A taxa do codificador: a escolhida, ou a que cabe na rede, se for menor.
+struct Rate {
+    chosen: u32,
+    now: u32,
+    /// A última que foi para o log.
+    logged: u32,
+}
+
+impl Rate {
+    fn new(chosen: u32) -> Self {
+        Self { chosen, now: chosen, logged: chosen }
+    }
+
+    /// A taxa nova, se a rede (`fits`, ou sem limite conhecido) pede uma troca que valha a pena.
+    fn follow(&mut self, fits: Option<u32>) -> Option<u32> {
+        let target = fits.unwrap_or(self.chosen).min(self.chosen);
+        let worth = target.abs_diff(self.now) > self.now / 50;
+        if target == self.now || !(worth || target == self.chosen) {
+            return None;
+        }
+        self.now = target;
+        if target == self.chosen || target.abs_diff(self.logged) > self.logged / 4 {
+            self.logged = target;
+            log::info!(
+                "vídeo novo: a taxa segue a rede, {:.1} de {:.1} Mbps",
+                f64::from(target) / 1e6,
+                f64::from(self.chosen) / 1e6
+            );
+        }
+        Some(target)
+    }
+}
+
 /// O lado de quem transmite: codifica cada quadro capturado (da tela ou da câmera) e manda.
 pub struct Sender {
     out_to: Out,
+    /// Quanto vídeo cabe na rede agora, da sua internet à de quem assiste.
+    budget: Banda,
+    rate: Rate,
+    fps: u32,
     encoder: CodificadorAutomatico,
     keyframe: Arc<AtomicBool>,
     out: Vec<u8>,
@@ -251,6 +288,7 @@ pub struct Sender {
 impl Sender {
     pub fn new(
         out_to: Out,
+        budget: Banda,
         keyframe: Arc<AtomicBool>,
         bitrate: u64,
         fps: u32,
@@ -268,12 +306,35 @@ impl Sender {
             "vídeo novo: codificador {}",
             if encoder.usando_hardware() { "por hardware" } else { "por software (OpenH264)" }
         );
-        Ok(Self { out_to, encoder, keyframe, out: Vec::new(), started: Instant::now() })
+        Ok(Self {
+            out_to,
+            budget,
+            rate: Rate::new(ajustes.taxa),
+            fps,
+            encoder,
+            keyframe,
+            out: Vec::new(),
+            started: Instant::now(),
+        })
     }
 
-    /// Codifica e manda um quadro I420 (largura e altura pares) capturado em `captured`. `false` se o quadro não saiu (o
-    /// codificador o pulou para não passar da taxa, ou recusou).
+    /// Codifica e manda um quadro I420 (largura e altura pares) capturado em `captured`. `false` se
+    /// o quadro não saiu: a rede está cheia, ou o codificador o pulou para não passar da taxa ou o
+    /// recusou.
     pub fn send(&mut self, frame: &Quadro<'_>, captured: Instant) -> bool {
+        // Mais um quadro na fila só chegaria atrasado. O próximo sai com a imagem mais nova.
+        if self.budget.cheia() {
+            return false;
+        }
+        let fits = match self.out_to {
+            Out::Screen(..) => self.budget.tela(),
+            Out::Camera(_) => self.budget.camera(),
+        };
+        if let Some(taxa) = self.rate.follow(fits)
+            && let Err(err) = self.encoder.ajustar(Ajustes { taxa, fps: self.fps })
+        {
+            log::warn!("vídeo novo: a taxa não mudou ({err})");
+        }
         if self.keyframe.swap(false, Ordering::Relaxed) {
             self.encoder.pedir_quadro_chave();
         }
@@ -418,9 +479,12 @@ mod tests {
     async fn a_lost_frame_asks_for_a_key_and_the_key_recovers() {
         let (watcher, asked) = watcher();
         let mut sizes = Box::pin(watcher.tap().attach(Slot::new()));
-        for (n, frame) in encoded(30, &[20]).into_iter().enumerate() {
-            // O quadro 5 se perdeu: do 6 ao 19, não há referência.
-            if n == 5 {
+        let frames = encoded(30, &[20]);
+        // Um quadro de que os outros dependem (metade deles pode sumir sem falta) se perdeu: até o
+        // 19, não há referência.
+        let lost = (5..).find(|n| !nexus_video::e_dispensavel(&frames[*n])).unwrap();
+        for (n, frame) in frames.into_iter().enumerate() {
+            if n == lost {
                 continue;
             }
             watcher.push(frame, Instant::now());
@@ -459,6 +523,19 @@ mod tests {
         let after = asked.load(Ordering::Relaxed);
         tokio::time::sleep(KEY_RETRY * 2).await;
         assert_eq!(asked.load(Ordering::Relaxed), after, "com imagem, nada mais a pedir");
+    }
+
+    #[test]
+    fn the_rate_follows_the_network_up_to_the_chosen_one() {
+        let mut rate = Rate::new(20_000_000);
+        assert_eq!(rate.follow(None), None);
+        assert_eq!(rate.follow(Some(30_000_000)), None, "sobra rede: fica a escolhida");
+        assert_eq!(rate.follow(Some(8_000_000)), Some(8_000_000));
+        assert_eq!(rate.follow(Some(8_050_000)), None, "mudança pequena demais");
+        assert_eq!(rate.follow(Some(9_000_000)), Some(9_000_000));
+        assert_eq!(rate.follow(Some(19_900_000)), Some(19_900_000));
+        assert_eq!(rate.follow(None), Some(20_000_000), "volta inteira, mesmo por pouco");
+        assert_eq!(rate.follow(None), None);
     }
 
     #[test]
