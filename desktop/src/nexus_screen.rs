@@ -11,9 +11,9 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, SyncSender, TrySendError},
+        mpsc::{self, RecvTimeoutError, SyncSender, TrySendError},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use nexus_cliente::{Espectador, Filmadora, ParticipanteId, Projetor};
@@ -30,6 +30,10 @@ const BACKLOG: usize = 3;
 /// O tamanho da fila até o decodificador. Cheia, o quadro novo cai (e o próximo quadro-chave
 /// recupera).
 const QUEUE: usize = 8;
+/// Sem imagem depois de pedir um quadro-chave, de quanto em quanto tempo pedir de novo. O pedido
+/// ou o próprio quadro-chave podem se perder no caminho, e o Nexus ignora pedidos a menos de
+/// 300 ms um do outro: pedir uma vez só deixava o vídeo parado para sempre.
+const KEY_RETRY: Duration = Duration::from_millis(500);
 
 /// A tela que você assiste: uma thread decodifica os quadros de uma pessoa e entrega o mais novo
 /// no [`Tap`]. Largar o `Watcher` para a thread.
@@ -77,6 +81,20 @@ impl Watcher {
     }
 }
 
+/// A espera por uma imagem: desde quando, e o último pedido de quadro-chave.
+struct Stall {
+    since: Instant,
+    asked: Instant,
+    retries: u32,
+}
+
+impl Stall {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self { since: now, asked: now, retries: 0 }
+    }
+}
+
 /// A thread do decodificador: até o `Watcher` cair.
 fn decode(rx: &mpsc::Receiver<Arc<[u8]>>, tap: &Tap, ask_key: &dyn Fn()) {
     let mut decoder = match DecodificadorOpenH264::novo() {
@@ -87,9 +105,32 @@ fn decode(rx: &mpsc::Receiver<Arc<[u8]>>, tap: &Tap, ask_key: &dyn Fn()) {
         }
     };
     let mut spare = Imagem::nova();
+    // Sem referência: só um quadro-chave serve.
     let mut waiting_key = true;
+    // Acaba quando sai uma imagem, não quando o quadro-chave chega. O `Watcher` já pediu o
+    // primeiro.
+    let mut stall = Some(Stall::new());
     let mut pending = Vec::with_capacity(QUEUE);
-    while let Ok(first) = rx.recv() {
+    loop {
+        let received = match &mut stall {
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(stall) => {
+                if stall.asked.elapsed() >= KEY_RETRY {
+                    if stall.retries == 0 {
+                        log::info!("vídeo novo: parado, pedindo o quadro-chave de novo");
+                    }
+                    stall.retries += 1;
+                    stall.asked = Instant::now();
+                    ask_key();
+                }
+                rx.recv_timeout(KEY_RETRY.saturating_sub(stall.asked.elapsed()))
+            }
+        };
+        let first = match received {
+            Ok(frame) => frame,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         pending.clear();
         pending.push(first);
         pending.extend(rx.try_iter());
@@ -100,12 +141,18 @@ fn decode(rx: &mpsc::Receiver<Arc<[u8]>>, tap: &Tap, ask_key: &dyn Fn()) {
                 pending.len()
             );
             waiting_key = true;
-            ask_key();
             match pending.iter().rposition(|f| e_quadro_chave(f)) {
                 Some(key) => {
                     pending.drain(..key);
                 }
-                None => continue,
+                None => {
+                    // Já esperando, o pedido de antes vale até o `KEY_RETRY`.
+                    if stall.is_none() {
+                        stall = Some(Stall::new());
+                        ask_key();
+                    }
+                    continue;
+                }
             }
         }
         for frame in &pending {
@@ -117,14 +164,25 @@ fn decode(rx: &mpsc::Receiver<Arc<[u8]>>, tap: &Tap, ask_key: &dyn Fn()) {
             }
             match decoder.decodificar(frame, &mut spare) {
                 Ok(true) => {
+                    if let Some(stall) = stall.take().filter(|s| s.retries > 0) {
+                        log::info!(
+                            "vídeo novo: voltou depois de {} ms e {} pedidos a mais",
+                            stall.since.elapsed().as_millis(),
+                            stall.retries
+                        );
+                    }
                     let image = std::mem::take(&mut spare);
                     if let Some(Frame::Nexus(old)) = tap.put(Frame::Nexus(image)) {
                         spare = old;
                     }
                 }
-                Ok(false) => {}
+                // Sem imagem: se continuar assim, o `KEY_RETRY` pede um quadro-chave.
+                Ok(false) => {
+                    stall.get_or_insert_with(Stall::new);
+                }
                 Err(Erro::Corrompido) => {
                     waiting_key = true;
+                    stall.get_or_insert_with(Stall::new).asked = Instant::now();
                     ask_key();
                 }
                 Err(err) => log::warn!("tela nova: {err}"),
@@ -334,6 +392,34 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(asked.load(Ordering::Relaxed) >= 2, "a perda devia pedir um quadro-chave");
+    }
+
+    #[tokio::test]
+    async fn a_lost_key_is_asked_again_until_the_picture_returns() {
+        let (watcher, asked) = watcher();
+        let mut sizes = Box::pin(watcher.tap().attach(Slot::new()));
+        let frames = encoded(40, &[20, 39]);
+        let picture = Duration::from_secs(2);
+        watcher.push(frames[0].clone());
+        assert!(tokio::time::timeout(picture, sizes.next()).await.is_ok());
+        // O quadro 1 se perdeu, e o quadro-chave pedido (o 20) também: o vídeo segue chegando,
+        // mas nada dele serve.
+        for frame in frames[2..20].iter().chain(&frames[21..39]) {
+            watcher.push(frame.clone());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let before = asked.load(Ordering::Relaxed);
+        assert!(before >= 2, "a perda devia pedir um quadro-chave");
+        tokio::time::sleep(KEY_RETRY * 3).await;
+        let after = asked.load(Ordering::Relaxed);
+        assert!((before + 2..=before + 4).contains(&after), "de {before} para {after} pedidos");
+
+        // O quadro-chave chega: a imagem volta e os pedidos param.
+        watcher.push(frames.last().unwrap().clone());
+        assert!(tokio::time::timeout(picture, sizes.next()).await.is_ok());
+        let after = asked.load(Ordering::Relaxed);
+        tokio::time::sleep(KEY_RETRY * 2).await;
+        assert_eq!(asked.load(Ordering::Relaxed), after, "com imagem, nada mais a pedir");
     }
 
     #[test]
