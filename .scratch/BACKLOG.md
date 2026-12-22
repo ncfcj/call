@@ -47,6 +47,7 @@ confirmar ou trocar.
 | 15 | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | Segue as escolhas do 28, que é a 6b e a 6c |
 | 7 | Instalador assinado | `assinatura-do-instalador/spec.md` | Tira o aviso do SmartScreen de quem instala; tem o custo do certificado |
 | 16 | Decidir o nível de criptografia (Fase 7) | Plano de MVP, Fase 7 | Decisão sua; pesa mais quando imagens e arquivos estiverem guardados no seu disco |
+| 42 | App para Android: chat e avisos, depois voz, ver tela e câmeras, câmera e tela do celular | `app-android/spec.md` | Pedido seu em 22/12. Usa a mesma mídia do desktop, então rende mais com a v0.27 estável. needs-triage; começa por protótipos num celular de verdade [palpite] |
 | 36 | Avaliar um API gateway (ou proxy com WAF) | `api-gateway/spec.md` | O túnel do Cloudflare já cobre parte; sobe para alta se o app abrir para fora do grupo. Termina num ADR |
 
 ## 3. Urgente, pouco importante: rápido, de passagem (Média)
