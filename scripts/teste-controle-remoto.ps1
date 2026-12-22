@@ -61,10 +61,10 @@ Write-Host "   No host, clique em Parar."
 
 Write-Host ""
 Write-Host "6. Oferecer e programas de administrador." -ForegroundColor Cyan
-Write-Host "   No host, botão direito no convidado, Oferecer o controle. No convidado, recuse."
-Confirm-Step "o convidado viu a pergunta, e em até 30 segundos o host soube que ele não aceitou"
+Write-Host "   No host, botão direito no convidado, Oferecer o controle. No convidado, sem assistir à tela, recuse."
+Confirm-Step "o convidado viu a pergunta no meio da janela, ela fechou ao recusar, e em até 30 segundos o host soube que ele não aceitou"
 Write-Host "   Ofereça de novo com 'Incluir programas de administrador'. O convidado aceita, e o host confirma no aviso do Windows."
-Confirm-Step "o controle começou sem perguntar de novo ao host, e a chamada não caiu"
+Confirm-Step "a tela abriu e o controle começou, sem perguntar de novo ao host, e a chamada não caiu"
 Write-Host "   No convidado, abra o Gerenciador de Tarefas do host, clique e digite nele, e use Executar nova tarefa com privilégios de administrador."
 Confirm-Step "o Gerenciador de Tarefas obedeceu e o programa abriu como administrador"
 Write-Host "   Com ele em foco, aperte Ctrl+Alt+Shift+F11 no host."

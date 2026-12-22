@@ -28,10 +28,7 @@ use windows::{
             CloseHandle, ERROR_CANCELLED, ERROR_PIPE_CONNECTED, HANDLE, RECT, WAIT_TIMEOUT,
         },
         Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect},
-        Storage::FileSystem::{
-            FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_INBOUND,
-            PIPE_ACCESS_OUTBOUND,
-        },
+        Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
             Pipes::{
@@ -84,15 +81,28 @@ pub fn elevate(
     let random = RandomState::new();
     let app = std::process::id();
     let name = format!("call-controle-{app}-{:016x}", random.hash_one(Instant::now()));
-    let to_helper = pipe(&format!("{name}-ida"), PIPE_ACCESS_OUTBOUND)?;
-    let from_helper = pipe(&format!("{name}-volta"), PIPE_ACCESS_INBOUND)?;
+    let to_helper = pipe(&format!("{name}-ida"))?;
+    let from_helper = pipe(&format!("{name}-volta"))?;
     // O `ShellExecuteEx` quer uma thread com COM próprio.
     let helper = std::thread::spawn(move || start_as_admin(&name, app))
         .join()
         .map_err(|_| "o ajudante não abriu".to_owned())??;
+    lead([to_helper, from_helper], &helper, grant, actions, end, on_cut)
+}
+
+/// Com o ajudante aberto: espera ele chegar aos canais (a ida e a volta), manda o controle e, dali
+/// em diante, as ações.
+fn lead(
+    [to_helper, from_helper]: [File; 2],
+    helper: &OwnedHandle,
+    grant: &Grant,
+    actions: Receiver<Acao>,
+    end: Arc<Shared>,
+    on_cut: Box<dyn Fn() + Send>,
+) -> Result<JoinHandle<()>, String> {
     let deadline = Instant::now() + START_IN;
-    let mut to_helper = connect(to_helper, &helper, deadline)?;
-    let mut from_helper = connect(from_helper, &helper, deadline)?;
+    let mut to_helper = connect(to_helper, helper, deadline)?;
+    let mut from_helper = connect(from_helper, helper, deadline)?;
 
     let area = monitor_info(grant.monitor)
         .ok_or("o monitor compartilhado não está mais ligado")?
@@ -133,13 +143,15 @@ pub fn elevate(
         .map_err(text)
 }
 
-/// Um canal novo, com o nome livre, só para este computador e um cliente.
-fn pipe(name: &str, direction: FILE_FLAGS_AND_ATTRIBUTES) -> Result<File, String> {
+/// Um canal novo, com o nome livre, só para este computador e um cliente. Cada um leva dados num
+/// sentido só, mas é aberto nos dois: sem o direito de escrita, o `SetNamedPipeHandleState` do
+/// [`connect`] responde "Acesso negado".
+fn pipe(name: &str) -> Result<File, String> {
     let path = HSTRING::from(format!(r"\\.\pipe\{name}"));
     let handle = unsafe {
         CreateNamedPipeW(
             &path,
-            direction | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_TYPE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
             1,
             4096,
@@ -314,4 +326,63 @@ fn read_block(pipe: &mut File) -> io::Result<Vec<u8>> {
     let mut bytes = vec![0; usize::from(u16::from_le_bytes(len))];
     pipe.read_exact(&mut bytes)?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{os::windows::io::BorrowedHandle, sync::mpsc::RecvTimeoutError};
+
+    use nexus_cliente::Posicao;
+    use windows::Win32::{
+        Foundation::POINT,
+        Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint},
+        System::Threading::GetCurrentProcess,
+    };
+
+    use super::*;
+
+    /// O caminho inteiro entre o app e o ajudante, com o ajudante numa thread em vez de num
+    /// processo de administrador: só a confirmação do Windows fica de fora. Abre a faixa de
+    /// verdade.
+    #[test]
+    fn the_app_and_the_helper_talk_until_the_control_ends() {
+        let app = std::process::id();
+        let name = format!("call-teste-{app}");
+        let pipes = [pipe(&format!("{name}-ida")), pipe(&format!("{name}-volta"))]
+            .map(|pipe| pipe.expect("o canal"));
+        let helper = std::thread::spawn(move || help(&name, app));
+        let me = unsafe { BorrowedHandle::borrow_raw(GetCurrentProcess().0) }
+            .try_clone_to_owned()
+            .expect("o próprio processo");
+        let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        let grant = Grant {
+            guest: ParticipanteId(7),
+            name: "Bia da Silva".into(),
+            monitor: monitor.0 as u64,
+            admin: true,
+        };
+        let (actions, inbox) = channel();
+        let (cut, was_cut) = channel();
+        let on_cut = Box::new(move || {
+            let _ = cut.send(());
+        });
+        let end = Shared::new();
+        let thread = lead(pipes, &me, &grant, inbox, end.clone(), on_cut).expect("o controle");
+        actions.send(Acao::Mover(Posicao { x: 30_000, y: 30_000 })).expect("uma ação");
+        assert_eq!(
+            was_cut.recv_timeout(Duration::from_millis(500)),
+            Err(RecvTimeoutError::Timeout),
+            "o ajudante segue vivo depois de uma ação"
+        );
+
+        // Como o `Drop` do `Host`: acabou deste lado, sem ser um corte.
+        end.cut.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(actions);
+        thread.join().expect("a thread das ações");
+        assert_eq!(helper.join().expect("o ajudante"), Ok(()));
+        assert_eq!(
+            was_cut.recv_timeout(Duration::from_secs(1)),
+            Err(RecvTimeoutError::Disconnected)
+        );
+    }
 }

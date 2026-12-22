@@ -195,7 +195,9 @@ Regressão: sem ninguém controlando, nenhum gancho existe e a CPU da tela e do 
   como administrador, com a confirmação do Windows, só para aquele controle; o app em si não muda de
   nível e a chamada não cai (`desktop/src/remote/admin.rs`).
 - Oferecer o controle abre uma pergunta no host, com o que isso permite, e outra no convidado. O
-  aceite começa na hora: o host já permitiu ao oferecer.
+  aceite começa na hora: o host já permitiu ao oferecer. A pergunta do convidado é um popup no meio
+  da janela, "Fulano oferece para controlar a tela", também para quem ainda não assiste: Recusar só
+  fecha, e Aceitar abre a tela e começa o controle (segundo teste, 22/12).
 
 O UAC e a tela de bloqueio continuam fora: ficam numa área separada do Windows, e quem está no
 computador responde. Para abrir algo como administrador sem o UAC, o convidado usa o Gerenciador de

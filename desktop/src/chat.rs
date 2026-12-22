@@ -1556,13 +1556,10 @@ impl Chat {
             }
             Msg::AnswerOffer(accept) => {
                 let Some(call) = &mut self.call else { return Task::none() };
-                if let Some(host) = call.control.take_offer().filter(|_| accept)
-                    && let Some(room) = call.nexus_room()
-                {
-                    room.ask_control(host.id);
-                    call.control.asked(host);
-                }
-                return attention(false);
+                let Some(host) = call.control.take_offer().filter(|_| accept) else {
+                    return attention(false);
+                };
+                return Task::batch([attention(false), self.accept_offer(host)]);
             }
             Msg::ControlAdmin(on) => self.control_admin = on,
             Msg::ShortcutMenu => {
@@ -2327,6 +2324,38 @@ impl Chat {
         self.watched_frames = Frames::default();
         self.send_voice_state();
         Task::perform(call.close(), |()| Msg::Done)
+    }
+
+    /// Aceitou o controle que `host` ofereceu: abre a tela dele, se ainda não está aberta, e pede.
+    /// Ele já permitiu ao oferecer, e o controle começa sozinho.
+    fn accept_offer(&mut self, host: remote::Person) -> Task<Msg> {
+        let Some(call) = &self.call else { return Task::none() };
+        let here = self.selected_channel == Some(call.channel);
+        let screen = call.participants.iter().find(|p| p.id == Some(host.id) && p.screen);
+        let Some(identity) = screen.map(|p| p.identity.clone()) else {
+            self.notify(format!("{} não está mais compartilhando a tela.", host.name));
+            return Task::none();
+        };
+        let mut tasks = Vec::new();
+        if self.audio_dialog.is_some() {
+            tasks.push(self.handle(Msg::Settings(None)));
+        }
+        if !here {
+            tasks.push(self.handle(Msg::GoToVoice));
+        }
+        if self.call.as_ref().is_some_and(|c| c.watching.as_ref() != Some(&identity)) {
+            tasks.push(self.handle(Msg::Watch(Some(identity))));
+        }
+        if let Some(call) = &mut self.call {
+            // Assiste já, sem esperar a próxima leitura: o servidor só aceita o pedido de quem
+            // assiste à tela.
+            let _ = call.watched_feed();
+            if let Some(room) = call.nexus_room() {
+                room.ask_control(host.id);
+                call.control.asked(host);
+            }
+        }
+        Task::batch(tasks)
     }
 
     /// Abre a página do canal de voz `channel`: a faixa da chamada e o chat dele.
@@ -6696,8 +6725,8 @@ fn offered_dialog(host: &remote::Person) -> Element<'_, Msg> {
     let name = host.name.as_str();
     container(
         column![
-            text!("{name} quer que você controle o computador").size(18).font(bold()),
-            text!("Se você aceitar, o seu mouse e o seu teclado passam a mexer no computador de {name}, pela tela que você assiste.")
+            text!("{name} oferece para controlar a tela").size(18).font(bold()),
+            text!("Se você aceitar, o seu mouse e o seu teclado passam a mexer no computador de {name}. A tela abre sozinha, se ainda não estiver aberta.")
                 .size(14),
             answer_buttons("Recusar", Msg::AnswerOffer(false), "Aceitar", Msg::AnswerOffer(true)),
         ]
