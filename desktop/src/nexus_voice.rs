@@ -34,7 +34,7 @@ use cpal::{
 };
 use nexus_cliente::{
     Aviso, Cliente, Espectador, Falante, Filmadora, Opcoes, Participante, ParticipanteId, Projetor,
-    TipoDePublicacao,
+    Relogio, TipoDePublicacao,
 };
 use proto::ChannelId;
 use rubato::{Fft, FixedSync, Resampler as _};
@@ -177,10 +177,11 @@ impl Room {
     /// Publica a sua tela (e, com `audio`, o som dela) e devolve o que a captura precisa. Ao
     /// parar, tira a tela da sala, a não ser que outra já a tenha substituído.
     pub fn screen_link(self: &Arc<Self>, audio: bool) -> Option<crate::screen::NexusLink> {
-        let (projetor, owner) = self.publish_screen(audio)?;
+        let (projetor, clock, owner) = self.publish_screen(audio)?;
         let room = Arc::downgrade(self);
         Some(crate::screen::NexusLink {
             projetor,
+            clock,
             keyframe: self.shared.keyframe.clone(),
             on_end: Box::new(move || {
                 if let Some(room) = room.upgrade() {
@@ -193,13 +194,14 @@ impl Room {
     /// Começa a publicar a sua tela (e, com `audio`, o som dela), ou passa a ser dona da que já
     /// está no ar (trocar de janela não republica). O [`Projetor`] manda os quadros; o número
     /// é o da dona, para o [`unpublish_screen`](Self::unpublish_screen).
-    fn publish_screen(&self, audio: bool) -> Option<(Projetor, u64)> {
+    fn publish_screen(&self, audio: bool) -> Option<(Projetor, Relogio, u64)> {
         let client = self.client.lock().ok()?;
-        let projetor = client.as_ref()?.publicar_tela(audio);
+        let client = client.as_ref()?;
+        let (projetor, clock) = (client.publicar_tela(audio), client.relogio());
         let owner = self.screen_owner.fetch_add(1, Ordering::Relaxed) + 1;
         // A tela nova (ou a mesma, com outra janela) começa por um quadro-chave.
         self.shared.keyframe.store(true, Ordering::Relaxed);
-        Some((projetor, owner))
+        Some((projetor, clock, owner))
     }
 
     /// Para de publicar a sua tela e o som dela, se `owner` ainda é a dona.
@@ -232,13 +234,18 @@ impl Room {
             *watcher = who.map(|who| {
                 // Pede a tela ao Nexus, que começa por um quadro-chave.
                 client.assistir_tela(who, true);
-                Watcher::start(who, client.espectador())
+                Watcher::start(who, client.espectador(), client.relogio())
             });
             if let Ok(mut mixer) = self.shared.mixer.lock() {
                 mixer.screen.retain(|id, _| Some(*id) == who);
             }
         }
         watcher.as_ref().map(Watcher::tap)
+    }
+
+    /// O atraso da tela assistida, da captura até o desenho, em milissegundos.
+    pub fn watched_latency_ms(&self) -> Option<u32> {
+        self.shared.watcher.lock().ok()?.as_ref()?.latency_ms()
     }
 
     /// Publica a sua câmera e devolve o que a captura precisa. Ao parar, tira a câmera da sala, a
@@ -352,6 +359,7 @@ pub async fn connect(
         recebe_camera: true,
         // Só a tela que você assiste desce: o [`Room::watch`] avisa o Nexus de qual é.
         escolhe_telas: true,
+        controle: false,
     };
     let (client, avisos) = tokio::time::timeout(Duration::from_secs(20), Cliente::entrar(options))
         .await
@@ -476,6 +484,13 @@ async fn run(
             Aviso::PodeMostrarTela | Aviso::PedidoDeQuadroChave => {
                 shared.keyframe.store(true, Ordering::Relaxed);
             }
+            // O controle remoto ainda não existe no app: sem o `controle` das opções, nada disto chega.
+            Aviso::ControleDisponivel { .. }
+            | Aviso::PedidoDeControle { .. }
+            | Aviso::ControleOferecido { .. }
+            | Aviso::ControleLiberado { .. }
+            | Aviso::ControleEncerrado { .. }
+            | Aviso::Acao { .. } => {}
             Aviso::PodeTocarSomDaTela => log::info!("tela nova: envio do som aberto"),
             Aviso::PodeMostrarCamera | Aviso::PedidoDeQuadroChaveDaCamera => {
                 shared.camera_keyframe.store(true, Ordering::Relaxed);
@@ -484,14 +499,14 @@ async fn run(
                 if let Ok(cameras) = shared.cameras.lock()
                     && let Some(watcher) = cameras.get(&de)
                 {
-                    watcher.push(dados);
+                    watcher.push(dados, Instant::now());
                 }
             }
-            Aviso::Tela { de, dados, .. } => {
+            Aviso::Tela { de, dados, chegou, .. } => {
                 if let Ok(watcher) = shared.watcher.lock()
                     && let Some(watcher) = watcher.as_ref().filter(|w| w.who() == de)
                 {
-                    watcher.push(dados);
+                    watcher.push(dados, chegou);
                 }
             }
             Aviso::SomDaTela { de, tempo, dados } => {

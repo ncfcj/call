@@ -7,6 +7,8 @@
 //!
 //! O id de uma tela é o `HMONITOR` e o de uma janela, o `HWND` (o mesmo que o `loopback` usa).
 
+use std::time::Instant;
+
 use crate::i420::I420;
 
 /// Uma tela ou uma janela que dá para capturar: o id e o título.
@@ -22,8 +24,8 @@ pub use other::{Capturer, list};
 #[cfg_attr(not(windows), allow(dead_code, reason = "fora do Windows nada é capturado"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grab {
-    /// Escreveu um quadro novo.
-    New,
+    /// Escreveu um quadro novo, que apareceu na tela neste momento.
+    New(Instant),
     /// Nada mudou na tela desde o último: o quadro de antes continua valendo.
     Same,
     /// Ainda não chegou o primeiro quadro.
@@ -67,6 +69,7 @@ mod wgc {
             Arc,
             atomic::{AtomicBool, Ordering},
         },
+        time::{Duration, Instant},
     };
 
     use windows::{
@@ -94,6 +97,7 @@ mod wgc {
                 Gdi::{EnumDisplayMonitors, HDC, HMONITOR},
             },
             System::{
+                Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
                 Threading::GetCurrentProcessId,
                 WinRT::{
                     Direct3D11::{
@@ -297,7 +301,9 @@ mod wgc {
                     let _ = old.Close();
                 }
             }
+            let mut captured = Instant::now();
             if let Some(frame) = latest {
+                captured = shown_at(&frame);
                 let copied = self.copy(&frame);
                 let _ = frame.Close();
                 copied.map_err(|e| error("a captura falhou", &e))?;
@@ -319,7 +325,7 @@ mod wgc {
             let convert = self.convert.as_ref().ok_or("sem conversor")?;
             convert.run(&self.context, dest).map_err(|e| error("a conversão falhou", &e))?;
             self.fresh = true;
-            Ok(Grab::New)
+            Ok(Grab::New(captured))
         }
 
         /// Copia o quadro do Windows para a nossa textura (do tamanho do conteúdo) e devolve o
@@ -368,6 +374,26 @@ mod wgc {
             }
             Ok(())
         }
+    }
+
+    /// Quando o Windows compôs o quadro. Ele conta o tempo pelo contador de desempenho (QPC): a
+    /// idade do quadro é a diferença até agora.
+    fn shown_at(frame: &windows::Graphics::Capture::Direct3D11CaptureFrame) -> Instant {
+        let now = Instant::now();
+        let age = (|| {
+            let shown = frame.SystemRelativeTime().ok()?.Duration;
+            let (mut count, mut rate) = (0i64, 0i64);
+            unsafe {
+                QueryPerformanceCounter(&mut count).ok()?;
+                QueryPerformanceFrequency(&mut rate).ok()?;
+            }
+            // Em unidades de 100 ns, como o `TimeSpan` do Windows.
+            let qpc = i128::from(count) * 10_000_000 / i128::from(rate.max(1));
+            let age = u64::try_from(qpc - i128::from(shown)).ok()?;
+            // Uma tela parada pode ter um quadro antigo; mais que isto é outro relógio.
+            Some(Duration::from_nanos(age.checked_mul(100)?)).filter(|a| a.as_secs() < 10)
+        })();
+        age.and_then(|age| now.checked_sub(age)).unwrap_or(now)
     }
 
     impl Convert {

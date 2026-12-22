@@ -12,6 +12,7 @@ mod ducking;
 mod friends;
 mod gateway;
 mod i420;
+mod latency;
 mod loopback;
 mod memory;
 mod mic_cleaner;

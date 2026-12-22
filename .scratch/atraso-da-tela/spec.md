@@ -1,7 +1,7 @@
 # Tela em tempo real: tirar o atraso de quem assiste
 
 Status: ready-for-agent
-Prioridade: alta (42; pedido do Nilton em 21/12/2026)
+Prioridade: alta (43; pedido do Nilton em 21/12/2026)
 Depende de: nada
 Bloqueia: `acesso-a-tela-compartilhada` (o controle remoto só presta com a imagem em tempo real)
 
