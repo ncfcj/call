@@ -37,6 +37,7 @@ confirmar ou trocar.
 
 | # | O quê | Onde | Por que aqui |
 | --- | --- | --- | --- |
+| 25 | Controle remoto da tela, estilo TeamViewer | `acesso-a-tela-compartilhada/spec.md` | Você pediu para começar em 21/12; não depende mais do 18. needs-info: falta fechar o alcance da primeira versão |
 | 10 | Imagens no chat | `imagens-no-chat/spec.md` | A mais pedida num chat. Começa pelo ADR 0003 de armazenamento, no disco de casa, que também serve ao 33 |
 | 33 | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | Divide a tabela, as rotas e o ADR com o 10; sai logo depois dele, ou junto. needs-triage |
 | 9 | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | Reaproveita o pipeline seguro de imagem do 10; sai junto do nome exibido |
@@ -71,7 +72,6 @@ confirmar ou trocar.
 | 23 | Aparência | `aparencia/spec.md` | Só cosmético; depois do 28 |
 | 24 | Seleção de idioma | `selecao-de-idioma/spec.md` | Depois da Fase 6, para não traduzir texto que vai mudar |
 | 31 | Chamada privada: o toque que quem liga escolhe | `chamada-privada/issues/04` | Pede upload de áudio e moderação para um ganho pequeno. needs-triage |
-| 25 | Acesso à tela compartilhada | `acesso-a-tela-compartilhada/spec.md` | Depois do 18; risco de segurança alto |
 | 26 | Jogo remoto | `jogo-remoto/spec.md` | Depois do 25; o maior de todos |
 | 37 | Repositório privado | `repo-privado/spec.md` | Decisão sua, sem pressa; quebra a atualização do app se for feita sem preparo |
 
