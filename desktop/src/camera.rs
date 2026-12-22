@@ -168,7 +168,8 @@ fn encode(frames: &mpsc::Receiver<I420>, mut sender: nexus_screen::Sender, meter
         let started = Instant::now();
         match i420.quadro() {
             Some(quadro) => {
-                let counter = if sender.send(&quadro) { &meter.sent } else { &meter.skipped };
+                let counter =
+                    if sender.send(&quadro, started) { &meter.sent } else { &meter.skipped };
                 counter.fetch_add(1, Ordering::Relaxed);
             }
             None => log::debug!("câmera: quadro recusado"),

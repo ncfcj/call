@@ -25,18 +25,20 @@ use iced::{
 };
 use nexus_video::Imagem;
 
+use crate::latency::Trip;
+
 /// Um quadro I420 para desenhar: da captura (a prévia da sua tela e da sua câmera) ou do
-/// decodificador do Nexus.
+/// decodificador do Nexus (com o caminho que fez, para medir o atraso).
 pub enum Frame {
     Own(crate::i420::I420),
-    Nexus(Imagem),
+    Nexus(Imagem, Option<Trip>),
 }
 
 impl Frame {
     pub fn size(&self) -> (u32, u32) {
         match self {
             Self::Own(f) => (f.width(), f.height()),
-            Self::Nexus(f) => (f.largura(), f.altura()),
+            Self::Nexus(f, _) => (f.largura(), f.altura()),
         }
     }
 
@@ -47,7 +49,7 @@ impl Frame {
                 let (w, cw) = (f.width(), f.chroma_width());
                 [(f.y(), w), (f.u(), cw), (f.v(), cw)]
             }
-            Self::Nexus(f) => {
+            Self::Nexus(f, _) => {
                 let (w, cw) = (f.largura(), f.largura().div_ceil(2));
                 [(f.y(), w), (f.u(), cw), (f.v(), cw)]
             }
@@ -390,8 +392,8 @@ impl shader::Primitive for Picture {
         let generation = slot.generation.load(Ordering::Acquire);
         let stale = pipeline.screens.get(&slot.id).is_none_or(|p| p.generation != generation);
         if stale {
-            let guard = slot.frame.lock().unwrap();
-            if let Some(frame) = guard.as_ref() {
+            let mut guard = slot.frame.lock().unwrap();
+            if let Some(frame) = guard.as_mut() {
                 let size = frame.size();
                 if pipeline.screens.get(&slot.id).is_none_or(|p| p.size != size) {
                     let planes = pipeline.planes(device, size);
@@ -400,7 +402,12 @@ impl shader::Primitive for Picture {
                 let planes = pipeline.screens.get_mut(&slot.id).expect("criado acima");
                 upload(queue, planes, frame);
                 planes.generation = generation;
+                // Uma vez só: a tela que some e volta redesenha o mesmo quadro.
+                let trip = if let Frame::Nexus(_, trip) = frame { trip.take() } else { None };
                 drop(guard);
+                if let Some(trip) = trip {
+                    trip.drawn();
+                }
             }
         }
         let srgb = pipeline.srgb;

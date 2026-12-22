@@ -16,13 +16,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nexus_cliente::{Espectador, Filmadora, ParticipanteId, Projetor};
+use nexus_cliente::{Espectador, Filmadora, ParticipanteId, Projetor, Relogio};
 use nexus_video::{
     Ajustes, Codificador, CodificadorAutomatico, Decodificador, Erro, Imagem, Quadro, Uso,
     e_quadro_chave, openh264::DecodificadorOpenH264,
 };
 
-use crate::video::{Frame, Tap};
+use crate::{
+    latency::{Latency, Shots, Trip},
+    video::{Frame, Tap},
+};
 
 /// Quadros esperando o decodificador. Mais que isso, ele ficou para trás: recomeça de um
 /// quadro-chave.
@@ -35,33 +38,48 @@ const QUEUE: usize = 8;
 /// 300 ms um do outro: pedir uma vez só deixava o vídeo parado para sempre.
 const KEY_RETRY: Duration = Duration::from_millis(500);
 
+/// Um quadro H.264 que chegou.
+struct Arrival {
+    data: Arc<[u8]>,
+    /// Quando chegou o primeiro pacote dele, e quando ficou completo.
+    first: Instant,
+    complete: Instant,
+}
+
 /// A tela que você assiste: uma thread decodifica os quadros de uma pessoa e entrega o mais novo
 /// no [`Tap`]. Largar o `Watcher` para a thread.
 pub struct Watcher {
     who: ParticipanteId,
-    frames: SyncSender<Arc<[u8]>>,
+    frames: SyncSender<Arrival>,
     tap: Tap,
+    /// O atraso, medido só na tela.
+    latency: Option<Arc<Latency>>,
 }
 
 impl Watcher {
-    pub fn start(who: ParticipanteId, espectador: Espectador) -> Self {
-        Self::with(who, move || espectador.pedir_quadro_chave(who))
+    pub fn start(who: ParticipanteId, espectador: Espectador, clock: Relogio) -> Self {
+        Self::with(who, Some(Latency::new(clock)), move || espectador.pedir_quadro_chave(who))
     }
 
     /// A câmera de `who`: o mesmo decodificador, com o pedido de quadro-chave da câmera.
     pub fn start_camera(who: ParticipanteId, espectador: Espectador) -> Self {
-        Self::with(who, move || espectador.pedir_quadro_chave_da_camera(who))
+        Self::with(who, None, move || espectador.pedir_quadro_chave_da_camera(who))
     }
 
     /// Com quem pede o quadro-chave (`ask_key`) à parte, para os testes.
-    fn with(who: ParticipanteId, ask_key: impl Fn() + Send + 'static) -> Self {
-        let (frames, rx) = mpsc::sync_channel::<Arc<[u8]>>(QUEUE);
+    fn with(
+        who: ParticipanteId,
+        latency: Option<Arc<Latency>>,
+        ask_key: impl Fn() + Send + 'static,
+    ) -> Self {
+        let (frames, rx) = mpsc::sync_channel(QUEUE);
         let tap = Tap::default();
         let out = tap.clone();
         // Quem passa a assistir começa de um quadro-chave.
         ask_key();
-        std::thread::spawn(move || decode(&rx, &out, &ask_key));
-        Self { who, frames, tap }
+        let meter = latency.clone();
+        std::thread::spawn(move || decode(&rx, &out, meter.as_ref(), &ask_key));
+        Self { who, frames, tap, latency }
     }
 
     pub fn who(&self) -> ParticipanteId {
@@ -72,10 +90,16 @@ impl Watcher {
         self.tap.clone()
     }
 
-    /// Um quadro H.264 que chegou. Sem lugar na fila, cai (o decodificador vai pedir um
-    /// quadro-chave quando notar o buraco).
-    pub fn push(&self, frame: Arc<[u8]>) {
-        if let Err(TrySendError::Full(_)) = self.frames.try_send(frame) {
+    /// O atraso da tela agora, em milissegundos, se dá para medir.
+    pub fn latency_ms(&self) -> Option<u32> {
+        self.latency.as_ref()?.now_ms()
+    }
+
+    /// Um quadro H.264 que acabou de ficar completo, com o primeiro pacote em `first`. Sem lugar na
+    /// fila, cai (o decodificador vai pedir um quadro-chave quando notar o buraco).
+    pub fn push(&self, data: Arc<[u8]>, first: Instant) {
+        let arrival = Arrival { data, first, complete: Instant::now() };
+        if let Err(TrySendError::Full(_)) = self.frames.try_send(arrival) {
             log::debug!("tela nova: decodificador atrasado, quadro descartado");
         }
     }
@@ -96,7 +120,12 @@ impl Stall {
 }
 
 /// A thread do decodificador: até o `Watcher` cair.
-fn decode(rx: &mpsc::Receiver<Arc<[u8]>>, tap: &Tap, ask_key: &dyn Fn()) {
+fn decode(
+    rx: &mpsc::Receiver<Arrival>,
+    tap: &Tap,
+    latency: Option<&Arc<Latency>>,
+    ask_key: &dyn Fn(),
+) {
     let mut decoder = match DecodificadorOpenH264::novo() {
         Ok(d) => d,
         Err(err) => {
@@ -141,7 +170,7 @@ fn decode(rx: &mpsc::Receiver<Arc<[u8]>>, tap: &Tap, ask_key: &dyn Fn()) {
                 pending.len()
             );
             waiting_key = true;
-            match pending.iter().rposition(|f| e_quadro_chave(f)) {
+            match pending.iter().rposition(|f| e_quadro_chave(&f.data)) {
                 Some(key) => {
                     pending.drain(..key);
                 }
@@ -157,12 +186,12 @@ fn decode(rx: &mpsc::Receiver<Arc<[u8]>>, tap: &Tap, ask_key: &dyn Fn()) {
         }
         for frame in &pending {
             if waiting_key {
-                if !e_quadro_chave(frame) {
+                if !e_quadro_chave(&frame.data) {
                     continue;
                 }
                 waiting_key = false;
             }
-            match decoder.decodificar(frame, &mut spare) {
+            match decoder.decodificar(&frame.data, &mut spare) {
                 Ok(true) => {
                     if let Some(stall) = stall.take().filter(|s| s.retries > 0) {
                         log::info!(
@@ -171,8 +200,11 @@ fn decode(rx: &mpsc::Receiver<Arc<[u8]>>, tap: &Tap, ask_key: &dyn Fn()) {
                             stall.retries
                         );
                     }
+                    let trip = latency.and_then(|latency| {
+                        Trip::decoded(latency, &frame.data, frame.first, frame.complete)
+                    });
                     let image = std::mem::take(&mut spare);
-                    if let Some(Frame::Nexus(old)) = tap.put(Frame::Nexus(image)) {
+                    if let Some(Frame::Nexus(old, _)) = tap.put(Frame::Nexus(image, trip)) {
                         spare = old;
                     }
                 }
@@ -191,16 +223,17 @@ fn decode(rx: &mpsc::Receiver<Arc<[u8]>>, tap: &Tap, ask_key: &dyn Fn()) {
     }
 }
 
-/// Por onde sai o vídeo codificado: a tela ou a câmera.
+/// Por onde sai o vídeo codificado: a tela (com a hora de cada captura, para medir o atraso) ou a
+/// câmera.
 pub enum Out {
-    Screen(Projetor),
+    Screen(Projetor, Shots),
     Camera(Filmadora),
 }
 
 impl Out {
     fn send(&self, frame: Vec<u8>, tempo: u64) {
         match self {
-            Self::Screen(projetor) => projetor.mostrar(frame, tempo),
+            Self::Screen(projetor, _) => projetor.mostrar(frame, tempo),
             Self::Camera(filmadora) => filmadora.filmar(frame, tempo),
         }
     }
@@ -223,7 +256,7 @@ impl Sender {
         fps: u32,
     ) -> Result<Self, String> {
         let uso = match out_to {
-            Out::Screen(_) => Uso::Tela,
+            Out::Screen(..) => Uso::Tela,
             Out::Camera(_) => Uso::Camera,
         };
         let ajustes = Ajustes { taxa: u32::try_from(bitrate).unwrap_or(u32::MAX), fps };
@@ -238,13 +271,18 @@ impl Sender {
         Ok(Self { out_to, encoder, keyframe, out: Vec::new(), started: Instant::now() })
     }
 
-    /// Codifica e manda um quadro I420 (largura e altura pares). `false` se o quadro não saiu (o
+    /// Codifica e manda um quadro I420 (largura e altura pares) capturado em `captured`. `false` se o quadro não saiu (o
     /// codificador o pulou para não passar da taxa, ou recusou).
-    pub fn send(&mut self, frame: &Quadro<'_>) -> bool {
+    pub fn send(&mut self, frame: &Quadro<'_>, captured: Instant) -> bool {
         if self.keyframe.swap(false, Ordering::Relaxed) {
             self.encoder.pedir_quadro_chave();
         }
+        let began = Instant::now();
         let result = self.encoder.codificar(frame, &mut self.out);
+        let mut packet = Vec::with_capacity(self.out.len() + 64);
+        if let (Out::Screen(_, shots), Ok(coded)) = (&mut self.out_to, &result) {
+            shots.stamp(captured, began, *coded, self.out.is_empty(), &mut packet);
+        }
         if let Some(err) = self.encoder.falha_do_hardware() {
             log::warn!(
                 "vídeo novo: o codificador por hardware falhou ({err}); seguindo no OpenH264"
@@ -257,7 +295,8 @@ impl Sender {
                 // O relógio do vídeo (90 kHz) pela hora da captura.
                 let tempo =
                     u64::try_from(self.started.elapsed().as_micros() * 9 / 100).unwrap_or(u64::MAX);
-                self.out_to.send(self.out.clone(), tempo);
+                packet.extend_from_slice(&self.out);
+                self.out_to.send(packet, tempo);
                 true
             }
             Err(err) => {
@@ -356,7 +395,7 @@ mod tests {
     fn watcher() -> (Watcher, Arc<AtomicUsize>) {
         let asked = Arc::new(AtomicUsize::new(0));
         let count = asked.clone();
-        let watcher = Watcher::with(ParticipanteId(7), move || {
+        let watcher = Watcher::with(ParticipanteId(7), None, move || {
             count.fetch_add(1, Ordering::Relaxed);
         });
         (watcher, asked)
@@ -368,7 +407,7 @@ mod tests {
         let mut sizes = Box::pin(watcher.tap().attach(Slot::new()));
         assert_eq!(asked.load(Ordering::Relaxed), 1, "quem começa a assistir pede um quadro-chave");
         for frame in encoded(20, &[]) {
-            watcher.push(frame);
+            watcher.push(frame, Instant::now());
             let size = tokio::time::timeout(Duration::from_secs(2), sizes.next()).await;
             assert_eq!(size.unwrap(), Some((W, H)));
         }
@@ -384,7 +423,7 @@ mod tests {
             if n == 5 {
                 continue;
             }
-            watcher.push(frame);
+            watcher.push(frame, Instant::now());
             if n >= 20 {
                 let size = tokio::time::timeout(Duration::from_secs(2), sizes.next()).await;
                 assert_eq!(size.unwrap(), Some((W, H)), "quadro {n}");
@@ -400,12 +439,12 @@ mod tests {
         let mut sizes = Box::pin(watcher.tap().attach(Slot::new()));
         let frames = encoded(40, &[20, 39]);
         let picture = Duration::from_secs(2);
-        watcher.push(frames[0].clone());
+        watcher.push(frames[0].clone(), Instant::now());
         assert!(tokio::time::timeout(picture, sizes.next()).await.is_ok());
         // O quadro 1 se perdeu, e o quadro-chave pedido (o 20) também: o vídeo segue chegando,
         // mas nada dele serve.
         for frame in frames[2..20].iter().chain(&frames[21..39]) {
-            watcher.push(frame.clone());
+            watcher.push(frame.clone(), Instant::now());
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let before = asked.load(Ordering::Relaxed);
@@ -415,7 +454,7 @@ mod tests {
         assert!((before + 2..=before + 4).contains(&after), "de {before} para {after} pedidos");
 
         // O quadro-chave chega: a imagem volta e os pedidos param.
-        watcher.push(frames.last().unwrap().clone());
+        watcher.push(frames.last().unwrap().clone(), Instant::now());
         assert!(tokio::time::timeout(picture, sizes.next()).await.is_ok());
         let after = asked.load(Ordering::Relaxed);
         tokio::time::sleep(KEY_RETRY * 2).await;
@@ -426,7 +465,10 @@ mod tests {
     fn nobody_watching_keeps_the_frame() {
         let tap = Tap::default();
         assert!(!tap.wanted());
-        let back = tap.put(Frame::Nexus(Imagem::nova()));
-        assert!(matches!(back, Some(Frame::Nexus(_))), "sem ninguém, o quadro volta para quem pôs");
+        let back = tap.put(Frame::Nexus(Imagem::nova(), None));
+        assert!(
+            matches!(back, Some(Frame::Nexus(..))),
+            "sem ninguém, o quadro volta para quem pôs"
+        );
     }
 }

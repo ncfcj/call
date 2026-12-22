@@ -31,6 +31,8 @@
 mod capture;
 #[path = "../src/i420.rs"]
 mod i420;
+#[path = "../src/latency.rs"]
+mod latency;
 #[path = "../src/loopback.rs"]
 mod loopback;
 #[path = "../src/memory.rs"]
@@ -57,6 +59,8 @@ use nexus_proto::token::{self, Permissao};
 static WATCHED: AtomicU64 = AtomicU64::new(0);
 static PREVIEW: AtomicU64 = AtomicU64::new(0);
 static SHOWN: AtomicU64 = AtomicU64::new(0);
+/// O atraso da tela assistida, em ms (só com `--janela`: conta até o desenho).
+static LATENCY: AtomicU64 = AtomicU64::new(0);
 
 const SALA: &str = "medir-tela";
 
@@ -130,6 +134,7 @@ fn entrar(o: &Options, identity: &str, recebe_tela: bool) -> Opcoes {
         recebe_tela,
         recebe_camera: false,
         escolhe_telas: true,
+        controle: false,
     }
 }
 
@@ -195,6 +200,7 @@ async fn setup(o: &Options) -> (screen::Share, Option<video::Tap>) {
     let host = Arc::new(host);
     let link = screen::NexusLink {
         projetor: host.publicar_tela(o.audio && source.window),
+        clock: host.relogio(),
         keyframe,
         on_end: Box::new({
             let host = host.clone();
@@ -221,13 +227,17 @@ async fn setup(o: &Options) -> (screen::Share, Option<video::Tap>) {
     }
     let host_id = host_id.unwrap_or_else(|| unreachable!());
     viewer.assistir_tela(host_id, true);
-    let watcher = nexus_screen::Watcher::start(host_id, viewer.espectador());
+    let watcher = nexus_screen::Watcher::start(host_id, viewer.espectador(), viewer.relogio());
     let tap = watcher.tap();
     tokio::spawn(async move {
         let _viewer = viewer;
         while let Some(aviso) = events.recv().await {
             match aviso {
-                Aviso::Tela { de, dados, .. } if de == host_id => watcher.push(dados),
+                Aviso::Tela { de, dados, chegou, .. } if de == host_id => {
+                    watcher.push(dados, chegou);
+                    let ms = watcher.latency_ms().map_or(0, u64::from);
+                    LATENCY.store(ms, Ordering::Relaxed);
+                }
                 Aviso::Caiu(motivo) | Aviso::Removido(motivo) => {
                     println!("quem assiste caiu: {motivo}");
                     break;
@@ -271,10 +281,11 @@ async fn report(seconds: u64, stop: Arc<AtomicBool>) {
             SHOWN.load(Ordering::Relaxed),
         );
         println!(
-            "t={t:5}s memória={mb:6} MB  assistida={:3}/s  prévia={:3}/s  na janela={:3}/s",
+            "t={t:5}s memória={mb:6} MB  assistida={:3}/s  prévia={:3}/s  na janela={:3}/s  atraso={:3} ms",
             (now.0 - last.0) / 2,
             (now.1 - last.1) / 2,
             (now.2 - last.2) / 2,
+            LATENCY.load(Ordering::Relaxed),
         );
         last = now;
     }

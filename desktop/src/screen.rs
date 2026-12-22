@@ -20,6 +20,7 @@ use iced::{futures::Stream, widget::image};
 use crate::{
     capture::{Capturer, Grab},
     i420::I420,
+    latency::Shots,
     loopback, nexus_screen,
     video::{Frame, Tap},
 };
@@ -150,7 +151,7 @@ fn snapshot(source: &Source) -> Option<image::Handle> {
     let mut i420 = I420::default();
     // O primeiro quadro demora um pouco; uma janela minimizada não manda nenhum.
     for _ in 0..20 {
-        if capturer.grab(size, &mut i420).ok()? == Grab::New {
+        if matches!(capturer.grab(size, &mut i420).ok()?, Grab::New(_)) {
             let rgba = i420.to_rgba();
             return Some(image::Handle::from_rgba(i420.width(), i420.height(), rgba));
         }
@@ -228,10 +229,11 @@ struct Sink {
 }
 
 impl Sink {
-    fn push(&mut self, i420: &I420) {
+    /// Codifica e manda o quadro que apareceu na tela em `captured`.
+    fn push(&mut self, i420: &I420, captured: Instant) {
         match i420.quadro() {
             Some(quadro) => {
-                self.sender.send(&quadro);
+                self.sender.send(&quadro, captured);
             }
             None => log::debug!("tela: quadro recusado"),
         }
@@ -284,13 +286,14 @@ fn capture(
         // máximo da qualidade.
         let out = capturer.source_size().map_or(max, |s| fit_source(s, max));
         match capturer.grab(out, &mut frame) {
-            Ok(Grab::New) => {
+            Ok(Grab::New(captured)) => {
                 has_frame = true;
-                sink.push(&frame);
+                sink.push(&frame, captured);
             }
             // Tela parada: o quadro de antes vai de novo, no ritmo do fps (quem entra no meio e o
-            // pedido de quadro-chave precisam de quadro chegando).
-            Ok(Grab::Same) if has_frame => sink.push(&frame),
+            // pedido de quadro-chave precisam de quadro chegando). Ele ainda é o que está na
+            // tela: a hora é a de agora.
+            Ok(Grab::Same) if has_frame => sink.push(&frame, Instant::now()),
             Ok(_) => {}
             Err(err) => {
                 log::info!("tela: a captura acabou ({err})");
@@ -320,6 +323,8 @@ fn capture(
 /// `nexus_voice`; aqui não se sabe dela.
 pub struct NexusLink {
     pub projetor: nexus_cliente::Projetor,
+    /// A hora comum da sala, para marcar a captura de cada quadro.
+    pub clock: nexus_cliente::Relogio,
     pub keyframe: Arc<AtomicBool>,
     pub on_end: Box<dyn FnOnce() + Send>,
 }
@@ -334,7 +339,7 @@ pub async fn start_nexus(
     quality: Quality,
 ) -> Result<Share, String> {
     let with_audio = audio && source.window;
-    let NexusLink { projetor, keyframe, on_end } = link;
+    let NexusLink { projetor, clock, keyframe, on_end } = link;
     let stop = Arc::new(AtomicBool::new(false));
     let preview = Tap::default();
     let (ready_tx, ready_rx) = mpsc::channel();
@@ -344,7 +349,7 @@ pub async fn start_nexus(
         std::thread::spawn(move || {
             let sink = |max: (u32, u32)| {
                 let sender = nexus_screen::Sender::new(
-                    nexus_screen::Out::Screen(projetor),
+                    nexus_screen::Out::Screen(projetor, Shots::new(clock)),
                     keyframe,
                     bitrate(max, quality.fps),
                     quality.fps,

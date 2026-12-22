@@ -9,6 +9,7 @@ existir.
 
 - Um som curto toca quando chega mensagem nova, privada ou de um canal, se você não estiver com a conversa aberta na tela. Dá para desligar cada um em Configurações > Notificações.
 - O aviso de mensagem não lida aparece também nos servidores que você ainda não abriu desde que o app iniciou.
+- Assistindo a uma tela, o app mostra ao lado do nome quantos milissegundos ela está atrasada, se quem transmite também tem esta versão.
 
 ## 0.27.1
 

@@ -42,9 +42,9 @@ rubato = "5"
 audioadapter-buffers = "5"
 # A voz, a tela e a câmera pelo Nexus. O repositório é privado: no CI entra pela deploy key
 # (segredo NEXUS_SSH); no PC, pelo git de quem compila (`git-fetch-with-cli` no .cargo/config.toml).
-nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "fb24b3d049fd3ea5a4ad32b371b8ef8c1e93f21a", features = ["tls"] }
+nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "a57f5e83525a36ef9d7ee142fd36d2d881334471", features = ["tls"] }
 # A tela pelo Nexus: H.264 por software (OpenH264) com o menor atraso.
-nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "fb24b3d049fd3ea5a4ad32b371b8ef8c1e93f21a" }
+nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "a57f5e83525a36ef9d7ee142fd36d2d881334471" }
 
 # A sessão fica no Cofre de Credenciais do Windows.
 [target.'cfg(windows)'.dependencies]
@@ -71,6 +71,7 @@ windows = { version = "0.62", features = [
   "Win32_Media_MediaFoundation",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
+  "Win32_System_Performance",
   "Win32_System_ProcessStatus",
   "Win32_System_Threading",
   "Win32_System_Variant",
@@ -87,7 +88,7 @@ windows-core = "0.62"
 [dev-dependencies]
 uuid.workspace = true
 # O exemplo `medir_tela` assina os tokens do Nexus sozinho, sem o servidor do Call.
-nexus-proto = { git = "https://github.com/ncfcj/nexus", rev = "fb24b3d049fd3ea5a4ad32b371b8ef8c1e93f21a" }
+nexus-proto = { git = "https://github.com/ncfcj/nexus", rev = "a57f5e83525a36ef9d7ee142fd36d2d881334471" }
 
 [lints]
 workspace = true
