@@ -1,6 +1,6 @@
 # Tela em tempo real: tirar o atraso de quem assiste
 
-Status: needs-info
+Status: ready-for-agent
 Prioridade: alta (42; pedido do Nilton em 21/12/2026)
 Depende de: nada
 Bloqueia: `acesso-a-tela-compartilhada` (o controle remoto só presta com a imagem em tempo real)
@@ -118,7 +118,7 @@ o que custa milissegundos.
 - Os pacotes de um quadro saem espalhados em poucos milissegundos, em vez de numa rajada.
 - O servidor joga fora quadros vencidos de quem não acompanha e retoma num quadro que dê para
   decodificar.
-- O que fazer quando só uma pessoa tem internet lenta está em "Em aberto".
+- Quem tem internet lenta recebe metade dos quadros, sem mexer na imagem dos outros (veja "Decidido").
 
 Técnica conhecida: [controlar pelo crescimento da fila](https://cs538.github.io/readings/carlucci16.pdf)
 manteve a espera mediana em 20 ms num teste com banda variável, usando 84% dela.
@@ -192,18 +192,15 @@ Regressão: memória estável em 1 h, CPU do host igual ou menor, voz sem cortes
 
 **Aceite:** as metas da tabela, no log dos dois lados, e uma noite de uso sem ninguém notar atraso.
 
-## Em aberto, com o Nilton
+## Decidido
 
-**Quando a internet de uma pessoa não aguenta a tela, o que muda?**
+**Quando a internet de uma pessoa não aguenta a tela, só ela perde fluidez** (Nilton, 21/12/2026). O
+vídeo sai em duas camadas de tempo, e o servidor manda metade dos quadros a quem não acompanha. Os
+outros continuam com tudo. Se nem a metade couber, a tela dela pula quadros até a rede melhorar.
 
-- **Só ela perde fluidez (recomendado).** O vídeo sai em duas camadas de tempo, e o servidor manda
-  metade dos quadros a quem não acompanha. Os outros continuam com tudo. Se nem a metade couber, a tela
-  dela pula quadros até a rede melhorar. Depende de o codificador de cada placa aceitar as camadas
-  **[palpite]**.
-- **A qualidade baixa para todos.** O host segue a pessoa mais lenta. Mais simples, e uma internet ruim
-  estraga a imagem do grupo.
-
-Nos dois casos, o host reduz a taxa quando o problema é a internet dele.
+- Depende de o codificador de cada placa aceitar as camadas **[palpite]**. É a primeira coisa a
+  conferir na issue 2. Sem elas, quem não acompanha pula direto para o próximo quadro-chave.
+- Quando o problema é a internet do host, a taxa dele baixa, e isso vale para todos.
 
 ## Fora desta spec
 
