@@ -21,6 +21,7 @@ mod moderation;
 mod nexus_screen;
 mod nexus_voice;
 mod ptt;
+mod remote;
 mod ringtone;
 mod screen;
 mod session;
@@ -60,6 +61,9 @@ fn main() -> iced::Result {
     *LOGGER.file.lock().unwrap() = open_log();
     log::set_logger(&LOGGER).ok();
     log::set_max_level(log::LevelFilter::Info);
+    if remote::run_helper() {
+        return Ok(());
+    }
     log::info!("Call {} abrindo", env!("CARGO_PKG_VERSION"));
     // O console do pânico fecha com o app; no log ele fica.
     let report = std::panic::take_hook();
