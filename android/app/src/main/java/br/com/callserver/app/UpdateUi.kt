@@ -25,14 +25,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/** No pé da tela, só quando há versão nova. `inside` é a folga do texto até a borda. */
+/** No pé da tela, só quando há versão nova. `modifier` é a folga do texto até a borda. */
 @Composable
-fun UpdateBar(updater: Updater, inside: Modifier = Modifier) {
+fun UpdateBar(updater: Updater, modifier: Modifier = Modifier) {
     val update by updater.state.collectAsStateWithLifecycle()
     var reading by rememberSaveable { mutableStateOf(false) }
     when (val now = update) {
         is Update.Available -> {
-            Bar(now.problem ?: "Há uma versão nova do Call: ${now.release.name}", inside) {
+            Bar(now.problem ?: "Há uma versão nova do Call: ${now.release.name}", modifier) {
                 TextButton({ reading = true }) { Text("Ver") }
             }
             if (reading) {
@@ -51,8 +51,8 @@ fun UpdateBar(updater: Updater, inside: Modifier = Modifier) {
             confirmButton = { FillButton("Abrir configurações", onClick = updater::askPermission) },
             dismissButton = { TextButton(updater::dismiss) { Text("Agora não") } },
         )
-        is Update.Downloading -> Bar("Baixando a versão ${now.release.name}: ${now.percent}%", inside)
-        is Update.Installing -> Bar("Instalando. O Call vai fechar; é só abrir de novo.", inside)
+        is Update.Downloading -> Bar("Baixando a versão ${now.release.name}: ${now.percent}%", modifier)
+        is Update.Installing -> Bar("Instalando. O Call vai fechar; é só abrir de novo.", modifier)
         Update.Unknown, Update.Checking, Update.Latest, Update.CheckFailed -> Unit
     }
 }
@@ -60,11 +60,11 @@ fun UpdateBar(updater: Updater, inside: Modifier = Modifier) {
 @Composable
 private fun Bar(
     text: String,
-    inside: Modifier,
+    modifier: Modifier = Modifier,
     action: @Composable () -> Unit = {},
 ) = Surface(color = Colors.high) {
     Row(
-        inside.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp),
+        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp),
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {
