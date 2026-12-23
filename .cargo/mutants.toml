@@ -9,4 +9,6 @@ exclude_globs = [
     # A UI do app desktop é testada à mão em cada etapa (scripts/teste-desktop.ps1).
     "desktop/**",
     "server/src/main.rs",
+    # Só chama o gerador do UniFFI; o Gradle não compila sem o que ele gera.
+    "crates/mobile/bindgen.rs",
 ]

@@ -1,0 +1,685 @@
+use proto::{CallEndReason, ErrorCode};
+
+use super::{fixtures::*, *};
+
+/// Eu e a Ana, amigos, com a conversa 20 já carregada até a mensagem 5.
+fn talking() -> State {
+    let mut state = signed_in();
+    state.relate(friend(ANA, true));
+    state.set_dms(vec![dm(20, ANA, Some(5))]);
+    state.page(cid(20), Page::Latest, vec![msg(4, 20, ME), msg(5, 20, ANA)]);
+    state.read.insert(cid(20), mid(5));
+    state
+}
+
+/// O servidor 1, da Bia, com os canais 10 (texto) e 11 (voz) e nós três.
+fn in_guild() -> State {
+    let mut state = signed_in();
+    state.set_guilds(vec![guild(1, BIA)]);
+    state.channels.insert(gid(1), vec![voice(11, 1), text(10, 1)]);
+    let owner = Member { is_owner: true, ..member(BIA) };
+    state.members.insert(gid(1), vec![member(ME), member(ANA), owner]);
+    state
+}
+
+fn texts(state: &State, channel: u128) -> Vec<String> {
+    let chat = state.chat(cid(channel), at(0)).unwrap();
+    chat.messages.into_iter().map(|m| m.text).collect()
+}
+
+fn unread(state: &State) -> u32 {
+    state.home().unwrap().conversations[0].unread
+}
+
+fn hello(ttl: Option<u32>) -> ServerEvent {
+    ServerEvent::Hello {
+        heartbeat_interval_ms: 1,
+        user_id: uid(ME),
+        message_ttl_days: ttl,
+        admin: false,
+    }
+}
+
+fn sits(user: u128, channel: Option<u128>) -> VoiceState {
+    VoiceState {
+        guild_id: gid(1),
+        user_id: uid(user),
+        channel_id: channel.map(cid),
+        muted: false,
+        deafened: false,
+        screen: false,
+        camera: false,
+        join_sound: None,
+        leave_sound: None,
+        call_ms: None,
+    }
+}
+
+// --- Conexão --------------------------------------------------------------------------------
+
+#[test]
+fn connecting_asks_for_everything_that_may_have_changed() {
+    let mut state = talking();
+    state.set_guilds(vec![guild(1, ME)]);
+    state.channels.insert(gid(1), vec![text(10, 1)]);
+    state.members.insert(gid(1), vec![member(ME)]);
+    state.page(cid(10), Page::Latest, vec![]);
+    let effects = state.connected();
+    for wanted in [
+        Effect::Guilds,
+        Effect::Friends,
+        Effect::Dms,
+        Effect::Subscribe(gid(1)),
+        Effect::After(cid(20), mid(5)),
+        Effect::Latest(cid(10)),
+        Effect::Members(gid(1)),
+        Effect::Channels(gid(1)),
+    ] {
+        assert!(effects.contains(&wanted), "faltou {wanted:?}");
+    }
+    assert_eq!(effects.len(), 8);
+    let home = state.home().unwrap();
+    assert_eq!(home.connection, Connection::Online);
+    assert!(home.me.online);
+}
+
+#[test]
+fn without_a_connection_nobody_is_online_or_typing() {
+    let mut state = in_guild();
+    state.relate(friend(ANA, true));
+    let subscribed = ServerEvent::Subscribed {
+        guild_id: gid(1),
+        online: vec![uid(ANA)],
+        voice: vec![sits(ANA, Some(11))],
+    };
+    state.apply(subscribed, at(0));
+    let typing =
+        ServerEvent::TypingStart { guild_id: gid(1), channel_id: cid(10), user_id: uid(ANA) };
+    state.apply(typing, at(0));
+    let page = state.guild_page(gid(1)).unwrap();
+    assert!(page.members[0].person.online, "a Ana vem antes por estar online");
+    assert_eq!(page.voice[0].people, ["Ana"]);
+    assert!(state.chat(cid(10), at(0)).unwrap().typing.is_some());
+
+    state.disconnected(Connection::Waiting { in_secs: 3 });
+    let page = state.guild_page(gid(1)).unwrap();
+    assert!(page.members.iter().all(|m| !m.person.online));
+    assert!(page.voice[0].people.is_empty());
+    assert_eq!(state.chat(cid(10), at(0)).unwrap().typing, None);
+    let home = state.home().unwrap();
+    assert!(!home.friends[0].online);
+    assert!(!home.me.online);
+    assert_eq!(home.connection, Connection::Waiting { in_secs: 3 });
+    assert_eq!(signed_in().home().unwrap().connection, Connection::Connecting);
+}
+
+#[test]
+fn messages_past_the_deadline_leave_the_phone() {
+    let mut state = talking();
+    let day = 24 * 60 * 60;
+    state.apply(hello(None), at(40 * day));
+    assert_eq!(texts(&state, 20).len(), 2, "servidor sem prazo");
+    state.apply(hello(Some(30)), at(30 * day + 5));
+    assert_eq!(texts(&state, 20), ["msg 5"]);
+}
+
+// --- Mensagens ------------------------------------------------------------------------------
+
+#[test]
+fn a_message_from_a_friend_counts_as_unread_until_the_chat_is_on_screen() {
+    let mut state = talking();
+    assert_eq!(unread(&state), 0);
+    assert!(state.apply(ServerEvent::MessageCreate(msg(6, 20, ANA)), at(6)).is_empty());
+    assert_eq!(unread(&state), 1);
+    assert_eq!(state.home().unwrap().pending, 1);
+    assert_eq!(state.dms[0].last_message_id, Some(mid(6)));
+
+    assert!(state.open(Some(cid(20))).is_empty(), "já está no celular");
+    assert_eq!(unread(&state), 0);
+    state.apply(ServerEvent::MessageCreate(msg(7, 20, ANA)), at(7));
+    assert_eq!(unread(&state), 0, "chegou com a conversa na tela");
+    state.open(None);
+    state.apply(ServerEvent::MessageCreate(msg(8, 20, ANA)), at(8));
+    assert_eq!(unread(&state), 1);
+    state.apply(ServerEvent::MessageCreate(msg(9, 20, ME)), at(9));
+    assert_eq!(unread(&state), 1, "a sua, de outro aparelho, não conta");
+}
+
+#[test]
+fn reading_never_goes_back() {
+    let mut state = talking();
+    state.read.insert(cid(20), mid(9));
+    state.open(Some(cid(20)));
+    assert_eq!(state.read[&cid(20)], mid(9));
+}
+
+#[test]
+fn a_chat_not_on_the_phone_yet_is_fetched() {
+    let mut state = signed_in();
+    assert_eq!(
+        state.set_dms(vec![dm(20, ANA, Some(5)), dm(21, BIA, None)]),
+        [Effect::Latest(cid(20))]
+    );
+    let effects = state.apply(ServerEvent::MessageCreate(msg(6, 20, ANA)), at(6));
+    assert_eq!(effects, [Effect::Latest(cid(20))]);
+    let effects = state.apply(ServerEvent::MessageCreate(msg(7, 99, ANA)), at(7));
+    assert_eq!(effects, [Effect::Dms], "o amigo acabou de abrir a conversa");
+    assert_eq!(state.open(Some(cid(21))), [Effect::Latest(cid(21))]);
+}
+
+#[test]
+fn a_new_phone_starts_with_everything_read() {
+    let mut state = State { synced: false, ..signed_in() };
+    state.set_dms(vec![dm(20, ANA, Some(5)), dm(21, BIA, None)]);
+    state.page(cid(20), Page::Latest, vec![msg(4, 20, ANA), msg(5, 20, ANA)]);
+    assert_eq!(unread(&state), 0);
+    // Da segunda vez em diante, o que chegou com o app fechado é novidade.
+    state.set_dms(vec![dm(20, ANA, Some(5)), dm(21, BIA, Some(8))]);
+    state.page(cid(21), Page::Latest, vec![msg(8, 21, BIA)]);
+    assert_eq!(unread(&state), 1);
+}
+
+#[test]
+fn a_page_that_overlaps_a_live_message_keeps_both() {
+    let mut state = talking();
+    state.apply(ServerEvent::MessageCreate(msg(7, 20, ANA)), at(7));
+    state.page(cid(20), Page::Latest, vec![msg(5, 20, ANA), msg(6, 20, ANA)]);
+    assert_eq!(texts(&state, 20), ["msg 4", "msg 5", "msg 6", "msg 7"]);
+}
+
+#[test]
+fn only_a_full_page_says_there_is_more_history() {
+    let page = |from: u128, count: u128| (from..from + count).map(|n| msg(n, 20, ANA)).collect();
+    let mut state = signed_in();
+    state.set_dms(vec![dm(20, ANA, None)]);
+    let older = |s: &State| s.chat(cid(20), at(0)).unwrap().has_older;
+    state.page(cid(20), Page::Latest, page(200, 50));
+    assert!(older(&state));
+    state.page(cid(20), Page::Older, page(150, 50));
+    assert!(older(&state));
+    state.page(cid(20), Page::Older, page(101, 49));
+    assert!(!older(&state));
+    assert_eq!(texts(&state, 20).len(), 149);
+    let mut short = signed_in();
+    short.set_dms(vec![dm(20, ANA, None)]);
+    short.page(cid(20), Page::Latest, page(1, 49));
+    assert!(!older(&short));
+    // De uma conversa que saiu do celular no meio da busca.
+    assert!(short.page(cid(77), Page::Older, page(1, 1)).is_empty());
+}
+
+#[test]
+fn catching_up_goes_on_until_a_page_comes_short() {
+    let page = |from: u128, count: u128| (from..from + count).map(|n| msg(n, 20, ANA)).collect();
+    let mut state = talking();
+    let effects = state.page(cid(20), Page::After, page(6, 100));
+    assert_eq!(effects, [Effect::After(cid(20), mid(105))]);
+    assert!(state.page(cid(20), Page::After, page(106, 99)).is_empty());
+    assert_eq!(unread(&state), 199);
+    assert!(state.unread.is_empty(), "conversa privada conta mensagens, não o ponto do canal");
+}
+
+#[test]
+fn a_channel_gets_a_dot_for_news_from_others() {
+    let mut state = in_guild();
+    let dot = |s: &State| {
+        let page = s.guild_page(gid(1)).unwrap();
+        assert_eq!(page.text[0].unread, s.home().unwrap().guilds[0].unread);
+        page.text[0].unread
+    };
+    state.apply(ServerEvent::MessageCreate(msg(5, 10, ME)), at(5));
+    assert!(!dot(&state), "a sua não é novidade");
+    assert!(state.apply(ServerEvent::MessageCreate(msg(6, 10, ANA)), at(6)).is_empty());
+    assert!(dot(&state));
+    state.open(Some(cid(10)));
+    assert!(!dot(&state));
+    assert!(!state.read.contains_key(&cid(10)));
+    state.open(None);
+
+    state.page(cid(10), Page::Latest, vec![msg(6, 10, ANA)]);
+    state.page(cid(10), Page::After, vec![msg(7, 10, ME)]);
+    assert!(!dot(&state));
+    state.page(cid(10), Page::After, vec![]);
+    assert!(!dot(&state));
+    state.page(cid(10), Page::After, vec![msg(8, 10, ANA)]);
+    assert!(dot(&state), "chegou com a conexão caída");
+}
+
+#[test]
+fn a_stranger_speaking_in_the_guild_reloads_the_members() {
+    let mut state = in_guild();
+    let effects = state.apply(ServerEvent::MessageCreate(msg(6, 10, 9)), at(6));
+    assert_eq!(effects, [Effect::Members(gid(1))]);
+    let gone = Message { author: None, ..msg(7, 10, ANA) };
+    assert!(state.apply(ServerEvent::MessageCreate(gone), at(7)).is_empty());
+    state.members.clear();
+    assert!(state.apply(ServerEvent::MessageCreate(msg(8, 10, 9)), at(8)).is_empty());
+}
+
+#[test]
+fn typing_shows_until_the_message_or_the_deadline() {
+    let mut state = talking();
+    let typing = ServerEvent::DmTyping { channel_id: cid(20), user_id: uid(ANA) };
+    let shown = |s: &State, secs| s.chat(cid(20), at(secs)).unwrap().typing;
+    state.apply(typing, at(10));
+    assert_eq!(shown(&state, 17).as_deref(), Some("Ana está digitando..."));
+    assert_eq!(shown(&state, 18), None);
+    state.apply(ServerEvent::MessageCreate(msg(6, 20, ANA)), at(11));
+    assert_eq!(shown(&state, 12), None);
+
+    let mut state = in_guild();
+    let typing = |user| ServerEvent::TypingStart {
+        guild_id: gid(1),
+        channel_id: cid(10),
+        user_id: uid(user),
+    };
+    state.apply(typing(ANA), at(0));
+    state.apply(typing(9), at(0));
+    let shown = state.chat(cid(10), at(1)).unwrap().typing;
+    assert_eq!(shown.as_deref(), Some("Ana, Alguém estão digitando..."));
+}
+
+#[test]
+fn the_others_hear_you_are_typing_once_every_eight_seconds() {
+    let mut state = talking();
+    assert!(state.draft(cid(20), "o".into(), at(0)));
+    assert!(!state.draft(cid(20), "oi".into(), at(7)));
+    assert!(state.draft(cid(20), "oi!".into(), at(8)));
+    assert!(state.draft(cid(21), "e aí".into(), at(9)), "outra conversa");
+    assert!(!state.draft(cid(21), String::new(), at(30)), "apagou tudo");
+    assert!(!state.drafts.contains_key(&cid(21)));
+    assert_eq!(state.chat(cid(20), at(9)).unwrap().draft, "oi!");
+    state.draft(cid(20), "oi".into(), at(40));
+    state.enqueue(cid(20), "oi".into(), at(41));
+    assert!(state.draft(cid(20), "e".into(), at(42)), "mensagem nova");
+}
+
+// --- Envio ----------------------------------------------------------------------------------
+
+#[test]
+fn a_sent_message_goes_from_sending_to_delivered() {
+    let mut state = talking();
+    state.draft(cid(20), "oi".into(), at(9));
+    state.open(Some(cid(20)));
+    let out = state.enqueue(cid(20), "oi".into(), at(10));
+    let chat = state.chat(cid(20), at(10)).unwrap();
+    assert_eq!(chat.draft, "");
+    let last = chat.messages.last().unwrap();
+    assert_eq!((last.text.as_str(), last.delivery, last.mine), ("oi", Delivery::Sending, true));
+    assert_eq!(
+        (last.id.as_str(), last.author.as_str(), last.at_ms),
+        ("envio-1", "Eu Mesmo", at(10).timestamp_millis())
+    );
+    assert!(last.starts_group, "a anterior é da Ana");
+
+    let other = state.enqueue(cid(20), "oi".into(), at(11));
+    assert_eq!((out.id, other.id), (1, 2));
+    assert!(!state.chat(cid(20), at(10)).unwrap().messages[3].starts_group);
+    state.sent(out.id, Message { content: "oi".into(), ..msg(10, 20, ME) });
+    let chat = state.chat(cid(20), at(10)).unwrap();
+    let deliveries: Vec<_> = chat.messages.iter().map(|m| m.delivery).collect();
+    assert_eq!(deliveries, [Delivery::Sent, Delivery::Sent, Delivery::Sent, Delivery::Sending]);
+    assert_eq!(state.dms[0].last_message_id, Some(mid(10)));
+    assert_eq!(state.read[&cid(20)], mid(10));
+    assert_eq!(state.outbox, [other]);
+}
+
+#[test]
+fn a_failed_message_can_be_tried_again_or_dropped() {
+    let mut state = talking();
+    let out = state.enqueue(cid(20), "oi".into(), at(10));
+    let next = state.enqueue(cid(20), "tudo bem?".into(), at(11));
+    assert_eq!(state.retry(out.id), None, "ainda está indo");
+    state.discard(out.id);
+    assert_eq!(state.outbox.len(), 2, "não dá para desistir do que está indo");
+    state.failed(out.id);
+    let chat = state.chat(cid(20), at(10)).unwrap();
+    assert_eq!(chat.messages[2].delivery, Delivery::Failed);
+    assert_eq!(chat.messages[3].delivery, Delivery::Sending);
+    assert_eq!(state.retry(next.id), None);
+    assert_eq!(state.retry(out.id), Some(out.clone()));
+    state.failed(out.id);
+    state.discard(next.id);
+    assert_eq!(state.outbox.len(), 2);
+    state.discard(out.id);
+    assert_eq!(state.outbox, [next]);
+}
+
+#[test]
+fn a_message_whose_answer_got_lost_is_not_shown_twice() {
+    let mine = |n, text: &str| Message { content: text.into(), ..msg(n, 20, ME) };
+    let mut state = talking();
+    let out = state.enqueue(cid(20), "oi".into(), at(10));
+    state.failed(out.id);
+    state.enqueue(cid(21), "oi".into(), at(10));
+    // Da Ana, antiga, ou de outro texto: não é a que estava na fila.
+    state.page(cid(20), Page::After, vec![Message { content: "oi".into(), ..msg(11, 20, ANA) }]);
+    state.page(cid(20), Page::Latest, vec![mine(4, "oi")]);
+    state.page(cid(20), Page::After, vec![mine(12, "outra")]);
+    state.page(cid(20), Page::Latest, vec![mine(12, "oi")]);
+    assert_eq!(state.outbox.len(), 2);
+    state.page(cid(20), Page::After, vec![mine(13, "oi")]);
+    assert_eq!(state.outbox.len(), 1);
+    assert_eq!(state.outbox[0].channel, cid(21));
+}
+
+// --- Amigos ---------------------------------------------------------------------------------
+
+#[test]
+fn friends_and_requests_have_their_own_lists() {
+    let mut state = signed_in();
+    let rel = |n, relation| Relationship { user: user(n), relation, online: false };
+    state.apply(ServerEvent::FriendUpdate(rel(ANA, Relation::Incoming)), at(0));
+    state.apply(ServerEvent::FriendUpdate(rel(BIA, Relation::Outgoing)), at(0));
+    let names = |list: &[Person]| list.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+    let home = state.home().unwrap();
+    assert_eq!(
+        (names(&home.incoming), names(&home.outgoing)),
+        (vec!["Ana".into()], vec!["bia".into()])
+    );
+    assert_eq!(home.pending, 1, "pedido a responder");
+
+    state.apply(ServerEvent::FriendUpdate(friend(ANA, false)), at(0));
+    state.apply(ServerEvent::FriendUpdate(friend(BIA, false)), at(0));
+    let home = state.home().unwrap();
+    assert_eq!(names(&home.friends), ["Ana", "bia"], "sem ligar para maiúsculas");
+    assert_eq!(home.pending, 0);
+    let online = |user, status| ServerEvent::FriendPresence { user_id: uid(user), status };
+    state.apply(online(BIA, PresenceStatus::Online), at(0));
+    let home = state.home().unwrap();
+    assert_eq!(names(&home.friends), ["bia", "Ana"], "quem está online vem antes");
+    assert_eq!((home.friends[0].online, home.friends[1].online), (true, false));
+    state.apply(online(BIA, PresenceStatus::Offline), at(0));
+    assert_eq!(names(&state.home().unwrap().friends), ["Ana", "bia"]);
+    state.apply(ServerEvent::FriendUpdate(rel(ANA, Relation::None)), at(0));
+    assert_eq!(names(&state.home().unwrap().friends), ["bia"]);
+}
+
+#[test]
+fn conversations_come_newest_first_with_a_one_line_preview() {
+    let mut state = talking();
+    state.relate(friend(BIA, false));
+    state.set_dms(vec![dm(20, ANA, Some(5)), dm(21, BIA, Some(8)), dm(22, 9, None)]);
+    let long = Message { content: format!("a\n  b {}", "x".repeat(200)), ..msg(8, 21, ME) };
+    state.page(cid(21), Page::Latest, vec![long]);
+    let list = state.home().unwrap().conversations;
+    assert_eq!(list.len(), 2, "a vazia não aparece");
+    assert_eq!((list[0].person.name.as_str(), list[0].preview_mine), ("bia", true));
+    assert!(list[0].preview.starts_with("a b xx"));
+    assert_eq!(list[0].preview.chars().count(), 120);
+    assert_eq!(list[0].at_ms, Some(at(8).timestamp_millis()));
+    assert_eq!((list[1].preview.as_str(), list[1].preview_mine), ("msg 5", false));
+    assert!(list[1].person.online);
+    assert!(!list[0].person.online);
+    state.logs.clear();
+    let list = state.home().unwrap().conversations;
+    assert_eq!((list[0].preview.as_str(), list[0].at_ms, list[0].unread), ("", None, 0));
+}
+
+#[test]
+fn opening_a_chat_twice_keeps_one_conversation() {
+    let mut state = talking();
+    state.add_dm(dm(20, ANA, None));
+    assert_eq!(state.dms, [dm(20, ANA, Some(5))]);
+    state.add_dm(dm(21, BIA, None));
+    assert_eq!(state.dms.len(), 2);
+}
+
+#[test]
+fn only_friends_can_write_in_private() {
+    let mut state = talking();
+    let chat = state.chat(cid(20), at(0)).unwrap();
+    assert_eq!((chat.title.as_str(), chat.blocked, chat.loaded), ("Ana", None, true));
+    assert!(chat.person.unwrap().online);
+    let rel = Relationship { user: user(ANA), relation: Relation::Outgoing, online: false };
+    state.relate(rel);
+    let chat = state.chat(cid(20), at(0)).unwrap();
+    assert_eq!(chat.blocked.unwrap(), "Vocês precisam ser amigos para conversar.");
+    assert_eq!(state.chat(cid(99), at(0)), None);
+}
+
+#[test]
+fn a_call_for_now_only_warns() {
+    let mut state = talking();
+    let ring = ServerEvent::CallRing { channel_id: cid(20), caller: user(ANA) };
+    let warning = "Ana está ligando. Por enquanto, atenda pelo computador.";
+    assert_eq!(state.apply(ring, at(0)), [Effect::Notice(warning.into())]);
+    let before = state.clone();
+    for quiet in [
+        ServerEvent::HeartbeatAck,
+        ServerEvent::CallAccepted { channel_id: cid(20) },
+        ServerEvent::CallEnded { channel_id: cid(20), reason: CallEndReason::HungUp },
+        ServerEvent::Error { code: ErrorCode::Forbidden, message: "x".into() },
+    ] {
+        assert!(state.apply(quiet, at(0)).is_empty());
+    }
+    assert_eq!(state, before);
+    let kinds = [MessageKind::CallMissed, MessageKind::CallEnded, MessageKind::Text];
+    for (n, kind) in (6..).zip(kinds) {
+        state.page(cid(20), Page::After, vec![Message { kind, ..msg(n, 20, ANA) }]);
+    }
+    let kinds: Vec<_> =
+        state.chat(cid(20), at(0)).unwrap().messages[2..].iter().map(|m| m.kind).collect();
+    assert_eq!(kinds, [Kind::Call, Kind::Call, Kind::Text]);
+}
+
+#[test]
+fn messages_show_who_wrote_them_once_per_group() {
+    let mut state = talking();
+    let gone = Message { author: None, ..msg(7, 20, ANA) };
+    state.page(cid(20), Page::After, vec![msg(6, 20, ANA), gone]);
+    let chat = state.chat(cid(20), at(0)).unwrap();
+    let rows: Vec<_> = chat
+        .messages
+        .iter()
+        .map(|m| (m.author.as_str(), m.initials.as_str(), m.mine, m.starts_group))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Eu Mesmo", "EM", true, true),
+            ("Ana", "A", false, true),
+            ("Ana", "A", false, false),
+            ("Conta apagada", "CA", false, true),
+        ]
+    );
+    assert_eq!(chat.messages[0].id, mid(4).to_string());
+    assert_eq!(chat.messages[0].at_ms, at(4).timestamp_millis());
+}
+
+// --- Servidores -----------------------------------------------------------------------------
+
+#[test]
+fn a_new_guild_is_followed_and_a_lost_one_leaves_nothing_behind() {
+    let mut state = in_guild();
+    state.page(cid(10), Page::Latest, vec![msg(5, 10, ANA)]);
+    state.unread.insert(cid(10));
+    state.draft(cid(10), "oi".into(), at(0));
+    state.enqueue(cid(10), "oi".into(), at(0));
+    let kept = state.enqueue(cid(20), "oi".into(), at(0));
+    state.draft(cid(10), "oi".into(), at(0));
+
+    let effects = state.set_guilds(vec![guild(1, BIA), guild(2, ME)]);
+    assert_eq!(effects, [Effect::Subscribe(gid(2)), Effect::Channels(gid(2))]);
+    assert!(state.logs.contains_key(&cid(10)));
+
+    state.set_guilds(vec![guild(2, ME)]);
+    assert!(state.guild_page(gid(1)).is_none());
+    assert!(!state.channels.contains_key(&gid(1)) && !state.members.contains_key(&gid(1)));
+    assert!(state.logs.is_empty() && state.unread.is_empty() && state.drafts.is_empty());
+    assert_eq!(state.outbox, [kept]);
+}
+
+#[test]
+fn the_guild_page_lists_channels_in_order_and_people_by_role() {
+    let mut state = in_guild();
+    state.channels.insert(gid(1), vec![text(12, 1), voice(11, 1), text(10, 1)]);
+    let list = state.members.get_mut(&gid(1)).unwrap();
+    list[1].role = Role::Moderator;
+    list.extend([9, 10, 11].map(member));
+    for (n, relation) in
+        [(ANA, Relation::Friend), (9, Relation::Incoming), (10, Relation::Outgoing)]
+    {
+        state.relate(Relationship { user: user(n), relation, online: false });
+    }
+    let page = state.guild_page(gid(1)).unwrap();
+    assert_eq!((page.name.as_str(), page.mine, page.loaded), ("Turma 1", false, true));
+    let names: Vec<_> = page.text.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["canal-10", "canal-12"]);
+    assert_eq!(page.voice[0].id, cid(11).to_string());
+    let people: Vec<_> = page
+        .members
+        .iter()
+        .map(|m| (m.person.name.as_str(), m.role.as_deref(), m.friendship))
+        .collect();
+    assert_eq!(
+        people,
+        [
+            ("Ana", Some("Moderador"), Friendship::Friend),
+            ("bia", Some("Dono"), Friendship::Stranger),
+            ("Eu Mesmo", None, Friendship::Myself),
+            ("Outra", None, Friendship::Incoming),
+            ("Outra", None, Friendship::Outgoing),
+            ("Outra", None, Friendship::Stranger),
+        ]
+    );
+    state.channels.clear();
+    let page = state.guild_page(gid(1)).unwrap();
+    assert!(!page.loaded);
+    state.set_guilds(vec![guild(2, ME)]);
+    assert!(state.guild_page(gid(2)).unwrap().mine);
+}
+
+#[test]
+fn presence_and_voice_follow_the_events() {
+    let mut state = in_guild();
+    let presence =
+        |n, status| ServerEvent::PresenceUpdate { guild_id: gid(1), user_id: uid(n), status };
+    let online = |s: &State| {
+        let page = s.guild_page(gid(1)).unwrap();
+        page.members.into_iter().filter(|m| m.person.online).count()
+    };
+    assert!(state.apply(presence(ANA, PresenceStatus::Online), at(0)).is_empty());
+    assert_eq!(online(&state), 1);
+    state.apply(presence(ANA, PresenceStatus::Offline), at(0));
+    assert_eq!(online(&state), 0);
+    let effects = state.apply(presence(9, PresenceStatus::Online), at(0));
+    assert_eq!(effects, [Effect::Members(gid(1))]);
+
+    let in_room = |s: &State| s.guild_page(gid(1)).unwrap().voice[0].people.clone();
+    state.apply(ServerEvent::VoiceStateUpdate(sits(BIA, Some(11))), at(0));
+    assert!(state.apply(ServerEvent::VoiceStateUpdate(sits(ANA, Some(11))), at(0)).is_empty());
+    assert_eq!(in_room(&state), ["Ana", "bia"]);
+    state.apply(ServerEvent::VoiceStateUpdate(sits(ANA, Some(12))), at(0));
+    assert_eq!(in_room(&state), ["bia"], "foi para outra sala");
+    assert!(state.apply(ServerEvent::VoiceStateUpdate(sits(BIA, None)), at(0)).is_empty());
+    assert!(in_room(&state).is_empty());
+    let effects = state.apply(ServerEvent::VoiceStateUpdate(sits(9, Some(11))), at(0));
+    assert_eq!(effects, [Effect::Members(gid(1))]);
+    assert_eq!(in_room(&state), ["Alguém"]);
+}
+
+#[test]
+fn a_timeout_or_a_restriction_closes_the_text_box() {
+    let mut state = in_guild();
+    let chat = |s: &State, secs| s.chat(cid(10), at(secs)).unwrap();
+    assert_eq!((chat(&state, 0).title.as_str(), chat(&state, 0).blocked), ("canal-10", None));
+    assert!(!chat(&state, 0).loaded && !chat(&state, 0).has_older);
+    let update = |user, until| ServerEvent::GuildMemberUpdate {
+        guild_id: gid(1),
+        user_id: uid(user),
+        role: Role::Moderator,
+        timeout_until: until,
+    };
+    assert!(state.apply(update(ANA, Some(at(60))), at(0)).is_empty());
+    assert_eq!(chat(&state, 0).blocked, None, "o castigo é da Ana");
+    assert_eq!(state.members[&gid(1)][1].role, Role::Moderator);
+    assert_eq!(state.apply(update(ME, Some(at(60))), at(0)), [Effect::Channels(gid(1))]);
+    let silenced = "Você está silenciado neste servidor por enquanto.";
+    assert_eq!(chat(&state, 59).blocked.as_deref(), Some(silenced));
+    assert_eq!(chat(&state, 60).blocked, None);
+
+    state.channels.get_mut(&gid(1)).unwrap()[1].can_send = false;
+    let closed = "Você não pode escrever neste canal.";
+    assert_eq!(chat(&state, 60).blocked.as_deref(), Some(closed));
+    let changed = ServerEvent::ChannelPermissionsUpdate { guild_id: gid(1), channel_id: cid(10) };
+    assert_eq!(state.apply(changed, at(0)), [Effect::Channels(gid(1))]);
+}
+
+#[test]
+fn members_come_and_go() {
+    let mut state = in_guild();
+    let count = |s: &State| s.members[&gid(1)].len();
+    let add = |n| ServerEvent::GuildMemberAdd { guild_id: gid(1), member: member(n) };
+    state.apply(add(9), at(0));
+    state.apply(add(9), at(0));
+    assert_eq!(count(&state), 4, "o mesmo aviso duas vezes");
+    let remove = |n| ServerEvent::GuildMemberRemove { guild_id: gid(1), user_id: uid(n) };
+    assert!(state.apply(remove(9), at(0)).is_empty());
+    assert_eq!(count(&state), 3);
+    assert!(state.members[&gid(1)].iter().all(|m| m.user.id != uid(9)));
+    let notice = Effect::Notice("Você não está mais no servidor Turma 1.".into());
+    assert_eq!(state.apply(remove(ME), at(0)), [notice]);
+    assert!(state.guilds.is_empty());
+    assert!(state.apply(remove(ME), at(0)).is_empty(), "quem saiu pelo botão não é avisado");
+}
+
+#[test]
+fn guild_changes_reach_the_list() {
+    let mut state = in_guild();
+    let renamed = Guild { name: "Nova".into(), ..guild(1, BIA) };
+    assert!(state.apply(ServerEvent::GuildUpdate(renamed), at(0)).is_empty());
+    let item = state.home().unwrap().guilds.remove(0);
+    assert_eq!((item.name.as_str(), item.initials.as_str(), item.unread), ("Nova", "N", false));
+    let effects = state.apply(ServerEvent::GuildUpdate(guild(1, ANA)), at(0));
+    assert_eq!(effects, [Effect::Members(gid(1)), Effect::Channels(gid(1))]);
+    assert!(state.apply(ServerEvent::GuildUpdate(guild(5, ANA)), at(0)).is_empty());
+    assert_eq!(state.guilds.len(), 1);
+    let notice = Effect::Notice("O servidor Turma 1 foi excluído pelo dono.".into());
+    assert_eq!(state.apply(ServerEvent::GuildDelete { guild_id: gid(1) }, at(0)), [notice]);
+    assert!(state.home().unwrap().guilds.is_empty());
+}
+
+#[test]
+fn nobody_signed_in_has_nothing_to_show() {
+    assert_eq!(State::default().home(), None);
+}
+
+#[test]
+fn a_message_sent_before_the_first_page_stays_on_screen() {
+    let mut state = signed_in();
+    state.dms = vec![dm(20, 1, None)];
+    let out = state.enqueue(cid(20), "oi".into(), at(10));
+    state.sent(out.id, Message { content: "oi".into(), ..msg(10, 20, ME) });
+    assert_eq!(texts(&state, 20), ["oi"]);
+    assert!(state.chat(cid(20), at(10)).unwrap().has_older, "falta o que vem antes");
+    // A página que já estava a caminho saiu do servidor antes dela.
+    state.page(cid(20), Page::Latest, vec![msg(8, 20, 1), msg(9, 20, 1)]);
+    assert_eq!(texts(&state, 20).len(), 3);
+    assert_eq!(texts(&state, 20)[2], "oi");
+}
+
+#[test]
+fn news_in_the_open_channel_before_its_first_page_asks_for_it_again() {
+    let mut state = in_guild();
+    let fresh = cid(777);
+    state.channels.get_mut(&gid(1)).unwrap().push(text(777, 1));
+    state.members.insert(gid(1), vec![member(ME), member(1)]);
+    let news = |n| ServerEvent::MessageCreate(msg(n, 777, 1));
+    assert_eq!(state.apply(news(30), at(0)), [], "fechado, busca ao abrir");
+    state.open(Some(fresh));
+    assert_eq!(state.apply(news(31), at(0)), [Effect::Latest(fresh)]);
+    state.page(fresh, Page::Latest, vec![msg(30, 777, 1), msg(31, 777, 1)]);
+    assert_eq!(state.apply(news(32), at(0)), []);
+}
+
+#[test]
+fn a_message_from_a_chat_never_seen_reloads_the_chats_and_marks_no_channel() {
+    let mut state = in_guild();
+    assert_eq!(
+        state.apply(ServerEvent::MessageCreate(msg(5, 999, ANA)), at(5)),
+        [Effect::Dms],
+        "é uma conversa nova, e não um canal"
+    );
+    assert!(state.unread.is_empty());
+}

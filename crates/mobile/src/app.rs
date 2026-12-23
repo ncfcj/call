@@ -1,0 +1,683 @@
+//! O que o Kotlin chama: ações, e retratos para desenhar.
+
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, LazyLock, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    time::Duration,
+};
+
+use api_client::{ApiClient, ApiError};
+use chrono::Utc;
+use proto::{
+    ChannelId, ClientEvent, GuildId, LoginRequest, MessagesQuery, RegisterRequest, User, UserId,
+    message::{MESSAGES_PAGE_MAX, validate_message_content},
+};
+use tokio::{
+    runtime::Runtime,
+    sync::{Notify, mpsc},
+};
+
+use crate::{
+    gateway::{self, Command, Event, Timing},
+    saved,
+    state::{Effect, Outgoing, Page, State},
+    view::{Chat, Connection, GuildPage, Home, Stage},
+};
+
+/// Uma só para o processo: o app nasce e morre com ele.
+static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("call")
+        .enable_all()
+        .build()
+        .expect("o runtime do app")
+});
+
+/// Quanto esperar para juntar várias mudanças numa gravação só.
+const SAVE_AFTER: Duration = Duration::from_millis(700);
+
+const OFFLINE: &str = "Sem conexão com o Call. Confira a internet e tente de novo.";
+
+/// Quem desenha as telas. As chamadas vêm de threads do Rust: não faça nada demorado nelas.
+#[uniffi::export(with_foreign)]
+pub trait Watcher: Send + Sync {
+    /// Algum retrato mudou: leia de novo o que está na tela.
+    fn changed(&self);
+    /// Um aviso curto para a pessoa.
+    fn notice(&self, text: String);
+    /// Guarde a sessão, cifrada, antes de devolver; `None` a apaga.
+    fn keep_session(&self, session: Option<String>);
+}
+
+/// Uma ação que não deu certo, com o texto para mostrar.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum AppError {
+    #[error("{text}")]
+    Refused { text: String },
+}
+
+type AppResult<T> = Result<T, AppError>;
+
+fn refused(text: impl Into<String>) -> AppError {
+    AppError::Refused { text: text.into() }
+}
+
+fn explain(err: &ApiError) -> AppError {
+    match err {
+        ApiError::Network(_) => refused(OFFLINE),
+        ApiError::Api { body, .. } => refused(body.message.clone()),
+        ApiError::Status(_) => {
+            refused("O servidor do Call não respondeu direito. Tente de novo em instantes.")
+        }
+    }
+}
+
+/// Uma conta aberta. Sair e entrar de novo cria outra; o que ainda estava no ar na antiga não
+/// mexe na nova.
+struct Session {
+    api: ApiClient,
+    state: Mutex<State>,
+    commands: mpsc::UnboundedSender<Command>,
+    ended: AtomicBool,
+    unsaved: Notify,
+}
+
+struct Core {
+    url: String,
+    dir: PathBuf,
+    watcher: Arc<dyn Watcher>,
+    session: Mutex<Option<Arc<Session>>>,
+    /// Um de cada vez no arquivo: gravar depois de sair deixaria a conta no celular.
+    disk: Mutex<()>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Core {
+    fn session(&self) -> Option<Arc<Session>> {
+        lock(&self.session).clone()
+    }
+
+    /// Um cliente novo, que entrega cada cookie a quem o guarda.
+    fn api(&self) -> ApiClient {
+        let api = ApiClient::new(self.url.clone());
+        let watcher = self.watcher.clone();
+        api.on_session_change(move |cookie| watcher.keep_session(cookie));
+        api
+    }
+
+    fn start(self: &Arc<Self>, api: ApiClient, state: State) {
+        let (commands, queue) = mpsc::unbounded_channel();
+        let session = Arc::new(Session {
+            api: api.clone(),
+            state: Mutex::new(state),
+            commands,
+            ended: AtomicBool::new(false),
+            unsaved: Notify::new(),
+        });
+        *lock(&self.session) = Some(session.clone());
+        let (core, open) = (self.clone(), session.clone());
+        RUNTIME.spawn(gateway::run(api, queue, Timing::default(), move |event| {
+            core.on_event(&open, event);
+        }));
+        RUNTIME.spawn(self.clone().save_changes(session.clone()));
+        self.update(&session, |_| Vec::new());
+    }
+
+    /// Acaba com a sessão neste celular. `false` se ela já tinha acabado.
+    fn end(&self, session: &Session) -> bool {
+        if session.ended.swap(true, SeqCst) {
+            return false;
+        }
+        *lock(&self.session) = None;
+        session.unsaved.notify_one();
+        {
+            let _disk = lock(&self.disk);
+            saved::erase(&self.dir);
+        }
+        self.watcher.keep_session(None);
+        self.watcher.changed();
+        true
+    }
+
+    /// Muda o estado, avisa a tela e faz o que a mudança pediu.
+    fn update(self: &Arc<Self>, session: &Arc<Session>, f: impl FnOnce(&mut State) -> Vec<Effect>) {
+        if session.ended.load(SeqCst) {
+            return;
+        }
+        let effects = f(&mut lock(&session.state));
+        session.unsaved.notify_one();
+        self.watcher.changed();
+        for effect in effects {
+            self.perform(session, effect);
+        }
+    }
+
+    fn perform(self: &Arc<Self>, session: &Arc<Session>, effect: Effect) {
+        match effect {
+            Effect::Subscribe(guild_id) => {
+                let event = ClientEvent::Subscribe { guild_id };
+                let _ = session.commands.send(Command::Send(event));
+            }
+            Effect::Notice(text) => self.watcher.notice(text),
+            fetch => {
+                RUNTIME.spawn(self.clone().fetch(session.clone(), fetch));
+            }
+        }
+    }
+
+    /// Busca o que uma mudança pediu. Uma falha fica sem aviso: a próxima conexão busca de novo.
+    async fn fetch(self: Arc<Self>, session: Arc<Session>, effect: Effect) {
+        let api = &session.api;
+        let result = match effect {
+            Effect::Guilds => {
+                api.my_guilds().await.map(|r| self.update(&session, |s| s.set_guilds(r)))
+            }
+            Effect::Channels(guild) => api.channels(guild).await.map(|r| {
+                self.update(&session, |s| {
+                    s.channels.insert(guild, r);
+                    Vec::new()
+                });
+            }),
+            Effect::Members(guild) => api.members(guild).await.map(|r| {
+                self.update(&session, |s| {
+                    s.members.insert(guild, r);
+                    Vec::new()
+                });
+            }),
+            Effect::Friends => api.friends().await.map(|r| {
+                self.update(&session, |s| {
+                    s.friends = r;
+                    Vec::new()
+                });
+            }),
+            Effect::Dms => api.dms().await.map(|r| self.update(&session, |s| s.set_dms(r))),
+            Effect::Latest(channel) => {
+                self.messages(&session, channel, Page::Latest, MessagesQuery::default()).await
+            }
+            Effect::After(channel, after) => {
+                let q = MessagesQuery {
+                    after: Some(after),
+                    limit: Some(MESSAGES_PAGE_MAX),
+                    before: None,
+                };
+                self.messages(&session, channel, Page::After, q).await
+            }
+            Effect::Subscribe(_) | Effect::Notice(_) => Ok(()),
+        };
+        if let Err(err) = result {
+            self.check_session(&session, &err);
+        }
+    }
+
+    async fn messages(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        channel: ChannelId,
+        page: Page,
+        q: MessagesQuery,
+    ) -> Result<(), ApiError> {
+        let messages = session.api.messages(channel, &q).await?;
+        self.update(session, |s| s.page(channel, page, messages));
+        Ok(())
+    }
+
+    /// O servidor recusou a sessão no meio de um pedido.
+    fn check_session(&self, session: &Session, err: &ApiError) {
+        if err.is_unauthorized() {
+            self.expired(session);
+        }
+    }
+
+    fn expired(&self, session: &Session) {
+        if self.end(session) {
+            self.watcher.notice("Sua sessão acabou. Entre de novo.".to_owned());
+        }
+    }
+
+    fn on_event(self: &Arc<Self>, session: &Arc<Session>, event: Event) {
+        match event {
+            Event::Me(me) => self.update(session, |s| {
+                s.me = Some(me);
+                Vec::new()
+            }),
+            Event::Connected => self.update(session, State::connected),
+            Event::Server(event) => self.update(session, |s| s.apply(event, Utc::now())),
+            Event::Connecting => self.update(session, |s| {
+                s.disconnected(Connection::Connecting);
+                Vec::new()
+            }),
+            Event::Waiting { in_secs } => self.update(session, |s| {
+                s.disconnected(Connection::Waiting { in_secs });
+                Vec::new()
+            }),
+            Event::SignedOut => self.expired(session),
+        }
+    }
+
+    async fn save_changes(self: Arc<Self>, session: Arc<Session>) {
+        while !session.ended.load(SeqCst) {
+            session.unsaved.notified().await;
+            tokio::time::sleep(SAVE_AFTER).await;
+            self.save(&session);
+        }
+    }
+
+    fn save(&self, session: &Session) {
+        let text = saved::encode(&lock(&session.state));
+        let _disk = lock(&self.disk);
+        if let Some(text) = text
+            && !session.ended.load(SeqCst)
+        {
+            // Sem espaço no celular, o app segue; só abre sem nada guardado da próxima vez.
+            let _ = saved::write(&self.dir, &text);
+        }
+    }
+
+    async fn deliver(self: Arc<Self>, session: Arc<Session>, outgoing: Outgoing) {
+        let sent = if session.api.signed_in() {
+            session.api.send_message(outgoing.channel, &outgoing.text).await.map(Some)
+        } else {
+            // O app abriu sem rede: a sessão ainda nem foi renovada.
+            Ok(None)
+        };
+        match sent {
+            Ok(Some(message)) => self.update(&session, |s| {
+                s.sent(outgoing.id, message);
+                Vec::new()
+            }),
+            Ok(None) => self.undelivered(&session, outgoing.id),
+            Err(err) => {
+                self.undelivered(&session, outgoing.id);
+                if !matches!(err, ApiError::Network(_)) {
+                    self.watcher.notice(explain(&err).to_string());
+                }
+                self.check_session(&session, &err);
+            }
+        }
+    }
+
+    fn undelivered(self: &Arc<Self>, session: &Arc<Session>, id: u64) {
+        self.update(session, |s| {
+            s.failed(id);
+            Vec::new()
+        });
+    }
+}
+
+/// O app inteiro, visto do Kotlin. Um por processo.
+#[derive(uniffi::Object)]
+pub struct CallApp {
+    core: Arc<Core>,
+}
+
+impl CallApp {
+    /// Faz `f` com a sessão aberta, no runtime do Rust. O Kotlin espera sem prender a tela.
+    async fn act<T, F>(
+        &self,
+        f: impl FnOnce(Arc<Core>, Arc<Session>) -> F + Send + 'static,
+    ) -> AppResult<T>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, ApiError>> + Send + 'static,
+    {
+        let core = self.core.clone();
+        let session = core.session().ok_or_else(|| refused(OFFLINE))?;
+        // Sem a sessão renovada (o app abriu sem rede), o pedido seria recusado como se ela
+        // tivesse acabado.
+        if !session.api.signed_in() {
+            return Err(refused(OFFLINE));
+        }
+        on_runtime(async move {
+            let result = f(core.clone(), session.clone()).await;
+            result.map_err(|err| {
+                core.check_session(&session, &err);
+                explain(&err)
+            })
+        })
+        .await
+    }
+
+    fn with_state<T>(&self, f: impl FnOnce(&State) -> Option<T>) -> Option<T> {
+        let session = self.core.session()?;
+        let state = lock(&session.state);
+        f(&state)
+    }
+
+    fn change(&self, f: impl FnOnce(&mut State) -> Vec<Effect>) {
+        if let Some(session) = self.core.session() {
+            self.core.update(&session, f);
+        }
+    }
+
+    fn command(&self, command: Command) {
+        if let Some(session) = self.core.session() {
+            let _ = session.commands.send(command);
+        }
+    }
+
+    async fn enter<F>(&self, f: impl FnOnce(ApiClient) -> F + Send + 'static) -> AppResult<()>
+    where
+        F: Future<Output = Result<User, ApiError>> + Send + 'static,
+    {
+        let core = self.core.clone();
+        on_runtime(async move {
+            let api = core.api();
+            let me = f(api.clone()).await.map_err(|err| explain(&err))?;
+            core.start(api, State { me: Some(me), ..State::default() });
+            Ok(())
+        })
+        .await
+    }
+}
+
+/// Roda no runtime do Rust, mesmo que quem espera desista (a tela fechou no meio).
+async fn on_runtime<T: Send + 'static>(
+    f: impl Future<Output = AppResult<T>> + Send + 'static,
+) -> AppResult<T> {
+    RUNTIME.spawn(f).await.unwrap_or_else(|_| Err(refused("O Call tropeçou. Tente de novo.")))
+}
+
+/// Os ids voltam do Kotlin como saíram; um estranho é erro de programação e não faz nada.
+fn id<T: From<uuid::Uuid>>(text: &str) -> Option<T> {
+    uuid::Uuid::parse_str(text).ok().map(T::from)
+}
+
+fn known<T: From<uuid::Uuid>>(text: &str) -> AppResult<T> {
+    id(text).ok_or_else(|| refused("Isso não existe mais."))
+}
+
+/// O número de um envio, do id que a lista mostra.
+fn outgoing_id(message: &str) -> Option<u64> {
+    message.strip_prefix("envio-")?.parse().ok()
+}
+
+#[uniffi::export]
+impl CallApp {
+    /// `dir` é uma pasta privada do app; `session`, o que o [`Watcher::keep_session`] guardou por
+    /// último. Com uma sessão, o app já abre com o que estava no celular e conecta sozinho.
+    #[uniffi::constructor]
+    pub fn new(
+        url: String,
+        dir: String,
+        session: Option<String>,
+        watcher: Arc<dyn Watcher>,
+    ) -> Arc<Self> {
+        let core = Arc::new(Core {
+            url,
+            dir: dir.into(),
+            watcher,
+            session: Mutex::default(),
+            disk: Mutex::default(),
+        });
+        if let Some(cookie) = session {
+            let api = core.api();
+            api.restore_refresh_cookie(&cookie);
+            core.start(api, saved::read(&core.dir).unwrap_or_default());
+        } else {
+            // Uma sessão que o Android não devolveu (chave perdida): o que ficou não é de ninguém.
+            saved::erase(&core.dir);
+        }
+        Arc::new(Self { core })
+    }
+
+    // --- Retratos ---------------------------------------------------------------------------
+
+    pub fn stage(&self) -> Stage {
+        match self.core.session() {
+            None => Stage::Entrance,
+            Some(session) if lock(&session.state).me.is_none() => Stage::Opening,
+            Some(_) => Stage::Home,
+        }
+    }
+
+    pub fn home(&self) -> Option<Home> {
+        self.with_state(State::home)
+    }
+
+    pub fn guild(&self, guild: &str) -> Option<GuildPage> {
+        self.with_state(|s| s.guild_page(id(guild)?))
+    }
+
+    pub fn chat(&self, channel: &str) -> Option<Chat> {
+        self.with_state(|s| s.chat(id(channel)?, Utc::now()))
+    }
+
+    // --- Conta ------------------------------------------------------------------------------
+
+    pub async fn login(&self, login: String, password: String) -> AppResult<()> {
+        self.enter(|api| async move { api.login(&LoginRequest { login, password }).await }).await
+    }
+
+    /// `invite` é o código de convite do Call, se o servidor pedir um.
+    pub async fn register(
+        &self,
+        login: String,
+        username: String,
+        display_name: String,
+        password: String,
+        invite: String,
+    ) -> AppResult<()> {
+        let invite_code = Some(invite.trim().to_owned()).filter(|c| !c.is_empty());
+        let form = RegisterRequest { login, username, display_name, password, invite_code };
+        self.enter(|api| async move { api.register(&form).await }).await
+    }
+
+    /// Sai da conta. Sem rede, sai do mesmo jeito: o que importa é o celular ficar sem ela.
+    pub async fn logout(&self) {
+        let core = self.core.clone();
+        let _ = on_runtime(async move {
+            if let Some(session) = core.session() {
+                let _ = session.api.logout().await;
+                core.end(&session);
+            }
+            Ok(())
+        })
+        .await;
+    }
+
+    // --- O que o Android conta --------------------------------------------------------------
+
+    /// O app apareceu na tela.
+    pub fn front(&self) {
+        self.command(Command::Front);
+    }
+
+    /// O app foi para trás de outro: o processo pode morrer a qualquer momento.
+    pub fn back(&self) {
+        self.command(Command::Back);
+        if let Some(session) = self.core.session() {
+            self.core.save(&session);
+        }
+    }
+
+    pub fn network_changed(&self) {
+        self.command(Command::NetworkChanged);
+    }
+
+    // --- Mensagens --------------------------------------------------------------------------
+
+    /// A conversa que está na tela, ou nenhuma. O que chega nela conta como lido.
+    pub fn show_chat(&self, channel: Option<String>) {
+        self.change(|s| s.open(channel.and_then(|c| id(&c))));
+    }
+
+    /// A cada mudança na caixa de texto.
+    pub fn draft(&self, channel: &str, text: String) {
+        let (Some(session), Some(channel_id)) = (self.core.session(), id(channel)) else { return };
+        let tell = lock(&session.state).draft(channel_id, text, Utc::now());
+        session.unsaved.notify_one();
+        if tell {
+            let _ = session.commands.send(Command::Send(ClientEvent::TypingStart { channel_id }));
+        }
+    }
+
+    /// Envia. A mensagem aparece na conversa na hora, e o resultado chega nela.
+    pub fn send(&self, channel: &str, text: String) -> AppResult<()> {
+        let channel: ChannelId = known(channel)?;
+        validate_message_content(&text).map_err(refused)?;
+        let session = self.core.session().ok_or_else(|| refused(OFFLINE))?;
+        let outgoing = lock(&session.state).enqueue(channel, text, Utc::now());
+        self.dispatch(session, outgoing);
+        Ok(())
+    }
+
+    /// Tenta de novo uma mensagem que não saiu.
+    pub fn resend(&self, message: &str) {
+        let (Some(session), Some(id)) = (self.core.session(), outgoing_id(message)) else {
+            return;
+        };
+        let outgoing = lock(&session.state).retry(id);
+        if let Some(outgoing) = outgoing {
+            self.dispatch(session, outgoing);
+        }
+    }
+
+    /// Desiste de uma mensagem que não saiu.
+    pub fn discard(&self, message: &str) {
+        if let Some(id) = outgoing_id(message) {
+            self.change(|s| {
+                s.discard(id);
+                Vec::new()
+            });
+        }
+    }
+
+    /// Busca as mensagens de antes das que já estão na conversa.
+    pub async fn load_older(&self, channel: String) -> AppResult<()> {
+        let channel: ChannelId = known(&channel)?;
+        self.act(move |core, session| async move {
+            let before = lock(&session.state).logs.get(&channel).and_then(|l| l.oldest_id());
+            let Some(before) = before else { return Ok(()) };
+            let q = MessagesQuery { before: Some(before), ..Default::default() };
+            core.messages(&session, channel, Page::Older, q).await
+        })
+        .await
+    }
+
+    // --- Amigos -----------------------------------------------------------------------------
+
+    /// Abre a conversa com um amigo e devolve o canal dela.
+    pub async fn open_dm(&self, user: String) -> AppResult<String> {
+        let user: UserId = known(&user)?;
+        self.act(move |core, session| async move {
+            let dm = session.api.open_dm(user).await?;
+            let channel = dm.channel_id.to_string();
+            core.update(&session, |s| {
+                s.add_dm(dm);
+                Vec::new()
+            });
+            Ok(channel)
+        })
+        .await
+    }
+
+    /// Pede amizade pelo nome de usuário, com ou sem o `@`.
+    pub async fn add_friend(&self, username: String) -> AppResult<()> {
+        let username = username.trim().trim_start_matches('@').to_owned();
+        self.act(move |core, session| async move {
+            let relationship = session.api.request_friend(&username).await?;
+            core.relate(&session, relationship);
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn accept_friend(&self, user: String) -> AppResult<()> {
+        let user: UserId = known(&user)?;
+        self.act(move |core, session| async move {
+            let relationship = session.api.accept_friend(user).await?;
+            core.relate(&session, relationship);
+            Ok(())
+        })
+        .await
+    }
+
+    /// Recusa um pedido recebido ou cancela um enviado.
+    pub async fn drop_request(&self, user: String) -> AppResult<()> {
+        let user: UserId = known(&user)?;
+        self.act(move |core, session| async move {
+            session.api.cancel_friend_request(user).await?;
+            core.unrelate(&session, user);
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn unfriend(&self, user: String) -> AppResult<()> {
+        let user: UserId = known(&user)?;
+        self.act(move |core, session| async move {
+            session.api.unfriend(user).await?;
+            core.unrelate(&session, user);
+            Ok(())
+        })
+        .await
+    }
+
+    // --- Servidores -------------------------------------------------------------------------
+
+    /// A tela do servidor abriu: traz os membros, que só ela mostra.
+    pub fn visit_guild(&self, guild: &str) {
+        if let Some(guild) = id(guild) {
+            self.change(|_| vec![Effect::Members(guild)]);
+        }
+    }
+
+    /// Entra num servidor por um convite e devolve o id dele.
+    pub async fn join_guild(&self, code: String) -> AppResult<String> {
+        self.act(move |core, session| async move {
+            let guild = session.api.join_invite(&code).await?;
+            let id = guild.id;
+            core.update(&session, |s| {
+                let mut guilds = s.guilds.clone();
+                guilds.retain(|g| g.id != id);
+                guilds.push(guild);
+                s.set_guilds(guilds)
+            });
+            Ok(id.to_string())
+        })
+        .await
+    }
+
+    pub async fn leave_guild(&self, guild: String) -> AppResult<()> {
+        let guild: GuildId = known(&guild)?;
+        self.act(move |core, session| async move {
+            session.api.leave_guild(guild).await?;
+            core.update(&session, |s| {
+                s.forget_guild(guild);
+                Vec::new()
+            });
+            Ok(())
+        })
+        .await
+    }
+}
+
+impl CallApp {
+    fn dispatch(&self, session: Arc<Session>, outgoing: Outgoing) {
+        self.core.update(&session, |_| Vec::new());
+        RUNTIME.spawn(self.core.clone().deliver(session, outgoing));
+    }
+}
+
+impl Core {
+    fn relate(self: &Arc<Self>, session: &Arc<Session>, relationship: proto::Relationship) {
+        self.update(session, |s| {
+            s.relate(relationship);
+            Vec::new()
+        });
+    }
+
+    fn unrelate(self: &Arc<Self>, session: &Arc<Session>, user: UserId) {
+        self.update(session, |s| {
+            s.friends.retain(|f| f.user.id != user);
+            Vec::new()
+        });
+    }
+}

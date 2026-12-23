@@ -4,6 +4,7 @@ members = [
     "crates/proto",
     "crates/api-client",
     "crates/core",
+    "crates/mobile",
     "server",
     "web",
     "desktop",

@@ -12,8 +12,10 @@ a voz, a tela e a câmera vão direto do app desktop para o Nexus, o nosso SFU (
 | `crates/proto` | Contrato REST e eventos WS, compartilhado entre servidor e client | Nativo e wasm32 |
 | `crates/api-client` | Chamadas REST (`reqwest`; no navegador, sobre o `fetch`) | Nativo e wasm32 |
 | `crates/core` | Estado do client sem dependência de UI | Nativo e wasm32 |
+| `crates/mobile` | O miolo do app Android: sessão, conexão e estado, entregues ao Kotlin pelo UniFFI | Android (e nativo, nos testes) |
 | `server/` | Binário `call-server` (axum + tokio + sqlx) | Nativo |
 | `desktop/` | App desktop nativo (iced), o client principal | Windows |
+| `android/` | App Android (Kotlin e Compose): só as telas e o que é do sistema | Android 10 ou mais novo |
 | `web/` | UI Leptos (CSR) e build Trunk, congelada (só correções; sem voz) | wasm32 |
 | `migrations/` | Migrations SQL, aplicadas automaticamente na subida do servidor | |
 | `docker-compose.yml` | Postgres 17 | |
@@ -132,6 +134,31 @@ A página abre em `http://localhost:8080`, na tela de entrada. O client chama a 
 da página, na porta 3000. Abra por `localhost` e não por `127.0.0.1`: se o host for diferente
 do da API, o navegador não manda o cookie da sessão.
 Para apontar para outra API no build: `$env:CALL_API_URL="https://api.exemplo.com"; trunk build --release`.
+
+## App Android
+
+As regras ficam no `crates/mobile`, em Rust. O Kotlin (`android/app`) lê retratos prontos (`Home`,
+`GuildPage`, `Chat`) sempre que o miolo avisa que algo mudou, e manda ações. O que é do Android
+fica nele: guardar a sessão cifrada, avisar que o app foi para trás e que a rede mudou. A spec, com
+as próximas etapas, está em `.scratch/app-android/spec.md`.
+
+Precisa do Android SDK (`platforms;android-36` e `ndk;29.0.14206865`), do Java 21, do cargo-ndk
+(`cargo install cargo-ndk@4.1.2 --locked`) e do alvo (`rustup target add aarch64-linux-android`).
+No Linux ou no WSL, com `ANDROID_HOME` e `ANDROID_NDK_HOME` apontando para eles:
+
+```bash
+./android/miolo.sh        # compila o miolo e gera o Kotlin dele; repita quando o miolo mudar
+cd android
+./gradlew testDebugUnitTest                       # os testes das telas, sem celular nem emulador
+./gradlew lintRelease assembleRelease             # app/build/outputs/apk/release/app-release.apk
+./gradlew assembleDebug -PcallUrl=http://10.0.2.2:3000   # emulador, com o servidor deste PC
+```
+
+No emulador, monte o miolo também para ele: `ABIS="arm64-v8a x86_64" ./android/miolo.sh`. Só para
+os testes, `ABIS="" ./android/miolo.sh` pula a parte do NDK.
+
+Todo PR que mexe no app ou nos crates monta um APK de teste (`.github/workflows/android.yml`), que
+sai como artefato do run. Ele aponta para o servidor de produção.
 
 ## Perfis de build
 

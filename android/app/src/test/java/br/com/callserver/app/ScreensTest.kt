@@ -1,0 +1,294 @@
+package br.com.callserver.app
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import uniffi.call_mobile.CallApp
+import uniffi.call_mobile.Connection
+import uniffi.call_mobile.Delivery
+import uniffi.call_mobile.Stage
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = android.app.Application::class)
+class ScreensTest {
+    @get:Rule
+    val ui = createAndroidComposeRule<ComponentActivity>()
+    private val app = FakeApp()
+    private val store by lazy { Store(testVault()) { _, _ -> app } }
+
+    private fun start() = ui.setContent { CallUi(store) }
+
+    private fun change(f: FakeApp.() -> Unit) {
+        app.f()
+        store.changed()
+        ui.waitForIdle()
+    }
+
+    private fun field(label: String) = ui.onNode(hasSetTextAction() and hasText(label))
+    private fun tap(text: String) {
+        ui.onNodeWithText(text).performClick()
+        ui.waitForIdle()
+    }
+
+    private fun tapIcon(label: String) {
+        ui.onNodeWithContentDescription(label).performClick()
+        ui.waitForIdle()
+    }
+
+    private fun back() {
+        ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        ui.waitForIdle()
+    }
+
+    @Test
+    fun `entrar manda o login e mostra a recusa sem perder o que foi digitado`() {
+        app.stageNow = Stage.ENTRANCE
+        app.refuse = "login ou senha incorretos"
+        start()
+        ui.onAllNodesWithText("Entrar")[1].assertIsNotEnabled()
+        field("Login").performTextInput("nilo")
+        field("Senha").performTextInput("segredo123")
+        ui.onAllNodesWithText("Entrar")[1].performClick()
+        ui.onNodeWithText("Login ou senha incorretos").assertIsDisplayed()
+        assertEquals(listOf("entrar nilo segredo123"), app.did)
+        ui.onNodeWithText("nilo").assertIsDisplayed()
+    }
+
+    @Test
+    fun `cadastrar pede os cinco campos`() {
+        app.stageNow = Stage.ENTRANCE
+        start()
+        tap("Criar conta")
+        field("Login").performTextInput("nilo")
+        field("Nome de usuário").performTextInput("nilo.x")
+        field("Nome de exibição").performTextInput("Nilo")
+        field("Senha").performTextInput("segredo123")
+        field("Código de convite").performTextInput("abc")
+        ui.onAllNodesWithText("Criar conta")[1].performClick()
+        ui.waitForIdle()
+        assertEquals(listOf("cadastrar nilo nilo.x Nilo segredo123 abc"), app.did)
+    }
+
+    @Test
+    fun `a conversa abre, conta como lida so na tela, e o voltar fecha`() {
+        start()
+        tap("oi, bora jogar?")
+        ui.onNodeWithContentDescription("mensagem 2", substring = true).assertIsDisplayed()
+        assertEquals("na tela: c-ana", app.did.last())
+        ui.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        assertEquals("na tela: null", app.did.last())
+        ui.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        assertEquals("na tela: c-ana", app.did.last())
+        back()
+        assertEquals("na tela: null", app.did.last())
+        ui.onNodeWithText("Pedidos de amizade (1)").assertIsDisplayed()
+    }
+
+    @Test
+    fun `enviar limpa a caixa, e uma recusa a deixa como estava`() {
+        start()
+        tap("oi, bora jogar?")
+        tapIcon("Enviar")
+        field("Mensagem").performTextInput("bora")
+        app.refuse = "mensagem longa demais"
+        // O rascunho também passa pelo miolo; a recusa aqui é só do envio.
+        tapIcon("Enviar")
+        ui.onNodeWithText("Mensagem longa demais").assertIsDisplayed()
+        ui.onNodeWithText("bora").assertIsDisplayed()
+        app.refuse = null
+        tapIcon("Enviar")
+        ui.onAllNodesWithText("bora").assertCountEquals(0)
+        assertEquals(listOf("rascunho: bora", "enviar: bora", "enviar: bora"), app.did.drop(1))
+    }
+
+    @Test
+    fun `o rascunho volta na caixa e o bloqueio a esconde`() {
+        app.chatNow = app.chatNow!!.copy(draft = "pela metade")
+        start()
+        tap("oi, bora jogar?")
+        ui.onNodeWithText("pela metade").assertIsDisplayed()
+        change { chatNow = chatNow!!.copy(blocked = "Vocês não são mais amigos.") }
+        ui.onNodeWithText("Vocês não são mais amigos.").assertIsDisplayed()
+        ui.onAllNodesWithText("pela metade").assertCountEquals(0)
+    }
+
+    @Test
+    fun `a que falhou pode ser tentada de novo ou apagada`() {
+        app.chatNow = app.chatNow!!.copy(
+            messages = listOf(message(1), message(2, mine = true, delivery = Delivery.FAILED)),
+        )
+        start()
+        tap("oi, bora jogar?")
+        tap("Tentar de novo")
+        tap("Apagar")
+        assertEquals(listOf("reenviar m2", "apagar m2"), app.did.takeLast(2))
+    }
+
+    @Test
+    fun `cada pagina anterior e pedida uma vez so`() {
+        app.chatNow = app.chatNow!!.copy(hasOlder = true)
+        start()
+        tap("oi, bora jogar?")
+        fun asked(times: Int) = ui.waitUntil(5_000) {
+            app.did.count { it == "anteriores" } == times
+        }
+        asked(1)
+        change { chatNow = chatNow!!.copy(messages = listOf(message(0)) + chatNow!!.messages) }
+        asked(2)
+        // Uma que falha espera a pessoa pedir.
+        app.refuse = "sem rede"
+        change { chatNow = chatNow!!.copy(messages = listOf(message(-1)) + chatNow!!.messages) }
+        asked(3)
+        app.refuse = null
+        tap("Não deu para buscar as anteriores. Tentar de novo")
+        asked(4)
+    }
+
+    @Test
+    fun `quem esta no fim ve a mensagem nova`() {
+        app.chatNow = app.chatNow!!.copy(messages = (1..60).map { message(it) })
+        start()
+        tap("oi, bora jogar?")
+        change { chatNow = chatNow!!.copy(messages = chatNow!!.messages + message(61)) }
+        ui.waitUntil(5_000) {
+            ui.onAllNodes(hasContentDescription("mensagem 61", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithContentDescription("mensagem 61", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `pedidos e amigos se resolvem na propria lista`() {
+        start()
+        tapIcon("Aceitar Caio")
+        tapIcon("Recusar Caio")
+        tapIcon("Cancelar o pedido para Duda")
+        tapIcon("Mais ações para Bruno")
+        tap("Desfazer amizade")
+        ui.waitForIdle()
+        assertFalse("desfazer bruno" in app.did)
+        tap("Desfazer amizade")
+        ui.waitForIdle()
+        assertEquals(
+            listOf("aceitar caio", "desistir de caio", "desistir de duda", "desfazer bruno"),
+            app.did,
+        )
+    }
+
+    @Test
+    fun `adicionar amigo mostra o erro no proprio campo`() {
+        start()
+        tapIcon("Adicionar amigo")
+        app.refuse = "não existe ninguém com esse nome"
+        field("Nome de usuário").performTextInput("@ninguem")
+        tap("Enviar pedido")
+        ui.onNodeWithText("Não existe ninguém com esse nome").assertIsDisplayed()
+        app.refuse = null
+        tap("Enviar pedido")
+        ui.onNodeWithText("Pedido enviado.").assertIsDisplayed()
+        ui.onAllNodesWithText("Enviar pedido").assertCountEquals(0)
+    }
+
+    @Test
+    fun `um convite leva direto aos canais, e o voltar vai para a lista`() {
+        start()
+        tap("Servidores")
+        tapIcon("Entrar com um convite")
+        field("Código do convite").performTextInput(" abc ")
+        tap("Entrar")
+        assertEquals("convite abc", app.did.last())
+        ui.onNodeWithText("Canais de voz").assertIsDisplayed()
+        back()
+        ui.onNodeWithText("Turma").assertIsDisplayed()
+        ui.onAllNodesWithText("Canais de voz").assertCountEquals(0)
+    }
+
+    @Test
+    fun `um servidor abre os canais, os membros e a saida`() {
+        start()
+        tap("Servidores")
+        tap("Turma")
+        ui.onNodeWithText("Ana, Bruno").assertIsDisplayed()
+        tapIcon("Membros")
+        ui.waitForIdle()
+        assertEquals("membros de g", app.did.last())
+        tapIcon("Adicionar Rui como amigo")
+        ui.waitForIdle()
+        assertEquals("pedir rui", app.did.last())
+        back()
+        tapIcon("Mais ações do servidor")
+        tap("Sair do servidor")
+        tap("Sair do servidor")
+        ui.waitForIdle()
+        assertEquals("sair de g", app.did.last())
+        ui.onNodeWithContentDescription("Entrar com um convite").assertIsDisplayed()
+    }
+
+    @Test
+    fun `um servidor que sumiu avisa em vez de travar`() {
+        start()
+        tap("Servidores")
+        tap("Turma")
+        change { guildNow = null }
+        ui.waitUntil(5_000) {
+            ui.onAllNodesWithText("Voltar").fetchSemanticsNodes().isNotEmpty()
+        }
+        tap("Voltar")
+        ui.onNodeWithText("Turma").assertIsDisplayed()
+    }
+
+    @Test
+    fun `sem conexao aparece a faixa, com o tentar ja`() {
+        app.homeNow = app.homeNow.copy(connection = Connection.Waiting(4u))
+        start()
+        tap("Tentar já")
+        assertTrue("rede" in app.did)
+    }
+
+    @Test
+    fun `sair da conta confirma antes`() {
+        start()
+        tap("Você")
+        tap("Sair da conta")
+        assertFalse("sair" in app.did)
+        tap("Sair")
+        ui.waitForIdle()
+        assertTrue("sair" in app.did)
+    }
+
+    /** O miolo de verdade, na biblioteca do PC: prova que ela carrega e conversa com o Kotlin. */
+    @Test
+    fun `sem servidor, o miolo de verdade explica o que houve`() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        val real = Store(testVault()) { session, watcher ->
+            CallApp("http://127.0.0.1:1", dir.path, session, watcher)
+        }
+        ui.setContent { CallUi(real) }
+        field("Login").performTextInput("nilo")
+        field("Senha").performTextInput("segredo123")
+        ui.onAllNodesWithText("Entrar")[1].performClick()
+        ui.waitUntil(20_000) {
+            ui.onAllNodes(hasText("Sem conexão com o Call", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+}

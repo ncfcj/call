@@ -1,0 +1,4 @@
+[bindings.kotlin]
+# O limpador de memória do Android 13 ou mais novo; antes dele, o do JNA.
+android = true
+android_cleaner = true
