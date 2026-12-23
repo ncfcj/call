@@ -25,10 +25,17 @@ android {
         val (major, minor, patch) = callVersion.destructured
         versionCode = major.toInt() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt()
         versionName = "$major.$minor.$patch"
+        // Só o que o miolo.sh compilou: a biblioteca do JNA traz todas, e o app instalaria num
+        // aparelho de 32 bits para fechar na abertura.
+        ndk { abiFilters += file("src/main/jniLibs").list().orEmpty() }
         buildConfigField("String", "CALL_URL", "\"$callUrl\"")
     }
     buildTypes {
         release {
+            // Um terço do tamanho, e as telas abrem mais rápido.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "regras.pro")
             // Provisória: a chave definitiva entra com a primeira release (spec, "Instalar e
             // atualizar"), e trocar de chave obriga a desinstalar o app antes.
             signingConfig = signingConfigs.getByName("debug")
