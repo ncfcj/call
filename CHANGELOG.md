@@ -11,6 +11,7 @@ existir.
 - O aviso de mensagem não lida aparece também nos servidores que você ainda não abriu desde que o app iniciou.
 - Assistindo a uma tela, o app mostra ao lado do nome quantos milissegundos ela está atrasada, se quem transmite também tem esta versão.
 - A tela e a câmera se ajustam à internet na hora, em vez de atrasar cada vez mais: se a sua não aguenta, a imagem perde nitidez; se só a de quem assiste não aguenta, só essa pessoa vê menos quadros. Assistir usa a placa de vídeo, quando ela decodifica H.264, e uma falha curta do Wi-Fi não faz mais a imagem engasgar.
+- O seu bloco e a sua foto ficam com a borda verde enquanto você fala, e a foto dos outros também acende na hora.
 
 ## 0.27.1
 
