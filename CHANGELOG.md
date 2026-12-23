@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.28.1
+
+- A tela dos outros abre logo, em vez de ficar carregando para sempre, também quando a pessoa para e volta a transmitir.
+- Perder alguns pacotes no caminho não derruba mais a nitidez nem trava a imagem: o que se perde é reenviado na hora.
+
 ## 0.28.0
 
 - Um som curto toca quando chega mensagem nova, privada ou de um canal, se você não estiver com a conversa aberta na tela. Dá para desligar cada um em Configurações > Notificações. O aviso de não lida aparece também nos servidores que você ainda não abriu.

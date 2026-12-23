@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.28.0"
+version = "0.28.1"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -64,7 +64,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json"] }
 [patch.crates-io]
 # O str0m do Nexus, com a janela de NACK maior para o vídeo (vendor/LEIA.md no Nexus). Mesmo rev
 # do nexus-cliente em desktop/Cargo.toml.
-str0m = { git = "https://github.com/ncfcj/nexus", rev = "7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3" }
+str0m = { git = "https://github.com/ncfcj/nexus", rev = "2ce47fa14551edb78474b142d9d8ef5d484c20f3" }
 
 # As dependências no build de desenvolvimento, sem informação de depuração: o cache de build cai
 # bem (cada versão e cada branch deixam uma cópia dele). O código do workspace continua com ela,

@@ -173,7 +173,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "api-client"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "axum",
  "futures",
@@ -808,7 +808,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "call-core"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "chrono",
  "proto",
@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "call-desktop"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "api-client",
  "audioadapter-buffers",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "call-server"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4166,11 +4166,12 @@ checksum = "60993920e071b0c9b66f14e2b32740a4e27ffc82854dcd72035887f336a09a28"
 [[package]]
 name = "nexus-cliente"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3#7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3"
+source = "git+https://github.com/ncfcj/nexus?rev=2ce47fa14551edb78474b142d9d8ef5d484c20f3#2ce47fa14551edb78474b142d9d8ef5d484c20f3"
 dependencies = [
  "futures-util",
  "nexus-proto",
  "nexus-transporte",
+ "socket2",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.28.0",
@@ -4180,7 +4181,7 @@ dependencies = [
 [[package]]
 name = "nexus-proto"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3#7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3"
+source = "git+https://github.com/ncfcj/nexus?rev=2ce47fa14551edb78474b142d9d8ef5d484c20f3#2ce47fa14551edb78474b142d9d8ef5d484c20f3"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
@@ -4193,7 +4194,7 @@ dependencies = [
 [[package]]
 name = "nexus-transporte"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3#7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3"
+source = "git+https://github.com/ncfcj/nexus?rev=2ce47fa14551edb78474b142d9d8ef5d484c20f3#2ce47fa14551edb78474b142d9d8ef5d484c20f3"
 dependencies = [
  "str0m",
  "thiserror 2.0.21",
@@ -4202,7 +4203,7 @@ dependencies = [
 [[package]]
 name = "nexus-video"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3#7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3"
+source = "git+https://github.com/ncfcj/nexus?rev=2ce47fa14551edb78474b142d9d8ef5d484c20f3#2ce47fa14551edb78474b142d9d8ef5d484c20f3"
 dependencies = [
  "openh264",
  "openh264-sys2",
@@ -5372,7 +5373,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "proto"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "chrono",
  "serde",
@@ -7285,7 +7286,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "str0m"
 version = "0.26.0"
-source = "git+https://github.com/ncfcj/nexus?rev=7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3#7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3"
+source = "git+https://github.com/ncfcj/nexus?rev=2ce47fa14551edb78474b142d9d8ef5d484c20f3#2ce47fa14551edb78474b142d9d8ef5d484c20f3"
 dependencies = [
  "arrayvec",
  "base64ct",
@@ -8791,7 +8792,7 @@ dependencies = [
 
 [[package]]
 name = "web"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "api-client",
  "call-core",
