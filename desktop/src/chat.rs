@@ -4293,10 +4293,10 @@ impl Chat {
                 }
                 None => {
                     let side = (tile_h * 0.3).max(48.0);
-                    let mut col =
-                        column![avatar_sized(&seat.name, iced::Color::TRANSPARENT, side), label]
-                            .spacing(8)
-                            .align_x(iced::Alignment::Center);
+                    let ring = if lit { theme::ONLINE } else { iced::Color::TRANSPARENT };
+                    let mut col = column![avatar_sized(&seat.name, ring, side), label]
+                        .spacing(8)
+                        .align_x(iced::Alignment::Center);
                     if let Some(badge) = badge {
                         col = col.push(badge);
                     }
@@ -4312,7 +4312,7 @@ impl Chat {
                         } else {
                             iced::Color { a: 0.06, ..iced::Color::WHITE }
                         },
-                        width: if lit { 2.0 } else { 1.0 },
+                        width: if lit { 3.0 } else { 1.0 },
                         radius: 8.0.into(),
                     },
                     ..container::Style::default()

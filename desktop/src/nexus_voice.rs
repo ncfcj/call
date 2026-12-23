@@ -86,6 +86,8 @@ const MAX_QUEUE: usize = FRAME * 15;
 const SPEAKING_DB: f32 = -45.0;
 /// Quanto tempo depois do último trecho alto a pessoa ainda conta como falando.
 const SPEAKING_HOLD: Duration = Duration::from_millis(400);
+/// De quanto em quanto tempo rever quem está falando: o anel acende junto com a voz.
+const SPEAKING_TICK: Duration = Duration::from_millis(50);
 
 /// O limiar da porta do microfone em dB (pelo `voice::set_input_mode`).
 static THRESHOLD_DB: AtomicI16 = AtomicI16::new(i16::MIN);
@@ -105,6 +107,8 @@ pub fn mic_level_db() -> f32 {
 #[derive(Default)]
 struct Shared {
     mic_open: AtomicBool,
+    /// A sua voz saiu alta desde a última olhada da tarefa da sala: o seu anel verde.
+    my_voice: AtomicBool,
     /// A sala já aceita a voz (o Nexus abriu a faixa): antes disso, nada é codificado.
     can_speak: AtomicBool,
     deafened: AtomicBool,
@@ -472,7 +476,8 @@ pub async fn connect(
     let audio = start_audio(&prefs, shared.clone(), client.falante())?;
     let (events_tx, events) = unbounded_channel();
     let (uplink_tx, uplink) = tokio::sync::watch::channel(false);
-    tokio::spawn(run(avisos, shared.clone(), events_tx, uplink_tx, client.controlador()));
+    let controlador = client.controlador();
+    tokio::spawn(run(identity.clone(), avisos, shared.clone(), events_tx, uplink_tx, controlador));
     log::info!("voz nova: na sala");
     Ok(Room {
         me: (identity, name),
@@ -507,6 +512,7 @@ fn start_guest(host: ParticipanteId, controlador: Controlador) -> Arc<Guest> {
 
 /// A tarefa da sala: quem entra e sai, a voz que chega e quem está falando.
 async fn run(
+    identity: String,
     mut avisos: UnboundedReceiver<Aviso>,
     shared: Arc<Shared>,
     events: UnboundedSender<Event>,
@@ -517,19 +523,21 @@ async fn run(
     let mut incoming: HashMap<ParticipanteId, Incoming> = HashMap::new();
     let mut screen_sound: HashMap<ParticipanteId, Incoming> = HashMap::new();
     let mut loud: HashMap<ParticipanteId, Instant> = HashMap::new();
+    let mut my_loud: Option<Instant> = None;
     let mut speaking: HashSet<String> = HashSet::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(200));
+    let mut tick = tokio::time::interval(SPEAKING_TICK);
     loop {
         let aviso = tokio::select! {
             aviso = avisos.recv() => aviso,
             _ = tick.tick() => {
                 let now = Instant::now();
-                let people = shared.people.lock().map(|p| p.clone()).unwrap_or_default();
-                let next: HashSet<String> = people
-                    .iter()
-                    .filter(|p| loud.get(&p.id).is_some_and(|t| now.duration_since(*t) < SPEAKING_HOLD))
-                    .map(|p| p.identidade.clone())
-                    .collect();
+                if shared.my_voice.swap(false, Ordering::Relaxed) {
+                    my_loud = Some(now);
+                }
+                let next = match shared.people.lock() {
+                    Ok(people) => who_speaks((&identity, my_loud), &people, &loud, now),
+                    Err(_) => HashSet::new(),
+                };
                 if next != speaking {
                     speaking = next;
                     let _ = events.send(Event::Speakers(speaking.iter().cloned().collect()));
@@ -696,6 +704,23 @@ async fn run(
     }
     shared.end_control();
     let _ = events.send(Event::Disconnected);
+}
+
+/// As identidades de quem está falando em `now`: você (`me`, com a última vez que a sua voz saiu
+/// alta; o Nexus só lista os outros) e os outros, pelo último trecho alto que chegou de cada um.
+fn who_speaks(
+    me: (&str, Option<Instant>),
+    people: &[Participante],
+    loud: &HashMap<ParticipanteId, Instant>,
+    now: Instant,
+) -> HashSet<String> {
+    let recent = |at: Option<&Instant>| at.is_some_and(|t| now.duration_since(*t) < SPEAKING_HOLD);
+    let mut speaking: HashSet<String> =
+        people.iter().filter(|p| recent(loud.get(&p.id))).map(|p| p.identidade.clone()).collect();
+    if recent(me.1.as_ref()) {
+        speaking.insert(me.0.to_owned());
+    }
+    speaking
 }
 
 /// As filas de cada um, somadas na saída.
@@ -1139,6 +1164,9 @@ impl Capture {
             && self.shared.mic_open.load(Ordering::Relaxed)
             && self.shared.can_speak.load(Ordering::Relaxed)
         {
+            if level > SPEAKING_DB {
+                self.shared.my_voice.store(true, Ordering::Relaxed);
+            }
             let _ = self.frames.send(frame);
         }
     }
@@ -1441,6 +1469,58 @@ mod tests {
         let left: f32 = out.iter().step_by(2).skip(1000).take(1000).sum::<f32>() / 1000.0;
         assert!((left - 0.5).abs() < 0.01, "esquerda {left}");
         assert!(right < 1.0, "vazou para a direita: {right}");
+    }
+
+    #[test]
+    fn you_and_the_others_light_up_while_speaking() {
+        let person = |id, identidade: &str| Participante {
+            id: ParticipanteId(id),
+            identidade: identidade.into(),
+            nome: String::new(),
+            publicacoes: Vec::new(),
+        };
+        let people = [person(1, "ana"), person(2, "bia")];
+        let start = Instant::now();
+        let loud = HashMap::from([(ParticipanteId(1), start)]);
+        let names = |mine, at| {
+            let mut names: Vec<_> =
+                who_speaks(("eu", mine), &people, &loud, at).into_iter().collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(Some(start), start), ["ana", "eu"], "você também acende");
+        assert_eq!(names(None, start), ["ana"], "calado, só os outros");
+        assert!(names(Some(start), start + SPEAKING_HOLD).is_empty(), "apaga ao parar de falar");
+    }
+
+    #[test]
+    fn only_a_voice_that_goes_out_lights_you_up() {
+        let shared = Arc::new(Shared::default());
+        let (frames, sent) = mpsc::channel();
+        let mut capture = Capture {
+            channels: 1,
+            converter: Converter::new(RATE, RATE).unwrap(),
+            cleaner: Cleaner::new(),
+            converted: Vec::new(),
+            cleaned: Vec::new(),
+            frame: Vec::new(),
+            frame_len: FRAME,
+            gate: Gate::default(),
+            shared: shared.clone(),
+            frames,
+        };
+        let mut lights = |sample| {
+            capture.frame_ready(vec![sample; FRAME]);
+            shared.my_voice.swap(false, Ordering::Relaxed)
+        };
+        shared.can_speak.store(true, Ordering::Relaxed);
+        assert!(!lights(0.1), "mudo");
+        shared.mic_open.store(true, Ordering::Relaxed);
+        assert!(lights(0.1), "falando");
+        assert!(!lights(0.0001), "em silêncio");
+        shared.can_speak.store(false, Ordering::Relaxed);
+        assert!(!lights(0.1), "sem a conexão de envio, ninguém ouve");
+        assert_eq!(sent.try_iter().count(), 2);
     }
 
     #[test]
