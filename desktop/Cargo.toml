@@ -22,6 +22,8 @@ tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 # "image-without-codecs": as miniaturas do diálogo de compartilhar, já em RGBA. Os quadros da
 # tela compartilhada vão direto para a GPU (desktop/src/video.rs, pelo `shader` do wgpu).
 iced = { version = "0.14", features = ["tokio", "svg", "advanced", "image-without-codecs"] }
+# A imagem da flashbang: a mesma versão que o iced já traz, aqui com os formatos de arquivo.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # Push-to-Talk: tecla global, que funciona com o app em segundo plano.
 global-hotkey = "0.11"
 cpal = "0.18.2"

@@ -27,7 +27,7 @@ use crate::{
     auth::AuthUser,
     calls,
     error::{AppError, AppResult},
-    routes::{MAX_BODY, friends},
+    routes::{MAX_BODY, flashbangs, friends},
     state::AppState,
 };
 use hub::ConnId;
@@ -72,10 +72,15 @@ async fn run(state: AppState, user: UserId, mut socket: WebSocket) {
         friends::announce(&state, user, PresenceStatus::Online).await;
     }
 
+    let admin = flashbangs::is_admin(&state, user).await.unwrap_or_else(|err| {
+        tracing::warn!(error = %err, "não conferi o administrador");
+        false
+    });
     let hello = ServerEvent::Hello {
         heartbeat_interval_ms: HEARTBEAT_INTERVAL_MS,
         user_id: user,
         message_ttl_days: Some(state.message_ttl_days),
+        admin,
     };
     let mut deadline = Instant::now() + HEARTBEAT_TIMEOUT;
 

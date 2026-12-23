@@ -27,6 +27,8 @@ pub struct Config {
     pub client_ip_header: Option<HeaderName>,
     /// Código exigido para criar conta. Sem ele, o cadastro é aberto.
     pub signup_code: Option<String>,
+    /// O login do administrador do Call, já normalizado. Sem ele, ninguém é administrador.
+    pub admin_login: Option<String>,
 }
 
 impl Config {
@@ -120,6 +122,10 @@ impl Config {
             _ => {}
         }
 
+        let admin_login = var("ADMIN_LOGIN")
+            .map(|login| proto::auth::normalize_username(&login))
+            .filter(|login| !login.is_empty());
+
         Ok(Self {
             database_url,
             bind_addrs,
@@ -131,6 +137,7 @@ impl Config {
             web_dir: var("WEB_DIR"),
             client_ip_header,
             signup_code: signup_code.map(|code| code.trim().to_owned()),
+            admin_login,
         })
     }
 
@@ -262,6 +269,16 @@ mod tests {
         assert!(!load(&v).unwrap().cookie_secure);
         v.insert("COOKIE_SECURE", "true".into());
         assert!(load(&v).unwrap().cookie_secure);
+    }
+
+    #[test]
+    fn admin_is_nobody_by_default_and_the_login_is_normalized() {
+        let mut v = base();
+        assert_eq!(load(&v).unwrap().admin_login, None);
+        v.insert("ADMIN_LOGIN", "  ".into());
+        assert_eq!(load(&v).unwrap().admin_login, None, "vazio é ninguém");
+        v.insert("ADMIN_LOGIN", " Ana.Login ".into());
+        assert_eq!(load(&v).unwrap().admin_login.as_deref(), Some("ana.login"));
     }
 
     #[test]

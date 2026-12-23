@@ -31,6 +31,7 @@ id_type!(GuildId);
 id_type!(ChannelId);
 id_type!(MessageId);
 id_type!(SoundId);
+id_type!(FlashId);
 
 #[cfg(test)]
 mod tests {

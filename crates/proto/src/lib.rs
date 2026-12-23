@@ -6,6 +6,7 @@
 pub mod auth;
 pub mod dm;
 pub mod error;
+pub mod flash;
 pub mod friend;
 pub mod guild;
 pub mod health;
@@ -26,7 +27,7 @@ pub use guild::{
     UpdateChannelRequest, UpdateGuildRequest, UpdateModerationRequest,
 };
 pub use health::{HealthResponse, HealthStatus};
-pub use ids::{ChannelId, GuildId, MessageId, SoundId, UserId};
+pub use ids::{ChannelId, FlashId, GuildId, MessageId, SoundId, UserId};
 pub use message::{CreateMessageRequest, Message, MessageKind, MessagesQuery};
 pub use sound::{MySound, MySounds, SoundKind, UserSounds};
 pub use voice::{VoiceState, VoiceTokenResponse};

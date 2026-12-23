@@ -2,6 +2,7 @@ mod auth;
 mod calls;
 mod channels;
 mod dms;
+pub(crate) mod flashbangs;
 pub(crate) mod friends;
 mod guilds;
 mod health;
@@ -11,6 +12,7 @@ pub(crate) mod users;
 pub(crate) mod voice;
 mod web;
 
+pub use flashbangs::Flashbangs;
 pub use voice::{spawn_presence_sync, sync_presence};
 
 use std::sync::Arc;
@@ -53,6 +55,13 @@ pub fn router(state: AppState) -> Router {
                 .delete(sounds::reset),
         )
         .route("/user-sounds/{id}", get(sounds::get))
+        // O mesmo caminho: no `POST`, o id é o da pessoa; no `GET`, o da flashbang.
+        .route(
+            "/flashbangs/{id}",
+            post(flashbangs::throw)
+                .layer(DefaultBodyLimit::max(proto::flash::MAX_BYTES))
+                .get(flashbangs::image),
+        )
         .route("/friends", get(friends::list))
         .route("/friends/requests", post(friends::request))
         .route("/friends/requests/{user}", delete(friends::cancel))

@@ -21,6 +21,7 @@ async fn upgrade(ws: WebSocketUpgrade, Query(q): Query<WsQuery>) -> Response {
             heartbeat_interval_ms: 1_000,
             user_id: UserId(uuid::Uuid::nil()),
             message_ttl_days: Some(30),
+            admin: false,
         };
         let text = serde_json::to_string(&hello).unwrap();
         socket.send(Message::Text(text.into())).await.unwrap();
