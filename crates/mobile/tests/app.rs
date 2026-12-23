@@ -470,3 +470,24 @@ async fn a_guild_opens_by_invite_with_its_history(db: PgPool) {
     assert_eq!(ana.app.guild(&id), None);
     assert!(ana.notices().is_empty(), "saiu porque quis");
 }
+
+#[sqlx::test(migrator = "MIGRATIONS")]
+async fn coming_to_the_front_tries_again_at_once(db: PgPool) {
+    let server = Server::start(db.clone()).await;
+    let addr = server.addr;
+    let ana = Device::registered(&server, "ana").await;
+    server.task.abort();
+    let _ = server.task.await;
+    let refuse = Arc::default();
+    let offline = Server { db: db.clone(), addr, task: tokio::spawn(async { Ok(()) }), refuse };
+    let ana = ana.reopen(&offline);
+    ana.until("esperar mais", |a| {
+        a.home().unwrap().connection == Connection::Waiting { in_secs: 3 }
+    })
+    .await;
+    let start = Instant::now();
+    let _server = Server::on(db, addr).await;
+    ana.app.front();
+    ana.online().await;
+    assert!(start.elapsed() < Duration::from_millis(1500), "não esperou: {:?}", start.elapsed());
+}
