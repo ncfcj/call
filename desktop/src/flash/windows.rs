@@ -17,6 +17,7 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+            Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
                 GetSystemMetrics, LWA_ALPHA, MSG, PM_REMOVE, PeekMessageW, RegisterClassExW,
@@ -100,6 +101,12 @@ pub fn show(image: &DynamicImage) -> Result<()> {
         std::thread::sleep(STEP);
     }
     Ok(())
+}
+
+/// Um programa está em tela cheia exclusiva? Na dúvida, não: o clarão aparece.
+pub fn exclusive() -> bool {
+    let state = unsafe { SHQueryUserNotificationState() };
+    state.is_ok_and(|state| state == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
 /// O monitor em que a pessoa está com o mouse.
@@ -276,6 +283,7 @@ mod tests {
     #[ignore = "abre a flashbang na tela"]
     fn the_screen_goes_white_and_then_shows_the_image() {
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        assert!(!exclusive(), "nenhum jogo aberto aqui");
         let before = center();
         let image = RgbaImage::from_pixel(400, 300, Rgba([200, 30, 90, 255]));
         let thread = std::thread::spawn(move || show(&image.into()));
