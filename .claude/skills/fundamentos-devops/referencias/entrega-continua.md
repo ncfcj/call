@@ -67,6 +67,9 @@ Se C falhar antes de apagar, voltar para B é seguro. Quem pula a etapa 4 fica c
 - Chave estrangeira e `CHECK`: crie com `NOT VALID` e rode `VALIDATE CONSTRAINT` depois. Para `NOT NULL` até a versão 17, valide
   antes um `CHECK (coluna IS NOT NULL)`: com ele, o `SET NOT NULL` não relê a tabela. A 18 aceita `NOT NULL ... NOT VALID`.
 
+**A ferramenta também pode barrar a volta.** Muitas conferem o histórico ao subir e recusam um banco com migração que o programa não
+conhece: é o caso da versão anterior. Teste a volta **com** migração, não só a volta comum.
+
 Outras regras: migração publicada não se edita; teste contra uma cópia com volume parecido; faça backup antes de apagar
 coluna ou tabela.
 

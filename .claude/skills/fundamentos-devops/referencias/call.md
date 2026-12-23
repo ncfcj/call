@@ -24,7 +24,7 @@ Retrato de 23/12/2026, lido no repositório e na aba Actions. **Confira antes de
 
 - Deploy **puxado**: nenhuma porta de entrada e nenhuma credencial do servidor no GitHub.
 - Deploy só do que passou na CI, sem dois ao mesmo tempo e sem cancelamento no meio.
-- Volta automática por imagem, com regra escrita de migração compatível.
+- Volta automática por imagem quando a versão nova não traz migração (com migração, veja o item 1 abaixo).
 - Instalador assinado, com a chave pública dentro do aplicativo.
 - Entrada do botão de deploy passada por `env`, sem injeção.
 - `permissions` declaradas em todos os workflows, e PRs sempre nos runners do GitHub.
@@ -34,25 +34,29 @@ Retrato de 23/12/2026, lido no repositório e na aba Actions. **Confira antes de
 
 Achados desta pesquisa, por ordem de valor. **Nenhum foi aplicado:** são candidatos à backlog.
 
-**1. A mutação completa da semana não termina.** As cinco últimas rodadas agendadas falharam ou foram canceladas. [medido] Duas causas
+**1. A volta automática falha se a versão nova trouxe migração.** Ao subir, a versão anterior encontra no banco uma migração que não conhece, e o
+`sqlx` recusa (`VersionMissing`). Reproduzido em 23/12, na pesquisa da skill de arquitetura. [medido] Conserto: aceitar migração desconhecida
+(`set_ignore_missing(true)`) e testar a volta com migração. A regra de só fazer mudança compatível continua valendo.
+
+**2. A mutação completa da semana não termina.** As cinco últimas rodadas agendadas falharam ou foram canceladas. [medido] Duas causas
 confirmadas:
 - O grupo `ci-${{ github.ref }}` é o mesmo para o push na `main` e para o agendamento. Em 21/12, um push cancelou a mutação aos 32
   minutos. Conserto: pôr o evento no grupo.
 - Em 07/12 e em 15/12, ela bateu no limite de 90 minutos do job. Conserto: dividir em fatias (`cargo mutants --shard 0/4`, uma por job da
   matriz) ou aumentar o limite.
 
-**2. A release não confere a CI.** O `release.yml` compara a tag com a versão, mas não verifica que o commit está na `main` nem que o `ci-ok`
+**3. A release não confere a CI.** O `release.yml` compara a tag com a versão, mas não verifica que o commit está na `main` nem que o `ci-ok`
 passou, como o deploy do servidor já faz. Uma tag no commit errado publicaria para todos. Conserto: copiar aquele passo.
 
-**3. Push seguido na `main` cancela a CI do anterior.** O commit do meio fica sem `ci-ok` verde, e o deploy dele é recusado. Só importa
-para publicar um commit que não é o último. Conserto junto com o item 1: cancelar só em PR.
+**4. Push seguido na `main` cancela a CI do anterior.** O commit do meio fica sem `ci-ok` verde, e o deploy dele é recusado. Só importa
+para publicar um commit que não é o último. Conserto junto com o item 2: cancelar só em PR.
 
-**4. Oito dos doze jobs não têm `timeout-minutes`.** Um job travado segura a vez por 6 horas; num runner próprio, por até 5 dias.
+**5. Oito dos doze jobs não têm `timeout-minutes`.** Um job travado segura a vez por 6 horas; num runner próprio, por até 5 dias.
 
-**5. Travas pela metade.** Actions de terceiros estão fixadas por SHA; as do GitHub (`actions/*`, `github/codeql-action`) usam a tag móvel. O
+**6. Travas pela metade.** Actions de terceiros estão fixadas por SHA; as do GitHub (`actions/*`, `github/codeql-action`) usam a tag móvel. O
 `actions.lock` cobriria todas. O `actionlint` (com ShellCheck) passa limpo; o `zizmor` aponta principalmente isto, e serviria como passo do `lint`.
 
-**6. Release com poder demais no mesmo job.** Compila centenas de dependências com `contents: write` e a chave de assinatura no mesmo job.
+**7. Release com poder demais no mesmo job.** Compila centenas de dependências com `contents: write` e a chave de assinatura no mesmo job.
 Separar "construir" de "assinar e publicar" reduz o alcance de uma dependência ruim.
 
 **Segredo que os robôs não têm.** PR do Dependabot precisa do `NEXUS_SSH` também na seção de segredos do Dependabot, senão toda a CI dele
