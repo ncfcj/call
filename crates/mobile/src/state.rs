@@ -208,6 +208,7 @@ impl State {
             // As chamadas entram na etapa 2. O servidor recusar um evento não muda a tela.
             ServerEvent::CallAccepted { .. }
             | ServerEvent::CallEnded { .. }
+            | ServerEvent::Flashbang { .. }
             | ServerEvent::HeartbeatAck
             | ServerEvent::Error { .. } => {}
         }

@@ -68,6 +68,7 @@ async fn talk(fake: Shared, mut socket: WebSocket) {
             heartbeat_interval_ms: fake.heartbeat_ms.load(SeqCst),
             user_id: UserId(uuid::Uuid::nil()),
             message_ttl_days: None,
+            admin: false,
         };
         let _ = socket.send(text(&hello)).await;
     }

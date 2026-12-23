@@ -122,10 +122,8 @@ mod tests {
     #[test]
     fn expired_messages_are_forgotten_and_the_limit_itself_stays() {
         let limit = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
-        let at = |n, secs| Message {
-            created_at: limit + chrono::Duration::seconds(secs),
-            ..msg(n)
-        };
+        let at =
+            |n, secs| Message { created_at: limit + chrono::Duration::seconds(secs), ..msg(n) };
         let mut log = MessageLog::from_latest(vec![at(1, -1), at(2, 0), at(3, 1)], false);
         log.forget_before(limit);
         assert_eq!(contents(&log), ["msg 2", "msg 3"]);

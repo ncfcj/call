@@ -123,6 +123,8 @@ mod tests {
         state.set_dms(vec![dm(20, ANA, Some(5))]);
         state.page(cid(20), crate::state::Page::Latest, vec![msg(5, 20, ANA)]);
         state.unread.insert(cid(10));
+        state.read.insert(cid(20), mid(4));
+        state.synced = true;
         state.enqueue(cid(20), "indo".into(), at(1));
         state.drafts.insert(cid(20), "quase".into());
         state

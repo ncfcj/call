@@ -32,7 +32,12 @@ fn unread(state: &State) -> u32 {
 }
 
 fn hello(ttl: Option<u32>) -> ServerEvent {
-    ServerEvent::Hello { heartbeat_interval_ms: 1, user_id: uid(ME), message_ttl_days: ttl }
+    ServerEvent::Hello {
+        heartbeat_interval_ms: 1,
+        user_id: uid(ME),
+        message_ttl_days: ttl,
+        admin: false,
+    }
 }
 
 fn sits(user: u128, channel: Option<u128>) -> VoiceState {
@@ -46,6 +51,7 @@ fn sits(user: u128, channel: Option<u128>) -> VoiceState {
         camera: false,
         join_sound: None,
         leave_sound: None,
+        call_ms: None,
     }
 }
 
