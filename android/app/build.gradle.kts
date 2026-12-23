@@ -57,6 +57,8 @@ android {
         disable += setOf(
             "AndroidGradlePluginVersion", "GradleDependency", "NewerVersionAvailable", "OldTargetApi",
         )
+        // O app é para celular; x86_64 só entra ao montar para o emulador.
+        disable += "ChromeOsAbiSupport"
     }
     testOptions {
         unitTests {
@@ -65,6 +67,8 @@ android {
                 it.systemProperty("jna.library.path", file("miolo-pc").path)
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 it.maxHeapSize = "2g"
+                // O limpador do Android, simulado no PC, usa esta parte interna do Java.
+                it.jvmArgs("--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED")
             }
         }
     }

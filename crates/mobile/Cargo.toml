@@ -38,6 +38,7 @@ axum = { version = "0.8", features = ["ws"] }
 call-server = { path = "../../server" }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
 tempfile = "3"
+uuid = { workspace = true, features = ["v7"] }
 
 [lints]
 workspace = true

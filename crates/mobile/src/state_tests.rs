@@ -672,3 +672,14 @@ fn news_in_the_open_channel_before_its_first_page_asks_for_it_again() {
     state.page(fresh, Page::Latest, vec![msg(30, 777, 1), msg(31, 777, 1)]);
     assert_eq!(state.apply(news(32), at(0)), []);
 }
+
+#[test]
+fn a_message_from_a_chat_never_seen_reloads_the_chats_and_marks_no_channel() {
+    let mut state = in_guild();
+    assert_eq!(
+        state.apply(ServerEvent::MessageCreate(msg(5, 999, ANA)), at(5)),
+        [Effect::Dms],
+        "é uma conversa nova, e não um canal"
+    );
+    assert!(state.unread.is_empty());
+}

@@ -3,7 +3,7 @@
 use std::{
     net::SocketAddr,
     sync::{
-        Arc, Mutex,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering::SeqCst},
     },
     time::{Duration, Instant},
@@ -78,13 +78,14 @@ impl Server {
     /// A conta de `name`, por fora do app (como o PC dela).
     async fn desktop(&self, name: &str) -> ApiClient {
         let api = ApiClient::new(self.url());
-        let login = LoginRequest { login: format!("login_{name}"), password: PASSWORD.into() };
+        let login = LoginRequest { login: format!("login_{name}"), password: PASSWORD.clone() };
         api.login(&login).await.unwrap();
         api
     }
 }
 
-const PASSWORD: &str = "senha-forte-1";
+/// A mesma para todas as contas do teste, sorteada a cada execução.
+static PASSWORD: LazyLock<String> = LazyLock::new(|| uuid::Uuid::now_v7().to_string());
 
 /// O lado do Kotlin: guarda a sessão e anota os avisos.
 #[derive(Default)]
@@ -133,7 +134,7 @@ impl Device {
         let shown = name.to_uppercase();
         device
             .app
-            .register(login, name.into(), shown, PASSWORD.into(), String::new())
+            .register(login, name.into(), shown, PASSWORD.clone(), String::new())
             .await
             .unwrap();
         device.online().await;
@@ -190,7 +191,7 @@ async fn an_account_opens_survives_closing_the_app_and_ends_on_logout(db: PgPool
     let ana = Device::new(&server);
     assert_eq!(ana.app.stage(), Stage::Entrance);
     assert_eq!(ana.app.home(), None);
-    let err = ana.app.login("login_ana".into(), PASSWORD.into()).await.unwrap_err();
+    let err = ana.app.login("login_ana".into(), PASSWORD.clone()).await.unwrap_err();
     assert!(!text(&err).is_empty());
     assert_eq!(ana.app.stage(), Stage::Entrance);
 
@@ -224,7 +225,7 @@ async fn an_account_opens_survives_closing_the_app_and_ends_on_logout(db: PgPool
     tokio::time::sleep(Duration::from_millis(900)).await;
     assert!(!ana.saved(), "nada da conta fica no celular");
     assert!(ana.notices().is_empty(), "sair não é a sessão acabar");
-    ana.app.login("login_ana".into(), PASSWORD.into()).await.unwrap();
+    ana.app.login("login_ana".into(), PASSWORD.clone()).await.unwrap();
     ana.online().await;
 }
 
@@ -234,7 +235,7 @@ async fn the_signup_code_reaches_the_server(db: PgPool) {
     let ana = Device::new(&server);
     let register = |code: &str| {
         let (login, name) = ("login_ana".into(), "Ana".into());
-        ana.app.register(login, "ana".into(), name, PASSWORD.into(), code.into())
+        ana.app.register(login, "ana".into(), name, PASSWORD.clone(), code.into())
     };
     let err = register("").await.unwrap_err();
     assert_eq!(text(&err), "código de convite inválido");
@@ -465,8 +466,16 @@ async fn a_guild_opens_by_invite_with_its_history(db: PgPool) {
     bia.send_message(papo.parse::<uuid::Uuid>().unwrap().into(), "depois").await.unwrap();
     ana.until("a de depois", |_| ana.texts(&papo).len() > count).await;
 
+    let other = bia.create_guild("Outra").await.unwrap().id;
+    let code = bia.create_invite(other, &ask).await.unwrap().code;
+    ana.app.join_guild(code.clone()).await.unwrap();
+    ana.app.join_guild(code).await.unwrap();
+    let names =
+        |a: &CallApp| -> Vec<_> { a.home().unwrap().guilds.into_iter().map(|g| g.name).collect() };
+    assert_eq!(names(&ana.app).len(), 2, "entrar de novo não repete, nem tira as outras");
+
     ana.app.leave_guild(id.clone()).await.unwrap();
-    assert!(ana.app.home().unwrap().guilds.is_empty());
+    assert_eq!(names(&ana.app), ["Outra"]);
     assert_eq!(ana.app.guild(&id), None);
     assert!(ana.notices().is_empty(), "saiu porque quis");
 }
