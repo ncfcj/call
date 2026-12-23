@@ -9,8 +9,8 @@ use std::{
 
 use api_client::{ApiClient, ApiError};
 use call_core::{
-    AutoThreshold, ConnState, InputKind, InputMode, MessageLog, Typing, VoiceControls,
-    ui::{initials, starts_group, typing_label},
+    AutoThreshold, CallClocks, ConnState, InputKind, InputMode, MessageLog, Typing, VoiceControls,
+    ui::{call_time_label, initials, starts_group, typing_label},
 };
 use iced::{
     Border, Element, Font, Length, Point, Task,
@@ -543,6 +543,8 @@ pub struct Chat {
     /// Quem está na voz em cada servidor, segundo o servidor. É o que mostra quem está num
     /// canal para quem não está nele.
     voice_states: HashMap<GuildId, HashMap<UserId, VoiceState>>,
+    /// Desde quando está em andamento a chamada de cada canal de voz.
+    call_clocks: CallClocks,
     /// Com o Push-to-Talk ligado, o microfone só abre com a tecla apertada.
     ptt: Option<Ptt>,
     capturing_key: bool,
@@ -695,6 +697,7 @@ impl Chat {
             prefs: saved.prefs,
             audio_dialog: None,
             voice_states: HashMap::new(),
+            call_clocks: CallClocks::default(),
             ptt,
             capturing_key: false,
             capturing_call_key: None,
@@ -2111,6 +2114,7 @@ impl Chat {
         self.volume_open = None;
         self.pending_watch = None;
         self.watched_frames = Frames::default();
+        self.prune_call_clocks();
         self.send_voice_state();
         Task::perform(call.close(), |()| Msg::Done)
     }
@@ -2273,6 +2277,42 @@ impl Chat {
         self.dm_call = Some(call);
         let raise = if self.alerts.call_on_top { on_top() } else { Task::none() };
         Task::batch([raise, if self.focused { Task::none() } else { attention(true) }])
+    }
+
+    /// O relógio dos contadores de chamada, em ms desde a abertura.
+    fn clock_ms(&self) -> i64 {
+        i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX)
+    }
+
+    /// Guarda o tempo de chamada que veio num estado de voz.
+    fn hear_call_time(&mut self, state: &VoiceState) {
+        if let (Some(channel), Some(ms)) = (state.channel_id, state.call_ms) {
+            self.call_clocks.heard(state.guild_id, channel, ms, self.clock_ms());
+        }
+    }
+
+    /// Esquece o começo das chamadas dos canais que ficaram vazios. A sua fica mesmo com você fora
+    /// da lista: a conexão pode ter caído e estar voltando.
+    fn prune_call_clocks(&mut self) {
+        let mine = self.call.as_ref().map(|c| c.channel);
+        let states = &self.voice_states;
+        self.call_clocks.retain(|guild, channel| {
+            mine == Some(channel)
+                || states
+                    .get(&guild)
+                    .is_some_and(|s| s.values().any(|v| v.channel_id == Some(channel)))
+        });
+    }
+
+    /// O contador da chamada de um canal de voz, ou da chamada privada da conversa.
+    fn call_time(&self, channel: ChannelId) -> Option<String> {
+        let now = self.clock_ms();
+        let private = self.dm_call.as_ref().filter(|c| c.channel == channel && c.active());
+        let elapsed = match private {
+            Some(call) => now.unsigned_abs().saturating_sub(call.state.since_ms),
+            None => self.call_clocks.elapsed_ms(channel, now)?,
+        };
+        Some(call_time_label(elapsed))
     }
 
     /// Avisa o servidor do canal de voz (só depois de conectado à sala) e do mute e deaf.
@@ -2539,6 +2579,8 @@ impl Chat {
                 return self.on_ring(channel_id, caller);
             }
             ServerEvent::CallAccepted { channel_id } => {
+                // O contador da chamada começa aqui, para os dois.
+                let now_ms = self.clock_ms().unsigned_abs();
                 let Some(call) = self.dm_call.as_mut().filter(|c| c.channel == channel_id) else {
                     return Task::none();
                 };
@@ -2549,7 +2591,7 @@ impl Chat {
                 }
                 call.stop_ringing();
                 let callee = call.state.callee;
-                let _ = call.state.accept(callee, 0);
+                let _ = call.state.accept(callee, now_ms);
                 return Task::batch([self.join_voice(None, channel_id), attention(false)]);
             }
             ServerEvent::CallEnded { channel_id, reason } => {
@@ -2573,6 +2615,13 @@ impl Chat {
                 let mut tasks: Vec<_> =
                     voice.iter().map(|state| self.ensure_member(guild_id, state.user_id)).collect();
                 tasks.push(self.prefetch_sounds(&voice));
+                // Com a conexão caída, uma chamada pode ter acabado e outra começado. A sua
+                // continua: o servidor pode ter reiniciado e perdido o começo dela.
+                let mine = self.call.as_ref().map(|c| c.channel);
+                self.call_clocks.retain(|g, c| g != guild_id || mine == Some(c));
+                for state in &voice {
+                    self.hear_call_time(state);
+                }
                 self.voice_states
                     .insert(guild_id, voice.into_iter().map(|s| (s.user_id, s)).collect());
                 return Task::batch(tasks);
@@ -2589,6 +2638,8 @@ impl Chat {
                     Some(_) => guild.insert(state.user_id, state),
                     None => guild.remove(&state.user_id),
                 };
+                self.prune_call_clocks();
+                self.hear_call_time(&state);
                 let me = self.me.id == state.user_id;
                 let mut tasks = vec![self.prefetch_sounds([&state])];
                 if let Some(chime) = chime::chime_for(me, mine, old, state.channel_id)
@@ -3560,15 +3611,25 @@ impl Chat {
                     (false, None) => "Entrar na chamada".to_owned(),
                 };
                 let enter = tooltip(
-                    button(text!("> {}", channel.name))
-                        .width(Length::Fill)
-                        // Na chamada, o clique só abre a página dela.
-                        .on_press_maybe(if here {
-                            Some(Msg::SelectChannel(channel.id))
-                        } else {
-                            timeout.is_none().then_some(Msg::JoinVoice(guild.id, channel.id))
-                        })
-                        .style(if open { theme::secondary_button } else { button::text }),
+                    button(
+                        row![text!("> {}", channel.name).width(Length::Fill)]
+                            // Na cor do botão: o cinza some no canal aberto.
+                            .push(self.call_time(channel.id).map(|t| text(t).size(12)))
+                            .spacing(6)
+                            .align_y(iced::Alignment::Center),
+                    )
+                    .width(Length::Fill)
+                    // Na chamada, o clique só abre a página dela.
+                    .on_press_maybe(if here {
+                        Some(Msg::SelectChannel(channel.id))
+                    } else {
+                        timeout.is_none().then_some(Msg::JoinVoice(guild.id, channel.id))
+                    })
+                    .style(if open {
+                        theme::secondary_button
+                    } else {
+                        button::text
+                    }),
                     text(tip).size(12),
                     tooltip::Position::Right,
                 )
@@ -3977,6 +4038,7 @@ impl Chat {
                     icon(HEADSET, 20.0, Some(iced::Color::WHITE)),
                     text(channel.name.as_str()).size(16).font(bold()),
                 ]
+                .push(self.call_time(channel.id).map(time_text))
                 .spacing(8)
                 .align_y(iced::Alignment::Center);
                 let seats = call
@@ -4060,7 +4122,9 @@ impl Chat {
         } else {
             ("Desligar", Msg::EndCall)
         };
-        let mut info = column![text(label).size(12).color(color).font(bold()), text(name).size(12)];
+        // O tempo numa linha só dele: ao lado do estado não cabe na coluna mais estreita.
+        let mut info = column![text(label).size(12).color(color).font(bold()), text(name).size(12)]
+            .push(self.call_time(call.channel).map(time_text));
         if call.sharing() {
             info = info.push(text("Compartilhando a tela").size(12).color(theme::ONLINE));
         }
@@ -5169,6 +5233,7 @@ impl Chat {
             avatar_sized(&call.peer.display_name, iced::Color::TRANSPARENT, 24.0),
             text(call.peer.display_name.clone()).size(16).font(bold()),
         ]
+        .push(self.call_time(call.channel).map(time_text))
         .spacing(8)
         .align_y(iced::Alignment::Center);
         let seats = vec![
@@ -5701,6 +5766,11 @@ fn icon<'a>(bytes: &'static [u8], side: f32, color: Option<iced::Color>) -> svg:
         .width(side)
         .height(side)
         .style(move |_, _| svg::Style { color })
+}
+
+/// O contador de tempo de uma chamada.
+fn time_text<'a>(time: String) -> iced::widget::Text<'a> {
+    text(time).size(12).color(theme::MUTED).wrapping(text::Wrapping::None)
 }
 
 /// Microfone e som: ícone branco no cinza, ou cortado no vermelho quando desligado. O que cada

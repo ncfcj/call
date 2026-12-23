@@ -50,6 +50,11 @@ WebSocket do chat (`SUBSCRIBED` traz todos, e cada mudança vem como `VOICE_STAT
   perdeu (o server reiniciou, a rede piscou).
 - **O app** avisa pelo WebSocket o mute, o deaf, a tela e a câmera, e o canal em que está, só
   depois de conectado. Esse aviso repõe o mapa quando o servidor reinicia.
+- **Tempo da chamada:** cada estado leva `call_ms`, há quanto tempo a chamada do canal está em
+  andamento, do primeiro que entrou ao último que saiu. É uma duração, para o relógio do PC não
+  importar. Vazio por menos de 20 s, o canal continua a mesma chamada. Se o servidor reinicia, ele
+  recomeça do zero, mas quem já estava na chamada mantém o seu contador. A chamada privada conta no
+  próprio app, desde o `CALL_ACCEPTED`.
 - **Sala cheia:** com 10 pessoas na sala, o `nexus-token` responde 409.
 - **Limite:** o mapa só funciona com uma instância do servidor.
 

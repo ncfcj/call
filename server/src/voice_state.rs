@@ -13,9 +13,15 @@
 //!
 //! Como o hub do WebSocket, só funciona com uma instância do servidor.
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 use proto::{ChannelId, GuildId, UserId, UserSounds, VoiceState};
+
+use crate::state::EMPTY_ROOM_GRACE;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VoiceFlags {
@@ -33,6 +39,14 @@ struct Seat {
     sid: Option<String>,
 }
 
+/// Desde quando a chamada de um canal está em andamento.
+#[derive(Debug, Clone, Copy)]
+struct CallClock {
+    since: Instant,
+    /// Quando o último saiu. Quem volta logo (a internet piscou) continua a mesma chamada.
+    empty_since: Option<Instant>,
+}
+
 #[derive(Default)]
 struct Inner {
     seats: HashMap<UserId, Seat>,
@@ -40,9 +54,38 @@ struct Inner {
     flags: HashMap<UserId, VoiceFlags>,
     /// Os sons de entrada e saída de quem já entrou na voz, lidos do banco na entrada.
     sounds: HashMap<UserId, UserSounds>,
+    /// O tempo de chamada de cada canal, do primeiro que entrou ao último que saiu.
+    calls: HashMap<ChannelId, CallClock>,
 }
 
 impl Inner {
+    /// Põe `user` no lugar `seat`. O primeiro do canal começa a contar o tempo da chamada.
+    fn seat(&mut self, user: UserId, seat: Seat, now: Instant) {
+        self.calls.retain(|_, call| {
+            call.empty_since.is_none_or(|at| now.duration_since(at) < EMPTY_ROOM_GRACE)
+        });
+        let call =
+            self.calls.entry(seat.channel).or_insert(CallClock { since: now, empty_since: None });
+        call.empty_since = None;
+        self.seats.insert(user, seat);
+    }
+
+    /// Tira `user` do lugar dele. Se era o último do canal, marca quando ele esvaziou.
+    fn unseat(&mut self, user: UserId, now: Instant) -> Option<Seat> {
+        let seat = self.seats.remove(&user)?;
+        if !self.seats.values().any(|s| s.channel == seat.channel)
+            && let Some(call) = self.calls.get_mut(&seat.channel)
+        {
+            call.empty_since = Some(now);
+        }
+        Some(seat)
+    }
+
+    /// Há quanto tempo a chamada de `channel` está em andamento.
+    fn elapsed(&self, channel: ChannelId, now: Instant) -> Option<Duration> {
+        self.calls.get(&channel).map(|call| now.duration_since(call.since))
+    }
+
     fn state(&self, user: UserId, guild: GuildId, channel: Option<ChannelId>) -> VoiceState {
         let flags = self.flags.get(&user).copied().unwrap_or_default();
         let sounds = self.sounds.get(&user).copied().unwrap_or_default();
@@ -56,6 +99,9 @@ impl Inner {
             camera: flags.camera,
             join_sound: sounds.join,
             leave_sound: sounds.leave,
+            call_ms: channel
+                .and_then(|channel| self.elapsed(channel, Instant::now()))
+                .map(|t| u64::try_from(t.as_millis()).unwrap_or(u64::MAX)),
         }
     }
 
@@ -93,13 +139,13 @@ impl VoiceStates {
             }
             return events;
         }
-        if let Some(old) = inner.seats.remove(&user)
+        if let Some(old) = inner.unseat(user, Instant::now())
             && old.guild != guild
         {
             // No mesmo servidor, a entrada no canal novo já diz que saiu do antigo.
             events.push(inner.left(user, &old));
         }
-        inner.seats.insert(user, Seat { guild, channel, sid });
+        inner.seat(user, Seat { guild, channel, sid }, Instant::now());
         events.push(inner.state(user, guild, Some(channel)));
         events
     }
@@ -112,7 +158,7 @@ impl VoiceStates {
         if seat.channel != channel || !same_connection {
             return None;
         }
-        let seat = inner.seats.remove(&user)?;
+        let seat = inner.unseat(user, Instant::now())?;
         Some(inner.left(user, &seat))
     }
 
@@ -123,7 +169,7 @@ impl VoiceStates {
         if inner.seats.get(&user)?.sid.is_some() {
             return None;
         }
-        let seat = inner.seats.remove(&user)?;
+        let seat = inner.unseat(user, Instant::now())?;
         Some(inner.left(user, &seat))
     }
 
@@ -163,7 +209,7 @@ impl VoiceStates {
         users
             .into_iter()
             .filter_map(|user| {
-                let seat = inner.seats.remove(&user)?;
+                let seat = inner.unseat(user, Instant::now())?;
                 Some(inner.left(user, &seat))
             })
             .collect()
@@ -186,7 +232,7 @@ impl VoiceStates {
         if inner.seats.get(&user)?.guild != guild {
             return None;
         }
-        let seat = inner.seats.remove(&user)?;
+        let seat = inner.unseat(user, Instant::now())?;
         Some(inner.left(user, &seat))
     }
 }
@@ -218,6 +264,43 @@ mod tests {
         let left = v.leave(c, u, Some("PA_1")).unwrap();
         assert_eq!(left.channel_id, None);
         assert!(v.guild(g).is_empty());
+    }
+
+    #[test]
+    fn the_call_clock_runs_from_the_first_to_the_last() {
+        let (g, c, c2, u) = ids();
+        let other = UserId(Uuid::from_u128(200));
+        let seat = |channel| Seat { guild: g, channel, sid: None };
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut inner = Inner::default();
+        assert_eq!(inner.elapsed(c, at(0)), None, "canal vazio");
+
+        inner.seat(u, seat(c), at(0));
+        inner.seat(other, seat(c), at(60));
+        assert_eq!(inner.elapsed(c, at(90)), Some(Duration::from_secs(90)), "desde o primeiro");
+        inner.unseat(u, at(100));
+        inner.seat(u, seat(c2), at(200));
+        assert_eq!(inner.elapsed(c, at(200)), Some(Duration::from_secs(200)), "ainda tem alguém");
+        assert_eq!(inner.elapsed(c2, at(200)), Some(Duration::ZERO), "cada canal conta o seu");
+
+        // Todos caíram e um voltou dentro da tolerância: é a mesma chamada.
+        inner.unseat(other, at(300));
+        inner.seat(other, seat(c), at(319));
+        assert_eq!(inner.elapsed(c, at(400)), Some(Duration::from_secs(400)));
+        // Depois dela, é outra.
+        inner.unseat(other, at(400));
+        inner.seat(other, seat(c), at(420));
+        assert_eq!(inner.elapsed(c, at(430)), Some(Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn states_carry_the_call_time_only_in_a_channel() {
+        let (g, c, _, u) = ids();
+        let v = VoiceStates::new();
+        assert!(v.join(g, c, u, None)[0].call_ms.is_some_and(|ms| ms < 60_000));
+        assert!(v.guild(g)[0].call_ms.is_some());
+        assert_eq!(v.leave_declared(u).unwrap().call_ms, None);
     }
 
     #[test]

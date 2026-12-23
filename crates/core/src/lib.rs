@@ -6,6 +6,7 @@
 
 mod backoff;
 mod call;
+mod call_clock;
 mod input_mode;
 mod messages;
 mod typing;
@@ -14,6 +15,7 @@ mod voice_controls;
 
 pub use backoff::Backoff;
 pub use call::{CallError, CallPhase, CallState, RING_TIMEOUT_MS};
+pub use call_clock::CallClocks;
 pub use input_mode::{
     AutoThreshold, Gate, HANGOVER_MS, InputKind, InputMode, THRESHOLD_OFF_DB, level_db,
 };
