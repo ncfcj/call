@@ -7,6 +7,7 @@ pub(crate) mod friends;
 mod guilds;
 mod health;
 pub(crate) mod messages;
+mod reads;
 pub(crate) mod sounds;
 pub(crate) mod users;
 pub(crate) mod voice;
@@ -46,6 +47,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/refresh", post(auth::refresh))
         .route("/auth/logout", post(auth::logout))
         .route("/users/@me", get(users::me))
+        .route("/users/@me/reads", get(reads::list))
         .route("/users/@me/guilds", get(guilds::list_mine))
         .route("/users/@me/sounds", get(sounds::mine))
         .route(
@@ -90,6 +92,7 @@ pub fn router(state: AppState) -> Router {
         .route("/invites/{code}", post(guilds::join))
         .route("/channels/{id}", patch(channels::update).delete(channels::delete))
         .route("/channels/{id}/messages", get(messages::list).post(messages::create))
+        .route("/channels/{id}/read", put(reads::mark))
         .route(
             "/channels/{id}/restrictions",
             get(channels::get_restrictions).put(channels::put_restrictions),

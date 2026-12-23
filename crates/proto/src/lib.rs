@@ -28,7 +28,9 @@ pub use guild::{
 };
 pub use health::{HealthResponse, HealthStatus};
 pub use ids::{ChannelId, FlashId, GuildId, MessageId, SoundId, UserId};
-pub use message::{CreateMessageRequest, Message, MessageKind, MessagesQuery};
+pub use message::{
+    CreateMessageRequest, MarkReadRequest, Message, MessageKind, MessagesQuery, ReadState,
+};
 pub use sound::{MySound, MySounds, SoundKind, UserSounds};
 pub use voice::{VoiceState, VoiceTokenResponse};
 pub use ws::{ClientEvent, PresenceStatus, ServerEvent, WsQuery, WsTicketResponse};

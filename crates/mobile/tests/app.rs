@@ -273,6 +273,34 @@ async fn a_refused_session_goes_back_to_the_entrance_once(db: PgPool) {
 }
 
 #[sqlx::test(migrator = "MIGRATIONS")]
+async fn reading_on_one_device_clears_the_other(db: PgPool) {
+    let server = Server::start(db).await;
+    let ana = Device::registered(&server, "ana").await;
+    let bia = Device::registered(&server, "bia").await;
+    let channel = ana.befriend(&bia).await;
+    bia.app.send(&channel, "uma".into()).unwrap();
+    ana.until("receber", |a| a.home().unwrap().pending == 1).await;
+
+    // Um celular novo na conta: a não lida aparece nele também, vinda do servidor.
+    ana.app.show_chat(Some(channel.clone()));
+    let pc = server.desktop("ana").await;
+    let marks = || async { pc.reads().await.unwrap().remove(0) };
+    while marks().await.read.is_none() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    ana.app.show_chat(None);
+    bia.app.send(&channel, "duas".into()).unwrap();
+    ana.until("a segunda", |a| a.home().unwrap().pending == 1).await;
+    let new = Device::new(&server);
+    new.app.login("login_ana".into(), PASSWORD.clone()).await.unwrap();
+    new.until("a mesma conta", |a| a.home().is_some_and(|h| h.pending == 1)).await;
+
+    new.app.show_chat(Some(channel));
+    ana.until("ler no outro", |a| a.home().unwrap().pending == 0).await;
+    assert_eq!(marks().await.unread, None);
+}
+
+#[sqlx::test(migrator = "MIGRATIONS")]
 async fn friends_talk_and_see_what_is_unread(db: PgPool) {
     let server = Server::start(db).await;
     let ana = Device::registered(&server, "ana").await;

@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.29.0
+
+- As mensagens não lidas valem para todos os seus aparelhos: o que você lê num PC ou no celular deixa de aparecer como novo nos outros. Os canais de servidor também mostram o que chegou com o app fechado.
+
 ## 0.28.0
 
 - Um som curto toca quando chega mensagem nova, privada ou de um canal, se você não estiver com a conversa aberta na tela. Dá para desligar cada um em Configurações > Notificações. O aviso de não lida aparece também nos servidores que você ainda não abriu.

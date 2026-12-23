@@ -151,7 +151,13 @@ impl Core {
         if session.ended.load(SeqCst) {
             return;
         }
-        let effects = f(&mut lock(&session.state));
+        let effects = {
+            let mut state = lock(&session.state);
+            let mut effects = f(&mut state);
+            let read = state.marks.take_untold();
+            effects.extend(read.into_iter().map(|(channel, m)| Effect::Read(channel, m)));
+            effects
+        };
         session.unsaved.notify_one();
         self.watcher.changed();
         for effect in effects {
@@ -198,6 +204,18 @@ impl Core {
                 });
             }),
             Effect::Dms => api.dms().await.map(|r| self.update(&session, |s| s.set_dms(r))),
+            Effect::Reads => match api.reads().await {
+                Ok(reads) => Ok(Some(reads)),
+                Err(ApiError::Api { status: 404, .. } | ApiError::Status(404)) => Ok(None),
+                Err(err) => Err(err),
+            }
+            .map(|reads| {
+                self.update(&session, |s| {
+                    s.set_reads(reads.as_deref());
+                    Vec::new()
+                });
+            }),
+            Effect::Read(channel, message) => api.mark_read(channel, message).await,
             Effect::Latest(channel) => {
                 self.messages(&session, channel, Page::Latest, MessagesQuery::default()).await
             }

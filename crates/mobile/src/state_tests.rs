@@ -8,7 +8,7 @@ fn talking() -> State {
     state.relate(friend(ANA, true));
     state.set_dms(vec![dm(20, ANA, Some(5))]);
     state.page(cid(20), Page::Latest, vec![msg(4, 20, ME), msg(5, 20, ANA)]);
-    state.read.insert(cid(20), mid(5));
+    state.marks.saw(cid(20), Some(mid(5)));
     state
 }
 
@@ -148,9 +148,9 @@ fn a_message_from_a_friend_counts_as_unread_until_the_chat_is_on_screen() {
 #[test]
 fn reading_never_goes_back() {
     let mut state = talking();
-    state.read.insert(cid(20), mid(9));
+    state.marks.saw(cid(20), Some(mid(9)));
     state.open(Some(cid(20)));
-    assert_eq!(state.read[&cid(20)], mid(9));
+    assert_eq!(state.marks.last_read(cid(20)), Some(mid(9)));
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn a_chat_not_on_the_phone_yet_is_fetched() {
     let mut state = signed_in();
     assert_eq!(
         state.set_dms(vec![dm(20, ANA, Some(5)), dm(21, BIA, None)]),
-        [Effect::Latest(cid(20))]
+        [Effect::Latest(cid(20)), Effect::Reads]
     );
     let effects = state.apply(ServerEvent::MessageCreate(msg(6, 20, ANA)), at(6));
     assert_eq!(effects, [Effect::Latest(cid(20))]);
@@ -168,15 +168,51 @@ fn a_chat_not_on_the_phone_yet_is_fetched() {
 }
 
 #[test]
-fn a_new_phone_starts_with_everything_read() {
+fn a_new_phone_starts_with_everything_read_when_nobody_knows() {
     let mut state = State { synced: false, ..signed_in() };
     state.set_dms(vec![dm(20, ANA, Some(5)), dm(21, BIA, None)]);
     state.page(cid(20), Page::Latest, vec![msg(4, 20, ANA), msg(5, 20, ANA)]);
+    assert_eq!(unread(&state), 0, "ainda não se sabe");
+    state.set_reads(None);
     assert_eq!(unread(&state), 0);
     // Da segunda vez em diante, o que chegou com o app fechado é novidade.
     state.set_dms(vec![dm(20, ANA, Some(5)), dm(21, BIA, Some(8))]);
     state.page(cid(21), Page::Latest, vec![msg(8, 21, BIA)]);
     assert_eq!(unread(&state), 1);
+}
+
+#[test]
+fn a_new_phone_learns_from_the_server_what_is_unread() {
+    let mut state = State { synced: false, ..signed_in() };
+    state.set_dms(vec![dm(20, ANA, Some(5)), dm(21, BIA, Some(8)), dm(22, 9, None)]);
+    state.page(cid(20), Page::Latest, vec![msg(4, 20, ANA), msg(5, 20, ANA)]);
+    state.page(cid(21), Page::Latest, vec![msg(8, 21, BIA)]);
+    let reads = |read: Option<u128>| {
+        [(20, read, Some(5)), (21, None, Some(8)), (22, None, None)].map(|(c, read, unread)| {
+            ReadState { channel_id: cid(c), read: read.map(mid), unread: unread.map(mid) }
+        })
+    };
+    state.set_reads(Some(&reads(Some(4))));
+    let counts = |s: &State| s.home().unwrap().conversations.iter().map(|c| c.unread).collect();
+    let now: Vec<u32> = counts(&state);
+    assert_eq!(now, [0, 1], "a da Bia, que nenhum aparelho marcou, não é novidade");
+    assert_eq!(state.marks.take_untold(), [(cid(21), mid(8))]);
+
+    state.open(Some(cid(20)));
+    assert_eq!(state.marks.take_untold(), [(cid(20), mid(5))]);
+    // Perdido o aviso, a conexão seguinte o repete.
+    state.set_reads(Some(&reads(Some(4))));
+    assert_eq!(state.marks.take_untold(), [(cid(20), mid(5)), (cid(21), mid(8))]);
+}
+
+#[test]
+fn reading_elsewhere_clears_it_here() {
+    let mut state = talking();
+    state.apply(ServerEvent::MessageCreate(msg(6, 20, ANA)), at(6));
+    assert_eq!(unread(&state), 1);
+    let read = ServerEvent::ReadUpdate { channel_id: cid(20), message_id: mid(6) };
+    assert!(state.apply(read, at(7)).is_empty());
+    assert_eq!(unread(&state), 0);
 }
 
 #[test]
@@ -216,7 +252,6 @@ fn catching_up_goes_on_until_a_page_comes_short() {
     assert_eq!(effects, [Effect::After(cid(20), mid(105))]);
     assert!(state.page(cid(20), Page::After, page(106, 99)).is_empty());
     assert_eq!(unread(&state), 199);
-    assert!(state.unread.is_empty(), "conversa privada conta mensagens, não o ponto do canal");
 }
 
 #[test]
@@ -233,7 +268,7 @@ fn a_channel_gets_a_dot_for_news_from_others() {
     assert!(dot(&state));
     state.open(Some(cid(10)));
     assert!(!dot(&state));
-    assert!(!state.read.contains_key(&cid(10)));
+    assert_eq!(state.marks.last_read(cid(10)), Some(mid(6)));
     state.open(None);
 
     state.page(cid(10), Page::Latest, vec![msg(6, 10, ANA)]);
@@ -320,7 +355,7 @@ fn a_sent_message_goes_from_sending_to_delivered() {
     let deliveries: Vec<_> = chat.messages.iter().map(|m| m.delivery).collect();
     assert_eq!(deliveries, [Delivery::Sent, Delivery::Sent, Delivery::Sent, Delivery::Sending]);
     assert_eq!(state.dms[0].last_message_id, Some(mid(10)));
-    assert_eq!(state.read[&cid(20)], mid(10));
+    assert_eq!(state.marks.last_read(cid(20)), Some(mid(10)));
     assert_eq!(state.outbox, [other]);
 }
 
@@ -493,7 +528,7 @@ fn messages_show_who_wrote_them_once_per_group() {
 fn a_new_guild_is_followed_and_a_lost_one_leaves_nothing_behind() {
     let mut state = in_guild();
     state.page(cid(10), Page::Latest, vec![msg(5, 10, ANA)]);
-    state.unread.insert(cid(10));
+    state.marks.arrived(cid(10), mid(5));
     state.draft(cid(10), "oi".into(), at(0));
     state.enqueue(cid(10), "oi".into(), at(0));
     let kept = state.enqueue(cid(20), "oi".into(), at(0));
@@ -506,7 +541,7 @@ fn a_new_guild_is_followed_and_a_lost_one_leaves_nothing_behind() {
     state.set_guilds(vec![guild(2, ME)]);
     assert!(state.guild_page(gid(1)).is_none());
     assert!(!state.channels.contains_key(&gid(1)) && !state.members.contains_key(&gid(1)));
-    assert!(state.logs.is_empty() && state.unread.is_empty() && state.drafts.is_empty());
+    assert!(state.logs.is_empty() && !state.marks.is_unread(cid(10)) && state.drafts.is_empty());
     assert_eq!(state.outbox, [kept]);
 }
 
@@ -681,5 +716,5 @@ fn a_message_from_a_chat_never_seen_reloads_the_chats_and_marks_no_channel() {
         [Effect::Dms],
         "é uma conversa nova, e não um canal"
     );
-    assert!(state.unread.is_empty());
+    assert!(!state.home().unwrap().guilds[0].unread);
 }
