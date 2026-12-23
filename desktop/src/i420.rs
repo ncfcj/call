@@ -20,13 +20,6 @@ impl std::fmt::Debug for I420 {
 }
 
 impl I420 {
-    /// Um quadro preto de `width` x `height`.
-    pub fn new(width: u32, height: u32) -> Self {
-        let mut i420 = Self::default();
-        i420.resize(width, height);
-        i420
-    }
-
     /// Muda o tamanho, reaproveitando os buffers (o conteúdo fica indefinido).
     pub fn resize(&mut self, width: u32, height: u32) {
         let (cw, ch) = (width.div_ceil(2) as usize, height.div_ceil(2) as usize);
@@ -48,10 +41,6 @@ impl I420 {
     /// A largura das linhas do U e do V.
     pub fn chroma_width(&self) -> u32 {
         self.width.div_ceil(2)
-    }
-
-    pub fn chroma_height(&self) -> u32 {
-        self.height.div_ceil(2)
     }
 
     pub fn y(&self) -> &[u8] {
@@ -144,21 +133,6 @@ impl I420 {
         true
     }
 
-    /// Reduzido (ou do mesmo tamanho) para `width` x `height`, ponto a ponto com a média de uma
-    /// janela 2x2 da origem: barato e sem serrilhado forte, para a prévia e as miniaturas.
-    pub fn scaled(&self, width: u32, height: u32) -> Self {
-        if (width, height) == (self.width, self.height) {
-            return self.clone();
-        }
-        let mut out = Self::new(width, height);
-        scale_plane(&self.y, (self.width, self.height), &mut out.y, (width, height));
-        let (cw, ch) = (out.chroma_width(), out.chroma_height());
-        let from = (self.chroma_width(), self.chroma_height());
-        scale_plane(&self.u, from, &mut out.u, (cw, ch));
-        scale_plane(&self.v, from, &mut out.v, (cw, ch));
-        out
-    }
-
     /// Espelhado na horizontal: a sua câmera aparece para você como num espelho (para os outros,
     /// ela vai normal).
     pub fn mirrored(&self) -> Self {
@@ -197,34 +171,15 @@ impl I420 {
     }
 }
 
-/// Um plano `from` em `to`, cada ponto com a média de até 2x2 pontos em volta do lugar dele na
-/// origem.
-fn scale_plane(src: &[u8], (sw, sh): (u32, u32), dst: &mut [u8], (dw, dh): (u32, u32)) {
-    if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
-        return;
-    }
-    let (sw, sh, dw, dh) = (sw as usize, sh as usize, dw as usize, dh as usize);
-    for row in 0..dh {
-        let sy = (row * sh) / dh;
-        let sy2 = (sy + 1).min(sh - 1);
-        for col in 0..dw {
-            let sx = (col * sw) / dw;
-            let sx2 = (sx + 1).min(sw - 1);
-            let sum = u16::from(src[sy * sw + sx])
-                + u16::from(src[sy * sw + sx2])
-                + u16::from(src[sy2 * sw + sx])
-                + u16::from(src[sy2 * sw + sx2]);
-            #[allow(clippy::cast_possible_truncation)] // a média de 4 bytes cabe num byte
-            {
-                dst[row * dw + col] = ((sum + 2) / 4) as u8;
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::I420;
+
+    fn sized(width: u32, height: u32) -> I420 {
+        let mut i420 = I420::default();
+        i420.resize(width, height);
+        i420
+    }
 
     #[test]
     fn nv12_becomes_i420_with_the_chroma_split() {
@@ -247,7 +202,7 @@ mod tests {
 
     #[test]
     fn mirror_flips_each_row_of_each_plane() {
-        let mut i420 = I420::new(4, 2);
+        let mut i420 = sized(4, 2);
         {
             let (y, u, v) = i420.planes_mut();
             y.copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
@@ -262,26 +217,8 @@ mod tests {
     }
 
     #[test]
-    fn scaling_keeps_flat_colors_and_the_sizes() {
-        let mut i420 = I420::new(64, 36);
-        {
-            let (y, u, v) = i420.planes_mut();
-            y.fill(200);
-            u.fill(90);
-            v.fill(160);
-        }
-        let small = i420.scaled(16, 10);
-        assert_eq!((small.width(), small.height()), (16, 10));
-        assert_eq!(small.y().len(), 160);
-        assert_eq!(small.u().len(), 8 * 5);
-        assert!(small.y().iter().all(|p| *p == 200));
-        assert!(small.u().iter().all(|p| *p == 90) && small.v().iter().all(|p| *p == 160));
-        assert!(small.quadro().is_some(), "o codificador aceita o quadro");
-    }
-
-    #[test]
     fn white_and_black_become_rgba() {
-        let mut i420 = I420::new(2, 2);
+        let mut i420 = sized(2, 2);
         i420.planes_mut().0.copy_from_slice(&[235, 16, 235, 16]);
         let rgba = i420.to_rgba();
         assert_eq!(&rgba[..4], &[255, 255, 255, 255]);

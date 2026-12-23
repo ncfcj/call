@@ -1,5 +1,5 @@
 //! Compartilhamento de tela (`.scratch/compartilhamento-de-tela`). A captura é a do Windows
-//! Graphics Capture ([`crate::capture`]), numa thread que pede um quadro a cada 1/fps s, já
+//! Graphics Capture ([`crate::capture`]), numa thread que acorda quando a tela muda, com o quadro já
 //! reduzido na GPU para o tamanho de envio, e o entrega ao [`crate::nexus_screen`], que o
 //! codifica em H.264 na mesma thread (sem fila no meio) e manda pelo Nexus. O som de uma janela
 //! vem do `loopback`. Quem assiste recebe sempre o que o host envia e desenha os quadros com o
@@ -22,6 +22,7 @@ use crate::{
     i420::I420,
     latency::Shots,
     loopback, nexus_screen,
+    pace::Pace,
     video::{Frame, Tap},
 };
 
@@ -151,11 +152,12 @@ fn snapshot(source: &Source) -> Option<image::Handle> {
     let mut i420 = I420::default();
     // O primeiro quadro demora um pouco; uma janela minimizada não manda nenhum.
     for _ in 0..20 {
-        if matches!(capturer.grab(size, &mut i420).ok()?, Grab::New(_)) {
+        if matches!(capturer.grab(size).ok()?, Grab::New(_)) {
+            capturer.read(&mut i420).ok()?;
             let rgba = i420.to_rgba();
             return Some(image::Handle::from_rgba(i420.width(), i420.height(), rgba));
         }
-        std::thread::sleep(Duration::from_millis(25));
+        capturer.wait(Duration::from_millis(25));
     }
     None
 }
@@ -226,32 +228,42 @@ struct Sink {
     sender: Box<nexus_screen::Sender>,
     preview: Tap,
     last_preview: Option<Instant>,
+    /// Lê o quadro direto da placa (`CALL_CODIFICADOR=memoria` desliga, para comparar).
+    direct: bool,
+    /// O quadro na memória, quando o codificador não o lê da placa.
+    frame: I420,
 }
 
 impl Sink {
-    /// Codifica e manda o quadro que apareceu na tela em `captured`.
-    fn push(&mut self, i420: &I420, captured: Instant) {
-        match i420.quadro() {
-            Some(quadro) => {
-                self.sender.send(&quadro, captured);
+    /// Codifica e manda o último quadro do `capturer`, que estava na tela em `captured`.
+    fn push(&mut self, capturer: &mut Capturer, size: (u32, u32), captured: Instant) {
+        let texture = capturer.texture().filter(|_| self.direct).cloned();
+        let frame = &mut self.frame;
+        self.sender.send_texture(texture.as_ref(), captured, || match capturer.read(frame) {
+            Ok(()) => frame.quadro(),
+            Err(err) => {
+                log::debug!("tela: quadro recusado ({err})");
+                None
             }
-            None => log::debug!("tela: quadro recusado"),
-        }
+        });
         // A prévia, no ritmo dela e só com alguém olhando.
         let now = Instant::now();
         if self.preview.wanted()
             && self.last_preview.is_none_or(|t| now.duration_since(t) >= PREVIEW_GAP)
         {
             self.last_preview = Some(now);
-            let (w, h) = fit(i420.width(), i420.height(), PREVIEW);
-            let _ = self.preview.put(Frame::Own(i420.scaled(w, h)));
+            let mut small = I420::default();
+            match capturer.read_small(fit(size.0, size.1, PREVIEW), &mut small) {
+                Ok(()) => drop(self.preview.put(Frame::Own(small))),
+                Err(err) => log::debug!("tela: sem a prévia ({err})"),
+            }
         }
     }
 }
 
-/// A thread da captura: mede a fonte, cria o destino (`sink`) do tamanho que cabe nela e pede um
-/// quadro a cada 1/fps s até mandarem parar ou a fonte sumir (janela fechada). Uma janela que muda
-/// de tamanho continua cabendo no mesmo envio.
+/// A thread da captura: mede a fonte, cria o destino (`sink`) do tamanho que cabe nela e manda cada
+/// quadro assim que a tela muda, no máximo 1 a cada 1/fps s ([`Pace`]), até mandarem parar ou a
+/// fonte sumir (janela fechada). Uma janela que muda de tamanho continua cabendo no mesmo envio.
 fn capture(
     source: &Source,
     quality: Quality,
@@ -259,6 +271,7 @@ fn capture(
     ready: &mpsc::Sender<Ready>,
     sink: impl FnOnce((u32, u32)) -> Result<Sink, String>,
 ) {
+    crate::capture::hurry();
     let mut capturer = match Capturer::open(source.id, source.window, true) {
         Ok(capturer) => capturer,
         Err(err) => {
@@ -276,44 +289,54 @@ fn capture(
         }
     };
     let _ = ready.send(Ok(source_size));
-    let step = Duration::from_secs(1) / quality.fps;
-    let mut next = Instant::now();
-    let mut tick = 0;
-    let mut frame = I420::default();
+    let mut pace = Pace::new(quality.fps, Instant::now());
+    let mut checked = Instant::now();
     let mut has_frame = false;
     while !stop.load(Ordering::Relaxed) {
-        // A fonte muda de tamanho (janela redimensionada): o envio acompanha, sem passar do
-        // máximo da qualidade.
-        let out = capturer.source_size().map_or(max, |s| fit_source(s, max));
-        match capturer.grab(out, &mut frame) {
-            Ok(Grab::New(captured)) => {
-                has_frame = true;
-                sink.push(&frame, captured);
-            }
-            // Tela parada: o quadro de antes vai de novo, no ritmo do fps (quem entra no meio e o
-            // pedido de quadro-chave precisam de quadro chegando). Ele ainda é o que está na
-            // tela: a hora é a de agora.
-            Ok(Grab::Same) if has_frame => sink.push(&frame, Instant::now()),
-            Ok(_) => {}
-            Err(err) => {
-                log::info!("tela: a captura acabou ({err})");
+        // Confere uma vez por segundo se a janela ainda existe.
+        if source.window && checked.elapsed() >= Duration::from_secs(1) {
+            checked = Instant::now();
+            if !loopback::window_alive(source.id) {
+                log::info!("tela: a janela fechou");
                 stop.store(true, Ordering::Relaxed);
                 break;
             }
         }
-        // No ritmo do fps, descontando o tempo da captura (a 60 fps ele pesa).
-        next += step;
-        let now = Instant::now();
-        if next > now {
-            std::thread::sleep(next - now);
-        } else {
-            next = now;
+        // Acorda quando a tela muda ou na hora de repetir a imagem, e a cada passo para ver se
+        // alguém pediu um quadro-chave ou mandou parar.
+        let left = pace.repeat_at().saturating_duration_since(Instant::now());
+        let changed = capturer.wait(left.min(pace.step()));
+        if changed {
+            // Mudou antes da vez (um monitor mais rápido que o fps): sai na hora dela, com o mais
+            // novo que houver até lá.
+            std::thread::sleep(pace.open_at().saturating_duration_since(Instant::now()));
+        } else if Instant::now() < pace.repeat_at() && !sink.sender.key_wanted() {
+            continue;
         }
-        // Confere uma vez por segundo se a janela ainda existe.
-        tick += 1;
-        if source.window && tick % quality.fps == 0 && !loopback::window_alive(source.id) {
-            log::info!("tela: a janela fechou");
-            stop.store(true, Ordering::Relaxed);
+        // A fonte muda de tamanho (janela redimensionada): o envio acompanha, sem passar do
+        // máximo da qualidade.
+        let out = capturer.source_size().map_or(max, |s| fit_source(s, max));
+        let now = Instant::now();
+        match capturer.grab(out) {
+            Ok(Grab::New(captured)) => {
+                has_frame = true;
+                pace.sent(now, true);
+                sink.push(&mut capturer, out, captured);
+            }
+            // O aviso era de um quadro que já foi junto com o de antes.
+            Ok(Grab::Same) if changed => {}
+            // Tela parada: o quadro de antes vai de novo (quem entra no meio e o pedido de
+            // quadro-chave precisam de quadro chegando). Ele ainda é o que está na tela: a hora é a
+            // de agora.
+            Ok(Grab::Same) if has_frame => {
+                pace.sent(now, false);
+                sink.push(&mut capturer, out, now);
+            }
+            Ok(Grab::Same | Grab::Nothing) => {}
+            Err(err) => {
+                log::info!("tela: a captura acabou ({err})");
+                stop.store(true, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -357,7 +380,13 @@ pub async fn start_nexus(
                     bitrate(max, quality.fps),
                     quality.fps,
                 )?;
-                Ok(Sink { sender: Box::new(sender), preview, last_preview: None })
+                Ok(Sink {
+                    sender: Box::new(sender),
+                    preview,
+                    last_preview: None,
+                    direct: std::env::var("CALL_CODIFICADOR").as_deref() != Ok("memoria"),
+                    frame: I420::default(),
+                })
             };
             capture(&source, quality, &stop, &ready_tx, sink);
             on_end();

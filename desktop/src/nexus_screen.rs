@@ -19,8 +19,8 @@ use std::{
 
 use nexus_cliente::{Banda, Espectador, Filmadora, ParticipanteId, Projetor, Relogio};
 use nexus_video::{
-    Ajustes, Codificador, CodificadorAutomatico, Decodificador, DecodificadorAutomatico, Erro,
-    Imagem, Quadro, Uso, e_dispensavel, e_quadro_chave,
+    Ajustes, Codificado, Codificador, CodificadorAutomatico, Decodificador,
+    DecodificadorAutomatico, Erro, Imagem, Quadro, Textura, Uso, e_dispensavel, e_quadro_chave,
 };
 
 use crate::{
@@ -366,6 +366,37 @@ impl Sender {
     /// o quadro não saiu: a rede está cheia, ou o codificador o pulou para não passar da taxa ou o
     /// recusou.
     pub fn send(&mut self, frame: &Quadro<'_>, captured: Instant) -> bool {
+        self.send_with(captured, |encoder, out| encoder.codificar(frame, out))
+    }
+
+    /// O mesmo que o [`Self::send`], com um quadro que está na placa de vídeo (`texture`). `read` o
+    /// traz para a memória, e só é chamado se o codificador não lê da placa.
+    pub fn send_texture<'a>(
+        &mut self,
+        texture: Option<&Textura>,
+        captured: Instant,
+        read: impl FnOnce() -> Option<Quadro<'a>>,
+    ) -> bool {
+        self.send_with(captured, |encoder, out| {
+            let direct = texture.map_or(Err(Erro::SemPlaca), |t| encoder.codificar_textura(t, out));
+            if !matches!(direct, Err(Erro::SemPlaca)) {
+                return direct;
+            }
+            let frame = read().ok_or(Erro::QuadroInvalido("sem o quadro na memória"))?;
+            encoder.codificar(&frame, out)
+        })
+    }
+
+    /// Alguém espera um quadro-chave.
+    pub fn key_wanted(&self) -> bool {
+        self.keyframe.load(Ordering::Relaxed)
+    }
+
+    fn send_with(
+        &mut self,
+        captured: Instant,
+        encode: impl FnOnce(&mut CodificadorAutomatico, &mut Vec<u8>) -> Result<Codificado, Erro>,
+    ) -> bool {
         // Mais um quadro na fila só chegaria atrasado. O próximo sai com a imagem mais nova.
         if self.budget.cheia() {
             return false;
@@ -383,15 +414,18 @@ impl Sender {
             self.encoder.pedir_quadro_chave();
         }
         let began = Instant::now();
-        let result = self.encoder.codificar(frame, &mut self.out);
+        let result = encode(&mut self.encoder, &mut self.out);
         let mut packet = Vec::with_capacity(self.out.len() + 64);
         if let (Out::Screen(_, shots), Ok(coded)) = (&mut self.out_to, &result) {
             shots.stamp(captured, began, *coded, self.out.is_empty(), &mut packet);
         }
         if let Some(err) = self.encoder.falha_do_hardware() {
-            log::warn!(
-                "vídeo novo: o codificador por hardware falhou ({err}); seguindo no OpenH264"
-            );
+            let on = if self.encoder.usando_hardware() {
+                "nele mesmo, com o quadro vindo da memória"
+            } else {
+                "no OpenH264"
+            };
+            log::warn!("vídeo novo: o codificador por hardware falhou ({err}); seguindo {on}");
         }
         match result {
             // Vazio: o codificador pulou o quadro para não passar da taxa.
