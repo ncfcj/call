@@ -70,7 +70,12 @@ confere "/health de novo em até 60 s" 'espera_saude 60'
 confere "os dois com restart unless-stopped" \
     '[[ $(docker inspect -f "{{.HostConfig.RestartPolicy.Name}}" call-teste-db-1 call-teste-server-1 | sort -u) == unless-stopped ]]'
 
-echo "5. atualizar.sh com uma imagem quebrada volta para a anterior"
+echo "5. atualizar.sh com uma imagem quebrada, que já mudou o banco, volta para a anterior"
+# O que uma versão nova deixa no banco antes de falhar: uma migration que a anterior não conhece.
+dc exec -T db psql -q -U postgres -d call -c "insert into _sqlx_migrations
+    (version, description, success, checksum, execution_time) values (99990101000000, 'nova', true, '', 1)"
+confere "o banco tem uma migration a mais" \
+    '[[ $(dc exec -T db psql -U postgres -d call -tAc "select max(version) from _sqlx_migrations") == 99990101000000 ]]'
 boa=$(docker image inspect -f '{{.Id}}' "$CALL_IMAGEM:atual")
 cat >"$tmp/quebrada.yaml" <<YAML
 services:
