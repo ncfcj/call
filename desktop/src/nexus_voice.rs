@@ -33,8 +33,8 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use nexus_cliente::{
-    Aviso, Banda, Cliente, Espectador, Falante, Filmadora, Opcoes, Participante, ParticipanteId,
-    Projetor, Relogio, TipoDePublicacao,
+    Aviso, Banda, Cliente, Controlador, Espectador, Falante, Filmadora, Opcoes, Participante,
+    ParticipanteId, Projetor, Relogio, TipoDePublicacao,
 };
 use proto::ChannelId;
 use rubato::{Fft, FixedSync, Resampler as _};
@@ -43,6 +43,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::{
     mic_cleaner::{Cleaner, FarEnd},
     nexus_screen::Watcher,
+    remote::{self, Grant, Guest, Host, News},
     voice::{Event, Prefs, stream_volume_key},
 };
 
@@ -85,6 +86,8 @@ const MAX_QUEUE: usize = FRAME * 15;
 const SPEAKING_DB: f32 = -45.0;
 /// Quanto tempo depois do último trecho alto a pessoa ainda conta como falando.
 const SPEAKING_HOLD: Duration = Duration::from_millis(400);
+/// De quanto em quanto tempo rever quem está falando: o anel acende junto com a voz.
+const SPEAKING_TICK: Duration = Duration::from_millis(50);
 
 /// O limiar da porta do microfone em dB (pelo `voice::set_input_mode`).
 static THRESHOLD_DB: AtomicI16 = AtomicI16::new(i16::MIN);
@@ -104,6 +107,8 @@ pub fn mic_level_db() -> f32 {
 #[derive(Default)]
 struct Shared {
     mic_open: AtomicBool,
+    /// A sua voz saiu alta desde a última olhada da tarefa da sala: o seu anel verde.
+    my_voice: AtomicBool,
     /// A sala já aceita a voz (o Nexus abriu a faixa): antes disso, nada é codificado.
     can_speak: AtomicBool,
     deafened: AtomicBool,
@@ -118,6 +123,10 @@ struct Shared {
     cameras: Mutex<HashMap<ParticipanteId, Watcher>>,
     /// A sua câmera: a captura manda o próximo quadro como chave.
     camera_keyframe: Arc<AtomicBool>,
+    /// Alguém controla o seu computador: a faixa, o atalho e quem mexe no mouse.
+    host: Mutex<Option<Host>>,
+    /// Você controla o computador de alguém.
+    guest: Mutex<Option<Arc<Guest>>>,
     /// O que sai na caixa de som, para o cancelamento de eco.
     far: FarEnd,
 }
@@ -303,6 +312,79 @@ impl Room {
         list
     }
 
+    /// Diz à sala se a sua tela no ar pode ser controlada.
+    pub fn set_controllable(&self, on: bool) {
+        self.with_client(|c| c.controle_disponivel(on));
+    }
+
+    pub fn ask_control(&self, host: ParticipanteId) {
+        self.with_client(|c| c.pedir_controle(host));
+    }
+
+    /// Deixa de controlar o computador de `host`, ou desiste do pedido.
+    pub fn release_control(&self, host: ParticipanteId) {
+        self.shared.guest.lock().ok().and_then(|mut g| g.take());
+        self.with_client(|c| c.largar_controle(host));
+    }
+
+    pub fn offer_control(&self, guest: ParticipanteId) {
+        self.with_client(|c| c.oferecer_controle(guest));
+    }
+
+    pub fn refuse_control(&self, guest: ParticipanteId) {
+        self.with_client(|c| c.responder_controle(guest, false));
+    }
+
+    /// Deixa `guest` controlar o `monitor` compartilhado. O corte abre antes de a permissão
+    /// sair: se ele falhar, o pedido é recusado. Espera a faixa abrir: não chame na thread da
+    /// janela.
+    pub fn allow_control(self: &Arc<Self>, grant: &Grant) -> Result<(), String> {
+        let guest = grant.guest;
+        let room = Arc::downgrade(self);
+        let on_cut = move || {
+            if let Some(room) = room.upgrade() {
+                room.take_back();
+            }
+        };
+        match Host::grant(grant, on_cut) {
+            Ok(host) => {
+                if let Ok(mut slot) = self.shared.host.lock() {
+                    *slot = Some(host);
+                }
+                self.with_client(|c| c.responder_controle(guest, true));
+                Ok(())
+            }
+            Err(err) => {
+                self.refuse_control(guest);
+                Err(err)
+            }
+        }
+    }
+
+    /// Tira o controle do seu computador de quem o tiver.
+    pub fn take_back(&self) {
+        self.shared.end_host(None);
+        self.with_client(Cliente::retomar_controle);
+    }
+
+    /// O pedido de `guest` acabou enquanto a faixa abria: fecha a faixa.
+    pub fn forget_guest(&self, guest: ParticipanteId) {
+        self.shared.end_host(Some(guest));
+    }
+
+    /// Quem leva o seu mouse ao computador que você controla.
+    pub fn guest(&self) -> Option<Arc<Guest>> {
+        self.shared.guest.lock().ok()?.clone()
+    }
+
+    fn with_client(&self, act: impl FnOnce(&Cliente)) {
+        if let Ok(client) = self.client.lock()
+            && let Some(client) = client.as_ref()
+        {
+            act(client);
+        }
+    }
+
     fn espectador(&self) -> Option<Espectador> {
         Some(self.client.lock().ok()?.as_ref()?.espectador())
     }
@@ -330,6 +412,7 @@ impl Room {
     }
 
     pub async fn close(&self) {
+        self.shared.end_control();
         self.audio.lock().ok().and_then(|mut a| a.take());
         let client = self.client.lock().ok().and_then(|mut c| c.take());
         if let Some(client) = client {
@@ -338,8 +421,27 @@ impl Room {
     }
 }
 
+impl Shared {
+    /// Ninguém mais mexe no seu mouse (ou só `guest` deixa de mexer), e a faixa fecha.
+    fn end_host(&self, guest: Option<ParticipanteId>) {
+        let ended = self
+            .host
+            .lock()
+            .ok()
+            .and_then(|mut host| host.take_if(|h| guest.is_none_or(|g| h.guest == g)));
+        drop(ended);
+    }
+
+    /// Os dois lados do controle acabam: a sala fechou.
+    fn end_control(&self) {
+        self.end_host(None);
+        self.guest.lock().ok().and_then(|mut g| g.take());
+    }
+}
+
 impl Drop for Room {
     fn drop(&mut self) {
+        self.shared.end_control();
         LEVEL.store(-10_000, Ordering::Relaxed);
     }
 }
@@ -363,7 +465,7 @@ pub async fn connect(
         recebe_camera: true,
         // Só a tela que você assiste desce: o [`Room::watch`] avisa o Nexus de qual é.
         escolhe_telas: true,
-        controle: false,
+        controle: true,
     };
     let (client, avisos) = tokio::time::timeout(Duration::from_secs(20), Cliente::entrar(options))
         .await
@@ -374,7 +476,8 @@ pub async fn connect(
     let audio = start_audio(&prefs, shared.clone(), client.falante())?;
     let (events_tx, events) = unbounded_channel();
     let (uplink_tx, uplink) = tokio::sync::watch::channel(false);
-    tokio::spawn(run(avisos, shared.clone(), events_tx, uplink_tx));
+    let controlador = client.controlador();
+    tokio::spawn(run(identity.clone(), avisos, shared.clone(), events_tx, uplink_tx, controlador));
     log::info!("voz nova: na sala");
     Ok(Room {
         me: (identity, name),
@@ -388,29 +491,53 @@ pub async fn connect(
     })
 }
 
+/// Você passou a controlar `host`: o mouse sai por `controlador`, no ritmo do [`Guest::tick`].
+fn start_guest(host: ParticipanteId, controlador: Controlador) -> Arc<Guest> {
+    let guest = Arc::new(Guest::new(host, Box::new(move |acao| controlador.agir(acao))));
+    let weak = Arc::downgrade(&guest);
+    // Abrir o gancho espera a thread dele: fora da tarefa da sala, que leva a voz.
+    let keys = guest.clone();
+    tokio::task::spawn_blocking(move || keys.listen_keys());
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(remote::MOVE_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let Some(guest) = weak.upgrade() else { break };
+            guest.tick(Instant::now());
+        }
+    });
+    guest
+}
+
 /// A tarefa da sala: quem entra e sai, a voz que chega e quem está falando.
 async fn run(
+    identity: String,
     mut avisos: UnboundedReceiver<Aviso>,
     shared: Arc<Shared>,
     events: UnboundedSender<Event>,
     uplink: tokio::sync::watch::Sender<bool>,
+    controlador: Controlador,
 ) {
+    let mut me = ParticipanteId(0);
     let mut incoming: HashMap<ParticipanteId, Incoming> = HashMap::new();
     let mut screen_sound: HashMap<ParticipanteId, Incoming> = HashMap::new();
     let mut loud: HashMap<ParticipanteId, Instant> = HashMap::new();
+    let mut my_loud: Option<Instant> = None;
     let mut speaking: HashSet<String> = HashSet::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(200));
+    let mut tick = tokio::time::interval(SPEAKING_TICK);
     loop {
         let aviso = tokio::select! {
             aviso = avisos.recv() => aviso,
             _ = tick.tick() => {
                 let now = Instant::now();
-                let people = shared.people.lock().map(|p| p.clone()).unwrap_or_default();
-                let next: HashSet<String> = people
-                    .iter()
-                    .filter(|p| loud.get(&p.id).is_some_and(|t| now.duration_since(*t) < SPEAKING_HOLD))
-                    .map(|p| p.identidade.clone())
-                    .collect();
+                if shared.my_voice.swap(false, Ordering::Relaxed) {
+                    my_loud = Some(now);
+                }
+                let next = match shared.people.lock() {
+                    Ok(people) => who_speaks((&identity, my_loud), &people, &loud, now),
+                    Err(_) => HashSet::new(),
+                };
                 if next != speaking {
                     speaking = next;
                     let _ = events.send(Event::Speakers(speaking.iter().cloned().collect()));
@@ -420,7 +547,8 @@ async fn run(
         };
         let Some(aviso) = aviso else { break };
         match aviso {
-            Aviso::BemVindo { participantes, .. } => {
+            Aviso::BemVindo { voce, participantes } => {
+                me = voce;
                 if let Ok(mut people) = shared.people.lock() {
                     *people = participantes;
                 }
@@ -485,16 +613,51 @@ async fn run(
                 screen_sound.remove(&de);
                 let _ = events.send(Event::Changed);
             }
-            Aviso::PodeMostrarTela | Aviso::PedidoDeQuadroChave => {
+            Aviso::PodeMostrarTela => {
                 shared.keyframe.store(true, Ordering::Relaxed);
+                let _ = events.send(Event::Control(News::ScreenUp));
             }
-            // O controle remoto ainda não existe no app: sem o `controle` das opções, nada disto chega.
-            Aviso::ControleDisponivel { .. }
-            | Aviso::PedidoDeControle { .. }
-            | Aviso::ControleOferecido { .. }
-            | Aviso::ControleLiberado { .. }
-            | Aviso::ControleEncerrado { .. }
-            | Aviso::Acao { .. } => {}
+            Aviso::PedidoDeQuadroChave => shared.keyframe.store(true, Ordering::Relaxed),
+            Aviso::ControleDisponivel { de, disponivel } => {
+                let _ = events.send(Event::Control(News::Available(de, disponivel)));
+            }
+            Aviso::PedidoDeControle { convidado } => {
+                let _ = events.send(Event::Control(News::Request(convidado)));
+            }
+            Aviso::ControleOferecido { host } => {
+                let _ = events.send(Event::Control(News::Offer(host)));
+            }
+            Aviso::ControleLiberado { host, convidado } => {
+                let news = if host == me {
+                    News::Controlled(convidado)
+                } else {
+                    if let Ok(mut guest) = shared.guest.lock() {
+                        *guest = Some(start_guest(host, controlador.clone()));
+                    }
+                    News::Controlling(host)
+                };
+                let _ = events.send(Event::Control(news));
+            }
+            Aviso::ControleEncerrado { host, convidado, motivo } => {
+                let news = if host == me {
+                    shared.end_host(Some(convidado));
+                    News::HostEnded(convidado, motivo)
+                } else {
+                    if let Ok(mut guest) = shared.guest.lock() {
+                        guest.take_if(|g| g.host == host);
+                    }
+                    News::GuestEnded(host, motivo)
+                };
+                let _ = events.send(Event::Control(news));
+            }
+            // Direto para a thread do mouse, sem passar pela janela do app.
+            Aviso::Acao { de, acao } => {
+                if let Ok(host) = shared.host.lock()
+                    && let Some(host) = host.as_ref().filter(|h| h.guest == de)
+                {
+                    host.act(acao);
+                }
+            }
             Aviso::PodeTocarSomDaTela => log::info!("tela nova: envio do som aberto"),
             Aviso::PodeMostrarCamera | Aviso::PedidoDeQuadroChaveDaCamera => {
                 shared.camera_keyframe.store(true, Ordering::Relaxed);
@@ -529,6 +692,7 @@ async fn run(
             }
             Aviso::Removido(reason) => {
                 log::warn!("voz nova: o servidor tirou você da sala ({reason})");
+                shared.end_control();
                 let _ = events.send(Event::Removed(reason));
                 return;
             }
@@ -538,7 +702,25 @@ async fn run(
             }
         }
     }
+    shared.end_control();
     let _ = events.send(Event::Disconnected);
+}
+
+/// As identidades de quem está falando em `now`: você (`me`, com a última vez que a sua voz saiu
+/// alta; o Nexus só lista os outros) e os outros, pelo último trecho alto que chegou de cada um.
+fn who_speaks(
+    me: (&str, Option<Instant>),
+    people: &[Participante],
+    loud: &HashMap<ParticipanteId, Instant>,
+    now: Instant,
+) -> HashSet<String> {
+    let recent = |at: Option<&Instant>| at.is_some_and(|t| now.duration_since(*t) < SPEAKING_HOLD);
+    let mut speaking: HashSet<String> =
+        people.iter().filter(|p| recent(loud.get(&p.id))).map(|p| p.identidade.clone()).collect();
+    if recent(me.1.as_ref()) {
+        speaking.insert(me.0.to_owned());
+    }
+    speaking
 }
 
 /// As filas de cada um, somadas na saída.
@@ -982,6 +1164,9 @@ impl Capture {
             && self.shared.mic_open.load(Ordering::Relaxed)
             && self.shared.can_speak.load(Ordering::Relaxed)
         {
+            if level > SPEAKING_DB {
+                self.shared.my_voice.store(true, Ordering::Relaxed);
+            }
             let _ = self.frames.send(frame);
         }
     }
@@ -1284,6 +1469,58 @@ mod tests {
         let left: f32 = out.iter().step_by(2).skip(1000).take(1000).sum::<f32>() / 1000.0;
         assert!((left - 0.5).abs() < 0.01, "esquerda {left}");
         assert!(right < 1.0, "vazou para a direita: {right}");
+    }
+
+    #[test]
+    fn you_and_the_others_light_up_while_speaking() {
+        let person = |id, identidade: &str| Participante {
+            id: ParticipanteId(id),
+            identidade: identidade.into(),
+            nome: String::new(),
+            publicacoes: Vec::new(),
+        };
+        let people = [person(1, "ana"), person(2, "bia")];
+        let start = Instant::now();
+        let loud = HashMap::from([(ParticipanteId(1), start)]);
+        let names = |mine, at| {
+            let mut names: Vec<_> =
+                who_speaks(("eu", mine), &people, &loud, at).into_iter().collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(Some(start), start), ["ana", "eu"], "você também acende");
+        assert_eq!(names(None, start), ["ana"], "calado, só os outros");
+        assert!(names(Some(start), start + SPEAKING_HOLD).is_empty(), "apaga ao parar de falar");
+    }
+
+    #[test]
+    fn only_a_voice_that_goes_out_lights_you_up() {
+        let shared = Arc::new(Shared::default());
+        let (frames, sent) = mpsc::channel();
+        let mut capture = Capture {
+            channels: 1,
+            converter: Converter::new(RATE, RATE).unwrap(),
+            cleaner: Cleaner::new(),
+            converted: Vec::new(),
+            cleaned: Vec::new(),
+            frame: Vec::new(),
+            frame_len: FRAME,
+            gate: Gate::default(),
+            shared: shared.clone(),
+            frames,
+        };
+        let mut lights = |sample| {
+            capture.frame_ready(vec![sample; FRAME]);
+            shared.my_voice.swap(false, Ordering::Relaxed)
+        };
+        shared.can_speak.store(true, Ordering::Relaxed);
+        assert!(!lights(0.1), "mudo");
+        shared.mic_open.store(true, Ordering::Relaxed);
+        assert!(lights(0.1), "falando");
+        assert!(!lights(0.0001), "em silêncio");
+        shared.can_speak.store(false, Ordering::Relaxed);
+        assert!(!lights(0.1), "sem a conexão de envio, ninguém ouve");
+        assert_eq!(sent.try_iter().count(), 2);
     }
 
     #[test]
