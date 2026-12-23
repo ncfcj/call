@@ -192,5 +192,5 @@ O número ao lado do capítulo é a seção.
 - `[nome]`: fonte listada em [fontes.md](referencias/fontes.md).
 - `[conta]`: calculado aqui.
 - `[medido]`: saiu do `medir.rs` na máquina descrita acima.
-- `[livro]`: conhecimento consolidado, com o capítulo certo indicado em fontes.md.
+- `[livro]`: conhecimento consolidado, com as obras indicadas em fontes.md.
 - `[caso]`: aconteceu no Call, com o PR indicado.
