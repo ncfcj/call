@@ -31,6 +31,26 @@ const WHITE_FADE: Duration = Duration::from_millis(2600);
 const IMAGE: Duration = Duration::from_millis(4000);
 const IMAGE_FADE: Duration = Duration::from_millis(600);
 
+/// De quanto em quanto tempo o app olha se o jogo saiu da tela cheia exclusiva.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// Quanto a tela precisa ficar livre antes do clarão: o Windows ainda está trocando a imagem do
+/// monitor, e um jogo carregando sai e volta sozinho.
+const SETTLE: Duration = Duration::from_millis(800);
+
+/// Espera a tela ficar livre de um programa em tela cheia exclusiva, que taparia o clarão. Com ela
+/// já livre, volta na hora. Devolve se precisou esperar.
+fn wait_for_screen(busy: impl Fn() -> bool, sleep: impl Fn(Duration)) -> bool {
+    let mut waited = false;
+    while busy() {
+        waited = true;
+        while busy() {
+            sleep(LOOK_EVERY);
+        }
+        sleep(SETTLE);
+    }
+    waited
+}
+
 /// Quanto se vê do branco e da imagem, de 0 a 255.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Frame {
@@ -113,7 +133,8 @@ fn encode(image: &DynamicImage) -> Result<Vec<u8>, String> {
     Err("ela é grande demais".to_owned())
 }
 
-/// Mostra a flashbang com esta imagem, numa thread só dela. Se uma já está na tela, ignora.
+/// Mostra a flashbang com esta imagem, numa thread só dela. Num jogo em tela cheia exclusiva, espera
+/// a pessoa sair dele ou trocar de janela. Se uma já está na tela ou esperando, ignora.
 #[cfg_attr(not(windows), allow(clippy::needless_pass_by_value, reason = "a thread fica com ela"))]
 pub fn show(bytes: Vec<u8>) {
     #[cfg(windows)]
@@ -124,6 +145,9 @@ pub fn show(bytes: Vec<u8>) {
             return;
         }
         let thread = std::thread::Builder::new().name("flashbang".into()).spawn(move || {
+            if wait_for_screen(windows::exclusive, std::thread::sleep) {
+                log::info!("flashbang: esperou a tela cheia acabar");
+            }
             let shown = decode(&bytes)
                 .and_then(|image| windows::show(&image).map_err(|err| err.to_string()));
             if let Err(err) = shown {
@@ -165,6 +189,24 @@ mod tests {
         let whites: Vec<u8> =
             (0..900).map_while(|i| frame(Duration::from_millis(i * 10))).map(|f| f.white).collect();
         assert!(whites.is_sorted_by(|a, b| a >= b));
+    }
+
+    #[test]
+    fn waits_only_while_a_game_owns_the_screen() {
+        use std::cell::{Cell, RefCell};
+        // Cada olhada no estado da tela, em ordem; depois da última, livre.
+        let run = |looks: &[bool]| {
+            let (next, slept) = (Cell::new(0), RefCell::new(Vec::new()));
+            let busy = || looks.get(next.replace(next.get() + 1)).copied().unwrap_or(false);
+            let waited = wait_for_screen(busy, |time| slept.borrow_mut().push(time));
+            (waited, slept.into_inner())
+        };
+        assert_eq!(run(&[false]), (false, vec![]), "livre: sai na hora");
+        let (waited, slept) = run(&[true, true, true, false]);
+        assert_eq!((waited, slept), (true, vec![LOOK_EVERY, LOOK_EVERY, SETTLE]));
+        // O jogo voltou enquanto a tela assentava: espera de novo.
+        let (_, slept) = run(&[true, false, true, true, false, false]);
+        assert_eq!(slept, [SETTLE, LOOK_EVERY, SETTLE]);
     }
 
     #[test]
