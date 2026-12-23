@@ -16,6 +16,11 @@ Os cinco rótulos padrão (`needs-triage`, `needs-info`, `ready-for-agent`, `rea
 
 Single-context: um `GLOSSARY.md` e `docs/adr/` na raiz. See `docs/agents/domain.md`.
 
+## Antes de dar uma tarefa por terminada
+
+Mudou código? Revise o próprio diff com a skill `refatoracao-e-qualidade`
+(`.claude/skills/refatoracao-e-qualidade/SKILL.md`) antes de dizer que terminou.
+
 ## Busca no código: CodeGraph
 
 Use sempre o CodeGraph para qualquer busca nos arquivos do repositório (símbolos, definições,

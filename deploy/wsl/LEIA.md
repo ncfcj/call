@@ -735,7 +735,7 @@ sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
   A cada 30 s o server também pergunta ao Nexus quem está em cada sala (`POST /call`, assinado),
   para corrigir um aviso perdido. Tirar alguém da chamada (moderação, canal apagado) usa a mesma
   rota.
-- Sobe junto o painel da voz (7.5).
+- Sobem junto o painel da voz (7.5) e os logs (7.7).
 
 ### 7.3 Deploy pelo GitHub
 
@@ -777,6 +777,7 @@ repassados e pedidos de quadro-chave, e tokens recusados. Atualiza a cada 10 s e
   `CALL_GRAFANA_PORTA` troca a porta.
 - O painel vem do git (`deploy/wsl/painel/grafana/dashboards/nexus.json`): para mudar, edite o
   JSON e suba de novo.
+- Os logs dos contêineres ficam em outro painel do mesmo Grafana (7.7).
 
 **De outro PC da casa:** `http://192.168.15.10:3001`. Antes, no **PowerShell (Admin)**, libere a
 3001 só para a rede de casa, nos dois firewalls (o do WSL espelhado bloqueia tudo que chega). Nunca
@@ -810,6 +811,42 @@ janela, sem a prévia). O codificador vai pela placa de vídeo quando ela tem um
 "codificador por hardware"); para comparar com o OpenH264, rode de novo com
 `$env:CALL_CODIFICADOR = "software"`. A memória do Nexus no servidor de verdade se vê no painel (7.5) ou com
 `docker stats call-nexus-1`.
+
+### 7.7 Os logs (Loki)
+
+No mesmo Grafana: **`http://localhost:3001/d/call-logs`** (de outro PC da casa,
+`http://192.168.15.10:3001/d/call-logs`). O painel **Call — logs** mostra os logs de todos os
+contêineres do compose, com filtro por serviço (`server`, `nexus`, `db`, `cloudflared`...), por
+nível e por texto.
+
+- O **Alloy** lê os logs pelo Docker, o **Loki** os guarda, e o Grafana mostra. Só o Grafana tem
+  porta aberta.
+- **Prazo: 24 horas** (`retention_period` em `painel/loki.yaml`). Passou disso, a busca não acha
+  mais, e o arquivo sai do disco em até cerca de 3 horas. O `docker compose logs` continua como
+  antes, com o limite dele (até 100 MB por serviço, sem prazo).
+- Os logs têm ids de usuário, quem entrou em qual chamada e o IP de login recusado, e o painel não
+  tem login: quem estiver na rede de casa com a 3001 liberada (7.5) consegue ler. Nunca ponha a
+  3001 no túnel nem no roteador.
+- Do deploy (`journalctl -u call-deploy`) e do backup (`journalctl -u call-backup`) os logs ficam
+  no Ubuntu, fora do Loki.
+
+**Ligar pela primeira vez**, no Ubuntu, depois de atualizar o código (3.5 ou 3.8). Dali em diante
+o `atualizar.sh` e o deploy pelo GitHub fazem isto sozinhos:
+
+```bash
+cd ~/call/deploy/wsl && . ./comum.sh && docker compose up -d --force-recreate prometheus loki alloy grafana
+```
+
+**Pelo terminal**, de qualquer PC que abra o Grafana, sem SSH (no PowerShell, use `curl.exe`). As
+últimas 100 linhas do Nexus na última hora:
+
+```bash
+curl -sG http://192.168.15.10:3001/api/datasources/proxy/uid/loki/loki/api/v1/query_range \
+    --data-urlencode 'query={servico="nexus"}' --data-urlencode since=1h --data-urlencode limit=100
+```
+
+Só os erros do server: `query={servico="server"} | detected_level="error"`. Se algo não aparecer:
+`docker compose logs --tail 30 alloy loki`.
 
 ## 8. O CI da main neste PC (runners do GitHub Actions)
 

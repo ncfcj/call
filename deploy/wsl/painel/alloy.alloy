@@ -1,0 +1,57 @@
+// O Alloy do painel (LEIA.md, seção 7.7): lê os logs dos contêineres do Call pelo Docker e manda
+// ao Loki. Contêiner novo do compose entra sozinho.
+logging {
+  level = "warn"
+}
+
+discovery.docker "call" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "10s"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + sys.env("PROJETO")]
+  }
+}
+
+discovery.relabel "call" {
+  targets = discovery.docker.call.targets
+
+  // Os do próprio Loki e do Alloy ficam de fora: uma falha de envio geraria log sem fim.
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "loki|alloy"
+    action        = "drop"
+  }
+
+  // O nome do serviço no compose: server, nexus, db, cloudflared...
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "servico"
+  }
+}
+
+loki.source.docker "call" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.call.output
+  forward_to = [loki.process.call.receiver]
+}
+
+loki.process "call" {
+  forward_to = [loki.write.local.receiver]
+
+  // Na primeira vez o Docker entrega o histórico todo; o que já passou do prazo não vai.
+  stage.drop {
+    older_than          = "24h"
+    drop_counter_reason = "passou_do_prazo"
+  }
+
+  // O Nexus escreve com cores de terminal, que atrapalham a busca.
+  stage.decolorize {}
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
