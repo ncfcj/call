@@ -46,7 +46,7 @@ deploy/runner/instalar-linux.sh ncfcj/nexus    # cola o token do Nexus
 O script instala os pacotes que os jobs usam, cria o usuário `gh-runner` (sem sudo, no grupo
 `docker`), o Rust dele, baixa o runner em `/opt/actions-runner/<repo>` e o liga como serviço do
 systemd com **prioridade baixa** (`Nice=10`, `CPUWeight=20`): o Call e o Nexus no ar têm a CPU
-primeiro. O WSL já liga sozinho com o Windows (seção 2.5 do `deploy/wsl/LEIA.md`), e o systemd
+primeiro. Se faltar memória na VM, o Linux mata a compilação antes do banco (`OOMScoreAdjust=500`). O WSL já liga sozinho com o Windows (seção 2.5 do `deploy/wsl/LEIA.md`), e o systemd
 sobe os runners com ele.
 
 ## 3. Os runners Windows
