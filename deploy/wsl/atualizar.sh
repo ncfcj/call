@@ -58,6 +58,7 @@ main() {
     if espera_saude 60; then
         echo "Atualizado: o /health responde com o banco ligado ($(saude))."
         aposenta_livekit
+        sobe_painel
         exit 0
     fi
 
@@ -85,6 +86,14 @@ aposenta_livekit() {
     echo "Tirando o LiveKit antigo (a voz agora é só pelo Nexus)."
     # shellcheck disable=SC2086 # um id por palavra
     docker rm -f $antigos >/dev/null
+}
+
+# O painel da voz e dos logs (LEIA.md, seções 7.5 e 7.7), se o Nexus estiver ligado. Recria sempre:
+# a configuração vem do git, e o contêiner só a lê ao subir. Uma falha aqui não desfaz o deploy.
+sobe_painel() {
+    [[ -f $CALL_ENV_DIR/nexus.env ]] || return 0
+    docker compose up -d --force-recreate prometheus loki alloy grafana ||
+        echo "O painel (Grafana, Prometheus, Loki, Alloy) não subiu; o Call segue no ar." >&2
 }
 
 main "$@"
