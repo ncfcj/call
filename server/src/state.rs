@@ -4,7 +4,7 @@ use axum::http::{HeaderName, HeaderValue};
 use sqlx::PgPool;
 
 use crate::{
-    auth::jwt::JwtKeys,
+    auth::{jwt::JwtKeys, refresh::SuccessorKey},
     calls::Calls,
     limit::Limits,
     nexus::Nexus,
@@ -23,6 +23,8 @@ pub const EMPTY_ROOM_GRACE: Duration = Duration::from_secs(20);
 pub struct AppState {
     pub db: PgPool,
     pub jwt: Arc<JwtKeys>,
+    /// Calcula o próximo refresh token, para repetir a resposta que se perdeu.
+    pub refresh_key: Arc<SuccessorKey>,
     pub cookie_secure: bool,
     /// Origens aceitas no upgrade do WebSocket (as mesmas do CORS).
     pub web_origins: Arc<Vec<HeaderValue>>,
@@ -64,6 +66,7 @@ impl AppState {
         Self {
             db,
             jwt: Arc::new(JwtKeys::new(jwt_secret.as_bytes())),
+            refresh_key: Arc::new(SuccessorKey::new(jwt_secret.as_bytes())),
             cookie_secure,
             web_origins: Arc::new(web_origins),
             tickets: Arc::new(Tickets::new()),

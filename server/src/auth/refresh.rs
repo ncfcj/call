@@ -2,9 +2,20 @@
 //!
 //! O token é um valor aleatório de 256 bits; o banco guarda só o SHA-256 dele, então um
 //! vazamento do banco não entrega sessões válidas.
+//!
+//! A resposta com o token novo pode se perder no caminho (rede do celular, app fechado antes de
+//! gravar o cookie), e aí o dono volta com o token velho sem ter culpa. Por isso, enquanto o
+//! sucessor **nunca foi usado**, o token velho ainda vale:
+//!
+//! - logo depois do uso, devolve o mesmo sucessor (o pedido repetido, ou duas abas juntas);
+//! - mais tarde, revoga o sucessor perdido e emite outro.
+//!
+//! O roubo continua aparecendo: se o velho estava com um ladrão, o sucessor do dono foi revogado,
+//! e apresentar um token revogado derruba a família inteira, com o ladrão junto.
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Duration, Utc};
+use hmac::{Hmac, KeyInit, Mac};
 use proto::UserId;
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -14,28 +25,48 @@ use crate::error::{AppError, AppResult};
 
 pub const REFRESH_TTL_DAYS: i64 = 30;
 
-/// Janela em que reapresentar um token recém-usado não é tratado como roubo. Cobre duas abas
-/// pedindo refresh ao mesmo tempo com o mesmo cookie: a segunda recebe 401 e tenta de novo
-/// com o cookie novo, sem derrubar a sessão.
-const REUSE_GRACE_SECS: i64 = 10;
+/// Janela em que reapresentar um token recém-usado devolve o mesmo sucessor, em vez de outro.
+/// Cobre o pedido repetido e duas abas pedindo refresh ao mesmo tempo com o mesmo cookie.
+const REUSE_GRACE_SECS: i64 = 120;
+
+/// Chave que calcula o sucessor de um token. Assim o servidor repete a mesma resposta sem guardar
+/// o token em claro em lugar nenhum.
+pub struct SuccessorKey(Hmac<Sha256>);
+
+impl SuccessorKey {
+    /// Usa o segredo do JWT. O rótulo com `\0` separa os dois usos: a entrada assinada de um JWT
+    /// só tem base64url e pontos.
+    pub fn new(secret: &[u8]) -> Self {
+        let mut mac =
+            Hmac::new_from_slice(secret).expect("o HMAC aceita chave de qualquer tamanho");
+        mac.update(b"refresh-successor\0");
+        Self(mac)
+    }
+
+    /// O sucessor do token usado em `used_at`. Um uso novo do mesmo token dá outro sucessor.
+    fn successor(&self, token: &str, used_at: DateTime<Utc>) -> String {
+        let mut mac = self.0.clone();
+        mac.update(&used_at.timestamp_micros().to_be_bytes());
+        mac.update(token.as_bytes());
+        URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+    }
+}
 
 fn hash(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
-fn generate() -> (String, Vec<u8>) {
+fn generate() -> String {
     let bytes: [u8; 32] = rand::random();
-    let token = URL_SAFE_NO_PAD.encode(bytes);
-    let token_hash = hash(&token);
-    (token, token_hash)
+    URL_SAFE_NO_PAD.encode(bytes)
 }
 
 async fn insert(
     tx: &mut Transaction<'_, Postgres>,
     user: UserId,
     family: Uuid,
-) -> sqlx::Result<String> {
-    let (token, token_hash) = generate();
+    token: &str,
+) -> sqlx::Result<()> {
     sqlx::query(
         "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at)
          VALUES ($1, $2, $3, $4, $5)",
@@ -43,17 +74,18 @@ async fn insert(
     .bind(Uuid::now_v7())
     .bind(user.0)
     .bind(family)
-    .bind(token_hash)
+    .bind(hash(token))
     .bind(Utc::now() + Duration::days(REFRESH_TTL_DAYS))
     .execute(&mut **tx)
     .await?;
-    Ok(token)
+    Ok(())
 }
 
 /// Abre uma família nova (login ou cadastro) e devolve o primeiro token.
 pub async fn start_session(db: &PgPool, user: UserId) -> AppResult<String> {
     let mut tx = db.begin().await?;
-    let token = insert(&mut tx, user, Uuid::now_v7()).await?;
+    let token = generate();
+    insert(&mut tx, user, Uuid::now_v7(), &token).await?;
     tx.commit().await?;
     Ok(token)
 }
@@ -63,75 +95,129 @@ pub async fn start_session(db: &PgPool, user: UserId) -> AppResult<String> {
 enum Verdict {
     /// Válido: marca como usado e emite o próximo.
     Rotate,
-    /// Vencido, revogado, ou reusado dentro da janela de tolerância (outra aba): só recusa.
+    /// Usado agora há pouco, e o sucessor ainda não: devolve o mesmo sucessor.
+    Repeat,
+    /// Usado há mais tempo, e o sucessor nunca foi: a resposta se perdeu. Troca o sucessor.
+    Replace,
+    /// Vencido, ou velho mas ainda dentro da janela: só recusa.
     Reject,
-    /// Reusado fora da janela: sinal de roubo; revoga a família inteira.
+    /// Velho e fora da janela, ou revogado: sinal de roubo; revoga a família inteira.
     RevokeFamily,
-}
-
-fn classify(
-    expires_at: DateTime<Utc>,
-    used_at: Option<DateTime<Utc>>,
-    revoked_at: Option<DateTime<Utc>>,
-    now: DateTime<Utc>,
-) -> Verdict {
-    if revoked_at.is_some() || expires_at <= now {
-        return Verdict::Reject;
-    }
-    match used_at {
-        None => Verdict::Rotate,
-        Some(used_at) if now - used_at > Duration::seconds(REUSE_GRACE_SECS) => {
-            Verdict::RevokeFamily
-        }
-        Some(_) => Verdict::Reject,
-    }
 }
 
 #[derive(sqlx::FromRow)]
 struct TokenRow {
     id: Uuid,
     user_id: Uuid,
-    family_id: Uuid,
     expires_at: DateTime<Utc>,
     used_at: Option<DateTime<Utc>>,
     revoked_at: Option<DateTime<Utc>>,
+    /// Outro token da família foi usado depois deste: o sucessor chegou ao dono.
+    overtaken: bool,
+}
+
+fn classify(row: &TokenRow, now: DateTime<Utc>) -> Verdict {
+    if row.expires_at <= now {
+        return Verdict::Reject;
+    }
+    if row.revoked_at.is_some() {
+        return Verdict::RevokeFamily;
+    }
+    let Some(used_at) = row.used_at else { return Verdict::Rotate };
+    let recent = now - used_at <= Duration::seconds(REUSE_GRACE_SECS);
+    match (row.overtaken, recent) {
+        (false, true) => Verdict::Repeat,
+        (false, false) => Verdict::Replace,
+        (true, true) => Verdict::Reject,
+        (true, false) => Verdict::RevokeFamily,
+    }
+}
+
+/// Acha a família do token e a tranca até o fim da transação: dois tokens da mesma família não
+/// podem ser trocados ao mesmo tempo, ou um não veria o uso do outro.
+async fn lock_family(
+    tx: &mut Transaction<'_, Postgres>,
+    token_hash: &[u8],
+) -> sqlx::Result<Option<Uuid>> {
+    let family: Option<Uuid> =
+        sqlx::query_scalar("SELECT family_id FROM refresh_tokens WHERE token_hash = $1")
+            .bind(token_hash)
+            .fetch_optional(&mut **tx)
+            .await?;
+    if let Some(family) = family {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+            .bind(family)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(family)
 }
 
 /// Troca um refresh token válido por outro da mesma família.
 ///
-/// Reapresentar um token já usado (fora da janela de tolerância) revoga a família inteira:
-/// ou o ladrão ou o dono legítimo está com um token velho, e não dá para saber qual.
-pub async fn rotate(db: &PgPool, token: &str) -> AppResult<(UserId, String)> {
+/// Reapresentar um token velho cujo sucessor já foi usado (fora da janela de tolerância) revoga a
+/// família inteira: ou o ladrão ou o dono legítimo está com ele, e não dá para saber qual.
+pub async fn rotate(db: &PgPool, key: &SuccessorKey, token: &str) -> AppResult<(UserId, String)> {
+    let token_hash = hash(token);
     let mut tx = db.begin().await?;
+    let family = lock_family(&mut tx, &token_hash).await?.ok_or(AppError::Unauthorized)?;
 
-    // FOR UPDATE serializa refreshes concorrentes do mesmo token.
-    let row: Option<TokenRow> = sqlx::query_as(
-        "SELECT id, user_id, family_id, expires_at, used_at, revoked_at
-         FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE",
+    // Lido só depois da tranca, para ver o que outro pedido acabou de mudar.
+    let row: TokenRow = sqlx::query_as(
+        "SELECT id, user_id, expires_at, used_at, revoked_at,
+                EXISTS (SELECT 1 FROM refresh_tokens later
+                        WHERE later.family_id = t.family_id AND later.used_at > t.used_at)
+                    AS overtaken
+         FROM refresh_tokens t WHERE token_hash = $1",
     )
-    .bind(hash(token))
-    .fetch_optional(&mut *tx)
+    .bind(&token_hash)
+    .fetch_one(&mut *tx)
     .await?;
+    let user = UserId(row.user_id);
 
-    let Some(row) = row else { return Err(AppError::Unauthorized) };
-
-    match classify(row.expires_at, row.used_at, row.revoked_at, Utc::now()) {
+    match classify(&row, Utc::now()) {
         Verdict::Rotate => {}
+        Verdict::Repeat => {
+            let used_at = row.used_at.ok_or(AppError::Unauthorized)?;
+            let next = key.successor(token, used_at);
+            // Só não existe se foi emitido antes de o sucessor ser calculado (ou com outro
+            // segredo): recusa, e passada a janela o `Replace` resolve.
+            let issued: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM refresh_tokens WHERE token_hash = $1)",
+            )
+            .bind(hash(&next))
+            .fetch_one(&mut *tx)
+            .await?;
+            return if issued { Ok((user, next)) } else { Err(AppError::Unauthorized) };
+        }
+        Verdict::Replace => {
+            sqlx::query(
+                "UPDATE refresh_tokens SET revoked_at = now()
+                 WHERE family_id = $1 AND used_at IS NULL AND revoked_at IS NULL",
+            )
+            .bind(family)
+            .execute(&mut *tx)
+            .await?;
+        }
         Verdict::Reject => return Err(AppError::Unauthorized),
         Verdict::RevokeFamily => {
-            tracing::warn!(user = %row.user_id, family = %row.family_id, "refresh token reusado: revogando a família");
-            revoke_family(&mut tx, row.family_id).await?;
+            tracing::warn!(user = %row.user_id, %family, "refresh token reusado: revogando a família");
+            revoke_family(&mut tx, family).await?;
             tx.commit().await?;
             return Err(AppError::Unauthorized);
         }
     }
 
-    sqlx::query("UPDATE refresh_tokens SET used_at = now() WHERE id = $1")
-        .bind(row.id)
-        .execute(&mut *tx)
-        .await?;
-    let user = UserId(row.user_id);
-    let next = insert(&mut tx, user, row.family_id).await?;
+    // `clock_timestamp`, e não `now`: o `now` é o começo da transação, antes da tranca, e a ordem
+    // dos usos sairia errada.
+    let used_at: DateTime<Utc> = sqlx::query_scalar(
+        "UPDATE refresh_tokens SET used_at = clock_timestamp() WHERE id = $1 RETURNING used_at",
+    )
+    .bind(row.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let next = key.successor(token, used_at);
+    insert(&mut tx, user, family, &next).await?;
     tx.commit().await?;
     Ok((user, next))
 }
@@ -139,11 +225,7 @@ pub async fn rotate(db: &PgPool, token: &str) -> AppResult<(UserId, String)> {
 /// Logout: revoga a família do token apresentado. Token desconhecido não é erro.
 pub async fn end_session(db: &PgPool, token: &str) -> AppResult<()> {
     let mut tx = db.begin().await?;
-    let family: Option<Uuid> =
-        sqlx::query_scalar("SELECT family_id FROM refresh_tokens WHERE token_hash = $1")
-            .bind(hash(token))
-            .fetch_optional(&mut *tx)
-            .await?;
+    let family = lock_family(&mut tx, &hash(token)).await?;
     if let Some(family) = family {
         revoke_family(&mut tx, family).await?;
     }
@@ -171,13 +253,11 @@ mod tests {
 
     #[test]
     fn token_is_256_random_bits_and_only_its_hash_is_kept() {
-        let (token, token_hash) = generate();
+        let token = generate();
         assert_eq!(token.len(), 43, "32 bytes em base64url sem padding");
         assert!(token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
-        assert_eq!(token_hash, hash(&token));
-        assert_eq!(token_hash.len(), 32, "SHA-256");
-        let (other, _) = generate();
-        assert_ne!(token, other);
+        assert_eq!(hash(&token).len(), 32, "SHA-256");
+        assert_ne!(token, generate());
     }
 
     #[test]
@@ -189,32 +269,63 @@ mod tests {
     }
 
     #[test]
+    fn successor_depends_on_the_secret_the_token_and_the_moment() {
+        let key = SuccessorKey::new(b"segredo");
+        let next = key.successor("abc", at(0));
+        assert_eq!(next.len(), 43, "32 bytes em base64url sem padding");
+        assert_eq!(next, key.successor("abc", at(0)), "o pedido repetido recebe o mesmo");
+        assert_ne!(next, key.successor("abd", at(0)));
+        assert_ne!(next, key.successor("abc", at(0) + Duration::microseconds(1)));
+        assert_ne!(next, SuccessorKey::new(b"outro").successor("abc", at(0)));
+    }
+
+    /// Um token que vence em 100 s, visto no instante 0.
+    fn verdict(used: Option<i64>, overtaken: bool) -> Verdict {
+        classify(&row(100, used, None, overtaken), at(0))
+    }
+
+    fn row(expires: i64, used: Option<i64>, revoked: Option<i64>, overtaken: bool) -> TokenRow {
+        TokenRow {
+            id: Uuid::nil(),
+            user_id: Uuid::nil(),
+            expires_at: at(expires),
+            used_at: used.map(at),
+            revoked_at: revoked.map(at),
+            overtaken,
+        }
+    }
+
+    #[test]
     fn fresh_token_rotates() {
-        assert_eq!(classify(at(100), None, None, at(0)), Verdict::Rotate);
+        assert_eq!(verdict(None, false), Verdict::Rotate);
     }
 
     #[test]
-    fn expired_or_revoked_token_is_rejected() {
-        assert_eq!(classify(at(0), None, None, at(0)), Verdict::Reject, "vence no instante exato");
-        assert_eq!(classify(at(-1), None, None, at(0)), Verdict::Reject);
-        assert_eq!(classify(at(100), None, Some(at(-5)), at(0)), Verdict::Reject);
-        // Revogado e reusado: só recusa (a família já foi revogada).
-        assert_eq!(classify(at(100), Some(at(-60)), Some(at(-5)), at(0)), Verdict::Reject);
+    fn expired_token_is_rejected() {
+        for expires in [0, -1] {
+            assert_eq!(classify(&row(expires, None, None, false), at(0)), Verdict::Reject);
+            assert_eq!(classify(&row(expires, Some(-5), None, false), at(0)), Verdict::Reject);
+        }
     }
 
     #[test]
-    fn reuse_within_the_grace_window_is_only_rejected() {
-        assert_eq!(classify(at(100), Some(at(-1)), None, at(0)), Verdict::Reject);
-        assert_eq!(
-            classify(at(100), Some(at(-10)), None, at(0)),
-            Verdict::Reject,
-            "10 s ainda é tolerado"
-        );
+    fn revoked_token_revokes_the_family() {
+        assert_eq!(classify(&row(100, None, Some(-5), false), at(0)), Verdict::RevokeFamily);
+        assert_eq!(classify(&row(100, Some(-6), Some(-5), false), at(0)), Verdict::RevokeFamily);
     }
 
     #[test]
-    fn reuse_after_the_grace_window_revokes_the_family() {
-        assert_eq!(classify(at(100), Some(at(-11)), None, at(0)), Verdict::RevokeFamily);
-        assert_eq!(classify(at(100), Some(at(-3600)), None, at(0)), Verdict::RevokeFamily);
+    fn lost_answer_is_repeated_and_later_replaced() {
+        assert_eq!(verdict(Some(-1), false), Verdict::Repeat);
+        assert_eq!(verdict(Some(-120), false), Verdict::Repeat, "2 min ainda é a mesma resposta");
+        assert_eq!(verdict(Some(-121), false), Verdict::Replace);
+        assert_eq!(verdict(Some(-86_400), false), Verdict::Replace);
+    }
+
+    #[test]
+    fn old_token_with_a_used_successor_is_reuse() {
+        assert_eq!(verdict(Some(-1), true), Verdict::Reject);
+        assert_eq!(verdict(Some(-120), true), Verdict::Reject);
+        assert_eq!(verdict(Some(-121), true), Verdict::RevokeFamily);
     }
 }
