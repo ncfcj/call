@@ -251,6 +251,8 @@ async fn a_session_refused_by_a_request_ends_too(db: PgPool) {
     server.refuse.store(true, SeqCst);
     ana.app.open_dm(uuid::Uuid::nil().to_string()).await.unwrap_err();
     assert_eq!(ana.app.stage(), Stage::Entrance);
+    // O aviso vem logo depois de a tela mudar.
+    ana.until("avisar", |_| !ana.notices().is_empty()).await;
     assert_eq!(ana.notices(), ["Sua sessão acabou. Entre de novo."]);
 }
 
@@ -263,6 +265,8 @@ async fn a_refused_session_goes_back_to_the_entrance_once(db: PgPool) {
     sqlx::query("UPDATE refresh_tokens SET revoked_at = now()").execute(&server.db).await.unwrap();
     let ana = ana.reopen(&server);
     ana.until("sair", |a| a.stage() == Stage::Entrance).await;
+    // O aviso vem logo depois de a tela mudar.
+    ana.until("avisar", |_| !ana.notices().is_empty()).await;
     assert_eq!(ana.notices(), ["Sua sessão acabou. Entre de novo."]);
     assert_eq!(*ana.phone.session.lock().unwrap(), None);
     assert!(!ana.saved());
