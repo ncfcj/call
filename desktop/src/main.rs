@@ -9,6 +9,7 @@ mod chat;
 mod chime;
 mod dm_call;
 mod ducking;
+mod flash;
 mod friends;
 mod gateway;
 mod i420;

@@ -896,6 +896,7 @@ dependencies = [
  "cpal",
  "global-hotkey",
  "iced",
+ "image",
  "keyring",
  "log",
  "nexus-cliente",
@@ -3533,8 +3534,12 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
+ "png 0.18.1",
+ "zune-core 0.5.5",
+ "zune-jpeg 0.5.17",
 ]
 
 [[package]]
@@ -4356,7 +4361,7 @@ checksum = "60993920e071b0c9b66f14e2b32740a4e27ffc82854dcd72035887f336a09a28"
 [[package]]
 name = "nexus-cliente"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=812a52576ff1d8215516e3d9e5b1aa88d5b8693a#812a52576ff1d8215516e3d9e5b1aa88d5b8693a"
+source = "git+https://github.com/ncfcj/nexus?rev=7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3#7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3"
 dependencies = [
  "futures-util",
  "nexus-proto",
@@ -4370,7 +4375,7 @@ dependencies = [
 [[package]]
 name = "nexus-proto"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=812a52576ff1d8215516e3d9e5b1aa88d5b8693a#812a52576ff1d8215516e3d9e5b1aa88d5b8693a"
+source = "git+https://github.com/ncfcj/nexus?rev=7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3#7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
@@ -4383,7 +4388,7 @@ dependencies = [
 [[package]]
 name = "nexus-transporte"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=812a52576ff1d8215516e3d9e5b1aa88d5b8693a#812a52576ff1d8215516e3d9e5b1aa88d5b8693a"
+source = "git+https://github.com/ncfcj/nexus?rev=7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3#7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3"
 dependencies = [
  "str0m",
  "thiserror 2.0.21",
@@ -4392,7 +4397,7 @@ dependencies = [
 [[package]]
 name = "nexus-video"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=812a52576ff1d8215516e3d9e5b1aa88d5b8693a#812a52576ff1d8215516e3d9e5b1aa88d5b8693a"
+source = "git+https://github.com/ncfcj/nexus?rev=7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3#7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3"
 dependencies = [
  "openh264",
  "openh264-sys2",
@@ -6091,7 +6096,7 @@ dependencies = [
  "svgtypes 0.15.3",
  "tiny-skia 0.11.4",
  "usvg 0.45.1",
- "zune-jpeg",
+ "zune-jpeg 0.4.21",
 ]
 
 [[package]]
@@ -7505,7 +7510,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "str0m"
 version = "0.26.0"
-source = "git+https://github.com/ncfcj/nexus?rev=812a52576ff1d8215516e3d9e5b1aa88d5b8693a#812a52576ff1d8215516e3d9e5b1aa88d5b8693a"
+source = "git+https://github.com/ncfcj/nexus?rev=7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3#7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3"
 dependencies = [
  "arrayvec",
  "base64ct",
@@ -10245,12 +10250,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f423a2c17029964870cfaabb1f13dfab7d092a62a29a89264f4d36990ca414a"
 
 [[package]]
+name = "zune-core"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+
+[[package]]
 name = "zune-jpeg"
 version = "0.4.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29ce2c8a9384ad323cf564b67da86e21d3cfdff87908bc1223ed5c99bc792713"
 dependencies = [
- "zune-core",
+ "zune-core 0.4.12",
+]
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
+dependencies = [
+ "zune-core 0.5.5",
 ]
 
 [[package]]

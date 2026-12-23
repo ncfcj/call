@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use chrono::{DateTime, Utc};
 
 use crate::{
-    CallEndReason, ChannelId, ErrorCode, Guild, GuildId, Member, Message, Relationship, Role, User,
-    UserId, VoiceState,
+    CallEndReason, ChannelId, ErrorCode, FlashId, Guild, GuildId, Member, Message, Relationship,
+    Role, User, UserId, VoiceState,
 };
 
 /// Resposta de `POST /ws/ticket`.
@@ -48,6 +48,10 @@ pub enum ServerEvent {
         /// Dias até o servidor apagar uma mensagem. `None` num servidor antigo, sem retenção.
         #[serde(default)]
         message_ttl_days: Option<u32>,
+        /// Você é o administrador do Call: o app mostra a flashbang nos menus. Só para mostrar; o
+        /// servidor confere de novo em cada pedido.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        admin: bool,
     },
     HeartbeatAck,
     /// Resposta a `SUBSCRIBE`: a partir daqui chegam os eventos do servidor. `online` lista
@@ -139,6 +143,11 @@ pub enum ServerEvent {
         channel_id: ChannelId,
         reason: CallEndReason,
     },
+    /// O administrador jogou uma flashbang em você: baixe a imagem (`GET /flashbangs/{id}`) e mostre
+    /// o clarão. Clients antigos ignoram.
+    Flashbang {
+        id: FlashId,
+    },
     /// Um evento do client foi recusado. A conexão continua aberta.
     Error {
         code: ErrorCode,
@@ -188,6 +197,7 @@ mod tests {
             heartbeat_interval_ms: 30_000,
             user_id,
             message_ttl_days: Some(30),
+            admin: false,
         })
         .unwrap();
         assert_eq!(
@@ -197,7 +207,7 @@ mod tests {
         let old = json.replace(r#","message_ttl_days":30"#, "");
         assert!(matches!(
             serde_json::from_str::<ServerEvent>(&old).unwrap(),
-            ServerEvent::Hello { message_ttl_days: None, .. }
+            ServerEvent::Hello { message_ttl_days: None, admin: false, .. }
         ));
     }
 

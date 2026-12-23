@@ -5,7 +5,7 @@ mod common;
 use std::{net::SocketAddr, time::Duration};
 
 use axum::{Router, http::StatusCode};
-use common::{WEB_ORIGIN, app, call, invite_path, notice, register, send_notice};
+use common::{WEB_ORIGIN, app, call, invite_path, notice, register, router, send_notice, state};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -28,7 +28,10 @@ struct Server {
 
 /// Sobe o mesmo router numa porta livre. As chamadas REST usam o mesmo estado (o mesmo hub).
 async fn serve(db: PgPool) -> Server {
-    let app = app(db);
+    serve_app(app(db)).await
+}
+
+async fn serve_app(app: Router) -> Server {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(axum::serve(listener, app.clone()).into_future());
@@ -376,6 +379,7 @@ async fn members_see_who_is_in_voice_with_mute_and_deaf(db: PgPool) {
     assert_eq!(update["d"]["user_id"], bia.id.as_str());
     assert_eq!(update["d"]["channel_id"], voice.as_str());
     assert_eq!(update["d"]["muted"], false);
+    assert!(update["d"]["call_ms"].is_u64(), "o tempo da chamada: {update}");
 
     // A bia muta e liga o deaf; a ana vê.
     ws_bia.send(json!({"t": "VOICE_STATE_UPDATE", "d": {"channel_id": voice, "muted": true, "deafened": true}})).await;
@@ -392,6 +396,7 @@ async fn members_see_who_is_in_voice_with_mute_and_deaf(db: PgPool) {
     assert_eq!(states.len(), 1);
     assert_eq!(states[0]["user_id"], bia.id.as_str());
     assert_eq!(states[0]["deafened"], true);
+    assert!(states[0]["call_ms"].is_u64(), "quem está fora também vê o tempo");
 
     // A saída de uma conexão antiga (ela entrou de novo) não tira a bia; a da conexão atual tira.
     let stale = participant_event("saiu", &voice, &bia, 10);
@@ -401,6 +406,7 @@ async fn members_see_who_is_in_voice_with_mute_and_deaf(db: PgPool) {
     let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
     assert_eq!(update["d"]["user_id"], bia.id.as_str());
     assert_eq!(update["d"]["channel_id"], Value::Null, "a primeira atualização já é a saída");
+    assert_eq!(update["d"]["call_ms"], Value::Null);
 }
 
 #[sqlx::test(migrations = "../migrations")]
@@ -710,4 +716,20 @@ async fn dm_messages_and_typing_reach_only_the_two(db: PgPool) {
     a.next_of("FRIEND_UPDATE").await;
     b.send(json!({"t": "TYPING_START", "d": {"channel_id": channel}})).await;
     a.assert_silent().await;
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn hello_tells_only_the_admin_that_it_is_the_admin(db: PgPool) {
+    let mut state = state(db);
+    state.admin_login = Some("login_ana".into());
+    let server = serve_app(router(state)).await;
+    for (name, admin) in [("ana", Value::from(true)), ("bia", Value::Null)] {
+        let u = user(&server, name).await;
+        let ticket = ticket(&server, &u).await;
+        let mut socket = open(&server, &ticket, WEB_ORIGIN).await.unwrap();
+        let text = socket.next().await.unwrap().unwrap().into_text().unwrap();
+        let hello: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(hello["t"], "HELLO");
+        assert_eq!(hello["d"]["admin"], admin, "{name}");
+    }
 }

@@ -59,8 +59,9 @@ jobs:
     runs-on: ${{ vars.RUNNER_CASA == 'sim' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","casa"]') || 'ubuntu-latest' }}
     services:
       postgres:
-        # Espelho da AWS da imagem oficial: o Docker Hub recusa (429) os downloads anônimos do CI.
-        image: public.ecr.aws/docker/library/postgres:17
+        # Espelho do Google da imagem oficial: o Docker Hub (429) e o da AWS ("Data limit exceeded")
+        # recusam os downloads anônimos do CI.
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_USER: call
           POSTGRES_PASSWORD: call
@@ -127,8 +128,9 @@ jobs:
     timeout-minutes: 90
     services:
       postgres:
-        # Espelho da AWS da imagem oficial: o Docker Hub recusa (429) os downloads anônimos do CI.
-        image: public.ecr.aws/docker/library/postgres:17
+        # Espelho do Google da imagem oficial: o Docker Hub (429) e o da AWS ("Data limit exceeded")
+        # recusam os downloads anônimos do CI.
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_USER: call
           POSTGRES_PASSWORD: call

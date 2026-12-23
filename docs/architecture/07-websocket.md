@@ -49,12 +49,13 @@ Formato no fio: `{"t": "<TIPO>", "d": {...}}`.
 
 | Do servidor | Dados | Quando |
 | --- | --- | --- |
-| `HELLO` | `heartbeat_interval_ms`, `user_id`, `message_ttl_days` | Logo após o upgrade |
+| `HELLO` | `heartbeat_interval_ms`, `user_id`, `message_ttl_days`, `admin` (só para o administrador do Call) | Logo após o upgrade |
 | `HEARTBEAT_ACK` | | Resposta ao `HEARTBEAT` |
 | `SUBSCRIBED` | `guild_id`, `online` | Resposta ao `SUBSCRIBE`, com quem está online no servidor |
 | `MESSAGE_CREATE` | a `Message` inteira | Depois de `POST /channels/{id}/messages` gravar a mensagem |
 | `TYPING_START` | `guild_id`, `channel_id`, `user_id` | Alguém começou a digitar |
 | `PRESENCE_UPDATE` | `guild_id`, `user_id`, `status` | Alguém ficou `online` ou `offline` no servidor |
+| `FLASHBANG` | `id` | O administrador (`ADMIN_LOGIN`) jogou uma flashbang em você; a imagem vem de `GET /flashbangs/{id}` |
 | `ERROR` | `code`, `message` | Um evento do client foi recusado. A conexão continua aberta |
 
 O envio de mensagens é por REST, e não pelo WebSocket. A mensagem é gravada antes de ser

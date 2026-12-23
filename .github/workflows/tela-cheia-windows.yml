@@ -1,0 +1,33 @@
+# As janelas por cima da tela toda, numa tela de verdade do Windows. Só quando elas
+# mudam, para não gastar um Windows em todo PR. Não bloqueia: o ci-ok não depende dele.
+name: Tela cheia no Windows
+
+on:
+  pull_request:
+    paths:
+      - desktop/src/flash.rs
+      - desktop/src/flash/**
+      - .github/workflows/tela-cheia-windows.yml
+  workflow_dispatch:
+
+concurrency:
+  group: tela-cheia-windows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: ./.github/actions/nexus
+        with:
+          chave: ${{ secrets.NEXUS_SSH }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: "cargo test --locked -p call-desktop --bin call-desktop flash:: -- --include-ignored --test-threads=1"
