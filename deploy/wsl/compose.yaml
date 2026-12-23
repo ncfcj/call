@@ -7,6 +7,10 @@
 #   nexus.env — o segredo do Nexus, só com ele ligado (nexus.sh).
 # CALL_PORTA troca a porta do /health no 127.0.0.1 do WSL (3000 por padrão).
 # CALL_IMAGEM troca o nome da imagem (o teste usa outro, para não mexer na de produção).
+#
+# Memória: cada serviço tem um teto (mem_limit). Passou dele, o Linux mata só aquele contêiner, e o
+# Docker o religa; sem teto, faltaria memória na VM toda e a vítima podia ser o banco. A soma cabe na
+# memória da VM (o .wslconfig, seção 2.4 do LEIA.md): serviço novo entra na conta.
 name: call
 
 x-logs: &logs
@@ -35,6 +39,7 @@ services:
       start_period: 30s
     # Tempo para o Postgres terminar o checkpoint no docker stop.
     stop_grace_period: 60s
+    mem_limit: 1g
     restart: unless-stopped
     <<: *logs
 
@@ -57,6 +62,7 @@ services:
       db:
         condition: service_healthy
     stop_grace_period: 30s
+    mem_limit: 256m
     restart: unless-stopped
     <<: *logs
 
@@ -78,6 +84,7 @@ services:
       timeout: 5s
       retries: 4
       start_period: 20s
+    mem_limit: 128m
     restart: unless-stopped
     <<: *logs
 
@@ -111,6 +118,7 @@ services:
       retries: 6
       start_period: 10s
     stop_grace_period: 10s
+    mem_limit: 512m
     restart: unless-stopped
     <<: *logs
 
@@ -129,6 +137,7 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=30d
+    mem_limit: 384m
     restart: unless-stopped
     <<: *logs
 
@@ -140,7 +149,6 @@ services:
     volumes:
       - ./painel/loki.yaml:/etc/loki/local-config.yaml:ro
       - loki:/loki
-    # Um teto, para os logs não disputarem memória com a voz e o banco.
     mem_limit: 512m
     restart: unless-stopped
     <<: *logs
@@ -186,6 +194,7 @@ services:
       - ${CALL_GRAFANA_PORTA:-3001}:3000
     depends_on:
       - prometheus
+    mem_limit: 512m
     restart: unless-stopped
     <<: *logs
 
@@ -202,6 +211,7 @@ services:
     # HTTPS com certificado próprio do Portainer; o navegador avisa na primeira vez.
     ports:
       - ${CALL_PORTAINER_PORTA:-9443}:9443
+    mem_limit: 256m
     restart: unless-stopped
     <<: *logs
 

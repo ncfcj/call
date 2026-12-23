@@ -90,17 +90,32 @@ Feche e abra o Ubuntu (o grupo `docker` vale a partir da próxima sessão) e con
 docker run --rm hello-world
 ```
 
+Deixe a hora por conta do WSL, que já a copia do Windows. No Ubuntu 24.04, o `systemd-timesyncd` disputa
+o relógio com ele, e o relógio pode andar no ritmo errado:
+
+```bash
+sudo systemctl disable --now systemd-timesyncd
+```
+
 ### 2.4 O WSL ligado e com memória limitada
 
 Crie (ou edite) o arquivo `%UserProfile%\.wslconfig` no Windows, com o Bloco de Notas:
 
 ```ini
 [wsl2]
-# Teto de memória da VM do WSL. 4 GB bastam para o banco e o Call; com o Elastic no PC, mais.
-memory=4GB
+# Teto de memória da VM do WSL: os tetos dos contêineres (o mem_limit do compose.yaml) somam 3,75 GB,
+# e o resto é do Ubuntu. Com o runner do GitHub no PC, mais: deploy/runner/LEIA.md.
+memory=6GB
 # Não desligar a VM por ociosidade.
 vmIdleTimeout=-1
+
+[general]
+# Nem a distro, que tem a sua própria espera (15 s por padrão). Serviço do systemd não conta como uso.
+instanceIdleTimeout=-1
 ```
+
+São duas esperas diferentes. Quem segura o Ubuntu ligado é a tarefa da seção 2.5; estas opções são a
+segunda proteção. Um WSL antigo ignora a opção que não conhece: veja a sua versão com `wsl --version`.
 
 Não acrescente `networkingMode=mirrored` agora: ele só entra com a voz no PC (seção 6). No
 modo padrão, o que escuta no `127.0.0.1` do WSL não aparece na rede de casa. Aplique com
@@ -144,7 +159,7 @@ Ele só lê e confere:
 - a distro rodando em WSL 2;
 - o systemd como PID 1 e o Docker ativo;
 - o `docker` sem `sudo`;
-- o `.wslconfig` com `vmIdleTimeout=-1` e sem o modo "mirrored".
+- o `.wslconfig` com `vmIdleTimeout=-1` ou `instanceIdleTimeout=-1`, e o modo de rede em uso.
 
 **O teste que importa:**
 
@@ -266,6 +281,11 @@ Na pasta `~/call/deploy/wsl`:
 
 **Nunca rode `docker compose down -v`** nem `docker volume rm call_pgdata`: o `-v` apaga o volume do
 banco. O `down` sem `-v` não apaga dados.
+
+**Limite de memória.** Cada serviço tem um teto no `compose.yaml` (`mem_limit`). Para ver o uso contra
+o teto: `docker stats --no-stream`. Quem passa do teto é morto e religado sozinho. Mudou um teto? Só vale
+quando o contêiner é recriado: rode `. ./comum.sh && docker compose up -d` numa hora sem chamada, porque
+o banco e o Nexus reiniciam.
 
 ### 3.7 O túnel do Cloudflare (issue 05)
 
