@@ -38,7 +38,7 @@ confirmar ou trocar.
 
 | # | O quê | Onde | Por que aqui |
 | --- | --- | --- | --- |
-| 25 | Controle remoto da tela, estilo TeamViewer | `acesso-a-tela-compartilhada/spec.md` | Você pediu para começar em 21/12; não depende mais do 18. ready-for-agent: alcance fechado em 21/12; começa pelo Nexus |
+| 25 | Controle remoto da tela, estilo TeamViewer | `acesso-a-tela-compartilhada/spec.md` | Você pediu para começar em 21/12; não depende mais do 18. alcance fechado em 21/12. Nexus pronto; permissão, mouse, teclado, corte e programas de administrador em ready-for-human; faltam os avisos dos limites do Windows |
 | 10 | Imagens no chat | `imagens-no-chat/spec.md` | A mais pedida num chat. Começa pelo ADR 0003 de armazenamento, no disco de casa, que também serve ao 33 |
 | 33 | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | Divide a tabela, as rotas e o ADR com o 10; sai logo depois dele, ou junto. needs-triage |
 | 9 | Perfil (sobre, avatar, estilo do nome) | `perfil/spec.md` | Reaproveita o pipeline seguro de imagem do 10; sai junto do nome exibido |

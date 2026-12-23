@@ -15,17 +15,25 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 use iced::futures::{Stream, stream};
 use iced::{
-    Rectangle, mouse,
+    Event, Point, Rectangle, mouse,
     wgpu::{self, util::DeviceExt},
-    widget::shader::{self, Viewport},
+    widget::{
+        Action,
+        shader::{self, Viewport},
+    },
 };
+use nexus_cliente::{Botao, Posicao};
 use nexus_video::Imagem;
 
-use crate::latency::Trip;
+use crate::{
+    latency::Trip,
+    remote::{self, Guest},
+};
 
 /// Um quadro I420 para desenhar: da captura (a prévia da sua tela e da sua câmera) ou do
 /// decodificador do Nexus (com o caminho que fez, para medir o atraso).
@@ -138,14 +146,99 @@ impl Tap {
 }
 
 /// O widget que desenha a [`Slot`], sem distorcer (com faixas pretas, como o `Contain`).
-pub struct Screen(pub Arc<Slot>);
+pub struct Screen {
+    pub slot: Arc<Slot>,
+    /// Você controla o computador desta tela: o mouse sobre ela vai para lá.
+    pub control: Option<Control>,
+}
+
+/// Para onde vai o mouse sobre a tela, e o tamanho em que ela chega (para achar o ponto dela).
+pub struct Control {
+    pub guest: Arc<Guest>,
+    pub size: (u32, u32),
+}
+
+impl Control {
+    fn at(&self, bounds: Rectangle, at: Option<Point>, clamp: bool) -> Option<Posicao> {
+        let area =
+            remote::Area { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+        remote::fraction(area, self.size, at.map(|p| (p.x, p.y))?, clamp)
+    }
+
+    /// Manda o que o mouse fez. `true`: o evento foi para o outro computador, e nada mais no
+    /// app deve reagir a ele.
+    fn handle(&self, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> bool {
+        let now = Instant::now();
+        let guest = &self.guest;
+        // No meio de um arrasto o ponteiro pode sair da imagem: vale a borda.
+        let at = self.at(bounds, cursor.position(), guest.holding());
+        match event {
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                if let Some(at) = at {
+                    guest.moved(at, now);
+                }
+                false
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(button)) => {
+                // Clicar na imagem leva o teclado também; clicar fora dela o traz de volta.
+                guest.set_typing(at.is_some(), now);
+                let (Some(button), Some(at)) = (remote_button(*button), at) else { return false };
+                guest.button(button, true, Some(at), now);
+                true
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(button)) => {
+                if let Some(button) = remote_button(*button) {
+                    guest.button(button, false, at, now);
+                }
+                false
+            }
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let Some(at) = at else { return false };
+                // O winit inverte a rolagem para os lados; para o Windows, positivo é a direita.
+                let (x, y) = match *delta {
+                    mouse::ScrollDelta::Lines { x, y } => (-x, y),
+                    mouse::ScrollDelta::Pixels { x, y } => (-x / 50.0, y / 50.0),
+                };
+                guest.scrolled(x, y, at, now);
+                true
+            }
+            Event::Window(iced::window::Event::Unfocused) => {
+                guest.release(now);
+                false
+            }
+            _ => false,
+        }
+    }
+}
+
+fn remote_button(button: mouse::Button) -> Option<Botao> {
+    Some(match button {
+        mouse::Button::Left => Botao::Esquerdo,
+        mouse::Button::Right => Botao::Direito,
+        mouse::Button::Middle => Botao::Meio,
+        mouse::Button::Back => Botao::Voltar,
+        mouse::Button::Forward => Botao::Avancar,
+        mouse::Button::Other(_) => return None,
+    })
+}
 
 impl<Message> shader::Program<Message> for Screen {
     type State = ();
     type Primitive = Picture;
 
+    fn update(
+        &self,
+        _state: &mut (),
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<Action<Message>> {
+        let control = self.control.as_ref()?;
+        control.handle(event, bounds, cursor).then(Action::capture)
+    }
+
     fn draw(&self, _state: &(), _cursor: mouse::Cursor, _bounds: Rectangle) -> Picture {
-        Picture(self.0.clone())
+        Picture(self.slot.clone())
     }
 }
 
