@@ -108,17 +108,20 @@ impl Watcher {
     }
 }
 
-/// A espera por uma imagem: desde quando, e o último pedido de quadro-chave.
+/// A espera por uma imagem: desde quando, o último pedido de quadro-chave e o que chegou enquanto
+/// isso (sem quadros, a culpa é do caminho; com quadros-chave, é do decodificador).
 struct Stall {
     since: Instant,
     asked: Instant,
     retries: u32,
+    frames: u32,
+    keys: u32,
 }
 
 impl Stall {
     fn new() -> Self {
         let now = Instant::now();
-        Self { since: now, asked: now, retries: 0 }
+        Self { since: now, asked: now, retries: 0, frames: 0, keys: 0 }
     }
 }
 
@@ -152,8 +155,15 @@ fn decode(
             None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(stall) => {
                 if stall.asked.elapsed() >= KEY_RETRY {
-                    if stall.retries == 0 {
-                        log::info!("vídeo novo: parado, pedindo o quadro-chave de novo");
+                    // Na primeira vez e a cada 5 s.
+                    if stall.retries.is_multiple_of(10) {
+                        log::info!(
+                            "vídeo novo: parado há {} ms, pedindo o quadro-chave de novo \
+                             (chegaram {} quadros, {} deles chave)",
+                            stall.since.elapsed().as_millis(),
+                            stall.frames,
+                            stall.keys
+                        );
                     }
                     stall.retries += 1;
                     stall.asked = Instant::now();
@@ -170,6 +180,12 @@ fn decode(
         pending.clear();
         pending.push(first);
         pending.extend(rx.try_iter());
+        if let Some(stall) = &mut stall {
+            for frame in &pending {
+                stall.frames += 1;
+                stall.keys += u32::from(e_quadro_chave(&frame.data));
+            }
+        }
         if pending[0].complete.elapsed() > LATE {
             // Atrasado: mostrar tudo isso deixaria a tela cada vez mais para trás.
             if stall.is_none() {
@@ -270,7 +286,7 @@ impl Rate {
     }
 
     /// A taxa nova, se a rede (`fits`, ou sem limite conhecido) pede uma troca que valha a pena.
-    fn follow(&mut self, fits: Option<u32>) -> Option<u32> {
+    fn follow(&mut self, fits: Option<u32>, why: impl Fn() -> String) -> Option<u32> {
         let target = fits.unwrap_or(self.chosen).min(self.chosen);
         let worth = target.abs_diff(self.now) > self.now / 50;
         if target == self.now || !(worth || target == self.chosen) {
@@ -280,12 +296,23 @@ impl Rate {
         if target == self.chosen || target.abs_diff(self.logged) > self.logged / 4 {
             self.logged = target;
             log::info!(
-                "vídeo novo: a taxa segue a rede, {:.1} de {:.1} Mbps",
+                "vídeo novo: a taxa segue a rede, {:.1} de {:.1} Mbps ({})",
                 f64::from(target) / 1e6,
-                f64::from(self.chosen) / 1e6
+                f64::from(self.chosen) / 1e6,
+                why()
             );
         }
         Some(target)
+    }
+}
+
+/// Quem segura a taxa, para o log.
+fn held_by(budget: &Banda) -> String {
+    match budget.queda() {
+        Some((when, why)) if when.elapsed() < Duration::from_secs(60) => {
+            format!("a sua internet, há {} s: {why}", when.elapsed().as_secs())
+        }
+        _ => "a internet de quem assiste".to_owned(),
     }
 }
 
@@ -347,7 +374,7 @@ impl Sender {
             Out::Screen(..) => self.budget.tela(),
             Out::Camera(_) => self.budget.camera(),
         };
-        if let Some(taxa) = self.rate.follow(fits)
+        if let Some(taxa) = self.rate.follow(fits, || held_by(&self.budget))
             && let Err(err) = self.encoder.ajustar(Ajustes { taxa, fps: self.fps })
         {
             log::warn!("vídeo novo: a taxa não mudou ({err})");
@@ -561,14 +588,15 @@ mod tests {
     #[test]
     fn the_rate_follows_the_network_up_to_the_chosen_one() {
         let mut rate = Rate::new(20_000_000);
-        assert_eq!(rate.follow(None), None);
-        assert_eq!(rate.follow(Some(30_000_000)), None, "sobra rede: fica a escolhida");
-        assert_eq!(rate.follow(Some(8_000_000)), Some(8_000_000));
-        assert_eq!(rate.follow(Some(8_050_000)), None, "mudança pequena demais");
-        assert_eq!(rate.follow(Some(9_000_000)), Some(9_000_000));
-        assert_eq!(rate.follow(Some(19_900_000)), Some(19_900_000));
-        assert_eq!(rate.follow(None), Some(20_000_000), "volta inteira, mesmo por pouco");
-        assert_eq!(rate.follow(None), None);
+        let why = String::new;
+        assert_eq!(rate.follow(None, why), None);
+        assert_eq!(rate.follow(Some(30_000_000), why), None, "sobra rede: fica a escolhida");
+        assert_eq!(rate.follow(Some(8_000_000), why), Some(8_000_000));
+        assert_eq!(rate.follow(Some(8_050_000), why), None, "mudança pequena demais");
+        assert_eq!(rate.follow(Some(9_000_000), why), Some(9_000_000));
+        assert_eq!(rate.follow(Some(19_900_000), why), Some(19_900_000));
+        assert_eq!(rate.follow(None, why), Some(20_000_000), "volta inteira, mesmo por pouco");
+        assert_eq!(rate.follow(None, why), None);
     }
 
     #[test]
