@@ -15,11 +15,11 @@ use std::sync::{Arc, Mutex};
 
 use proto::{
     AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
-    CreateInviteRequest, CreateMessageRequest, Dm, ErrorResponse, FriendRequest, Guild, GuildId,
-    HealthResponse, Invite, LoginRequest, Member, Message, MessagesQuery, MySounds, OpenDmRequest,
-    RegisterRequest, Relationship, Role, SetRoleRequest, SoundId, SoundKind, TimeoutDuration,
-    TimeoutRequest, TransferOwnershipRequest, UpdateModerationRequest, User, UserId,
-    VoiceTokenResponse, WsTicketResponse,
+    CreateInviteRequest, CreateMessageRequest, Dm, ErrorResponse, FlashId, FriendRequest, Guild,
+    GuildId, HealthResponse, Invite, LoginRequest, Member, Message, MessagesQuery, MySounds,
+    OpenDmRequest, RegisterRequest, Relationship, Role, SetRoleRequest, SoundId, SoundKind,
+    TimeoutDuration, TimeoutRequest, TransferOwnershipRequest, UpdateModerationRequest, User,
+    UserId, VoiceTokenResponse, WsTicketResponse,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
@@ -396,6 +396,19 @@ impl ApiClient {
     /// Desliga; antes de atenderem, cancela.
     pub async fn end_call(&self, channel: ChannelId) -> ApiResult<()> {
         self.dm_call(channel, "/end").await
+    }
+
+    // --- Flashbang ----------------------------------------------------------------------------
+
+    /// `POST /flashbangs/{user}`: `image` em JPEG ou PNG (só o administrador do Call).
+    pub async fn throw_flashbang(&self, user: UserId, image: Vec<u8>) -> ApiResult<()> {
+        self.send_bytes(Method::POST, &format!("/flashbangs/{user}"), image).await.map(drop)
+    }
+
+    /// `GET /flashbangs/{id}`: a imagem da que jogaram em você.
+    pub async fn flashbang(&self, id: FlashId) -> ApiResult<Vec<u8>> {
+        let resp = self.send(Method::GET, &format!("/flashbangs/{id}"), None::<&()>).await?;
+        Ok(resp.bytes().await?.to_vec())
     }
 
     // --- Moderação ---------------------------------------------------------------------------

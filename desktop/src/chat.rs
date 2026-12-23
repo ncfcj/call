@@ -36,7 +36,7 @@ use crate::{
     camera,
     chime::{self, Chime},
     dm_call::{self, DmCall},
-    friends, gateway,
+    flash, friends, gateway,
     mic_test::MicTest,
     moderation::{self, Item},
     ptt::{self, Ptt},
@@ -210,6 +210,14 @@ pub enum Msg {
     Volume(String, u16),
     /// Soltou o controle de volume: só aí grava, e não a cada passo do arrasto.
     VolumeSaved,
+    /// "Flashbang" no menu de uma pessoa (só o administrador do Call): escolhe a imagem.
+    Flash(UserId),
+    FlashPicked(UserId, Option<std::path::PathBuf>),
+    /// A imagem escolhida, já reduzida para mandar.
+    FlashPrepared(UserId, Result<Vec<u8>, String>),
+    FlashSent(Res<()>),
+    /// A imagem da flashbang que jogaram em você.
+    FlashFetched(Res<Vec<u8>>),
     /// Uma tarefa sem resposta terminou (ex.: fechar a sala).
     Done,
     /// Tratado pelo `main`, que é quem guarda a sessão.
@@ -521,6 +529,8 @@ pub struct Chat {
     conn: ConnState,
     ws: Option<UnboundedSender<ClientEvent>>,
     message_ttl_days: Option<u32>,
+    /// Você é o administrador do Call, segundo o servidor.
+    admin: bool,
     notice: Option<(String, Instant)>,
     /// Aviso curto e bom (ex.: convite copiado), no canto de cima à direita, até o instante.
     toast: Option<(String, Instant)>,
@@ -681,6 +691,7 @@ impl Chat {
             conn: ConnState::Connecting,
             ws: None,
             message_ttl_days: None,
+            admin: false,
             notice: None,
             toast: None,
             draft: String::new(),
@@ -1957,6 +1968,47 @@ impl Chat {
                 }
                 self.report(&err);
             }
+            Msg::Flash(user) => {
+                self.member_menu = None;
+                self.friend_menu = None;
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("A imagem que aparece depois do clarão")
+                            .add_filter("Imagem", &flash::EXTENSIONS)
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    move |path| Msg::FlashPicked(user, path),
+                );
+            }
+            Msg::FlashPicked(_, None) => {}
+            Msg::FlashPicked(user, Some(path)) => {
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || flash::prepare(&path))
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                    },
+                    move |res| Msg::FlashPrepared(user, res),
+                );
+            }
+            Msg::FlashPrepared(user, Ok(image)) => {
+                return self.call(
+                    move |api| async move { api.throw_flashbang(user, image).await },
+                    Msg::FlashSent,
+                );
+            }
+            Msg::FlashPrepared(_, Err(err)) => {
+                self.notify(format!("Essa imagem não serve: {err}."));
+            }
+            Msg::FlashSent(Ok(())) => {
+                self.toast = Some(("Flashbang enviada".to_owned(), Instant::now() + TOAST_TTL));
+            }
+            Msg::FlashSent(Err(err)) => self.report(&err),
+            Msg::FlashFetched(Ok(image)) => flash::show(image),
+            Msg::FlashFetched(Err(err)) => log::warn!("flashbang: não baixei a imagem ({err})"),
             Msg::MemberMenu(user) => {
                 self.volume_open = None;
                 self.channel_menu = None;
@@ -2534,7 +2586,15 @@ impl Chat {
 
     fn apply(&mut self, event: ServerEvent) -> Task<Msg> {
         match event {
-            ServerEvent::Hello { message_ttl_days, .. } => self.message_ttl_days = message_ttl_days,
+            ServerEvent::Hello { message_ttl_days, admin, .. } => {
+                self.message_ttl_days = message_ttl_days;
+                self.admin = admin;
+            }
+            // A imagem desce antes: o clarão e ela aparecem sem espera no meio.
+            ServerEvent::Flashbang { id } => {
+                return self
+                    .call(move |api| async move { api.flashbang(id).await }, Msg::FlashFetched);
+            }
             ServerEvent::CallRing { channel_id, caller } => {
                 return self.on_ring(channel_id, caller);
             }
@@ -3265,6 +3325,7 @@ impl Chat {
         let cancel = friends::relation_with(&self.friends, user) == Relation::Outgoing;
         let friend = friends::relation_with(&self.friends, user) == Relation::Friend;
         let can_call = friend && self.can_call(user);
+        let admin = self.admin;
         let watch = self.streaming(guild, user).then_some(Msg::WatchUser(guild, user));
         let moderate = move |action| Msg::Moderate(guild, user, action);
         let rows = match step {
@@ -3275,6 +3336,7 @@ impl Chat {
                     + usize::from(cancel)
                     + usize::from(friend)
                     + usize::from(can_call)
+                    + usize::from(admin)
             }
             MenuStep::Timeout => TIMEOUTS.len() + 1,
             MenuStep::ConfirmKick => 3,
@@ -3338,6 +3400,9 @@ impl Chat {
                                 None,
                             ),
                         });
+                    }
+                    if admin {
+                        col = col.push(flash_entry(user));
                     }
                 }
                 MenuStep::Timeout => {
@@ -5332,17 +5397,22 @@ impl Chat {
         let r = self.friends.iter().find(|r| r.user.id == user)?;
         let (name, relation) = (r.user.display_name.clone(), r.relation);
         let can_call = self.can_call(user);
+        // Só em amigo: um pedido ainda é de alguém que a pessoa não conhece.
+        let flash = self.admin && relation == Relation::Friend;
         let rows = match relation {
             Relation::Incoming => 2.0,
             Relation::Friend if can_call => 3.0,
             Relation::Friend => 2.0,
             _ => 1.0,
         };
-        Some(menu_at(at, 44.0 + 30.0 * rows, move || {
+        Some(menu_at(at, 44.0 + 30.0 * (rows + f32::from(u8::from(flash))), move || {
             let mut col = column![text(name.clone()).font(bold())].spacing(2);
             match relation {
                 Relation::Friend => {
                     col = col.push(person_items(user, can_call));
+                    if flash {
+                        col = col.push(flash_entry(user));
+                    }
                     col = col.push(menu_entry(
                         icon(X_SQUARE, 16.0, None),
                         "Desfazer amizade",
@@ -5690,6 +5760,7 @@ const MAIL: &[u8] = include_bytes!("../assets/mail.svg");
 const CHAT: &[u8] = include_bytes!("../assets/chat.svg");
 const X_SQUARE: &[u8] = include_bytes!("../assets/x-square.svg");
 const CLOCK: &[u8] = include_bytes!("../assets/clock.svg");
+const FLASH: &[u8] = include_bytes!("../assets/flash.svg");
 const CROWN: &[u8] = include_bytes!("../assets/crown.svg");
 const BOOT: &[u8] = include_bytes!("../assets/boot.svg");
 const PERSON_PLUS: &[u8] = include_bytes!("../assets/person-plus.svg");
@@ -6006,6 +6077,11 @@ fn person_items<'a>(user: UserId, can_call: bool) -> Element<'a, Msg> {
 /// "Assistir à transmissão", com o monitor, no menu de quem compartilha a tela.
 fn watch_entry<'a>(msg: Msg) -> Element<'a, Msg> {
     menu_entry(icon(SCREEN, 16.0, Some(iced::Color::WHITE)), "Assistir à transmissão", msg, None)
+}
+
+/// "Flashbang...", no menu de uma pessoa, só para o administrador do Call.
+fn flash_entry<'a>(user: UserId) -> Element<'a, Msg> {
+    menu_entry(icon(FLASH, 16.0, Some(iced::Color::WHITE)), "Flashbang...", Msg::Flash(user), None)
 }
 
 fn menu_item(label: &str, msg: Msg, danger: bool) -> Element<'_, Msg> {

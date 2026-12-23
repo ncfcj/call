@@ -1,0 +1,5 @@
+# As notas automáticas da release (os títulos dos PRs), que o "Changelog completo" do app abre.
+changelog:
+  exclude:
+    labels:
+      - fora-das-notas
