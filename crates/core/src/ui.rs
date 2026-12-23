@@ -50,6 +50,13 @@ pub fn device_options<'a>(
         .collect()
 }
 
+/// O tempo de uma chamada: "00:42", "12:05" ou, a partir de uma hora, "1:02:05".
+pub fn call_time_label(elapsed_ms: u64) -> String {
+    let secs = elapsed_ms / 1000;
+    let (hours, mins, secs) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if hours > 0 { format!("{hours}:{mins:02}:{secs:02}") } else { format!("{mins:02}:{secs:02}") }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, TimeZone, Utc};
@@ -115,5 +122,15 @@ mod tests {
             ]
         );
         assert!(device_options([("default", "Padrão")], "Saída").is_empty());
+    }
+
+    #[test]
+    fn call_time_shows_hours_only_when_there_are_any() {
+        assert_eq!(call_time_label(0), "00:00");
+        assert_eq!(call_time_label(42_999), "00:42");
+        assert_eq!(call_time_label(725_000), "12:05");
+        assert_eq!(call_time_label(3_599_000), "59:59");
+        assert_eq!(call_time_label(3_725_000), "1:02:05");
+        assert_eq!(call_time_label(90_000_000), "25:00:00");
     }
 }

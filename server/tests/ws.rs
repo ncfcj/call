@@ -376,6 +376,7 @@ async fn members_see_who_is_in_voice_with_mute_and_deaf(db: PgPool) {
     assert_eq!(update["d"]["user_id"], bia.id.as_str());
     assert_eq!(update["d"]["channel_id"], voice.as_str());
     assert_eq!(update["d"]["muted"], false);
+    assert!(update["d"]["call_ms"].is_u64(), "o tempo da chamada: {update}");
 
     // A bia muta e liga o deaf; a ana vê.
     ws_bia.send(json!({"t": "VOICE_STATE_UPDATE", "d": {"channel_id": voice, "muted": true, "deafened": true}})).await;
@@ -392,6 +393,7 @@ async fn members_see_who_is_in_voice_with_mute_and_deaf(db: PgPool) {
     assert_eq!(states.len(), 1);
     assert_eq!(states[0]["user_id"], bia.id.as_str());
     assert_eq!(states[0]["deafened"], true);
+    assert!(states[0]["call_ms"].is_u64(), "quem está fora também vê o tempo");
 
     // A saída de uma conexão antiga (ela entrou de novo) não tira a bia; a da conexão atual tira.
     let stale = participant_event("saiu", &voice, &bia, 10);
@@ -401,6 +403,7 @@ async fn members_see_who_is_in_voice_with_mute_and_deaf(db: PgPool) {
     let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
     assert_eq!(update["d"]["user_id"], bia.id.as_str());
     assert_eq!(update["d"]["channel_id"], Value::Null, "a primeira atualização já é a saída");
+    assert_eq!(update["d"]["call_ms"], Value::Null);
 }
 
 #[sqlx::test(migrations = "../migrations")]

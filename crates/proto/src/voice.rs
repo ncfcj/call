@@ -41,6 +41,11 @@ pub struct VoiceState {
     pub join_sound: Option<SoundId>,
     #[serde(default)]
     pub leave_sound: Option<SoundId>,
+    /// Há quantos milissegundos a chamada do canal está em andamento, na hora do envio. É uma
+    /// duração, e não uma data, para o relógio errado de um PC não mudar o contador. `None` fora
+    /// de um canal e num servidor antigo.
+    #[serde(default)]
+    pub call_ms: Option<u64>,
 }
 
 #[cfg(test)]
@@ -61,15 +66,19 @@ mod tests {
             camera: true,
             join_sound: None,
             leave_sound: Some(SoundId(Uuid::nil())),
+            call_ms: Some(61_000),
         };
         let json = serde_json::to_value(state).unwrap();
         assert_eq!(json["channel_id"], serde_json::Value::Null, "saída = canal nulo");
         assert_eq!(json["muted"], true);
         assert_eq!(json["camera"], true);
         assert_eq!(serde_json::from_value::<VoiceState>(json.clone()).unwrap(), state);
-        // De um servidor antigo, sem `camera`: desligada.
+        assert_eq!(json["call_ms"], 61_000);
+        // De um servidor antigo, sem `camera` (desligada) e sem o tempo da chamada.
         let mut old = json;
         old.as_object_mut().unwrap().remove("camera");
-        assert!(!serde_json::from_value::<VoiceState>(old).unwrap().camera);
+        old.as_object_mut().unwrap().remove("call_ms");
+        let old = serde_json::from_value::<VoiceState>(old).unwrap();
+        assert!(!old.camera && old.call_ms.is_none());
     }
 }
