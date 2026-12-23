@@ -1,0 +1,110 @@
+package br.com.callserver.app
+
+import java.io.File
+import javax.crypto.spec.SecretKeySpec
+import uniffi.call_mobile.AppException
+import uniffi.call_mobile.CallAppInterface
+import uniffi.call_mobile.Chat
+import uniffi.call_mobile.ChatMessage
+import uniffi.call_mobile.Connection
+import uniffi.call_mobile.Conversation
+import uniffi.call_mobile.Delivery
+import uniffi.call_mobile.Friendship
+import uniffi.call_mobile.GuildItem
+import uniffi.call_mobile.GuildMember
+import uniffi.call_mobile.GuildPage
+import uniffi.call_mobile.Home
+import uniffi.call_mobile.Kind
+import uniffi.call_mobile.Person
+import uniffi.call_mobile.Stage
+import uniffi.call_mobile.TextChannel
+import uniffi.call_mobile.VoiceChannel
+
+fun person(name: String, online: Boolean = false) =
+    Person(name.lowercase(), name, name.lowercase(), name.take(2).uppercase(), online)
+
+fun message(
+    n: Int,
+    text: String = "mensagem $n",
+    mine: Boolean = false,
+    delivery: Delivery = Delivery.SENT,
+) = ChatMessage(
+    "m$n", if (mine) "Eu" else "Ana", if (mine) "EU" else "AN", text,
+    System.currentTimeMillis() - 1_000L * (1_000 - n), mine, true, Kind.TEXT, delivery,
+)
+
+/** Um miolo de mentira: devolve o que o teste puser e anota o que a tela mandou fazer. */
+class FakeApp : CallAppInterface {
+    val did = mutableListOf<String>()
+    var refuse: String? = null
+
+    var stageNow = Stage.HOME
+    var homeNow = Home(
+        me = person("Eu", online = true),
+        connection = Connection.Online,
+        conversations = listOf(
+            Conversation(
+                "c-ana", person("Ana", online = true), "oi, bora jogar?", false,
+                System.currentTimeMillis(), 2u,
+            ),
+        ),
+        friends = listOf(person("Ana", online = true), person("Bruno")),
+        incoming = listOf(person("Caio")),
+        outgoing = listOf(person("Duda")),
+        guilds = listOf(GuildItem("g", "Turma", "TU", true)),
+        pending = 3u,
+    )
+    var guildNow: GuildPage? = GuildPage(
+        "g", "Turma", false,
+        listOf(TextChannel("c-geral", "geral", true)),
+        listOf(VoiceChannel("v", "Sala", listOf("Ana", "Bruno"))),
+        listOf(
+            GuildMember(person("Eu", online = true), null, Friendship.MYSELF),
+            GuildMember(person("Rui"), "Dono", Friendship.STRANGER),
+        ),
+        true,
+    )
+    var chatNow: Chat? = Chat(
+        "c-ana", "Ana", person("Ana", online = true), listOf(message(1), message(2)),
+        loaded = true, hasOlder = false, typing = null, blocked = null, draft = "",
+    )
+
+    private fun note(text: String) {
+        did += text
+        refuse?.let { throw AppException.Refused(it) }
+    }
+
+    override fun stage() = stageNow
+    override fun home() = homeNow
+    override fun guild(guild: String) = guildNow
+    override fun chat(channel: String) = chatNow
+    override fun front() = note("front")
+    override fun back() = note("back")
+    override fun networkChanged() = note("rede")
+    override fun showChat(channel: String?) = note("na tela: $channel")
+    override fun draft(channel: String, text: String) = note("rascunho: $text")
+    override fun send(channel: String, text: String) = note("enviar: $text")
+    override fun resend(message: String) = note("reenviar $message")
+    override fun discard(message: String) = note("apagar $message")
+    override fun visitGuild(guild: String) = note("membros de $guild")
+    override suspend fun loadOlder(channel: String) = note("anteriores")
+    override suspend fun openDm(user: String) = "c-$user".also { note("conversa com $user") }
+    override suspend fun addFriend(username: String) = note("pedir $username")
+    override suspend fun acceptFriend(user: String) = note("aceitar $user")
+    override suspend fun dropRequest(user: String) = note("desistir de $user")
+    override suspend fun unfriend(user: String) = note("desfazer $user")
+    override suspend fun joinGuild(code: String) = "g".also { note("convite $code") }
+    override suspend fun leaveGuild(guild: String) = note("sair de $guild")
+    override suspend fun logout() = note("sair")
+    override suspend fun login(login: String, password: String) = note("entrar $login $password")
+    override suspend fun register(
+        login: String,
+        username: String,
+        displayName: String,
+        password: String,
+        invite: String,
+    ) = note("cadastrar $login $username $displayName $password $invite")
+}
+
+fun testVault(file: File = File.createTempFile("sessao", "")) =
+    Vault(file) { SecretKeySpec(ByteArray(32), "AES") }

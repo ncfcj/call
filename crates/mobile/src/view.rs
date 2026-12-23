@@ -1,0 +1,160 @@
+//! Os retratos que a tela desenha. Ids vão como texto, e horas em milissegundos desde 1970.
+
+/// Que parte do app aparece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Stage {
+    /// Entrar ou cadastrar.
+    Entrance,
+    /// Há uma sessão salva, mas nada guardado para mostrar ainda.
+    Opening,
+    Home,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Connection {
+    Connecting,
+    Online,
+    /// Caiu; tenta de novo em `in_secs`.
+    Waiting {
+        in_secs: u32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    pub username: String,
+    pub initials: String,
+    pub online: bool,
+}
+
+/// A aba Conversas, e o que as outras abas mostram de fora.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Home {
+    pub me: Person,
+    pub connection: Connection,
+    /// Da mais recente para a mais antiga.
+    pub conversations: Vec<Conversation>,
+    /// Em ordem de nome, com quem está online antes.
+    pub friends: Vec<Person>,
+    /// Pedidos de amizade recebidos e enviados.
+    pub incoming: Vec<Person>,
+    pub outgoing: Vec<Person>,
+    pub guilds: Vec<GuildItem>,
+    /// Mensagens privadas não lidas e pedidos a responder.
+    pub pending: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Conversation {
+    pub channel: String,
+    pub person: Person,
+    /// A última mensagem numa linha; vazia numa conversa nova.
+    pub preview: String,
+    pub preview_mine: bool,
+    pub at_ms: Option<i64>,
+    pub unread: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GuildItem {
+    pub id: String,
+    pub name: String,
+    pub initials: String,
+    pub unread: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GuildPage {
+    pub id: String,
+    pub name: String,
+    /// O dono não sai: antes, passa o servidor para alguém (no desktop).
+    pub mine: bool,
+    pub text: Vec<TextChannel>,
+    pub voice: Vec<VoiceChannel>,
+    /// Quem está online antes, e em ordem de nome.
+    pub members: Vec<GuildMember>,
+    /// Os canais já chegaram.
+    pub loaded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TextChannel {
+    pub id: String,
+    pub name: String,
+    pub unread: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceChannel {
+    pub id: String,
+    pub name: String,
+    /// Quem está na sala agora.
+    pub people: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GuildMember {
+    pub person: Person,
+    /// "Dono", "Moderador" ou nada.
+    pub role: Option<String>,
+    pub friendship: Friendship,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Friendship {
+    Myself,
+    Friend,
+    Incoming,
+    Outgoing,
+    Stranger,
+}
+
+/// Uma conversa aberta, privada ou de canal.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Chat {
+    pub channel: String,
+    pub title: String,
+    /// A outra pessoa, numa conversa privada.
+    pub person: Option<Person>,
+    /// Da mais antiga para a mais nova, com as que ainda não saíram do celular no fim.
+    pub messages: Vec<ChatMessage>,
+    /// Já chegou alguma página (vazia, talvez).
+    pub loaded: bool,
+    pub has_older: bool,
+    pub typing: Option<String>,
+    /// Por que você não pode escrever aqui, se não pode.
+    pub blocked: Option<String>,
+    pub draft: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatMessage {
+    /// Estável enquanto a mensagem é a mesma: serve de chave da lista.
+    pub id: String,
+    pub author: String,
+    pub initials: String,
+    pub text: String,
+    pub at_ms: i64,
+    pub mine: bool,
+    /// Mostra o autor e a hora: mudou quem fala, ou passou um tempo.
+    pub starts_group: bool,
+    pub kind: Kind,
+    pub delivery: Delivery,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Kind {
+    Text,
+    /// A linha de uma chamada privada que acabou.
+    Call,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Delivery {
+    Sent,
+    Sending,
+    /// Não chegou ao servidor: dá para tentar de novo.
+    Failed,
+}

@@ -10,6 +10,10 @@ e `refatoracao-visual`.
 **Decidido pelo Nilton em 21 e 22/12/2026:** os avisos vão pelo Firebase; o identificador é
 `br.com.callserver.app`; a etapa 0 já começou (`tools/prototipo-android/`), com um Galaxy S23 Ultra.
 
+**Em andamento:** a etapa 1 começou em 22/12/2026, a pedido seu, sem esperar o teste da etapa 0 no
+celular (que decide a voz, não o chat). A primeira entrega é o app em `android/` e `crates/mobile`,
+com tudo da etapa 1 menos os avisos e a leitura sincronizada, que dependem do servidor.
+
 Escrita em 22/12/2026, sobre a v0.27.1 do Call e o Nexus em `6f731d3`. O que está como
 **[palpite]** é sugestão minha, sem medição nem confirmação sua. As regras do Android foram
 conferidas na documentação do Google em 21 e 22/12/2026 (links no fim).

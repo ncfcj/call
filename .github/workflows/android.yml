@@ -1,0 +1,60 @@
+# App Android: testa as telas e monta um APK de teste em todo PR que mexe nele ou no que ele usa.
+# Não bloqueia o PR: o ci-ok não depende dele (o miolo em Rust, sim, passa pelo ci.yml). O APK sai
+# como artefato do run, por 7 dias. A chave de assinatura é a de depuração do runner, que muda a
+# cada run: para trocar um APK daqui por outro, é preciso desinstalar o app antes.
+name: App Android
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "crates/**"
+      - "Cargo.*"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: app-android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NDK: 29.0.14206865
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+      # O workspace não resolve sem o repositório do Nexus.
+      - uses: ./.github/actions/nexus
+        with:
+          chave: ${{ secrets.NEXUS_SSH }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-ndk@4.1.2
+      - name: SDK do Android
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;$NDK" "platforms;android-36" < <(yes) > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+          # O Robolectric pede o Java 21 para simular o Android 16.
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - name: Miolo em Rust
+        run: ./android/miolo.sh
+      - name: Testes, lint e APK
+        working-directory: android
+        run: ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease
+      - uses: actions/upload-artifact@v7
+        with:
+          name: call-android-${{ github.event.pull_request.head.sha || github.sha }}
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 7

@@ -2,8 +2,13 @@
 # https://embarkstudios.github.io/cargo-deny/
 
 [graph]
-# O client roda no navegador: confere também as dependências do alvo wasm32.
-targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "wasm32-unknown-unknown"]
+# O client roda no navegador e no Android: confere também as dependências desses alvos.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "wasm32-unknown-unknown",
+    "aarch64-linux-android",
+]
 all-features = true
 
 # Vulnerabilidades e crates abandonados, pela base RustSec.

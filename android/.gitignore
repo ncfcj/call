@@ -1,0 +1,8 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# Saem do miolo.sh
+app/src/main/jniLibs/
+app/src/main/miolo/
+app/miolo-pc/
