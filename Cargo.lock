@@ -4361,7 +4361,7 @@ checksum = "60993920e071b0c9b66f14e2b32740a4e27ffc82854dcd72035887f336a09a28"
 [[package]]
 name = "nexus-cliente"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=552ecad92ad5ab9be929cf141a463246ea0c08b8#552ecad92ad5ab9be929cf141a463246ea0c08b8"
+source = "git+https://github.com/ncfcj/nexus?rev=df28d96f0dbb5c74d46197f724eb373fdb2cb401#df28d96f0dbb5c74d46197f724eb373fdb2cb401"
 dependencies = [
  "futures-util",
  "nexus-proto",
@@ -4376,7 +4376,7 @@ dependencies = [
 [[package]]
 name = "nexus-proto"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=552ecad92ad5ab9be929cf141a463246ea0c08b8#552ecad92ad5ab9be929cf141a463246ea0c08b8"
+source = "git+https://github.com/ncfcj/nexus?rev=df28d96f0dbb5c74d46197f724eb373fdb2cb401#df28d96f0dbb5c74d46197f724eb373fdb2cb401"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.12.1",
@@ -4389,7 +4389,7 @@ dependencies = [
 [[package]]
 name = "nexus-transporte"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=552ecad92ad5ab9be929cf141a463246ea0c08b8#552ecad92ad5ab9be929cf141a463246ea0c08b8"
+source = "git+https://github.com/ncfcj/nexus?rev=df28d96f0dbb5c74d46197f724eb373fdb2cb401#df28d96f0dbb5c74d46197f724eb373fdb2cb401"
 dependencies = [
  "str0m",
  "thiserror 2.0.21",
@@ -4398,7 +4398,7 @@ dependencies = [
 [[package]]
 name = "nexus-video"
 version = "0.1.0"
-source = "git+https://github.com/ncfcj/nexus?rev=552ecad92ad5ab9be929cf141a463246ea0c08b8#552ecad92ad5ab9be929cf141a463246ea0c08b8"
+source = "git+https://github.com/ncfcj/nexus?rev=df28d96f0dbb5c74d46197f724eb373fdb2cb401#df28d96f0dbb5c74d46197f724eb373fdb2cb401"
 dependencies = [
  "openh264",
  "openh264-sys2",
@@ -7511,7 +7511,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "str0m"
 version = "0.26.0"
-source = "git+https://github.com/ncfcj/nexus?rev=552ecad92ad5ab9be929cf141a463246ea0c08b8#552ecad92ad5ab9be929cf141a463246ea0c08b8"
+source = "git+https://github.com/ncfcj/nexus?rev=df28d96f0dbb5c74d46197f724eb373fdb2cb401#df28d96f0dbb5c74d46197f724eb373fdb2cb401"
 dependencies = [
  "arrayvec",
  "base64ct",
