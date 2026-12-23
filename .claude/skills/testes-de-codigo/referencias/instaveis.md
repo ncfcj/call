@@ -27,8 +27,8 @@ assert_eq!(ana.notices(), ["Sua sessão acabou. Entre de novo."]); // às vezes 
 Corrigido assim:
 
 ```text
+ana.until("sair", |a| a.stage() == Stage::Entrance).await;
 ana.until("avisar", |_| !ana.notices().is_empty()).await;
-assert_eq!(ana.app.stage(), Stage::Entrance);
 ```
 
 Conferimos: na nossa máquina ele passava sempre. Com uma pausa de 50 ms no programa, entre as duas coisas, falhou em 3 de 3. Com o teste esperando o aviso, passou em 3 de 3, mesmo com a pausa. [medido]

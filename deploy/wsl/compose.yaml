@@ -132,6 +132,38 @@ services:
     restart: unless-stopped
     <<: *logs
 
+  # Os logs dos contêineres (LEIA.md, seção 7.7): o Alloy lê pelo Docker, o Loki guarda 24 horas e o
+  # Grafana mostra. Nenhum dos dois publica porta.
+  loki:
+    image: grafana/loki:3.7.11
+    profiles: [nexus]
+    volumes:
+      - ./painel/loki.yaml:/etc/loki/local-config.yaml:ro
+      - loki:/loki
+    # Um teto, para os logs não disputarem memória com a voz e o banco.
+    mem_limit: 512m
+    restart: unless-stopped
+    <<: *logs
+
+  # Atenção: o socket do Docker, mesmo ":ro", dá o controle do Docker a quem tomar este contêiner.
+  # Por isso, a imagem oficial com a versão fixada e nenhuma porta.
+  alloy:
+    image: grafana/alloy:v1.23.0
+    profiles: [nexus]
+    environment:
+      PROJETO: ${COMPOSE_PROJECT_NAME:-call}
+    volumes:
+      - ./painel/alloy.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Até onde já leu, para não repetir nem pular linhas num reinício.
+      - alloy:/var/lib/alloy/data
+    command: run --disable-reporting --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    depends_on:
+      - loki
+    mem_limit: 256m
+    restart: unless-stopped
+    <<: *logs
+
   grafana:
     image: grafana/grafana:13.2.7
     profiles: [nexus]
@@ -144,6 +176,8 @@ services:
       GF_AUTH_BASIC_ENABLED: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      # Sem uma linha por requisição: cada olhada no painel de logs encheria os próprios logs.
+      GF_LOG_LEVEL: warn
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/nexus.json
     volumes:
       - ./painel/grafana:/etc/grafana/provisioning:ro
@@ -176,6 +210,8 @@ volumes:
   portainer:
   prometheus:
   grafana:
+  loki:
+  alloy:
 
 secrets:
   # Só leitura do ncfcj/nexus; veja a seção 7.1 do LEIA.md.
