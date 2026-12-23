@@ -20,6 +20,11 @@ futures = "0.3"
 reqwest = { workspace = true, features = ["cookies", "rustls"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 
+# No Android, as raízes de sempre: as do sistema exigiriam iniciar uma ponte Java antes de tudo. O
+# WebSocket já usa as mesmas.
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 gloo-net = { version = "0.8", default-features = false, features = ["websocket"] }
 

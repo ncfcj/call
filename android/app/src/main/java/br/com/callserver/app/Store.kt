@@ -1,0 +1,70 @@
+package br.com.callserver.app
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.call_mobile.AppException
+import uniffi.call_mobile.CallAppInterface
+import uniffi.call_mobile.Watcher
+
+/**
+ * A ligação entre o miolo e as telas: relê os retratos quando ele avisa que mudaram, e leva as
+ * ações até ele. Um por processo, como o miolo. As regras ficam todas lá.
+ */
+class Store(private val vault: Vault, open: (session: String?, Watcher) -> CallAppInterface) :
+    Watcher {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val changes = MutableStateFlow(0L)
+    private val messages = Channel<String>(Channel.UNLIMITED)
+
+    /** Os avisos curtos do pé da tela. */
+    val notices = messages.receiveAsFlow()
+
+    val app: CallAppInterface = open(vault.read(), this)
+
+    override fun changed() = changes.update { it + 1 }
+
+    override fun notice(text: String) {
+        messages.trySend(text)
+    }
+
+    override fun keepSession(session: String?) {
+        // Sem conseguir gravar (sem espaço), a conta segue aberta até o app fechar.
+        runCatching { vault.write(session) }
+    }
+
+    /** Faz uma ação até o fim, mesmo que a tela feche. Se não deu certo, um aviso diz por quê. */
+    fun act(action: suspend CallAppInterface.() -> Unit) {
+        scope.launch {
+            try {
+                app.action()
+            } catch (refused: AppException) {
+                notice(refused.text())
+            }
+        }
+    }
+
+    /** Um retrato sempre atual. Sai da thread da tela: uma conversa longa custa para montar. */
+    @Composable
+    fun <T> watch(vararg keys: Any?, read: CallAppInterface.() -> T): State<T> {
+        val state = remember(*keys) { mutableStateOf(app.read()) }
+        LaunchedEffect(state) {
+            changes.collect { state.value = withContext(Dispatchers.Default) { app.read() } }
+        }
+        return state
+    }
+}
+
+/** O texto para mostrar; ele já vem pronto do miolo. */
+fun AppException.text() = (this as AppException.Refused).text

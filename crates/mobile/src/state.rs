@@ -1,0 +1,778 @@
+//! O estado do app e as regras dele. Sem rede e sem relógio: quem chama passa a hora, e recebe
+//! de volta o que precisa buscar ([`Effect`]).
+
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
+
+use call_core::{MessageLog, Typing, ui, unread_count};
+use chrono::{DateTime, Duration, Utc};
+use proto::{
+    Channel, ChannelId, ChannelKind, Dm, Guild, GuildId, Member, Message, MessageId, MessageKind,
+    PresenceStatus, Relation, Relationship, Role, ServerEvent, User, UserId, VoiceState,
+    message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX},
+};
+use serde::{Deserialize, Serialize};
+
+use crate::view::{
+    Chat, ChatMessage, Connection, Conversation, Delivery, Friendship, GuildItem, GuildMember,
+    GuildPage, Home, Kind, Person, TextChannel, VoiceChannel,
+};
+
+/// O que uma mudança pede para fazer fora daqui.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    /// Receber os eventos deste servidor.
+    Subscribe(GuildId),
+    Guilds,
+    Channels(GuildId),
+    Members(GuildId),
+    Friends,
+    Dms,
+    /// A página mais recente de uma conversa.
+    Latest(ChannelId),
+    /// O que chegou depois desta mensagem.
+    After(ChannelId, MessageId),
+    /// Um aviso curto para a pessoa.
+    Notice(String),
+}
+
+/// Qual página de mensagens chegou.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Latest,
+    Older,
+    After,
+}
+
+/// Uma mensagem que ainda não saiu do celular.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outgoing {
+    pub id: u64,
+    pub channel: ChannelId,
+    pub text: String,
+    pub at: DateTime<Utc>,
+    pub failed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct State {
+    pub me: Option<User>,
+    pub connection: Option<Connection>,
+    pub guilds: Vec<Guild>,
+    pub channels: HashMap<GuildId, Vec<Channel>>,
+    pub members: HashMap<GuildId, Vec<Member>>,
+    pub friends: Vec<Relationship>,
+    pub dms: Vec<Dm>,
+    pub logs: HashMap<ChannelId, MessageLog>,
+    /// A última mensagem lida de cada conversa privada.
+    pub read: HashMap<ChannelId, MessageId>,
+    /// Os canais de servidor com mensagem nova.
+    pub unread: HashSet<ChannelId>,
+    pub drafts: HashMap<ChannelId, String>,
+    pub outbox: Vec<Outgoing>,
+    /// Já recebeu a lista de conversas uma vez, neste celular.
+    pub synced: bool,
+    pub(crate) online: HashMap<GuildId, HashSet<UserId>>,
+    pub(crate) voice: HashMap<GuildId, HashMap<UserId, VoiceState>>,
+    pub(crate) typing: Typing,
+    /// Em qual conversa, e quando, você avisou que está digitando.
+    pub(crate) told_typing: Option<(ChannelId, DateTime<Utc>)>,
+    /// A conversa na tela, com o app na frente.
+    pub(crate) open: Option<ChannelId>,
+}
+
+impl State {
+    pub fn my_id(&self) -> Option<UserId> {
+        self.me.as_ref().map(|me| me.id)
+    }
+
+    fn is_me(&self, user: UserId) -> bool {
+        self.my_id() == Some(user)
+    }
+
+    // --- Conexão ----------------------------------------------------------------------------
+
+    /// Conectou (ou voltou): o que buscar para recuperar o que passou nesse meio-tempo.
+    pub fn connected(&mut self) -> Vec<Effect> {
+        self.connection = Some(Connection::Online);
+        let mut effects = vec![Effect::Guilds, Effect::Friends, Effect::Dms];
+        effects.extend(self.guilds.iter().map(|g| Effect::Subscribe(g.id)));
+        effects.extend(self.logs.iter().map(|(&channel, log)| match log.newest_id() {
+            Some(newest) => Effect::After(channel, newest),
+            None => Effect::Latest(channel),
+        }));
+        effects.extend(self.members.keys().map(|&guild| Effect::Members(guild)));
+        effects.extend(self.channels.keys().map(|&guild| Effect::Channels(guild)));
+        effects
+    }
+
+    /// Sem conexão, não dá para saber quem está online nem digitando.
+    pub fn disconnected(&mut self, connection: Connection) {
+        self.connection = Some(connection);
+        self.online.clear();
+        self.voice.clear();
+        self.typing = Typing::default();
+        for friend in &mut self.friends {
+            friend.online = false;
+        }
+    }
+
+    pub fn apply(&mut self, event: ServerEvent, now: DateTime<Utc>) -> Vec<Effect> {
+        match event {
+            ServerEvent::Hello { message_ttl_days, .. } => {
+                if let Some(days) = message_ttl_days {
+                    let limit = now - Duration::days(days.into());
+                    for log in self.logs.values_mut() {
+                        log.forget_before(limit);
+                    }
+                }
+            }
+            ServerEvent::Subscribed { guild_id, online, voice } => {
+                self.online.insert(guild_id, online.into_iter().collect());
+                self.voice.insert(guild_id, voice.into_iter().map(|v| (v.user_id, v)).collect());
+            }
+            ServerEvent::VoiceStateUpdate(state) => {
+                let room = self.voice.entry(state.guild_id).or_default();
+                if state.channel_id.is_some() {
+                    room.insert(state.user_id, state);
+                    return self.ensure_member(state.guild_id, state.user_id);
+                }
+                room.remove(&state.user_id);
+            }
+            ServerEvent::PresenceUpdate { guild_id, user_id, status } => {
+                let online = self.online.entry(guild_id).or_default();
+                match status {
+                    PresenceStatus::Online => online.insert(user_id),
+                    PresenceStatus::Offline => online.remove(&user_id),
+                };
+                return self.ensure_member(guild_id, user_id);
+            }
+            ServerEvent::MessageCreate(message) => return self.message(message),
+            ServerEvent::TypingStart { channel_id, user_id, .. }
+            | ServerEvent::DmTyping { channel_id, user_id } => {
+                self.typing.start(channel_id, user_id, millis(now));
+            }
+            ServerEvent::GuildMemberUpdate { guild_id, user_id, role, timeout_until } => {
+                if let Some(member) = self
+                    .members
+                    .get_mut(&guild_id)
+                    .and_then(|list| list.iter_mut().find(|m| m.user.id == user_id))
+                {
+                    member.role = role;
+                    member.timeout_until = timeout_until;
+                }
+                // O cargo muda o que você pode em cada canal.
+                if self.is_me(user_id) {
+                    return vec![Effect::Channels(guild_id)];
+                }
+            }
+            ServerEvent::GuildMemberAdd { guild_id, member } => {
+                if let Some(list) = self.members.get_mut(&guild_id) {
+                    list.retain(|m| m.user.id != member.user.id);
+                    list.push(member);
+                }
+            }
+            ServerEvent::GuildMemberRemove { guild_id, user_id } => {
+                if self.is_me(user_id) {
+                    return self.lost_guild(guild_id, |name| {
+                        format!("Você não está mais no servidor {name}.")
+                    });
+                }
+                if let Some(list) = self.members.get_mut(&guild_id) {
+                    list.retain(|m| m.user.id != user_id);
+                }
+            }
+            ServerEvent::ChannelPermissionsUpdate { guild_id, .. } => {
+                return vec![Effect::Channels(guild_id)];
+            }
+            ServerEvent::GuildUpdate(guild) => return self.guild_updated(guild),
+            ServerEvent::GuildDelete { guild_id } => {
+                return self.lost_guild(guild_id, |name| {
+                    format!("O servidor {name} foi excluído pelo dono.")
+                });
+            }
+            ServerEvent::FriendUpdate(relationship) => self.relate(relationship),
+            ServerEvent::FriendPresence { user_id, status } => {
+                if let Some(friend) = self.friends.iter_mut().find(|f| f.user.id == user_id) {
+                    friend.online = status == PresenceStatus::Online;
+                }
+            }
+            ServerEvent::CallRing { caller, .. } => {
+                return vec![Effect::Notice(format!(
+                    "{} está ligando. Por enquanto, atenda pelo computador.",
+                    caller.display_name
+                ))];
+            }
+            // As chamadas entram na etapa 2. O servidor recusar um evento não muda a tela.
+            ServerEvent::CallAccepted { .. }
+            | ServerEvent::CallEnded { .. }
+            | ServerEvent::Flashbang { .. }
+            | ServerEvent::HeartbeatAck
+            | ServerEvent::Error { .. } => {}
+        }
+        Vec::new()
+    }
+
+    /// Mensagem que acabou de ser criada, sua (por qualquer aparelho) ou de outra pessoa.
+    fn message(&mut self, message: Message) -> Vec<Effect> {
+        let channel = message.channel_id;
+        let author = message.author.as_ref().map(|a| a.id);
+        let mine = author.is_some_and(|a| self.is_me(a));
+        let mut effects = Vec::new();
+        if let Some(author) = author {
+            self.typing.stop(channel, author);
+        }
+        if let Some(dm) = self.dms.iter_mut().find(|d| d.channel_id == channel) {
+            dm.last_message_id = dm.last_message_id.max(Some(message.id));
+            if !self.logs.contains_key(&channel) {
+                // A página traz esta e as outras não lidas.
+                effects.push(Effect::Latest(channel));
+            }
+        } else if let Some(guild) = self.guild_of(channel) {
+            if let Some(author) = author {
+                effects = self.ensure_member(guild, author);
+            }
+            if !mine {
+                self.unread.insert(channel);
+            }
+            if self.open == Some(channel) && !self.logs.contains_key(&channel) {
+                // A primeira página pode ter saído do servidor antes desta mensagem.
+                effects.push(Effect::Latest(channel));
+            }
+        } else {
+            // Uma conversa que o amigo acabou de abrir com você.
+            effects.push(Effect::Dms);
+        }
+        self.merge(channel, vec![message]);
+        self.settle();
+        effects
+    }
+
+    // --- Mensagens --------------------------------------------------------------------------
+
+    /// Junta mensagens numa conversa já carregada. As suas que ainda constavam como não enviadas
+    /// saem da fila: a resposta do servidor pode ter se perdido no caminho.
+    fn merge(&mut self, channel: ChannelId, messages: Vec<Message>) {
+        let Some(log) = self.logs.get_mut(&channel) else { return };
+        let me = self.me.as_ref().map(|me| me.id);
+        for message in &messages {
+            let mine = message.author.as_ref().map(|a| a.id) == me;
+            if mine
+                && Some(message.id) > log.newest_id()
+                && let Some(i) = self
+                    .outbox
+                    .iter()
+                    .position(|o| o.channel == channel && o.text == message.content)
+            {
+                self.outbox.remove(i);
+            }
+        }
+        log.merge(messages);
+    }
+
+    pub fn page(&mut self, channel: ChannelId, page: Page, messages: Vec<Message>) -> Vec<Effect> {
+        let count = messages.len();
+        let mut effects = Vec::new();
+        match page {
+            Page::Latest => {
+                let loaded = self.logs.contains_key(&channel);
+                if loaded {
+                    // Uma mensagem nova chegou durante a busca.
+                    self.merge(channel, messages);
+                } else {
+                    let log = MessageLog::from_latest(messages, count == PAGE);
+                    self.logs.insert(channel, log);
+                }
+            }
+            Page::Older => {
+                if let Some(log) = self.logs.get_mut(&channel) {
+                    log.merge_older(messages, count == PAGE);
+                }
+            }
+            Page::After => {
+                let others =
+                    messages.iter().any(|m| m.author.as_ref().map(|a| a.id) != self.my_id());
+                if others && self.guild_of(channel).is_some() {
+                    self.unread.insert(channel);
+                }
+                self.merge(channel, messages);
+                if count == MESSAGES_PAGE_MAX as usize
+                    && let Some(newest) = self.logs.get(&channel).and_then(MessageLog::newest_id)
+                {
+                    effects.push(Effect::After(channel, newest));
+                }
+            }
+        }
+        self.settle();
+        effects
+    }
+
+    /// A conversa na tela (`None` ao sair dela, ou com o app atrás de outro).
+    pub fn open(&mut self, channel: Option<ChannelId>) -> Vec<Effect> {
+        self.open = channel;
+        self.settle();
+        channel.filter(|c| !self.logs.contains_key(c)).map(Effect::Latest).into_iter().collect()
+    }
+
+    /// O que está na tela fica lido.
+    fn settle(&mut self) {
+        let Some(open) = self.open else { return };
+        self.unread.remove(&open);
+        if let Some(newest) = self.logs.get(&open).and_then(MessageLog::newest_id)
+            && self.is_dm(open)
+        {
+            let read = self.read.entry(open).or_insert(newest);
+            *read = newest.max(*read);
+        }
+    }
+
+    /// Guarda o rascunho. Devolve se é hora de dizer aos outros que você está digitando.
+    pub fn draft(&mut self, channel: ChannelId, text: String, now: DateTime<Utc>) -> bool {
+        if text.is_empty() {
+            self.drafts.remove(&channel);
+            return false;
+        }
+        self.drafts.insert(channel, text);
+        let told = self
+            .told_typing
+            .is_some_and(|(c, at)| c == channel && millis(now) - millis(at) < Typing::TTL_MS);
+        if !told {
+            self.told_typing = Some((channel, now));
+        }
+        !told
+    }
+
+    /// Põe a mensagem na fila de envio, no lugar do rascunho.
+    pub fn enqueue(&mut self, channel: ChannelId, text: String, now: DateTime<Utc>) -> Outgoing {
+        self.drafts.remove(&channel);
+        self.told_typing = None;
+        let id = self.outbox.iter().map(|o| o.id).max().map_or(1, |id| id + 1);
+        let outgoing = Outgoing { id, channel, text, at: now, failed: false };
+        self.outbox.push(outgoing.clone());
+        outgoing
+    }
+
+    /// Tenta de novo uma que falhou.
+    pub fn retry(&mut self, id: u64) -> Option<Outgoing> {
+        let outgoing = self.outbox.iter_mut().find(|o| o.id == id && o.failed)?;
+        outgoing.failed = false;
+        Some(outgoing.clone())
+    }
+
+    /// Desiste de uma que falhou.
+    pub fn discard(&mut self, id: u64) {
+        self.outbox.retain(|o| o.id != id || !o.failed);
+    }
+
+    pub fn sent(&mut self, id: u64, message: Message) {
+        let channel = message.channel_id;
+        // Sai pelo id antes: outra igual na fila é outra mensagem.
+        self.outbox.retain(|o| o.id != id);
+        if let Some(dm) = self.dms.iter_mut().find(|d| d.channel_id == channel) {
+            dm.last_message_id = dm.last_message_id.max(Some(message.id));
+        }
+        // Enviada antes de a primeira página chegar, ela começa a conversa, e o que vem antes se
+        // busca a partir dela.
+        self.logs
+            .entry(channel)
+            .or_insert_with(|| MessageLog::from_latest(Vec::new(), true))
+            .merge([message]);
+        self.settle();
+    }
+
+    pub fn failed(&mut self, id: u64) {
+        if let Some(outgoing) = self.outbox.iter_mut().find(|o| o.id == id) {
+            outgoing.failed = true;
+        }
+    }
+
+    // --- Amigos e conversas privadas --------------------------------------------------------
+
+    /// A sua relação com alguém mudou.
+    pub fn relate(&mut self, relationship: Relationship) {
+        self.friends.retain(|f| f.user.id != relationship.user.id);
+        if relationship.relation != Relation::None {
+            self.friends.push(relationship);
+        }
+    }
+
+    fn relation(&self, user: UserId) -> Relation {
+        self.friends.iter().find(|f| f.user.id == user).map_or(Relation::None, |f| f.relation)
+    }
+
+    /// As conversas do servidor. Busca as mensagens das que ainda não estão no celular.
+    pub fn set_dms(&mut self, dms: Vec<Dm>) -> Vec<Effect> {
+        if !self.synced {
+            // Celular novo na conta: o que já existia não é novidade.
+            self.synced = true;
+            self.read.extend(dms.iter().filter_map(|d| Some((d.channel_id, d.last_message_id?))));
+        }
+        self.dms = dms;
+        self.dms
+            .iter()
+            .filter(|d| d.last_message_id.is_some() && !self.logs.contains_key(&d.channel_id))
+            .map(|d| Effect::Latest(d.channel_id))
+            .collect()
+    }
+
+    /// Uma conversa que você acabou de abrir.
+    pub fn add_dm(&mut self, dm: Dm) {
+        if !self.is_dm(dm.channel_id) {
+            self.dms.push(dm);
+        }
+    }
+
+    fn is_dm(&self, channel: ChannelId) -> bool {
+        self.dms.iter().any(|d| d.channel_id == channel)
+    }
+
+    // --- Servidores -------------------------------------------------------------------------
+
+    fn guild_of(&self, channel: ChannelId) -> Option<GuildId> {
+        self.channels
+            .iter()
+            .find(|(_, list)| list.iter().any(|c| c.id == channel))
+            .map(|(guild, _)| *guild)
+    }
+
+    fn channel(&self, id: ChannelId) -> Option<&Channel> {
+        self.channels.values().flatten().find(|c| c.id == id)
+    }
+
+    fn member(&self, guild: GuildId, user: UserId) -> Option<&Member> {
+        self.members.get(&guild)?.iter().find(|m| m.user.id == user)
+    }
+
+    /// Recarrega os membros se `user` entrou depois que a lista foi carregada.
+    fn ensure_member(&self, guild: GuildId, user: UserId) -> Vec<Effect> {
+        if self.members.contains_key(&guild) && self.member(guild, user).is_none() {
+            vec![Effect::Members(guild)]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// A lista de servidores. Os canais de cada um dizem de onde é cada mensagem que chega.
+    pub fn set_guilds(&mut self, guilds: Vec<Guild>) -> Vec<Effect> {
+        let gone: Vec<_> = self
+            .guilds
+            .iter()
+            .map(|g| g.id)
+            .filter(|id| !guilds.iter().any(|g| g.id == *id))
+            .collect();
+        for guild in gone {
+            self.forget_guild(guild);
+        }
+        let mut effects: Vec<_> = guilds
+            .iter()
+            .filter(|new| !self.guilds.iter().any(|g| g.id == new.id))
+            .map(|g| Effect::Subscribe(g.id))
+            .collect();
+        self.guilds = guilds;
+        effects.extend(
+            self.guilds
+                .iter()
+                .filter(|g| !self.channels.contains_key(&g.id))
+                .map(|g| Effect::Channels(g.id)),
+        );
+        effects
+    }
+
+    fn guild_updated(&mut self, guild: Guild) -> Vec<Effect> {
+        let Some(old) = self.guilds.iter_mut().find(|g| g.id == guild.id) else {
+            return Vec::new();
+        };
+        let new_owner = old.owner_id != guild.owner_id;
+        let id = guild.id;
+        *old = guild;
+        // Com dono novo, os cargos e o que cada um pode nos canais mudam também.
+        if new_owner { vec![Effect::Members(id), Effect::Channels(id)] } else { Vec::new() }
+    }
+
+    /// Avisa só se o servidor ainda estava na lista: quem sai pelo botão já o tirou.
+    fn lost_guild(&mut self, id: GuildId, notice: impl Fn(&str) -> String) -> Vec<Effect> {
+        let Some(guild) = self.guilds.iter().find(|g| g.id == id) else { return Vec::new() };
+        let notice = notice(&guild.name);
+        self.forget_guild(id);
+        vec![Effect::Notice(notice)]
+    }
+
+    pub fn forget_guild(&mut self, guild: GuildId) {
+        self.guilds.retain(|g| g.id != guild);
+        for channel in self.channels.remove(&guild).unwrap_or_default() {
+            self.logs.remove(&channel.id);
+            self.unread.remove(&channel.id);
+            self.drafts.remove(&channel.id);
+            self.outbox.retain(|o| o.channel != channel.id);
+        }
+        self.members.remove(&guild);
+        self.online.remove(&guild);
+        self.voice.remove(&guild);
+    }
+
+    // --- Retratos ---------------------------------------------------------------------------
+
+    fn unread_in(&self, dm: &Dm) -> u32 {
+        let (Some(me), Some(log)) = (self.my_id(), self.logs.get(&dm.channel_id)) else {
+            return 0;
+        };
+        let read = self.read.get(&dm.channel_id).copied();
+        u32::try_from(unread_count(log.messages(), read, me)).unwrap_or(u32::MAX)
+    }
+
+    fn friend_online(&self, user: UserId) -> bool {
+        self.friends.iter().any(|f| f.user.id == user && f.online)
+    }
+
+    pub fn home(&self) -> Option<Home> {
+        let me = self.me.as_ref()?;
+        let by = |relation: Relation| {
+            let mut people: Vec<_> = self
+                .friends
+                .iter()
+                .filter(|f| f.relation == relation)
+                .map(|f| person(&f.user, f.online))
+                .collect();
+            sort_people(&mut people, |p| p);
+            people
+        };
+        let mut dms: Vec<&Dm> = self
+            .dms
+            .iter()
+            // Uma conversa vazia só aparece depois da primeira mensagem.
+            .filter(|d| d.last_message_id.is_some())
+            .collect();
+        dms.sort_by_key(|d| Reverse(d.last_message_id));
+        let conversations: Vec<_> = dms.into_iter().map(|d| self.conversation(d)).collect();
+        let incoming = by(Relation::Incoming);
+        let pending = conversations.iter().map(|c| c.unread).sum::<u32>()
+            + u32::try_from(incoming.len()).unwrap_or(u32::MAX);
+        Some(Home {
+            me: person(me, self.connection == Some(Connection::Online)),
+            connection: self.connection.unwrap_or(Connection::Connecting),
+            conversations,
+            friends: by(Relation::Friend),
+            incoming,
+            outgoing: by(Relation::Outgoing),
+            guilds: self
+                .guilds
+                .iter()
+                .map(|g| GuildItem {
+                    id: g.id.to_string(),
+                    name: g.name.clone(),
+                    initials: ui::initials(&g.name),
+                    unread: self
+                        .channels
+                        .get(&g.id)
+                        .is_some_and(|list| list.iter().any(|c| self.unread.contains(&c.id))),
+                })
+                .collect(),
+            pending,
+        })
+    }
+
+    fn conversation(&self, dm: &Dm) -> Conversation {
+        let last = self.logs.get(&dm.channel_id).and_then(|log| log.messages().last());
+        Conversation {
+            channel: dm.channel_id.to_string(),
+            person: person(&dm.user, self.friend_online(dm.user.id)),
+            preview: last.map_or_else(String::new, |m| one_line(&m.content)),
+            preview_mine: last.is_some_and(|m| m.author.as_ref().is_some_and(|a| self.is_me(a.id))),
+            at_ms: last.map(|m| m.created_at.timestamp_millis()),
+            unread: self.unread_in(dm),
+        }
+    }
+
+    pub fn guild_page(&self, id: GuildId) -> Option<GuildPage> {
+        let guild = self.guilds.iter().find(|g| g.id == id)?;
+        let online = self.online.get(&id);
+        let mut channels: Vec<&Channel> = self.channels.get(&id).into_iter().flatten().collect();
+        channels.sort_by_key(|c| c.position);
+        let of = |kind| channels.iter().filter(move |c| c.kind == kind);
+        let mut members: Vec<_> = self
+            .members
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(|m| GuildMember {
+                person: person(&m.user, online.is_some_and(|o| o.contains(&m.user.id))),
+                role: match (m.is_owner, m.role) {
+                    (true, _) => Some("Dono".to_owned()),
+                    (false, Role::Moderator) => Some("Moderador".to_owned()),
+                    (false, Role::Member) => None,
+                },
+                friendship: if self.is_me(m.user.id) {
+                    Friendship::Myself
+                } else {
+                    match self.relation(m.user.id) {
+                        Relation::Friend => Friendship::Friend,
+                        Relation::Incoming => Friendship::Incoming,
+                        Relation::Outgoing => Friendship::Outgoing,
+                        Relation::None => Friendship::Stranger,
+                    }
+                },
+            })
+            .collect();
+        sort_people(&mut members, |m| &m.person);
+        Some(GuildPage {
+            id: id.to_string(),
+            name: guild.name.clone(),
+            mine: self.is_me(guild.owner_id),
+            text: of(ChannelKind::Text)
+                .map(|c| TextChannel {
+                    id: c.id.to_string(),
+                    name: c.name.clone(),
+                    unread: self.unread.contains(&c.id),
+                })
+                .collect(),
+            voice: of(ChannelKind::Voice)
+                .map(|c| VoiceChannel {
+                    id: c.id.to_string(),
+                    name: c.name.clone(),
+                    people: self.people_in(id, c.id),
+                })
+                .collect(),
+            members,
+            loaded: self.channels.contains_key(&id),
+        })
+    }
+
+    fn people_in(&self, guild: GuildId, channel: ChannelId) -> Vec<String> {
+        let mut names: Vec<_> = self
+            .voice
+            .get(&guild)
+            .into_iter()
+            .flat_map(HashMap::values)
+            .filter(|v| v.channel_id == Some(channel))
+            .map(|v| self.name_in(guild, v.user_id))
+            .collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names
+    }
+
+    fn name_in(&self, guild: GuildId, user: UserId) -> String {
+        self.member(guild, user)
+            .map_or_else(|| "Alguém".to_owned(), |m| m.user.display_name.clone())
+    }
+
+    pub fn chat(&self, channel: ChannelId, now: DateTime<Utc>) -> Option<Chat> {
+        let typing = self.typing.active(channel, millis(now));
+        let (title, person, names, blocked);
+        if let Some(dm) = self.dms.iter().find(|d| d.channel_id == channel) {
+            title = dm.user.display_name.clone();
+            person = Some(self::person(&dm.user, self.friend_online(dm.user.id)));
+            names = typing.iter().map(|_| dm.user.display_name.clone()).collect::<Vec<_>>();
+            blocked = (self.relation(dm.user.id) != Relation::Friend)
+                .then(|| "Vocês precisam ser amigos para conversar.".to_owned());
+        } else {
+            let c = self.channel(channel)?;
+            title = c.name.clone();
+            person = None;
+            names = typing.iter().map(|&u| self.name_in(c.guild_id, u)).collect();
+            let timeout = self
+                .my_id()
+                .and_then(|me| self.member(c.guild_id, me))
+                .and_then(|m| m.timeout_until)
+                .is_some_and(|until| until > now);
+            blocked = if timeout {
+                Some("Você está silenciado neste servidor por enquanto.".to_owned())
+            } else if c.can_send {
+                None
+            } else {
+                Some("Você não pode escrever neste canal.".to_owned())
+            };
+        }
+        let log = self.logs.get(&channel);
+        Some(Chat {
+            channel: channel.to_string(),
+            title,
+            person,
+            messages: self.rows(channel),
+            loaded: log.is_some(),
+            has_older: log.is_some_and(|l| l.has_older),
+            typing: ui::typing_label(&names),
+            blocked,
+            draft: self.drafts.get(&channel).cloned().unwrap_or_default(),
+        })
+    }
+
+    fn rows(&self, channel: ChannelId) -> Vec<ChatMessage> {
+        let messages = self.logs.get(&channel).map(MessageLog::messages).unwrap_or_default();
+        let mut rows = Vec::with_capacity(messages.len());
+        let mut previous = None;
+        for m in messages {
+            let author =
+                m.author.as_ref().map_or("Conta apagada", |a| a.display_name.as_str()).to_owned();
+            rows.push(ChatMessage {
+                id: m.id.to_string(),
+                initials: ui::initials(&author),
+                author,
+                text: m.content.clone(),
+                at_ms: m.created_at.timestamp_millis(),
+                mine: m.author.as_ref().is_some_and(|a| self.is_me(a.id)),
+                starts_group: ui::starts_group(previous, m),
+                kind: match m.kind {
+                    MessageKind::Text => Kind::Text,
+                    MessageKind::CallMissed | MessageKind::CallEnded => Kind::Call,
+                },
+                delivery: Delivery::Sent,
+            });
+            previous = Some(m);
+        }
+        let me = self.me.as_ref().map(|me| me.display_name.clone()).unwrap_or_default();
+        for o in self.outbox.iter().filter(|o| o.channel == channel) {
+            rows.push(ChatMessage {
+                id: format!("envio-{}", o.id),
+                initials: ui::initials(&me),
+                author: me.clone(),
+                text: o.text.clone(),
+                at_ms: o.at.timestamp_millis(),
+                mine: true,
+                starts_group: !rows.last().is_some_and(|r| r.mine),
+                kind: Kind::Text,
+                delivery: if o.failed { Delivery::Failed } else { Delivery::Sending },
+            });
+        }
+        rows
+    }
+}
+
+/// Uma página cheia: ainda há mais antigas.
+const PAGE: usize = MESSAGES_PAGE_DEFAULT as usize;
+
+fn person(user: &User, online: bool) -> Person {
+    Person {
+        id: user.id.to_string(),
+        name: user.display_name.clone(),
+        username: user.username.clone(),
+        initials: ui::initials(&user.display_name),
+        online,
+    }
+}
+
+/// Quem está online antes, e em ordem de nome.
+fn sort_people<T>(list: &mut [T], person: impl Fn(&T) -> &Person) {
+    list.sort_by_cached_key(|item| {
+        let p = person(item);
+        (!p.online, p.name.to_lowercase())
+    });
+}
+
+/// O texto numa linha só, para a lista de conversas.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect()
+}
+
+#[allow(clippy::cast_precision_loss, reason = "os milissegundos de hoje cabem num f64")]
+fn millis(at: DateTime<Utc>) -> f64 {
+    at.timestamp_millis() as f64
+}
+
+#[cfg(test)]
+pub mod fixtures;
+
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod tests;

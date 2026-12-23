@@ -1,0 +1,44 @@
+[package]
+name = "call-mobile"
+description = "O miolo do app Android: sessão, conexão e estado, entregues ao Kotlin pelo UniFFI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# `cdylib` é o que o app carrega; `lib`, o que os testes usam.
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+# Gera o Kotlin a partir da biblioteca compilada (android/miolo.sh).
+name = "uniffi-bindgen"
+path = "bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+api-client.workspace = true
+call-core.workspace = true
+chrono = { workspace = true, features = ["clock"] }
+futures = "0.3"
+proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+uniffi = "0.33"
+uuid.workspace = true
+
+[dev-dependencies]
+axum = { version = "0.8", features = ["ws"] }
+call-server = { path = "../../server" }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
+tempfile = "3"
+uuid = { workspace = true, features = ["v7"] }
+
+[lints]
+workspace = true

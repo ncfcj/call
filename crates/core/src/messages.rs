@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use proto::{Message, MessageId, UserId};
 
 /// Histórico carregado de um canal, em ordem cronológica e sem duplicatas.
@@ -47,6 +48,11 @@ impl MessageLog {
         added
     }
 
+    /// Esquece as mensagens de antes de `limit`: o prazo delas acabou, e o servidor já as apagou.
+    pub fn forget_before(&mut self, limit: DateTime<Utc>) {
+        self.messages.retain(|m| m.created_at >= limit);
+    }
+
     /// Junta uma página `before=` e anota se ainda há mais antigas.
     pub fn merge_older(&mut self, page: Vec<Message>, page_full: bool) {
         self.has_older = page_full;
@@ -68,7 +74,6 @@ pub fn unread_count(messages: &[Message], last_read: Option<MessageId>, me: User
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Utc;
     use proto::ChannelId;
     use uuid::Uuid;
 
@@ -112,6 +117,16 @@ mod tests {
         assert_eq!(unread_count(&page, Some(MessageId(Uuid::from_u128(4))), me), 0);
         // As suas próprias não contam, nem depois da última lida.
         assert_eq!(unread_count(&[by(5, 7)], Some(MessageId(Uuid::from_u128(4))), me), 0);
+    }
+
+    #[test]
+    fn expired_messages_are_forgotten_and_the_limit_itself_stays() {
+        let limit = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let at =
+            |n, secs| Message { created_at: limit + chrono::Duration::seconds(secs), ..msg(n) };
+        let mut log = MessageLog::from_latest(vec![at(1, -1), at(2, 0), at(3, 1)], false);
+        log.forget_before(limit);
+        assert_eq!(contents(&log), ["msg 2", "msg 3"]);
     }
 
     #[test]

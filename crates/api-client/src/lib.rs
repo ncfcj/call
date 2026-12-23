@@ -44,7 +44,18 @@ impl ApiError {
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
-#[derive(Debug, Clone)]
+/// Avisado a cada troca do cookie de refresh (ver [`ApiClient::on_session_change`]).
+#[cfg(not(target_arch = "wasm32"))]
+type SessionWatcher = Arc<dyn Fn(Option<String>) + Send + Sync>;
+
+/// Quanto esperar para conectar, e por mais um pedaço da resposta. Sem isto, uma rede que some no
+/// meio de um pedido o deixa esperando para sempre.
+#[cfg(not(target_arch = "wasm32"))]
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+#[cfg(not(target_arch = "wasm32"))]
+const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[derive(Clone)]
 pub struct ApiClient {
     base_url: String,
     http: reqwest::Client,
@@ -54,6 +65,15 @@ pub struct ApiClient {
     refreshing: Arc<futures::lock::Mutex<()>>,
     #[cfg(not(target_arch = "wasm32"))]
     cookies: Arc<reqwest::cookie::Jar>,
+    #[cfg(not(target_arch = "wasm32"))]
+    session_watcher: Arc<Mutex<Option<SessionWatcher>>>,
+}
+
+/// Só o endereço: o token e os cookies não vão para nenhum log.
+impl std::fmt::Debug for ApiClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApiClient").field("base_url", &self.base_url).finish_non_exhaustive()
+    }
 }
 
 impl ApiClient {
@@ -74,9 +94,22 @@ impl ApiClient {
         let cookies = Arc::new(reqwest::cookie::Jar::default());
         let http = reqwest::Client::builder()
             .cookie_provider(cookies.clone())
-            .build()
-            .expect("cliente HTTP com a configuração padrão");
-        Self { base_url, http, token: Arc::default(), refreshing: Arc::default(), cookies }
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT);
+        #[cfg(target_os = "android")]
+        let http = http.tls_certs_only(
+            webpki_root_certs::TLS_SERVER_ROOT_CERTS
+                .iter()
+                .filter_map(|der| reqwest::Certificate::from_der(der).ok()),
+        );
+        Self {
+            base_url,
+            http: http.build().expect("cliente HTTP com a configuração padrão"),
+            token: Arc::default(),
+            refreshing: Arc::default(),
+            cookies,
+            session_watcher: Arc::default(),
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -100,6 +133,31 @@ impl ApiClient {
         if let Some(url) = self.auth_url() {
             self.cookies.add_cookie_str(&format!("{cookie}; Path=/auth"), &url);
         }
+    }
+
+    /// `watcher` recebe o cookie de refresh logo depois de cada troca (entrar, renovar e sair, com
+    /// `None`), antes de a chamada que o trocou devolver. O servidor derruba a sessão se um cookie
+    /// já usado reaparecer, então quem o guarda precisa guardar o novo na hora.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn on_session_change(&self, watcher: impl Fn(Option<String>) + Send + Sync + 'static) {
+        *self.session_watcher.lock().unwrap() = Some(Arc::new(watcher));
+    }
+
+    /// O cookie pode ter mudado: avisa quem o guarda.
+    fn session_changed(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let watcher = self.session_watcher.lock().unwrap().clone();
+            if let Some(watcher) = watcher {
+                watcher(self.refresh_cookie());
+            }
+        }
+    }
+
+    /// Já entrou nesta execução. Com o cookie de uma sessão salva, só depois do
+    /// [`Self::refresh`].
+    pub fn signed_in(&self) -> bool {
+        self.token().is_some()
     }
 
     pub fn base_url(&self) -> &str {
@@ -215,13 +273,17 @@ impl ApiClient {
 
     /// `POST /auth/register`
     pub async fn register(&self, req: &RegisterRequest) -> ApiResult<User> {
-        let auth = self.send_once(Method::POST, "/auth/register", Some(req)).await?.json().await?;
+        let resp = self.send_once(Method::POST, "/auth/register", Some(req)).await?;
+        self.session_changed();
+        let auth = resp.json().await?;
         Ok(self.open_session(auth))
     }
 
     /// `POST /auth/login`
     pub async fn login(&self, req: &LoginRequest) -> ApiResult<User> {
-        let auth = self.send_once(Method::POST, "/auth/login", Some(req)).await?.json().await?;
+        let resp = self.send_once(Method::POST, "/auth/login", Some(req)).await?;
+        self.session_changed();
+        let auth = resp.json().await?;
         Ok(self.open_session(auth))
     }
 
@@ -229,6 +291,7 @@ impl ApiClient {
     /// diz se ainda existe uma sessão.
     pub async fn refresh(&self) -> ApiResult<User> {
         let resp = self.request(Method::POST, "/auth/refresh").send().await?;
+        self.session_changed();
         if resp.status() == StatusCode::UNAUTHORIZED {
             self.set_token(None);
             return Err(ApiError::Status(401));
@@ -243,6 +306,7 @@ impl ApiClient {
     pub async fn logout(&self) -> ApiResult<()> {
         let result = self.send_once(Method::POST, "/auth/logout", None::<&()>).await;
         self.set_token(None);
+        self.session_changed();
         result.map(drop)
     }
 

@@ -176,3 +176,34 @@ async fn api_errors_carry_the_server_message() {
         other => panic!("esperava ApiError::Api, veio {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn every_new_cookie_reaches_the_watcher_right_away() {
+    let (api, fake) = start().await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    api.on_session_change(move |cookie| log.lock().unwrap().push(cookie));
+    assert!(!api.signed_in());
+
+    sign_in(&api).await;
+    assert!(api.signed_in());
+    let r1 = Some("refresh_token=r1".to_owned());
+    assert_eq!(*seen.lock().unwrap(), std::slice::from_ref(&r1), "ao entrar");
+
+    api.my_guilds().await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), [r1.clone(), r1.clone()], "ao renovar no meio de um pedido");
+
+    api.logout().await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), [r1.clone(), r1, None], "ao sair");
+    assert!(!api.signed_in());
+    assert_eq!(fake.refreshes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn debug_shows_the_address_and_no_secret() {
+    let api = ApiClient::new("http://x");
+    api.restore_refresh_cookie("refresh_token=segredo");
+    let text = format!("{api:?}");
+    assert!(text.contains("http://x"), "{text}");
+    assert!(!text.contains("segredo"), "{text}");
+}
