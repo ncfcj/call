@@ -17,11 +17,18 @@ Em 161 correções classificadas, de 51 projetos da Apache: [artigo]
 
 ## Um caso nosso
 
-`a_refused_session_goes_back_to_the_entrance_once`, em `crates/mobile/tests/app.rs`, falhou três vezes no CI em 23/12/2026, uma delas num PR que só tinha texto. [nosso] O programa, ao perder a sessão, faz nesta ordem: volta para a tela de entrada, apaga os arquivos, avisa a pessoa. O teste espera a tela de entrada e **logo em seguida** confere o aviso, que pode não ter saído ainda:
+`a_refused_session_goes_back_to_the_entrance_once`, em `crates/mobile/tests/app.rs`, falhou três vezes no CI em 23/12/2026, uma delas num PR que só tinha texto. [nosso] O programa, ao perder a sessão, faz nesta ordem: volta para a tela de entrada, apaga os arquivos, avisa a pessoa. O teste esperava a tela de entrada e **logo em seguida** conferia o aviso, que podia não ter saído ainda:
 
 ```text
 ana.until("sair", |a| a.stage() == Stage::Entrance).await;
 assert_eq!(ana.notices(), ["Sua sessão acabou. Entre de novo."]); // às vezes []
+```
+
+Corrigido assim:
+
+```text
+ana.until("avisar", |_| !ana.notices().is_empty()).await;
+assert_eq!(ana.app.stage(), Stage::Entrance);
 ```
 
 Conferimos: na nossa máquina ele passava sempre. Com uma pausa de 50 ms no programa, entre as duas coisas, falhou em 3 de 3. Com o teste esperando o aviso, passou em 3 de 3, mesmo com a pausa. [medido]

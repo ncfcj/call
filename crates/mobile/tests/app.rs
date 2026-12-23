@@ -262,7 +262,9 @@ async fn a_refused_session_goes_back_to_the_entrance_once(db: PgPool) {
     assert!(ana.saved());
     sqlx::query("UPDATE refresh_tokens SET revoked_at = now()").execute(&server.db).await.unwrap();
     let ana = ana.reopen(&server);
-    ana.until("sair", |a| a.stage() == Stage::Entrance).await;
+    // O aviso é o último efeito: a tela de entrada aparece antes dele.
+    ana.until("avisar", |_| !ana.notices().is_empty()).await;
+    assert_eq!(ana.app.stage(), Stage::Entrance);
     assert_eq!(ana.notices(), ["Sua sessão acabou. Entre de novo."]);
     assert_eq!(*ana.phone.session.lock().unwrap(), None);
     assert!(!ana.saved());
