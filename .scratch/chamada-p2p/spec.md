@@ -1,6 +1,6 @@
 # Conexão direta entre duas pessoas (P2P)
 
-Status: needs-info
+Status: ready-for-agent
 Prioridade: média (35; o Nilton pediu a spec em 23/12/2026)
 Depende de: o teste real da v0.28.1 entre dois PCs (`atraso-da-tela`), para comparar com um caminho que já funciona bem
 Bloqueia: nada; ajuda a `atraso-da-tela`, a `acesso-a-tela-compartilhada` e o `jogo-remoto`
@@ -122,7 +122,7 @@ Nada muda no jeito de chamar, transmitir ou assistir. O que aparece:
 
 - Ao lado do atraso da tela, o caminho: "18 ms, direto" ou "42 ms, pelo servidor".
 - Em Configurações > Voz, **Conexão direta**, com uma linha que explica: "Menos atraso. A outra pessoa
-  pode ver o seu endereço de IP." As opções dependem da decisão no fim desta spec.
+  pode ver o seu endereço de IP." Vem ligada; quem não quiser mostrar o IP desliga.
 - O log anota cada tentativa: que tipo de caminho achou, em quanto tempo, e por que voltou ao servidor.
 
 ## Como funciona
@@ -260,18 +260,17 @@ De verdade, com dois PCs:
 **Aceite:** uma noite de uso com tela e controle remoto, sem chamada caída, e o atraso no log menor que o
 do servidor nos pares em que o app escolheu o direto.
 
-## O que o Nilton decide
+## Decidido
 
-**Com quem o app pode conectar direto**, já que isso mostra o IP. O IP revela a cidade aproximada e a
-operadora, e permite ataques para derrubar a internet da pessoa.
+**O app conecta direto com qualquer pessoa do canal** (Nilton, 23/12/2026), e não só com amigos. O IP
+revela a cidade aproximada e a operadora, e permite ataques para derrubar a internet da pessoa. Por
+isso:
 
-- **Só com amigos, ligado por padrão (recomendado).** O Signal e o Telegram [fazem parecido com os
-  contatos](https://techcrunch.com/2023/11/03/psa-chat-call-apps-reveal-ip-address). Quem não quiser,
-  desliga. O app já conhece a lista de amigos, então o servidor não muda.
-- **Com qualquer pessoa do canal.** Mais pares ganham, mas um desconhecido no servidor veria o IP.
-- **Desligado por padrão.** O mais privado; pouca gente vai ligar.
-
-Em todas, os dois lados precisam permitir.
+- A opção vem ligada, e cada um pode desligar a sua. Basta um dos dois desligar para o par ficar no
+  servidor, e nenhum endereço é enviado.
+- Os endereços só vão para quem transmite e quem assiste àquela tela, ou para os dois da chamada
+  privada. Estar no canal, sozinho, não mostra o IP de ninguém.
+- Na primeira versão com isso, as novidades do app dizem que o IP fica visível e onde desligar.
 
 ## Fora desta spec
 
