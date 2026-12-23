@@ -42,12 +42,12 @@ rubato = "5"
 audioadapter-buffers = "5"
 # A voz, a tela e a câmera pelo Nexus. O repositório é privado: no CI entra pela deploy key
 # (segredo NEXUS_SSH); no PC, pelo git de quem compila (`git-fetch-with-cli` no .cargo/config.toml).
-nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "812a52576ff1d8215516e3d9e5b1aa88d5b8693a", features = ["tls"] }
+nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3", features = ["tls"] }
 # O formato das ações do controle remoto, entre o app e o ajudante de administrador. O exemplo
 # `medir_tela` também assina os tokens do Nexus com ele, sem o servidor do Call.
-nexus-proto = { git = "https://github.com/ncfcj/nexus", rev = "812a52576ff1d8215516e3d9e5b1aa88d5b8693a" }
+nexus-proto = { git = "https://github.com/ncfcj/nexus", rev = "7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3" }
 # A tela pelo Nexus: H.264 por software (OpenH264) com o menor atraso.
-nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "812a52576ff1d8215516e3d9e5b1aa88d5b8693a" }
+nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "7e5e7ab5caa94bf6b644b6d080eb5254cebfc5f3" }
 
 # A sessão fica no Cofre de Credenciais do Windows.
 [target.'cfg(windows)'.dependencies]
