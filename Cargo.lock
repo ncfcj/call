@@ -920,7 +920,7 @@ dependencies = [
 
 [[package]]
 name = "call-mobile"
-version = "0.28.0"
+version = "0.28.1"
 dependencies = [
  "api-client",
  "axum",
