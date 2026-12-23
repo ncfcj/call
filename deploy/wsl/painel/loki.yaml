@@ -1,0 +1,49 @@
+# O Loki do painel (LEIA.md, seção 7.7): guarda os logs dos contêineres por 24 horas, num volume.
+# Não tem login (auth_enabled: false): só a rede do compose fala com ele, e quem mostra é o Grafana.
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  log_level: warn
+
+common:
+  path_prefix: /loki
+  replication_factor: 1
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+
+schema_config:
+  configs:
+    - from: "2026-01-01"
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h # o apagador (compactor) só aceita 24h
+
+limits_config:
+  # O prazo dos logs.
+  retention_period: 24h
+  # A busca não passa do prazo, mesmo que o pedaço ainda não tenha saído do disco.
+  max_query_lookback: 24h
+  # Nada mais velho que o prazo entra (o histórico do Docker na primeira vez).
+  reject_old_samples: true
+  reject_old_samples_max_age: 24h
+
+# Sem o compactor com a retenção ligada, o Loki guarda tudo para sempre.
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+  compaction_interval: 10m
+  retention_delete_delay: 30m
+
+analytics:
+  reporting_enabled: false

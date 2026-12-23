@@ -68,7 +68,7 @@ confirmar ou trocar.
 | --- | --- | --- | --- |
 | 18 | Compartilhamento de tela: som do computador; perfis, miniaturas e atalho | `compartilhamento-de-tela/issues/02` e `03` | A tela já funciona; são extras. needs-triage |
 | 27 | Métricas, alertas e painel; trocar o `chrono` | Plano de MVP, Fase 3 e "Pendências conhecidas" | O 38 cobre o alerta que importa; o painel da voz (Grafana) já existe no PC |
-| 39 | Observabilidade com o Elastic | `servidor-em-casa/issues/11` | Anda junto do 27; o monitor do 38 basta até lá. needs-triage |
+| 39 | Observabilidade com o Elastic | `servidor-em-casa/issues/11` | Os logs já saíram pelo Loki (24 h, LEIA.md 7.7); restam os alertas e as métricas do banco e do PC. needs-triage |
 | 19 | Mensagens de voz | `mensagens-de-voz/spec.md` | Depende do armazenamento e dos anexos (10 e 33) |
 | 35 | Chamada privada direta (P2P) | `chamada-p2p/spec.md` | Com o LiveKit em casa, a chamada a dois já não custa nada a mais; o ganho é privacidade. needs-triage |
 | 20 | Sons do servidor | `sons-do-servidor/spec.md` | Diversão; mexe na mixagem local |

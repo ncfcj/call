@@ -78,3 +78,11 @@ Não bloqueia a virada (issue 10): pode entrar depois, com o monitor da issue 07
 - No próprio PC, depois da virada (decisão 9). Ele passa a receber também os erros que iam para o
   Sentry. Conta para o teto de memória do `.wslconfig` (seção 2.4 do `LEIA.md`).
 - A retenção dos logs segue aberta.
+
+### Logs pelo Loki (23/12/2026)
+
+- O dono pediu os logs no Loki, com prazo de 24 horas. O Loki e o Alloy entram no compose e aparecem
+  no Grafana que já existe (`deploy/wsl/LEIA.md`, seção 7.7): a parte de logs desta issue não espera
+  mais o Elastic, e a retenção dos logs fica decidida.
+- Restam os alertas e as métricas do banco e do PC. Vale reavaliar se ainda pedem o Elastic, já que
+  o Grafana e o Prometheus cobrem os dois.
