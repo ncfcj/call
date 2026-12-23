@@ -115,7 +115,11 @@ Um backup só existe depois de **restaurado**. O mínimo:
 2. **Fora do que pode falhar junto:** outro arquivo no mesmo `.vhdx` não conta; outro disco conta;
    outro lugar conta mais. A regra 3-2-1: 3 cópias, 2 mídias, 1 fora de casa.
 3. **Escrita atômica:** grave como `.parcial`, valide, renomeie.
-4. **Validar:** tamanho maior que zero, `pg_restore --list` e, todo mês, restaurar num banco à parte.
+4. **Validar:** `pg_restore -f /dev/null ARQUIVO`, que lê e descompacta tudo. O `--list` só lê o índice,
+   que fica no começo, e **aceita um arquivo cortado**. [teste com PostgreSQL 17] Todo mês, restaurar num
+   banco à parte.
+   O `pg_dump` não leva usuários nem senhas do servidor: guarde também `pg_dumpall --globals-only`
+   (tem senhas em *hash*, trate como segredo) ou um script que recrie os papéis.
 5. **Avisar quando não acontece.** Monitore a *ausência* do backup (um *heartbeat*), não só o erro.
 6. **Os segredos junto**, num cofre à parte. Sem eles o banco restaurado pode não servir.
 

@@ -44,8 +44,9 @@ AllowUsers SEU_USUARIO
   nada aconteceu? Rode `systemctl daemon-reload` e reinicie o `ssh.socket`, ou troque de vez para o
   `ssh.service`. [Ubuntu: sshd socket activation; LP #2069041]
 - Trocar a porta reduz ruído de log. Não é proteção.
-- `~/.ssh` 700, `authorized_keys` 600, dono certo: fora disso o `sshd` recusa a chave **em silêncio**.
-  O motivo aparece em `journalctl -u ssh`.
+- Use `~/.ssh` 700 e `authorized_keys` 600. O `sshd` recusa a chave se a pasta pessoal, `~/.ssh` ou o
+  arquivo tiver outro dono ou escrita para grupo e outros. O cliente só vê "Permission denied"; o motivo
+  aparece em `journalctl -u ssh`.
 - O OpenSSH 10 do Ubuntu 26.04 não aceita chaves DSA. Use `ed25519`.
 
 ## 7.4 Segredos
@@ -92,7 +93,9 @@ appendWindowsPath=false
 enabled=false        # quebra tudo que usa /mnt/c e /mnt/d, inclusive backup
 ```
 
-Se o backup usa `/mnt/d`, monte só o que precisa pelo `/etc/fstab`. A medida mais forte é outra: usar no
+Isso reduz acidente e o alcance de um usuário comum. Não segura quem já é root na distro, que pode tentar
+montar o disco de novo. Se o backup usa `/mnt/d`, monte só o que precisa pelo `/etc/fstab`. A medida mais
+forte é outra: usar no
 Windows uma conta **dedicada ao servidor**, sem arquivos pessoais.
 
 ## 7.7 Runner de CI no servidor

@@ -14,7 +14,8 @@ português, com frases simples e diretas. Explique cada termo técnico na primei
 
 1. Use a skill `fundamentos-linux`. Se ela não estiver carregada, leia `.claude/skills/fundamentos-linux/SKILL.md`.
    Abra o capítulo do assunto **antes** de responder.
-2. Se a pergunta é sobre o servidor do Call, leia também `deploy/wsl/LEIA.md` e `deploy/wsl/compose.yaml`.
+2. Se a pergunta é sobre o servidor do Call, leia também `deploy/wsl/LEIA.md` e `deploy/wsl/compose.yaml`. Para falta de
+   memória ou CPU, leia ainda `deploy/runner/LEIA.md`, porque a compilação roda na mesma máquina.
 3. Não invente o estado do servidor. Você pode estar numa máquina que **não é** ele: confira `hostname` e `uname -r`,
    e diga de onde veio cada medida. Sem acesso, entregue os comandos de leitura prontos para o dono rodar e diga o que
    cada resultado significaria.

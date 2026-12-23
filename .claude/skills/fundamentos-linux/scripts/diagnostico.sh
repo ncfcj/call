@@ -11,8 +11,20 @@ export LC_ALL=C
 titulo() { printf '\n== %s\n' "$1"; }
 tem() { command -v "$1" >/dev/null 2>&1; }
 alerta() { printf '  [!] %s\n' "$1"; }
-# Roda o comando com prazo, para um Docker ou um disco travado não prender o retrato.
+# Roda o comando com prazo, para um Docker lento não prender o retrato.
 com_prazo() { timeout 10 "$@" 2>/dev/null || printf '  (sem resposta ou sem permissão: %s)\n' "$1"; }
+
+# Erros de UDP valem por namespace de rede: o hospedeiro não vê os do contêiner.
+udp() {
+    awk -v quem="$1" '/^Udp:/ {
+        if (!n) {for (i=2; i<=NF; i++) nome[i]=$i; n=1; next}
+        linha=""
+        for (i=2; i<=NF; i++) if (nome[i] ~ /Errors$/) linha=linha " " nome[i] "=" $i
+        print "    " quem ":" linha
+        for (i=2; i<=NF; i++) if (nome[i]=="RcvbufErrors" && $i>0)
+            print "  [!] " quem ": a fila de um socket UDP já encheu"
+    }' "$2"
+}
 
 titulo "Sistema"
 if [ -r /etc/os-release ]; then (. /etc/os-release; echo "  ${PRETTY_NAME:-?}"); fi
@@ -48,16 +60,18 @@ timeout 10 df -P -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null |
 timeout 10 df -Pi -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null |
     awk 'NR>1 && $5+0 >= 80 {print "  [!] " $6 " com " $5 " dos inodes em uso"}'
 
-titulo "Mortes por falta de memória, por grupo"
+titulo "Mortes por falta de memória, por grupo ainda vivo"
 achou=nao
 while IFS= read -r arquivo; do
+    # O arquivo .local conta só o próprio grupo; o outro soma os filhos e repetiria a morte.
+    if [ -r "$arquivo.local" ]; then arquivo="$arquivo.local"; fi
     mortes=$(awk '$1=="oom_kill" {print $2}' "$arquivo" 2>/dev/null)
     if [ "${mortes:-0}" -gt 0 ]; then
-        alerta "$mortes em ${arquivo%/memory.events}"
+        alerta "$mortes em ${arquivo%/memory.events*}"
         achou=sim
     fi
 done < <(find /sys/fs/cgroup -name memory.events 2>/dev/null)
-if [ "$achou" = nao ]; then echo "  nenhuma registrada (ou cgroup v2 não visível daqui)"; fi
+if [ "$achou" = nao ]; then echo "  nenhuma nos grupos vivos. Grupo de contêiner recriado some: veja 'Erros recentes'"; fi
 
 titulo "Serviços"
 if tem systemctl && [ -d /run/systemd/system ]; then
@@ -70,25 +84,29 @@ fi
 titulo "Contêineres"
 if tem docker && timeout 10 docker info >/dev/null 2>&1; then
     com_prazo docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
-    for c in $(timeout 10 docker ps -q); do
+    for c in $(timeout 10 docker ps -aq); do
         timeout 10 docker inspect -f \
-            '{{.Name}} teto_memoria={{.HostConfig.Memory}} reinicios={{.RestartCount}} log={{.HostConfig.LogConfig.Type}} max-size={{index .HostConfig.LogConfig.Config "max-size"}}' \
+            '{{.Name}} teto_memoria={{.HostConfig.Memory}} reinicios={{.RestartCount}} saida={{.State.ExitCode}} oom={{.State.OOMKilled}} fim={{.State.FinishedAt}} log={{.HostConfig.LogConfig.Type}} max-size={{index .HostConfig.LogConfig.Config "max-size"}}' \
             "$c" 2>/dev/null
     done | awk '{print "  " $0}
                 /teto_memoria=0 / {print "  [!] " $1 " sem teto de memória"}
-                /log=json-file max-size=$/ {print "  [!] " $1 " sem rotação de log"}'
+                /log=json-file max-size=$/ {print "  [!] " $1 " sem rotação de log"}
+                /saida=137 / {print "  [!] " $1 " terminou com SIGKILL: capítulo 11.5"}'
+    echo "  (contêiner que religou tem saida e oom zerados pelo Docker)"
+    echo "  perdas UDP dentro de cada contêiner:"
+    for c in $(timeout 10 docker ps -q); do
+        timeout 10 docker inspect -f '{{.State.Pid}} {{.Name}}' "$c" 2>/dev/null
+    done | while read -r pid nome; do
+        if [ -r "/proc/$pid/net/snmp" ]; then udp "$nome" "/proc/$pid/net/snmp"; fi
+    done
 else
     echo "  Docker ausente, parado ou sem permissão"
 fi
 
 titulo "Rede"
 if tem ss; then ss -tulpn; else echo "  sem o comando ss (pacote iproute2)"; fi
-awk '/^Udp:/ {
-        if (!n) {for (i=2; i<=NF; i++) nome[i]=$i; n=1}
-        else for (i=2; i<=NF; i++) if (nome[i] ~ /Errors$/) {
-            print "  UDP " nome[i] ": " $i
-            if (nome[i]=="RcvbufErrors" && $i>0) print "  [!] fila de socket UDP já encheu desde o boot"
-        }}' /proc/net/snmp
+echo "  perdas UDP na rede do hospedeiro (as dos contêineres estão acima):"
+udp hospedeiro /proc/net/snmp
 for s in rmem_max wmem_max; do
     if [ -r "/proc/sys/net/core/$s" ]; then echo "  net.core.$s = $(cat "/proc/sys/net/core/$s")"; fi
 done
@@ -135,6 +153,7 @@ titulo "Erros recentes"
 if tem journalctl && [ -d /run/systemd/system ]; then
     com_prazo journalctl -b -p err -n 20 --no-pager
 fi
-dmesg 2>/dev/null | grep -iE 'out of memory|oom-kill|i/o error|table full|ext4-fs error' | tail -10
+{ journalctl -k --since -7d --no-pager 2>/dev/null || true; dmesg 2>/dev/null; } |
+    grep -iE 'out of memory|oom-kill|i/o error|table full|ext4-fs error' | tail -10
 echo
 echo "Fim. Nada foi alterado."

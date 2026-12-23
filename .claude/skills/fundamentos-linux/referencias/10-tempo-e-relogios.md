@@ -59,7 +59,7 @@ Há **dois** mecanismos do próprio WSL [código: src/linux/init/main.cpp; drive
 Junte os dois e aparece a armadilha:
 
 - O `chronyd` corrige aos poucos com até 83.333 ppm, 1/12 do tempo. [man: chrony.conf(5), `maxslewrate`]
-- Se o Linux está **adiantado**, ele freia: o *tick* vai a 10.000 × (1 − 1/12) ≈ **9.167**. [conta]
+- Se o Linux está **adiantado em relação ao Windows** (não à hora certa), ele freia: o *tick* vai a 10.000 × (1 − 1/12) ≈ **9.167**. [conta]
 - Corrigir D segundos leva cerca de **12 × D**. Dez minutos de diferença são duas horas com o relógio
   8,3% devagar. [conta]
 - Se a referência continua fugindo, ou se outro serviço (como o `timesyncd`) puxa para o lado oposto, a
@@ -67,7 +67,8 @@ Junte os dois e aparece a armadilha:
 
 **O *tick* 9.167 é uma assinatura forte:** ele bate com um `chronyd` no freio máximo, que é o que acontece no
 WSL quando o Linux está à frente do Windows. A pergunta passa a ser qual dos dois está certo: compare o
-Windows com a internet (10.4). O lado contrário, 10.833, é o acelerador máximo.
+Windows com a internet (10.4). A frequência fina completa a conta: *tick* 9.167 com cerca de −33 ppm soma
+−83.333. O lado contrário, 10.833, é o acelerador máximo.
 
 ### Um caso real
 
@@ -80,7 +81,8 @@ O que ficou de lição:
 - O número errado era **estável e plausível**. Ninguém suspeita do relógio.
 - Achou-se comparando `/proc/uptime` com um relógio **de fora** da VM.
 - Parar o `timesyncd` e voltar o *tick* na mão não durou: o valor voltou sozinho, o que aponta para o
-  `chronyd` do WSL. Sintoma tratado, causa viva.
+  `chronyd` do WSL. Sintoma tratado, causa viva. O que criou a diferença
+  ainda não estava confirmado quando isto foi escrito.
 - O programa também mudou: decisão que corta serviço não depende mais de um relógio só.
 
 ## 10.4 Medir o ritmo
@@ -95,7 +97,22 @@ ssh SERVIDOR "for i in 1 2 3 4 5 6 7; do cat /proc/uptime; sleep 10; done" |
 Compare quanto andou cada coluna. Diferença abaixo de 0,1% é normal nesse método, que inclui a variação
 da rede. `date` e `sleep` dentro da mesma VM **não provam nada**: os dois usam o relógio suspeito.
 
-Depois, o Windows contra o mundo:
+Depois, a **diferença** entre os dois sistemas, no PowerShell do servidor. O ritmo diz que há correção; a
+diferença diz se ela está terminando:
+
+```powershell
+1..3 | ForEach-Object {
+  $l = [double]::Parse((wsl -d DISTRO -- date +%s.%N), [cultureinfo]::InvariantCulture)
+  $w = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000
+  'Linux - Windows = {0:N2} s' -f ($l - $w); Start-Sleep 60
+}
+```
+
+- Positiva e caindo perto de 5 s por minuto: o `chronyd` está pagando a diferença. Faltam uns 12 × ela.
+- Positiva e parada: algo a recria, como outro serviço de hora, inclusive em **outra distro**.
+- Perto de zero com o *tick* em 9.167: esta explicação não serve. Procure outra.
+
+Por fim, o Windows contra o mundo:
 
 ```powershell
 w32tm /query /status /verbose
@@ -106,14 +123,18 @@ w32tm /stripchart /computer:time.windows.com /samples:5 /dataonly
 
 Cada passo muda o servidor: peça o ok do dono e meça de novo depois de cada um.
 
-1. **Acertar o Windows**, que é a referência: serviço `w32time` ligado e automático, `w32tm /resync`.
+1. **Acertar o Windows**, que é a referência: serviço `w32time` ligado e automático, `w32tm /resync`. Só siga
+   com o erro abaixo de 1 s, ou o WSL copiará a hora errada.
 2. **Tirar o disputante no Linux:** no Ubuntu 24.04 e anteriores, `sudo systemctl disable --now
-   systemd-timesyncd`. A Canonical recomenda isso no WSL. [Ubuntu: WSL time sync] Desfazer:
-   `sudo systemctl enable --now systemd-timesyncd`.
-3. **Recomeçar a sincronia:** `wsl --shutdown` em janela combinada. O `chronyd` volta a poder saltar nas
+   systemd-timesyncd`. A Canonical recomenda isso no WSL. [Ubuntu: WSL time sync] Faça
+   em toda distro ligada, e não use `timedatectl set-ntp true`, que o religa. Sozinho, este passo nem sempre
+   basta. [relato: WSL #12583] Desfazer: `sudo systemctl enable --now systemd-timesyncd`.
+3. **Recomeçar a sincronia:** `wsl --shutdown` em janela combinada, pelo roteiro de reinício limpo (8.6). O `chronyd` volta a poder saltar nas
    primeiras medições, em vez de levar 12 × D.
 4. **Atualizar o WSL.** A 3.1.0, em prévia em dezembro de 2026, mascara o `timesyncd` sozinha.
-5. Forçar `adjtimex --tick 10000` é só alívio, para confirmar o diagnóstico.
+
+Forçar `adjtimex --tick 10000` não corrige: o `chronyd` reescreve o valor. Serve só para confirmar quem manda.
+Voltou depois de tudo isso? Rastreie quem chama `clock_adjtime` (`perf trace` ou `bpftrace`).
 
 `timedatectl` dizendo "synchronized: yes" **não** garante ritmo certo.
 

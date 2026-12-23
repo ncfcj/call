@@ -49,7 +49,6 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 512m
-    mem_reservation: 256m
     pids_limit: 200
     restart: unless-stopped
     stop_grace_period: 30s
@@ -64,11 +63,11 @@ services:
 
 É um ponto de partida: aplique um item por vez em serviço que já roda.
 
-- **`restart: unless-stopped`** volta depois do reboot, exceto se você o parou. `always` volta até
-  nesse caso. A política só vale depois de o contêiner ficar no ar por 10 s.
+- **`restart: unless-stopped`** volta depois do reboot, exceto se você o parou: depois de um
+  `docker compose stop`, só volta com `docker compose start` ou `up -d`. `always` volta até nesse caso. A política só vale depois de o contêiner ficar no ar por 10 s.
 - **Healthcheck não reinicia nada** no Docker puro. Ele só marca `unhealthy`, e serve ao
   `depends_on` e aos scripts de deploy. Quem reinicia é a saída do processo.
-- **Parada:** SIGTERM, 10 s (ou `stop_grace_period`), SIGKILL. Banco precisa de mais: o PostgreSQL
+- **Parada:** SIGTERM (ou o `STOPSIGNAL` da imagem), 10 s (ou `stop_grace_period`), SIGKILL. Banco precisa de mais: o PostgreSQL
   ainda faz um *checkpoint*.
 - **`/dev/shm` tem 64 MB** por padrão. PostgreSQL com consultas paralelas grandes pode reclamar: use
   `shm_size`.

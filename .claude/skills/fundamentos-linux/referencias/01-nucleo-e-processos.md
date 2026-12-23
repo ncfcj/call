@@ -49,14 +49,14 @@ unidade é a thread (`ps -eLf`, `top -H`).
 
 | Sinal | Uso certo |
 |---|---|
-| `SIGTERM` (15) | Pedir para terminar com calma. É o padrão de `kill`, `systemctl stop` e `docker stop` |
+| `SIGTERM` (15) | Pedir para terminar com calma. É o padrão de `kill`, `systemctl stop` e `docker stop`. A imagem pode trocar com `STOPSIGNAL`: a do PostgreSQL usa `SIGINT` |
 | `SIGKILL` (9) | Matar sem aviso. Não pode ser tratado: nada é salvo |
 | `SIGHUP` (1) | Terminal fechou; por costume, serviços recarregam a configuração |
 | `SIGINT` (2) | Ctrl+C |
 
 **Código de saída 128+N** quer dizer morto pelo sinal N. `137` é 128+9: SIGKILL. É o que aparece
 quando o núcleo mata por falta de memória, mas também quando o `docker stop` cansou de esperar.
-Confirme com `docker inspect -f '{{.State.OOMKilled}}' NOME` e `dmesg` antes de culpar a memória.
+O roteiro para separar os casos está no capítulo 11.5.
 
 ### O PID 1 é especial
 
@@ -82,7 +82,7 @@ Três formas de dar prioridade, da mais simples à mais perigosa:
 |---|---|---|
 | `Nice=` (−20 a 19) | Peso **dentro do mesmo grupo**. Cada ponto vale perto de 1,25 vez | Tarefa de fundo no mesmo serviço |
 | `CPUWeight=` (1 a 10000, padrão 100) | Peso **entre serviços** do systemd ou contêineres | Proteger o serviço principal de um backup ou compilação |
-| Tempo real (`SCHED_FIFO`, `SCHED_RR`) | Passa na frente de tudo que é normal | Só áudio profissional e afins. Um laço infinito aqui trava a máquina |
+| Tempo real (`SCHED_FIFO`, `SCHED_RR`) | Passa na frente de tudo que é normal | Só áudio profissional e afins. Um laço infinito aqui toma até 95% da CPU e deixa a máquina quase inutilizável |
 
 Peso só age quando falta CPU: com CPU sobrando, um serviço de peso 20 usa tudo que quiser. É isso
 que o torna mais seguro que um teto.

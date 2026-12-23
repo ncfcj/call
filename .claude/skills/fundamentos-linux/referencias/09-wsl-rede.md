@@ -34,7 +34,7 @@ não depende do IP da VM.
 | Linux → serviço no Windows | IP do *gateway* padrão (`ip route show default`) | `127.0.0.1` |
 | Rede de casa → Linux | Só com `netsh portproxy`, **só TCP**, e refeito quando o IP muda | Direto no IP do Windows, se os firewalls deixarem |
 | Linux → internet | NAT do Windows | Direto pela placa |
-| Windows → Linux pelo **IP de rede do próprio PC** | Não | Só com `hostAddressLoopback=true` |
+| Windows → Linux pelo **IP de rede do próprio PC** | Não | Só com `hostAddressLoopback=true`, em `[experimental]` |
 
 - No modo espelhado, o `127.0.0.1` atravessa, o `::1` **não**. Programa que tenta IPv6 primeiro em
   `localhost` pode falhar ou demorar. Use `127.0.0.1` escrito.
@@ -54,7 +54,7 @@ netsh int ipv4 show excludedportrange protocol=tcp
 ```
 
 Algumas portas nunca são entregues ao Linux, por serem do Windows: UDP 68 e TCP 135, 1900, 2869, 3702,
-5004, 5357 e 5358. [Microsoft: troubleshooting] `ignoredPorts` permite ao Linux usar uma porta ocupada no
+5004, 5357 e 5358. [Microsoft: troubleshooting] `ignoredPorts`, em `[experimental]`, permite ao Linux usar uma porta ocupada no
 Windows, mas ela só vale dentro do Linux.
 
 ## 9.4 Os dois firewalls
@@ -77,16 +77,17 @@ Get-NetFirewallHyperVVMSetting -PolicyStore ActiveStore -Name $wsl
 Get-NetFirewallHyperVRule -VMCreatorId $wsl
 
 New-NetFirewallRule -DisplayName 'Midia UDP' -Direction Inbound -Action Allow `
-  -Protocol UDP -LocalPort 7000 -Profile Private
+  -Protocol UDP -LocalPort 7000
 New-NetFirewallHyperVRule -Name 'Midia-UDP' -DisplayName 'Midia UDP' -Direction Inbound `
   -Action Allow -VMCreatorId $wsl -Protocol UDP -LocalPorts 7000
 ```
 
 - Prefira regra por porta. `DefaultInboundAction Allow` para a VM inteira expõe tudo, inclusive o que
   você subir no futuro.
-- Rede marcada como **Pública** no Windows ignora regras do perfil Privado. Confira com
-  `Get-NetConnectionProfile`.
-- Limite a origem (`-RemoteAddress`) em portas de administração.
+- Sem `-Profile`, a regra vale em qualquer rede. Com `-Profile Private`, ela é ignorada se o Windows
+  marcou a rede como **Pública**, que é o mais fechado e comum em servidor. Veja `Get-NetConnectionProfile`.
+- Limite a origem em portas de administração. O nome muda: `-RemoteAddress` no Firewall do Windows e
+  `-RemoteAddresses` no do Hyper-V, com a faixa escrita (ex.: `192.168.X.0/24`).
 - Desfazer: `Remove-NetFirewallRule` e `Remove-NetFirewallHyperVRule`.
 
 ## 9.5 Docker dentro do WSL
@@ -123,12 +124,22 @@ Ande de dentro para fora e pare no primeiro que falhar.
 | 5 | Outro aparelho da casa | `Test-NetConnection IP_DO_PC -Port PORTA` | Firewalls (os dois) ou perfil Público |
 | 6 | Internet (celular no 4G) | O próprio serviço | Roteador, CGNAT, provedor |
 
-Para **UDP**, `Test-NetConnection` não serve. Use captura: `sudo tcpdump -ni any udp port PORTA -c 20` no
-Linux enquanto alguém envia de fora.
+Para **UDP**, `Test-NetConnection` não serve. Deixe `sudo tcpdump -ni any udp port PORTA -c 20` no Linux e
+envie do outro PC:
+
+```powershell
+$u = New-Object System.Net.Sockets.UdpClient
+$b = [Text.Encoding]::ASCII.GetBytes('teste-udp')
+1..5 | ForEach-Object { $u.Send($b, $b.Length, 'IP_DO_SERVIDOR', PORTA) }
+```
+
+O PowerShell responde `9` mesmo que nada chegue: o que vale é o `tcpdump`.
 
 - Nada aparece: parou no Windows ou antes dele.
 - Aparece na placa e não na *bridge*: DNAT ou `DOCKER-USER`.
-- Aparece na *bridge* e o programa não vê: `RcvbufErrors` (capítulo 6) ou escuta errada.
+- Aparece na *bridge* e o programa não vê: `RcvbufErrors` **dentro do contêiner** (capítulo 6.1) ou escuta errada.
+- Chega ao programa e a mídia falha: confira os endereços que o servidor **anuncia** aos clientes (ICE). Sem
+  o IP da casa na lista, quem está em casa não acha o caminho.
 - Entra e a resposta não chega: compare endereço de origem da resposta com o que o cliente chamou.
 
 O passo 6 falhando **de dentro de casa** pelo endereço público pode ser só o roteador sem *NAT loopback*.
@@ -140,7 +151,7 @@ Teste pelo celular fora do Wi-Fi.
 |---|---|---|
 | Site ou API na internet | Túnel de saída (ex.: Cloudflare Tunnel) | Nenhuma porta aberta em casa; TLS pronto |
 | Mídia UDP na internet | `mirrored` + porta no roteador + dois firewalls | Túnel HTTP não leva UDP comum |
-| Só na rede de casa | `mirrored` + regras com `-RemoteAddress LocalSubnet` | Simples |
+| Só na rede de casa | `mirrored` + regras limitadas à faixa da casa | Simples |
 | Só no próprio Windows | Publicar em `127.0.0.1` | Nada exposto |
 | Administração de fora | VPN | Painel nunca na internet |
 

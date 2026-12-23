@@ -38,7 +38,7 @@ https://github.com/ncfcj/call/tree/main/.claude/skills/fundamentos-linux/referen
 | Escolher entre opções, migrar, atualizar, backup | [12 Decisões](referencias/12-decisoes.md) |
 | De onde vem a afirmação, o que estudar | [13 Fontes](referencias/13-fontes.md) |
 
-Vizinhos: teoria de redes (protocolos, NAT do roteador, WAN) fica na skill de fundamentos de rede; atraso e perda de
+Vizinhos: teoria de redes (protocolos, NAT do roteador, WAN) fica na skill `fundamentos-de-rede`; atraso e perda de
 mídia, na `udp-tela-em-tempo-real`. No Call, o servidor real está descrito em `deploy/wsl/LEIA.md` e
 `deploy/wsl/compose.yaml`: leia os dois antes de opinar sobre ele, e avise se a prática daqui contradiz o guia.
 
@@ -47,7 +47,9 @@ mídia, na `udp-tela-em-tempo-real`. No Call, o servidor real está descrito em 
 - **Meça antes de mudar.** Sem número antes, não há como provar a melhora.
 - **Guarde a prova antes de reiniciar.** O reinício apaga a causa.
 - **`free` baixo não é falta de memória**, load não é uso de CPU, e contêiner "a 95%" pode ser só cache. Olhe
-  `available`, PSI e `memory.events`.
+  `available`, PSI e o log do núcleo.
+- **Contador de rede é por contêiner.** O hospedeiro mostra zero enquanto o contêiner perde pacotes.
+- **Contêiner parado à mão com `unless-stopped` não volta sozinho.** Depois de `stop`, sempre `up -d`.
 - **Quem fala com o socket do Docker é root.** Inclui o grupo `docker` e o socket montado com `:ro`.
 - **O Docker publica portas por cima do `ufw`.**
 - **No WSL, serviço do systemd não mantém a distro ligada**, há dois firewalls do lado do Windows, e o relógio pode
@@ -61,7 +63,7 @@ mídia, na `udp-tela-em-tempo-real`. No Call, o servidor real está descrito em 
 
 Os capítulos marcam de onde vem cada ponto: `[kernel]`, `[man]`, `[Microsoft]`, `[Docker]`, `[Ubuntu]` para
 documentação; `[código]` para o código-fonte lido; `[relato]` para issue ou blog, sem confirmação; `[conta]` para
-cálculo. Sem marca é conhecimento geral. Números por versão pedem nova conferência na fonte.
+cálculo; `[teste]` para ensaio feito por nós. Sem marca é conhecimento geral. Números por versão pedem nova conferência na fonte.
 
 ## Modelo de resposta
 

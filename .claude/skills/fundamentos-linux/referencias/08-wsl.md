@@ -49,7 +49,8 @@ Este é o ponto que mais derruba servidor em WSL. São **dois** relógios de oci
 | A **distro** (instância) | Sem processo ligado a uma sessão do Windows | `[general] instanceIdleTimeout` | 15 s |
 | A **VM** | Sem nenhuma distro ativa | `[wsl2] vmIdleTimeout` | 60 s |
 
-Negativo quer dizer "nunca". [Microsoft: wsl-config]
+`-1` desliga a espera. A documentação só diz isso com todas as letras para o `instanceIdleTimeout`; para o
+`vmIdleTimeout` é o uso comum, então confirme no seu servidor. [Microsoft: wsl-config]
 
 **Serviços do systemd não contam como atividade.** Docker rodando não segura a distro no ar. O que
 segura é um processo vivo iniciado por `wsl.exe`. [Microsoft: systemd] Por isso o arranjo de servidor
@@ -130,15 +131,22 @@ ser mais risco do que utilidade: capítulo 7.6.
 |---|---|---|
 | Ver versões | `wsl --version`, `wsl -l -v`, `uname -r` | Anote antes de atualizar |
 | Atualizar WSL e núcleo | `wsl --update` | Pede `--shutdown`; faça em janela |
-| Reiniciar tudo | `wsl --shutdown` | Pare o banco antes: `docker compose stop` |
+| Reiniciar tudo | `wsl --shutdown` | Derruba tudo. Siga o roteiro abaixo |
 | Cópia inteira | `wsl --export DISTRO arq.tar` | Com a distro parada; não troca o `pg_dump` |
 | Mudar de disco | `wsl --manage DISTRO --move PASTA` | Faça cópia antes |
 | Aumentar o disco | `wsl --manage DISTRO --resize 512GB` | WSL 2.5+, depois de `wsl --shutdown` |
 
 **`wsl --unregister` apaga a distro com todos os dados, sem lixeira.** Nunca o sugira como conserto.
 
-Desligamento limpo importa: `--shutdown` não é uma ordem de parada paciente para o seu banco. O
-PostgreSQL se recupera de uma queda, mas parar antes evita testar isso toda semana.
+**Reinício limpo do WSL.** O `--shutdown` não espera o seu banco terminar. O PostgreSQL se recupera de uma
+queda, mas parar antes evita testar isso toda semana:
+
+1. No Linux: `docker compose stop`, com os mesmos perfis e variáveis com que o serviço subiu.
+2. No Windows: `wsl --shutdown`, e depois religar o que segura a distro
+   (`Start-ScheduledTask -TaskName 'NOME DA TAREFA'`).
+3. No Linux: `docker compose up -d`. **Não pule:** com `unless-stopped`, o que foi parado à mão não volta
+   sozinho.
+4. Testar o serviço de outro aparelho.
 
 O **Windows Update reinicia** a máquina. Ajuste o horário ativo, e garanta que o servidor volta sozinho.
 

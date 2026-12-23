@@ -22,6 +22,15 @@ Três lugares onde ele some, com a prova de cada um:
 
 `nstat -az | grep -iE 'drop|err|overflow'` junta quase tudo.
 
+**Esses contadores são por *namespace* de rede.** O hospedeiro mostra zero enquanto um contêiner perde
+pacotes. Olhe dentro dele:
+
+```bash
+PID=$(docker inspect -f '{{.State.Pid}}' NOME)
+grep ^Udp: /proc/$PID/net/snmp
+sudo nsenter -t $PID -n ss -uamnp
+```
+
 ## 6.2 Sockets e endereços
 
 - `127.0.0.1` só a própria máquina (ou o próprio **namespace**). `0.0.0.0` todas as interfaces IPv4.
@@ -66,7 +75,8 @@ silêncio e o TCP freia o outro lado.
 
 - O **netfilter** é o motor; `nftables` é a interface atual; `iptables` no Ubuntu costuma ser a versão
   que fala com o nftables. `ufw` é uma camada por cima. Ver os três ao mesmo tempo confunde:
-  `nft list ruleset` mostra o que de fato está carregado.
+  `nft list ruleset` mostra o que de fato está carregado, menos as regras feitas com `iptables-legacy`
+  (`iptables-legacy -S`).
 - Ordem na entrada: `raw` → conntrack → DNAT → rota → filtro. O DNAT do Docker vem antes do filtro de
   `INPUT` (capítulo 5).
 - O **conntrack** guarda cada fluxo. Tabela cheia derruba conexão nova: `dmesg` diz `nf_conntrack:
@@ -104,6 +114,6 @@ copiadas da internet trazem ajustes de 2010 que hoje pioram.
 ## 6.8 Conferência rápida
 
 - [ ] Cada porta aberta em `ss -tulpn` tem dono e motivo?
-- [ ] `RcvbufErrors` parado durante uma chamada real?
+- [ ] `RcvbufErrors` parado durante uma chamada real, medido **dentro do contêiner**?
 - [ ] O programa registra o tamanho de buffer que de fato recebeu?
 - [ ] O filtro foi testado **de outra máquina**?

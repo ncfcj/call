@@ -29,12 +29,28 @@ Preencha com a medição do servidor antes de recomendar.
 dois firewalls, `chronyd` escondido, Windows Update. Máquina compartilhada com uso de Windows fica no WSL2
 ou no Hyper-V.
 
-**Sinais de que passou da hora de sair do WSL2:** segunda queda causada pelo Windows ou pelo WSL; horas
+**Sinais de que passou da hora de sair do WSL2:** defeito medido que nasce na camada do WSL ou do Windows e
+volta depois de corrigido; segunda queda causada por eles; horas
 gastas com relógio ou rede da VM; necessidade de AppArmor ou de um núcleo específico; compromisso de
 disponibilidade com outras pessoas.
 
-**Migração segura:** instalar em outro disco ou máquina; restaurar backup lógico; subir o mesmo compose;
-testar por alguns dias; trocar DNS, túnel e portas; manter o antigo desligado e intacto por um tempo.
+**Migração segura:** instalar em **outro disco** ou máquina (no mesmo disco, a instalação apaga o Windows, o
+banco e os backups que estiverem nele); restaurar backup lógico; subir o mesmo compose; testar por alguns dias;
+parar o antigo, levar o último backup e virar; manter o antigo desligado e intacto por um tempo.
+
+O que muda ao sair do Windows, e costuma ser esquecido:
+
+- **O firewall.** Os do Windows barravam a entrada. No Linux puro, o Docker abre as portas publicadas por cima do
+  `ufw`: prenda painéis a `127.0.0.1` **antes** da troca, e confira também o IPv6.
+- **Caminhos `/mnt/c` e `/mnt/d`** em scripts de backup. Sem um segundo disco montado ali, a cópia cairia no
+  mesmo disco do banco.
+- **O que só roda no Windows**, como runners de compilação.
+- **Túnel ligado nos dois lados** divide o tráfego entre o servidor velho e o novo.
+- **Voltar atrás perde o que foi escrito depois da virada**, a menos que você leve um backup de volta.
+
+**Notebook como servidor:** ignore a tampa (`HandleLidSwitch=ignore` em `/etc/systemd/logind.conf.d/`), mascare
+`sleep.target` e `suspend.target`, ligue na BIOS a volta automática depois da falta de energia, se houver, e
+limite a carga da bateria. Teste rede e vídeo com um pendrive antes de instalar.
 
 ## 12.3 Contêiner ou serviço do systemd
 
@@ -46,7 +62,7 @@ testar por alguns dias; trocar DNS, túnel e portas; manter o antigo desligado e
 ## 12.4 Banco em contêiner ou não
 
 Contêiner serve bem, com: volume nomeado em ext4 (nunca `/mnt/c`), versão principal fixa, `shm_size` se
-precisar, `stop_grace_period` longo, teto de memória com folga e proteção (`mem_reservation`), backup lógico
+precisar, `stop_grace_period` longo, teto de memória com folga (contando o `shared_buffers`), backup lógico
 fora da máquina. O overlayfs não participa, porque os dados ficam no volume.
 
 **Não desligue `fsync`.** Se a lentidão é a espera do disco e perder os últimos instantes for aceitável, o
@@ -55,8 +71,8 @@ botão certo é `synchronous_commit=off`: pode perder transações recentes numa
 
 ## 12.5 Limites de memória
 
-Padrão: todo contêiner com teto, pelo pico medido mais 50%. Banco e serviço principal com reserva. Tarefas
-pesadas (compilação, CI) com o teto **mais apertado**, para que a vítima seja sempre a que pode morrer. Sem
+Padrão: todo contêiner com teto, pelo pico medido mais 50%, e a soma cabendo na RAM. A reserva
+(`mem_reservation`) só protege com reserva também nos grupos de cima (2.4). Tarefas pesadas (compilação, CI) com o teto **mais apertado**, para que a vítima seja sempre a que pode morrer. Sem
 teto em nenhum lugar, quem escolhe a vítima é o OOM killer, e ele costuma escolher o maior: o banco.
 
 ## 12.6 Backup

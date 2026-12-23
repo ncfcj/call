@@ -57,23 +57,31 @@ mecanismo de proteção: ponha limites.
 |---|---|---|---|
 | `memory.high` | `MemoryHigh=` | sem equivalente direto | Freia e força recuperação. Nunca chama o OOM killer |
 | `memory.max` | `MemoryMax=` | `mem_limit` / `--memory` | Teto duro. Passou, OOM **dentro do grupo** |
-| `memory.low` | `MemoryLow=` | `mem_reservation` / `--memory-reservation` | Proteção: os outros são espremidos primeiro |
+| `memory.low` | `MemoryLow=` | `mem_reservation` / `--memory-reservation` | Proteção: os outros são espremidos primeiro, **se os grupos de cima também a tiverem** |
 | `memory.min` | `MemoryMin=` | não tem | Proteção rígida |
 
 [kernel: cgroup-v2; man: systemd.resource-control(5)]
 
 - **O page cache conta** no uso do grupo. Contêiner "a 95%" pode estar só com cache. Em
-  `memory.stat`, `anon` é o que não dá para devolver e `file` é cache.
-- **`memory.events`** guarda a história: `high` (freadas), `max` (bateu no teto), `oom_kill`
-  (mortes). É a prova mais barata que existe.
+  `memory.stat`, não se devolve `anon` nem `shmem`. O `shmem` aparece **dentro** de `file`, então o
+  cache descartável é `file` − `shmem`.
+- **`memory.events`** guarda a história enquanto o grupo existe: `high` (freadas), `max` (bateu no
+  teto), `oom_kill` (mortes por qualquer OOM, inclusive o da máquina). Os números somam os grupos
+  filhos; só do próprio grupo é `memory.events.local`. Quando o contêiner para, o grupo some e a
+  contagem vai junto: a prova que fica é o log do núcleo.
+- **`memory.low` é limitado pelos ancestrais.** O Docker grava a reserva só no grupo do contêiner. Se o
+  grupo de cima (em geral `system.slice`) está em 0, a proteção efetiva contra o resto da máquina é
+  **zero**. Para valer, reserve também em cima (`systemctl set-property system.slice MemoryLow=...`) e
+  confira cada nível. Sem isso, não conte com `mem_reservation`.
 - **Swap no Docker:** com `--memory` e sem `--memory-swap`, o contêiner ainda pode usar em swap o
   mesmo tanto da memória. Para proibir, iguale os dois. [Docker: resource constraints]
 - Runtimes que se dimensionam pela máquina (JVM, Node, número de threads) podem ignorar o teto.
   Confira o que cada um enxerga.
 
-**Como escolher o número.** Meça o pico de `anon` numa carga real por dias, some folga (comece com
+**Como escolher o número.** Meça o pico de `anon` + `shmem` numa carga real por dias (no PostgreSQL,
+conte o `shared_buffers` inteiro: ele é `shmem` e enche aos poucos), some folga (comece com
 50%) e ponha isso em `memory.max`. A soma dos tetos pode passar da RAM se os picos não coincidem,
-mas então a proteção (`memory.low`) do banco e do serviço principal deixa de ser opcional.
+mas então falta geral de memória volta a ser possível. O caminho seguro é a soma dos tetos caber na RAM.
 
 ## 2.5 Swap
 
@@ -116,7 +124,7 @@ bom; mude só com medição.
 ## 2.9 Conferência rápida
 
 - [ ] `available` tem folga no pico, e não só agora?
-- [ ] Cada contêiner tem teto, e o banco tem proteção?
-- [ ] `memory.events` mostra zero `oom_kill`?
+- [ ] Cada contêiner tem teto, e a soma deles cabe na RAM?
+- [ ] `journalctl -k` não tem `oom-kill`?
 - [ ] O PSI de memória fica perto de zero?
 - [ ] O teto da VM do WSL deixa RAM para o Windows?
