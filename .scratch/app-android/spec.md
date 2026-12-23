@@ -7,6 +7,9 @@ que falta no servidor e no Nexus está nesta spec.
 Conversa com: `chamada-de-video` (issue 04, banda por sala), `imagens-no-chat`, `arquivos-no-chat`
 e `refatoracao-visual`.
 
+**Decidido pelo Nilton em 21 e 22/12/2026:** os avisos vão pelo Firebase; o identificador é
+`br.com.callserver.app`; a etapa 0 já começou (`tools/prototipo-android/`), com um Galaxy S23 Ultra.
+
 Escrita em 22/12/2026, sobre a v0.27.1 do Call e o Nexus em `6f731d3`. O que está como
 **[palpite]** é sugestão minha, sem medição nem confirmação sua. As regras do Android foram
 conferidas na documentação do Google em 21 e 22/12/2026 (links no fim).
@@ -44,8 +47,8 @@ Conferido no código:
 | `proto`, `call-core` | Prontos: compilam para `aarch64-linux-android` (conferido com `cargo check`) |
 | `sonora`, `nnnoiseless`, `ruopus`, `rubato` (eco, ruído, Opus, taxa) | Também passam no `cargo check` para o Android. Falta medir a CPU num celular |
 | `api-client` | Serve, com um ajuste: o TLS do `reqwest` confere certificados pelo `rustls-platform-verifier`, que no Android precisa ser iniciado com o contexto do app |
-| `nexus-cliente`, `nexus-transporte` | São Rust sem nada de Windows, mas o `aws-lc-rs` compila C e precisa do NDK. **Não compilei**: é o primeiro item da etapa 0 |
-| `nexus-video` | Só tem H.264 por hardware no Windows. Falta o do Android (MediaCodec) |
+| `nexus-cliente`, `nexus-transporte` | Prontos: compilam com o NDK 29 sem mudar uma linha (etapa 0, 22/12) |
+| `nexus-video` | Compila (OpenH264), mas só tem H.264 por hardware no Windows. Falta o do Android (MediaCodec) |
 | Voz (`desktop/src/nexus_voice.rs`) | O formato do pacote, a fila de cada pessoa e a mistura estão no crate do desktop, junto do `cpal`. Precisam sair para um crate dividido |
 | Estado do chat (`desktop/src/chat.rs`) | 6.700 linhas presas ao `iced`. Não dá para reaproveitar direto |
 | Servidor | Não tem push, nem guarda até onde você leu: as não lidas são contadas em cada app |
@@ -83,8 +86,8 @@ nexus-video (no Nexus)   ganha o H.264 do MediaCodec
   Pela ponte passam só comandos e estado.
 
 **Versões:** Android 10 (API 29) ou mais novo **[palpite]**, porque a captura do som de outros apps
-começa nele e o modo de voz do áudio nativo (AAudio) começa no 9. Alvo: Android 17 (API 37).
-Só `arm64-v8a` na release, mais `x86_64` para o emulador.
+começa nele e o modo de voz do áudio nativo (AAudio) começa no 9. Alvo: Android 16
+(API 36) no começo (ver "Na rede de casa"). Só `arm64-v8a` na release, mais `x86_64` para o emulador.
 
 ## Funcionalidades
 
@@ -234,6 +237,15 @@ celular isso exige três coisas que hoje não existem:
 Arrastar o app para fora dos recentes durante uma chamada **não** desliga: o aviso fixo continua lá,
 com o botão de desligar **[palpite]**.
 
+### Na rede de casa
+
+O seu roteador não faz o retorno para o IP público, então quem está na sua casa fala com o Nexus
+pelo endereço local. O Android 17 bloqueia tráfego para endereços locais sem uma permissão própria
+(`ACCESS_LOCAL_NETWORK`), UDP incluído. Sem tratar isso, **a chamada funcionaria em todo lugar, menos
+na sua casa**. A regra só vale para apps com alvo 37, então o app começa com alvo 36, que tem o
+acesso liberado. O Google avisa que essa folga é temporária: ao subir para 37, o app pede a permissão,
+com explicação, quando o Nexus só responder pelo endereço local.
+
 ### Celular e PC na mesma conta
 
 O Nexus já deixa uma conexão por pessoa em cada sala. Entrar pelo celular tira o PC da chamada, com
@@ -326,8 +338,8 @@ app lembra disso antes de começar.
 - **APK na release do GitHub**, assinado, junto do instalador do Windows e com a mesma versão.
 - **Atualização:** o app confere a release nova, baixa e abre o instalador do Android. A pessoa
   confirma; o Android não deixa ser silencioso como no Windows. Nunca durante uma chamada.
-- **Identificador:** `br.com.callserver.app` **[palpite]**, do domínio que já é seu. **Não dá para
-  trocar depois.**
+- **Identificador:** `br.com.callserver.app`, do domínio que já é seu (aprovado em 22/12). **Não dá
+  para trocar depois.**
 - **A chave de assinatura não pode se perder:** sem ela, ninguém atualiza, só desinstalando. Fica
   no segredo do GitHub e numa cópia sua, fora do PC do servidor.
 
@@ -433,12 +445,12 @@ Nenhuma trava a etapa 0. A recomendação vale se você não disser o contrário
 
 1. **Prioridade.** Recomendo começar a etapa 0 depois que a câmera e a tela do desktop estiverem
    estáveis na v0.27, porque o Android usa a mesma mídia.
-2. **Firebase para os avisos?** Recomendo sim. A alternativa é manter uma conexão sempre aberta, que
-   gasta bateria e falha em Samsung e Xiaomi. Você precisaria criar a conta do projeto.
+2. ~~Firebase para os avisos?~~ **Decidido: sim** (21/12). O projeto já existe no console.
 3. **Câmera do celular em 1080p30 por padrão,** com opção de subir? Recomendo sim, mesmo com a regra
    de qualidade máxima do desktop.
 4. **Arrastar o app dos recentes mantém a chamada?** Recomendo sim.
-5. **Quais celulares o grupo usa?** Define a versão mínima e os aparelhos de teste.
+5. **Quais outros celulares o grupo usa?** O seu é um Galaxy S23 Ultra. Falta um Xiaomi ou Motorola,
+   e um intermediário, para as metas valerem para todo mundo.
 
 ## Issues sugeridas
 
@@ -465,7 +477,8 @@ Para criar em `issues/` depois da triagem:
   [início em segundo plano](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start),
   [tela cheia no bloqueio](https://source.android.com/docs/core/permissions/fsi-limits)
 - Android 17: [mudanças](https://developer.android.com/about/versions/17/behavior-changes-17) e
-  [áudio em segundo plano](https://developer.android.com/about/versions/17/changes/bg-audio)
+  [áudio em segundo plano](https://developer.android.com/about/versions/17/changes/bg-audio),
+  [rede local](https://developer.android.com/privacy-and-security/local-network-permission)
 - Push: [prioridade no FCM](https://firebase.google.com/docs/cloud-messaging/android-message-priority)
 - Distribuição: [verificação de desenvolvedor](https://developer.android.com/developer-verification),
   [perguntas frequentes](https://developer.android.com/developer-verification/guides/faq),

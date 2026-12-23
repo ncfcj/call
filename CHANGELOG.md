@@ -7,8 +7,8 @@ existir.
 
 ## 0.28.0
 
-- Um som curto toca quando chega mensagem nova, privada ou de um canal, se você não estiver com a conversa aberta na tela. Dá para desligar cada um em Configurações > Notificações.
-- O aviso de mensagem não lida aparece também nos servidores que você ainda não abriu desde que o app iniciou.
+- Um som curto toca quando chega mensagem nova, privada ou de um canal, se você não estiver com a conversa aberta na tela. Dá para desligar cada um em Configurações > Notificações. O aviso de não lida aparece também nos servidores que você ainda não abriu.
+- Controle remoto: assistindo a uma tela inteira, clique em "Pedir controle" e use o mouse e o teclado de lá; quem compartilha permite a cada vez, escolhe se inclui os programas de administrador e corta quando quiser, pela faixa no alto da tela ou com Ctrl+Alt+Shift+F11.
 - Assistindo a uma tela, o app mostra ao lado do nome quantos milissegundos ela está atrasada, se quem transmite também tem esta versão.
 - A tela e a câmera se ajustam à internet na hora, em vez de atrasar cada vez mais: se a sua não aguenta, a imagem perde nitidez; se só a de quem assiste não aguenta, só essa pessoa vê menos quadros. Assistir usa a placa de vídeo, quando ela decodifica H.264, e uma falha curta do Wi-Fi não faz mais a imagem engasgar.
 - O seu bloco e a sua foto ficam com a borda verde enquanto você fala, e a foto dos outros também acende na hora.

@@ -1,0 +1,3 @@
+# O Nexus é privado: o Cargo baixa pelo git do sistema (como no .cargo/config.toml da raiz).
+[net]
+git-fetch-with-cli = true

@@ -33,8 +33,8 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use nexus_cliente::{
-    Aviso, Banda, Cliente, Espectador, Falante, Filmadora, Opcoes, Participante, ParticipanteId,
-    Projetor, Relogio, TipoDePublicacao,
+    Aviso, Banda, Cliente, Controlador, Espectador, Falante, Filmadora, Opcoes, Participante,
+    ParticipanteId, Projetor, Relogio, TipoDePublicacao,
 };
 use proto::ChannelId;
 use rubato::{Fft, FixedSync, Resampler as _};
@@ -43,6 +43,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use crate::{
     mic_cleaner::{Cleaner, FarEnd},
     nexus_screen::Watcher,
+    remote::{self, Grant, Guest, Host, News},
     voice::{Event, Prefs, stream_volume_key},
 };
 
@@ -122,6 +123,10 @@ struct Shared {
     cameras: Mutex<HashMap<ParticipanteId, Watcher>>,
     /// A sua câmera: a captura manda o próximo quadro como chave.
     camera_keyframe: Arc<AtomicBool>,
+    /// Alguém controla o seu computador: a faixa, o atalho e quem mexe no mouse.
+    host: Mutex<Option<Host>>,
+    /// Você controla o computador de alguém.
+    guest: Mutex<Option<Arc<Guest>>>,
     /// O que sai na caixa de som, para o cancelamento de eco.
     far: FarEnd,
 }
@@ -307,6 +312,79 @@ impl Room {
         list
     }
 
+    /// Diz à sala se a sua tela no ar pode ser controlada.
+    pub fn set_controllable(&self, on: bool) {
+        self.with_client(|c| c.controle_disponivel(on));
+    }
+
+    pub fn ask_control(&self, host: ParticipanteId) {
+        self.with_client(|c| c.pedir_controle(host));
+    }
+
+    /// Deixa de controlar o computador de `host`, ou desiste do pedido.
+    pub fn release_control(&self, host: ParticipanteId) {
+        self.shared.guest.lock().ok().and_then(|mut g| g.take());
+        self.with_client(|c| c.largar_controle(host));
+    }
+
+    pub fn offer_control(&self, guest: ParticipanteId) {
+        self.with_client(|c| c.oferecer_controle(guest));
+    }
+
+    pub fn refuse_control(&self, guest: ParticipanteId) {
+        self.with_client(|c| c.responder_controle(guest, false));
+    }
+
+    /// Deixa `guest` controlar o `monitor` compartilhado. O corte abre antes de a permissão
+    /// sair: se ele falhar, o pedido é recusado. Espera a faixa abrir: não chame na thread da
+    /// janela.
+    pub fn allow_control(self: &Arc<Self>, grant: &Grant) -> Result<(), String> {
+        let guest = grant.guest;
+        let room = Arc::downgrade(self);
+        let on_cut = move || {
+            if let Some(room) = room.upgrade() {
+                room.take_back();
+            }
+        };
+        match Host::grant(grant, on_cut) {
+            Ok(host) => {
+                if let Ok(mut slot) = self.shared.host.lock() {
+                    *slot = Some(host);
+                }
+                self.with_client(|c| c.responder_controle(guest, true));
+                Ok(())
+            }
+            Err(err) => {
+                self.refuse_control(guest);
+                Err(err)
+            }
+        }
+    }
+
+    /// Tira o controle do seu computador de quem o tiver.
+    pub fn take_back(&self) {
+        self.shared.end_host(None);
+        self.with_client(Cliente::retomar_controle);
+    }
+
+    /// O pedido de `guest` acabou enquanto a faixa abria: fecha a faixa.
+    pub fn forget_guest(&self, guest: ParticipanteId) {
+        self.shared.end_host(Some(guest));
+    }
+
+    /// Quem leva o seu mouse ao computador que você controla.
+    pub fn guest(&self) -> Option<Arc<Guest>> {
+        self.shared.guest.lock().ok()?.clone()
+    }
+
+    fn with_client(&self, act: impl FnOnce(&Cliente)) {
+        if let Ok(client) = self.client.lock()
+            && let Some(client) = client.as_ref()
+        {
+            act(client);
+        }
+    }
+
     fn espectador(&self) -> Option<Espectador> {
         Some(self.client.lock().ok()?.as_ref()?.espectador())
     }
@@ -334,6 +412,7 @@ impl Room {
     }
 
     pub async fn close(&self) {
+        self.shared.end_control();
         self.audio.lock().ok().and_then(|mut a| a.take());
         let client = self.client.lock().ok().and_then(|mut c| c.take());
         if let Some(client) = client {
@@ -342,8 +421,27 @@ impl Room {
     }
 }
 
+impl Shared {
+    /// Ninguém mais mexe no seu mouse (ou só `guest` deixa de mexer), e a faixa fecha.
+    fn end_host(&self, guest: Option<ParticipanteId>) {
+        let ended = self
+            .host
+            .lock()
+            .ok()
+            .and_then(|mut host| host.take_if(|h| guest.is_none_or(|g| h.guest == g)));
+        drop(ended);
+    }
+
+    /// Os dois lados do controle acabam: a sala fechou.
+    fn end_control(&self) {
+        self.end_host(None);
+        self.guest.lock().ok().and_then(|mut g| g.take());
+    }
+}
+
 impl Drop for Room {
     fn drop(&mut self) {
+        self.shared.end_control();
         LEVEL.store(-10_000, Ordering::Relaxed);
     }
 }
@@ -367,7 +465,7 @@ pub async fn connect(
         recebe_camera: true,
         // Só a tela que você assiste desce: o [`Room::watch`] avisa o Nexus de qual é.
         escolhe_telas: true,
-        controle: false,
+        controle: true,
     };
     let (client, avisos) = tokio::time::timeout(Duration::from_secs(20), Cliente::entrar(options))
         .await
@@ -378,7 +476,8 @@ pub async fn connect(
     let audio = start_audio(&prefs, shared.clone(), client.falante())?;
     let (events_tx, events) = unbounded_channel();
     let (uplink_tx, uplink) = tokio::sync::watch::channel(false);
-    tokio::spawn(run(identity.clone(), avisos, shared.clone(), events_tx, uplink_tx));
+    let controlador = client.controlador();
+    tokio::spawn(run(identity.clone(), avisos, shared.clone(), events_tx, uplink_tx, controlador));
     log::info!("voz nova: na sala");
     Ok(Room {
         me: (identity, name),
@@ -392,14 +491,35 @@ pub async fn connect(
     })
 }
 
+/// Você passou a controlar `host`: o mouse sai por `controlador`, no ritmo do [`Guest::tick`].
+fn start_guest(host: ParticipanteId, controlador: Controlador) -> Arc<Guest> {
+    let guest = Arc::new(Guest::new(host, Box::new(move |acao| controlador.agir(acao))));
+    let weak = Arc::downgrade(&guest);
+    // Abrir o gancho espera a thread dele: fora da tarefa da sala, que leva a voz.
+    let keys = guest.clone();
+    tokio::task::spawn_blocking(move || keys.listen_keys());
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(remote::MOVE_EVERY);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let Some(guest) = weak.upgrade() else { break };
+            guest.tick(Instant::now());
+        }
+    });
+    guest
+}
+
 /// A tarefa da sala: quem entra e sai, a voz que chega e quem está falando.
 async fn run(
-    me: String,
+    identity: String,
     mut avisos: UnboundedReceiver<Aviso>,
     shared: Arc<Shared>,
     events: UnboundedSender<Event>,
     uplink: tokio::sync::watch::Sender<bool>,
+    controlador: Controlador,
 ) {
+    let mut me = ParticipanteId(0);
     let mut incoming: HashMap<ParticipanteId, Incoming> = HashMap::new();
     let mut screen_sound: HashMap<ParticipanteId, Incoming> = HashMap::new();
     let mut loud: HashMap<ParticipanteId, Instant> = HashMap::new();
@@ -415,7 +535,7 @@ async fn run(
                     my_loud = Some(now);
                 }
                 let next = match shared.people.lock() {
-                    Ok(people) => who_speaks((&me, my_loud), &people, &loud, now),
+                    Ok(people) => who_speaks((&identity, my_loud), &people, &loud, now),
                     Err(_) => HashSet::new(),
                 };
                 if next != speaking {
@@ -427,7 +547,8 @@ async fn run(
         };
         let Some(aviso) = aviso else { break };
         match aviso {
-            Aviso::BemVindo { participantes, .. } => {
+            Aviso::BemVindo { voce, participantes } => {
+                me = voce;
                 if let Ok(mut people) = shared.people.lock() {
                     *people = participantes;
                 }
@@ -492,16 +613,51 @@ async fn run(
                 screen_sound.remove(&de);
                 let _ = events.send(Event::Changed);
             }
-            Aviso::PodeMostrarTela | Aviso::PedidoDeQuadroChave => {
+            Aviso::PodeMostrarTela => {
                 shared.keyframe.store(true, Ordering::Relaxed);
+                let _ = events.send(Event::Control(News::ScreenUp));
             }
-            // O controle remoto ainda não existe no app: sem o `controle` das opções, nada disto chega.
-            Aviso::ControleDisponivel { .. }
-            | Aviso::PedidoDeControle { .. }
-            | Aviso::ControleOferecido { .. }
-            | Aviso::ControleLiberado { .. }
-            | Aviso::ControleEncerrado { .. }
-            | Aviso::Acao { .. } => {}
+            Aviso::PedidoDeQuadroChave => shared.keyframe.store(true, Ordering::Relaxed),
+            Aviso::ControleDisponivel { de, disponivel } => {
+                let _ = events.send(Event::Control(News::Available(de, disponivel)));
+            }
+            Aviso::PedidoDeControle { convidado } => {
+                let _ = events.send(Event::Control(News::Request(convidado)));
+            }
+            Aviso::ControleOferecido { host } => {
+                let _ = events.send(Event::Control(News::Offer(host)));
+            }
+            Aviso::ControleLiberado { host, convidado } => {
+                let news = if host == me {
+                    News::Controlled(convidado)
+                } else {
+                    if let Ok(mut guest) = shared.guest.lock() {
+                        *guest = Some(start_guest(host, controlador.clone()));
+                    }
+                    News::Controlling(host)
+                };
+                let _ = events.send(Event::Control(news));
+            }
+            Aviso::ControleEncerrado { host, convidado, motivo } => {
+                let news = if host == me {
+                    shared.end_host(Some(convidado));
+                    News::HostEnded(convidado, motivo)
+                } else {
+                    if let Ok(mut guest) = shared.guest.lock() {
+                        guest.take_if(|g| g.host == host);
+                    }
+                    News::GuestEnded(host, motivo)
+                };
+                let _ = events.send(Event::Control(news));
+            }
+            // Direto para a thread do mouse, sem passar pela janela do app.
+            Aviso::Acao { de, acao } => {
+                if let Ok(host) = shared.host.lock()
+                    && let Some(host) = host.as_ref().filter(|h| h.guest == de)
+                {
+                    host.act(acao);
+                }
+            }
             Aviso::PodeTocarSomDaTela => log::info!("tela nova: envio do som aberto"),
             Aviso::PodeMostrarCamera | Aviso::PedidoDeQuadroChaveDaCamera => {
                 shared.camera_keyframe.store(true, Ordering::Relaxed);
@@ -536,6 +692,7 @@ async fn run(
             }
             Aviso::Removido(reason) => {
                 log::warn!("voz nova: o servidor tirou você da sala ({reason})");
+                shared.end_control();
                 let _ = events.send(Event::Removed(reason));
                 return;
             }
@@ -545,6 +702,7 @@ async fn run(
             }
         }
     }
+    shared.end_control();
     let _ = events.send(Event::Disconnected);
 }
 
