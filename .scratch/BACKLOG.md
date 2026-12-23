@@ -52,6 +52,7 @@ confirmar ou trocar.
 | 7 | Instalador assinado | `assinatura-do-instalador/spec.md` | Tira o aviso do SmartScreen de quem instala; tem o custo do certificado |
 | 16 | Decidir o nível de criptografia (Fase 7) | Plano de MVP, Fase 7 | Decisão sua; pesa mais quando imagens e arquivos estiverem guardados no seu disco |
 | 42 | App para Android: chat e avisos, depois voz, ver tela e câmeras, câmera e tela do celular | `app-android/spec.md` | Pedido seu em 22/12. Usa a mesma mídia do desktop, então rende mais com a v0.27 estável. needs-triage; começa por protótipos num celular de verdade [palpite] |
+| 35 | Conexão direta entre duas pessoas (P2P): tela, controle remoto e chamada privada | `chamada-p2p/spec.md` | Você pediu em 23/12. Corta o atraso pela metade entre amigos longe do servidor, e quase nada quando você transmite de casa. Começa por uma sonda que mede; needs-info: falta você escolher com quem o app conecta direto |
 | 36 | Avaliar um API gateway (ou proxy com WAF) | `api-gateway/spec.md` | O túnel do Cloudflare já cobre parte; sobe para alta se o app abrir para fora do grupo. Termina num ADR |
 
 ## 3. Urgente, pouco importante: rápido, de passagem (Média)
@@ -70,7 +71,6 @@ confirmar ou trocar.
 | 27 | Métricas, alertas e painel; trocar o `chrono` | Plano de MVP, Fase 3 e "Pendências conhecidas" | O 38 cobre o alerta que importa; o painel da voz (Grafana) já existe no PC |
 | 39 | Observabilidade com o Elastic | `servidor-em-casa/issues/11` | Anda junto do 27; o monitor do 38 basta até lá. needs-triage |
 | 19 | Mensagens de voz | `mensagens-de-voz/spec.md` | Depende do armazenamento e dos anexos (10 e 33) |
-| 35 | Chamada privada direta (P2P) | `chamada-p2p/spec.md` | Com o LiveKit em casa, a chamada a dois já não custa nada a mais; o ganho é privacidade. needs-triage |
 | 20 | Sons do servidor | `sons-do-servidor/spec.md` | Diversão; mexe na mixagem local |
 | 22 | Clipes de áudio | `clipes-de-audio/spec.md` | Opcional e desligado por padrão |
 | 23 | Aparência | `aparencia/spec.md` | Só cosmético; depois do 28 |
