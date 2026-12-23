@@ -158,7 +158,22 @@ No emulador, monte o miolo também para ele: `ABIS="arm64-v8a x86_64" ./android/
 os testes, `ABIS="" ./android/miolo.sh` pula a parte do NDK.
 
 Todo PR que mexe no app ou nos crates monta um APK de teste (`.github/workflows/android.yml`), que
-sai como artefato do run. Ele aponta para o servidor de produção.
+sai como artefato do run. Ele aponta para o servidor de produção, usa uma chave de teste e não se
+atualiza.
+
+A release do Android é separada da do Windows. A versão é o `callVersao` de
+`android/gradle.properties`, e as novidades ficam em `android/CHANGELOG.md`. Para publicar, com as
+duas na main: Actions > **Release Android** > Run workflow (`release-android.yml`). Ela cria a
+release `android-vX.Y.Z` e atualiza a `android`, que tem sempre a mais nova:
+
+- `https://github.com/ncfcj/call/releases/download/android/call-android.apk`: para instalar;
+- `https://github.com/ncfcj/call/releases/download/android/android.json`: o que o app lê ao abrir e
+  a cada 6 h. Com versão nova, ele mostra as novidades, baixa o APK e o entrega ao Android.
+
+A chave de assinatura nasce uma vez só, com `scripts\chave-android.ps1`, que também a grava nos
+segredos `ANDROID_CHAVE` e `ANDROID_CHAVE_SENHA`. Sem ela ninguém atualiza: guarde uma cópia.
+Para testar a atualização num build local, `-PupdateUrl=https://…/android.json` (o Android recusa
+`http`).
 
 ## Perfis de build
 

@@ -22,8 +22,12 @@ import uniffi.call_mobile.Watcher
  * A ligação entre o miolo e as telas: relê os retratos quando ele avisa que mudaram, e leva as
  * ações até ele. Um por processo, como o miolo. As regras ficam todas lá.
  */
-class Store(private val vault: Vault, open: (session: String?, Watcher) -> CallAppInterface) :
-    Watcher {
+class Store(
+    private val vault: Vault,
+    /** `null` num APK de teste, que não se atualiza. */
+    val updater: Updater? = null,
+    open: (session: String?, Watcher) -> CallAppInterface,
+) : Watcher {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val changes = MutableStateFlow(0L)
     private val messages = Channel<String>(Channel.UNLIMITED)

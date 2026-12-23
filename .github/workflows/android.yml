@@ -11,6 +11,7 @@ on:
       - "crates/**"
       - "Cargo.*"
       - ".github/workflows/android.yml"
+      - ".github/actions/android/**"
   workflow_dispatch:
 
 concurrency:
@@ -20,36 +21,21 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  NDK: 29.0.14206865
-
 jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          targets: aarch64-linux-android
-      # O workspace não resolve sem o repositório do Nexus.
-      - uses: ./.github/actions/nexus
-        with:
-          chave: ${{ secrets.NEXUS_SSH }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
-        with:
-          tool: cargo-ndk@4.1.2
-      - name: SDK do Android
+      - name: A versão tem novidades no android/CHANGELOG.md
+        shell: pwsh
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "ndk;$NDK" "platforms;android-36" < <(yes) > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
-          # O Robolectric pede o Java 21 para simular o Android 16.
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-      - name: Miolo em Rust
-        run: ./android/miolo.sh
+          $versao = (Select-String -Path android/gradle.properties -Pattern '^callVersao=(.+)$').Matches[0].Groups[1].Value
+          ./scripts/notas-da-versao.ps1 -Versao $versao -Arquivo android/CHANGELOG.md
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: ./.github/actions/android
+        with:
+          chave-nexus: ${{ secrets.NEXUS_SSH }}
       - name: Testes, lint e APK
         working-directory: android
         run: ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease

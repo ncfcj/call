@@ -1,0 +1,36 @@
+# O que o app Android precisa antes do Gradle: o Rust com o alvo do celular, o NDK, o Java 21 e o
+# miolo compilado. Usado pelo android.yml (PRs) e pelo release-android.yml.
+name: Miolo do Android
+description: Prepara as ferramentas do Android e compila o miolo em Rust
+inputs:
+  chave-nexus:
+    description: A chave privada da deploy key (segredo NEXUS_SSH)
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      with:
+        toolchain: stable
+        targets: aarch64-linux-android
+    # O workspace não resolve sem o repositório do Nexus.
+    - uses: ./.github/actions/nexus
+      with:
+        chave: ${{ inputs.chave-nexus }}
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+    - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+      with:
+        tool: cargo-ndk@4.1.2
+    - name: SDK do Android
+      shell: bash
+      env:
+        NDK: 29.0.14206865
+      run: |
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+          "ndk;$NDK" "platforms;android-36" < <(yes) > /dev/null
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+        # O Robolectric pede o Java 21 para simular o Android 16.
+        echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+    - name: Miolo em Rust
+      shell: bash
+      run: ./android/miolo.sh
