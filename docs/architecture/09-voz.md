@@ -83,4 +83,4 @@ instante (alguém caiu e voltou) não encerra.
 - `desktop/src/camera.rs`: a câmera pelo Media Foundation, na qualidade nativa.
 - **A chamada não cai sozinha:** se a conexão com o Nexus cai sem você sair, o app entra de
   novo (de 0,5 s a 8 s entre as tentativas) e volta a transmitir a tela e a câmera. Só desiste
-  depois de 2 minutos sem conseguir (a internet caiu de vez).
+  depois de 10 minutos sem conseguir (a internet caiu de vez).

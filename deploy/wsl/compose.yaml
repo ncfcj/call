@@ -99,7 +99,7 @@ services:
       # A sinalização (7890) não sai daqui: o túnel a alcança como nexus:7890.
       NEXUS_HTTP: 0.0.0.0:7890
       NEXUS_UDP: 0.0.0.0:7892
-      # Descobre o IP de casa pelo STUN ao subir e de novo a cada 5 minutos.
+      # Descobre o IP de casa pelo STUN ao subir e de novo a cada 10 segundos.
       NEXUS_IP_PUBLICO: stun
       NEXUS_PORTA_ANUNCIADA: ${CALL_NEXUS_UDP:-7892}
       # Candidatos a mais: o roteador de casa não devolve para dentro o que vai ao IP público, então

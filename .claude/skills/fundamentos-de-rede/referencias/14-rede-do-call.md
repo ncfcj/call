@@ -23,11 +23,11 @@ App desktop ──HTTPS / WSS──► Cloudflare ──túnel (saída, 7844)─
 ## Decisões que já existem
 
 - **SFU próprio** (Nexus) sobre `str0m`, ICE-lite, **uma** porta UDP para todos: um encaminhamento no roteador, e separação pelo endereço e pelo `ufrag` do STUN.
-- **Vários candidatos** (desvio consciente da RFC 8445, capítulo 05)**:** IP público (via STUN ao subir, e de novo a cada 5 min), IP do PC na LAN e o do contêiner. Motivo: o roteador da casa **não faz hairpin**.
+- **Vários candidatos** (desvio consciente da RFC 8445, capítulo 05)**:** IP público (via STUN ao subir, e de novo a cada 10 s), IP do PC na LAN e o do contêiner. Motivo: o roteador da casa **não faz hairpin**.
 - **Taxa da tela:** `largura × altura × fps ÷ 20` (`desktop/src/screen.rs`). 4K60 ≈ 25 Mbps; 1080p60 ≈ 6,2 Mbps. É teto: cai quando a rede aperta.
 - **P2P: descartado** em 23/12/2026.
 - **Sala de até 10 pessoas.** A tela só vai a quem assiste. Cada receptor tem a própria taxa.
-- **A chamada só acaba** se a pessoa sai, fecha o app ou fica sem internet. Reconexão de 0,5 s a 8 s, por até 2 min.
+- **A chamada só acaba** se a pessoa sai, fecha o app ou fica sem internet. Reconexão de 0,5 s a 8 s, por até 10 min.
 - **Ping de 20 s** na sinalização da voz (conexão separada da do chat): sem ele, o proxy fechava a conexão parada e a sala caía a cada ~2 min.
 - **Voz a ~192 kbps** com cópia do quadro anterior, sem depender de reenvio.
 - WebSocket do chat: bilhete de uso único de 30 s, `Origin` conferido, 64 KB por mensagem, batimento de 30 s, queda aos 60 s, fila de 256 eventos por conexão.
@@ -37,7 +37,7 @@ App desktop ──HTTPS / WSS──► Cloudflare ──túnel (saída, 7844)─
 | Limite | Efeito | Quando importa |
 |---|---|---|
 | Upload da casa | teto de espectadores (capítulo 13) | mais de uma tela ao mesmo tempo |
-| IP público pode mudar | a mídia cai; o Nexus pode levar até 5 min para anunciar o novo, e o app só insiste por 2 min. **Pode não voltar sozinho: falta testar** | troca de IP do provedor |
+| IP público pode mudar | quem está fora de casa fica ~15 s sem mídia (o tempo de o ICE perceber) e volta sozinho com o IP novo. Testado em simulação; falta ver numa troca real | troca de IP do provedor |
 | **Sem TURN nem ICE-TCP** | quem está em rede que barra UDP não tem voz | rede de empresa e escola, ~3% a 5% das redes |
 | A mídia mostra o IP de casa a quem entra na sala | alvo possível de DDoS | sala com desconhecidos |
 | O Nexus escuta só em IPv4 (`NEXUS_UDP: 0.0.0.0:7892`) | IPv6 não contorna CGNAT sem mudar código e configuração | provedor com CGNAT |
