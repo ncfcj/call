@@ -19,6 +19,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_limit_is_two_megabytes() {
+        assert_eq!(MAX_BYTES, 2_097_152);
+    }
+
+    #[test]
     fn only_jpeg_and_png_pass() {
         assert!(check_image(b"\xFF\xD8\xFF\xE0resto").is_ok());
         assert!(check_image(b"\x89PNG\r\n\x1a\nresto").is_ok());
