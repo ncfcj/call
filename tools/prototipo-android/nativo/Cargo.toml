@@ -1,0 +1,39 @@
+# A parte nativa do protótipo do Android (.scratch/app-android, etapa 0): descartável, só para
+# medir. Fica fora do workspace (o [workspace] vazio abaixo), para nada daqui entrar no app nem no
+# CI. Veja o LEIA.md ao lado.
+[package]
+name = "prototipo-nativo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[workspace]
+
+[dependencies]
+log = "0.4"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
+# Usados pelo desktop/src/mic_cleaner.rs, que entra aqui por caminho.
+sonora = "0.3"
+nnnoiseless = { version = "0.5", default-features = false }
+# O mesmo rev do desktop/Cargo.toml.
+nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "fb24b3d049fd3ea5a4ad32b371b8ef8c1e93f21a", features = ["tls"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+jni = "0.21"
+ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-29"] }
+
+# Os testes sobem um Nexus de verdade em 127.0.0.1.
+[dev-dependencies]
+nexus-proto = { git = "https://github.com/ncfcj/nexus", rev = "fb24b3d049fd3ea5a4ad32b371b8ef8c1e93f21a" }
+nexus-sfu = { git = "https://github.com/ncfcj/nexus", rev = "fb24b3d049fd3ea5a4ad32b371b8ef8c1e93f21a" }
+
+[patch.crates-io]
+str0m = { git = "https://github.com/ncfcj/nexus", rev = "fb24b3d049fd3ea5a4ad32b371b8ef8c1e93f21a" }
+
+[profile.release]
+strip = true
