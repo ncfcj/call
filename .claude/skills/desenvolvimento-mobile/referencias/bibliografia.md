@@ -65,6 +65,8 @@ Endereços sem domínio são de `https://developer.android.com`.
 | A45 | https://support.google.com/googleplay/android-developer/answer/13327111 | apagar a conta |
 | A46 | /guide/components/activities/parcelables-and-bundles | limite do Binder |
 | A47 | /jetpack/androidx/releases/security | `security-crypto` desaconselhada |
+| A48 | /developer-verification/guides/faq | verificação: taxas, `adb` e fluxo avançado |
+| A49 | https://support.google.com/android-developer-console/answer/17131204 | conta limitada, grátis |
 
 ## iOS
 

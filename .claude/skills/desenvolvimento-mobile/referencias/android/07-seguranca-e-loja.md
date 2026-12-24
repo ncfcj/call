@@ -69,10 +69,11 @@ Emulador não serve para: áudio em tempo real, câmera, codec de hardware, calo
 O Android passou a exigir que o app venha de **desenvolvedor verificado**, em aparelho com serviços do Google. No Brasil vale desde 30/09/2026 para as lojas participantes, e a
 extensão a **toda origem, inclusive APK baixado**, começa em janeiro de 2027 e cresce ao longo dos meses. [doc: A37] Caminhos:
 
-- **Conta completa**, com identidade verificada. Quem está na Play já tem.
-- **Conta limitada**, gratuita e sem documento, para estudante e amador, até **50 aparelhos** autorizados: serve para grupo de amigos.
-- "Fluxo avançado", em que a própria pessoa libera, com atrito de propósito.
-- `adb install` continua funcionando. [prática, confira]
+- **Conta completa** (*Full Distribution*): 25 dólares e identidade verificada, sem limite de aparelhos. Quem já está na Play cuida disso no Play Console. [doc: A48]
+- **Conta limitada** (*Limited Distribution*): **grátis** e sem documento, para estudante e amador, até **50 aparelhos**. Pede verificação em duas etapas e perfil de pagamentos do Google. Cada aparelho é
+  autorizado por código ou link; os outros não instalam nem atualizam. Só aceita nome de pacote que **nunca existiu** no Android. [doc: A49]
+- "Fluxo avançado": a própria pessoa libera, uma vez, com espera de um dia. Desligou, as atualizações falham. [doc: A48]
+- `adb install` continua funcionando, sem verificação. [doc: A48]
 
 Quem distribui APK deve verificar a conta **antes**: o sintoma é a instalação falhar na mão da pessoa.
 

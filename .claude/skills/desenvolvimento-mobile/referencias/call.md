@@ -36,7 +36,7 @@ Retrato do código em 24/12/2026. Confira antes de se apoiar: isto envelhece. A 
 ## Pontos a verificar (hipóteses, sem medição, salvo o 3)
 
 1. **Verificação de desenvolvedor.** O APK sai pelo GitHub, fora de loja. A exigência para toda origem começa em janeiro de 2027. [doc: A37] A conta limitada, grátis, para estudante e
-   amador, cobre 50 aparelhos: vale resolver **antes** de distribuir a mais gente.
+   amador, cobre 50 aparelhos, mas exige nome de pacote inédito [doc: A49]: vale resolver **antes** de distribuir a mais gente.
 2. **Rede de casa e alvo 37.** O alvo 36 é escolha consciente. Antes de subir, siga o plano do [android/04](android/04-chamada-push-e-rede.md).
 3. **Páginas de 16 KB: já conferido.** No APK de teste de 23/12/2026, os três `.so` (o nosso, o do JNA e o do Compose) estão alinhados, no arquivo e no pacote. Repita ao trocar de biblioteca nativa.
 4. **Primeira abertura.** Instalado fora da Play, o perfil de base pode demorar a valer. Meça antes e depois de `adb shell cmd package compile -m speed-profile -f <pacote>`.
