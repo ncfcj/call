@@ -276,6 +276,23 @@ mod tests {
     }
 
     #[test]
+    fn restore_never_takes_who_is_already_in_a_call() {
+        let (dm, other_dm, ana, bia, teo) = ids();
+        let calls = Calls::default();
+        calls.restore(dm, ana, bia);
+        assert!(calls.is_active_for(dm, ana) && calls.is_active_for(dm, bia));
+        // Um dos dois já está em outra, seja quem for.
+        calls.restore(other_dm, ana, teo);
+        calls.restore(other_dm, teo, bia);
+        assert!(!calls.is_active(other_dm));
+        // A chamada que já existe fica como está.
+        let calls = Calls::default();
+        calls.place(dm, ana, bia).unwrap();
+        calls.restore(dm, ana, bia);
+        assert_eq!(calls.ringing_for(bia), vec![(dm, ana)]);
+    }
+
+    #[test]
     fn expire_only_takes_the_same_unanswered_call() {
         let (dm, _, ana, bia, _) = ids();
         let calls = Calls::new(Duration::ZERO);
