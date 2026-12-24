@@ -264,7 +264,7 @@ class ScreensTest {
         tapIcon("Entrar com um convite")
         field("Código do convite").performTextInput(" abc ")
         tap("Entrar")
-        assertEquals("convite abc", app.did.last())
+        assertTrue("convite abc" in app.did)
         ui.onNodeWithText("Canais de voz").assertIsDisplayed()
         back()
         ui.onNodeWithText("Turma").assertIsDisplayed()

@@ -88,6 +88,16 @@ class CallTest {
     }
 
     @Test
+    fun `o miolo pode avisar da chamada enquanto ainda abre`() {
+        app.callNow = room
+        val opening = Store(testVault()) { _, watcher ->
+            watcher.callChanged()
+            app
+        }
+        assertEquals("Sala", opening.call.value?.title)
+    }
+
+    @Test
     fun `um toque no canal entra, e o voltar deixa a chamada numa faixa`() {
         joinRoom()
         assertEquals(listOf("microfone: true", "entrar em v"), app.did.takeLast(2))

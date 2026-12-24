@@ -50,11 +50,19 @@ class Store(
     /** O que a pessoa tocou no aviso da chamada, para a tela fazer. */
     val asked = MutableStateFlow<CallAsk?>(null)
 
-    val app: CallAppInterface = open(vault.read(), this)
+    /** `null` até o miolo abrir: com uma conta guardada, ele já avisa de mudanças enquanto abre. */
+    @Volatile private var opened: CallAppInterface? = null
+
+    val app: CallAppInterface = open(vault.read(), this).also { opened = it }
+
+    init {
+        callChanged()
+    }
 
     override fun changed() = changes.update { it + 1 }
 
     override fun callChanged() {
+        val app = opened ?: return
         // De qualquer thread, e várias vezes por segundo enquanto alguém fala: um retrato por vez,
         // para um velho não ficar no lugar do novo.
         synchronized(current) {
