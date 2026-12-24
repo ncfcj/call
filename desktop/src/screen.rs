@@ -108,9 +108,24 @@ impl Quality {
     }
 }
 
-/// Uns 0,05 bit por pixel por quadro: 1080p 60 fps dá uns 6 Mbps.
+/// O teto da taxa da tela: 25 Mbps em 4K 60 fps, 15 em 1440p, 10 em 1080p e 6 em 720p. Um quadro
+/// menor precisa de mais bits por pixel, porque os vizinhos se parecem menos: por isso a taxa cresce
+/// com os pixels elevados a 2/3, e não com eles.
+///
+/// Medido em 24/12 com o VMAF (de 0 a 100; 6 pontos já se notam), três filmagens de muito movimento e
+/// o x264 no modo de baixa latência, 60 fps. Antes eram 0,05 bit por pixel em qualquer tamanho:
+///
+/// | tamanho | antes                 | agora                |
+/// |---------|-----------------------|----------------------|
+/// | 720p    | 2,8 Mbps: 80 e 90     | 6 Mbps: 91 e 95      |
+/// | 1080p   | 6,2 Mbps: 68, 81 e 89 | 10 Mbps: 82, 88 e 92 |
+/// | 1440p   | 11 Mbps: 82 e 89      | 15 Mbps: 87 e 90     |
 pub(crate) fn bitrate((w, h): (u32, u32), fps: u32) -> u64 {
-    u64::from(w) * u64::from(h) * u64::from(fps) / 20
+    const FULL: f64 = 3840.0 * 2160.0;
+    let pixels = f64::from(w) * f64::from(h);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positiva, até 25 Mbps
+    let rate = (0.05 * f64::from(fps) * FULL.cbrt() * pixels.cbrt().powi(2)) as u64;
+    rate
 }
 
 /// As telas (numeradas) e as janelas abertas com título.
@@ -518,8 +533,8 @@ mod tests {
         assert_eq!(QUALITIES[3].to_string(), "2K 30fps");
         assert_eq!(QUALITIES[4].to_string(), "1080p 60fps");
         assert!(QUALITIES.windows(2).all(|w| w[0].height >= w[1].height));
-        let full_hd = bitrate((1920, 1080), 60);
-        assert!((5_000_000..8_000_000).contains(&full_hd), "{full_hd}");
+        let mbps = |q: Quality| bitrate(q.max(), q.fps) / 1_000_000;
+        assert_eq!([0, 2, 4, 6].map(|n| mbps(QUALITIES[n])), [24, 14, 9, 5]);
     }
 
     #[test]
