@@ -268,3 +268,16 @@ async fn old_voice_does_not_hide_that_the_room_is_gone() {
 async fn without_a_server_it_says_so() {
     assert!(enter("ws://127.0.0.1:1/rtc".into(), token("ana")).await.is_err());
 }
+
+#[test]
+fn who_comes_back_shows_up_once() {
+    let in_room = |id, who: &str| Participante {
+        id: nexus_cliente::ParticipanteId(id),
+        identidade: who.to_owned(),
+        nome: who.to_owned(),
+        publicacoes: Vec::new(),
+    };
+    let people = [in_room(7, "bia"), in_room(5, "bia"), in_room(6, "eu"), in_room(8, "caio")];
+    let ids: Vec<_> = others(&people, "eu").iter().map(|p| p.id.0).collect();
+    assert_eq!(ids, [7, 8]);
+}

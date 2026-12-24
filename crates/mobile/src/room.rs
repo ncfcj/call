@@ -234,11 +234,19 @@ async fn follow(
             }
             _ => continue,
         }
-        // Ao entrar de novo, a sua conexão antiga ainda aparece por um instante.
-        let others: Vec<_> = people.iter().filter(|p| p.identidade != me).cloned().collect();
+        let others = others(&people, &me);
         videos.people(others.iter());
         on(RoomEvent::People(others));
     }
+}
+
+/// Os outros da sala, cada um uma vez só: quem entra de novo ainda aparece por um instante com a
+/// conexão antiga, e vale a mais nova.
+fn others(people: &[Participante], me: &str) -> Vec<Participante> {
+    let newest = |p: &&Participante| {
+        !people.iter().any(|other| other.identidade == p.identidade && other.id.0 > p.id.0)
+    };
+    people.iter().filter(|p| p.identidade != me).filter(newest).cloned().collect()
 }
 
 #[cfg(test)]
