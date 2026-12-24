@@ -17,17 +17,14 @@ pub struct Pace {
     step: Duration,
     /// Quando sai o próximo quadro, no ritmo do fps.
     due: Instant,
-    sent: Instant,
+    /// O último que saiu.
+    sent: Option<Instant>,
     changed: Instant,
 }
 
 impl Pace {
     pub fn new(fps: u32, now: Instant) -> Self {
-        Self { step: Duration::from_secs(1) / fps.max(1), due: now, sent: now, changed: now }
-    }
-
-    pub fn step(&self) -> Duration {
-        self.step
+        Self { step: Duration::from_secs(1) / fps.max(1), due: now, sent: None, changed: now }
     }
 
     /// Quando um quadro que mudou pode sair. Um pouco antes da hora vale: num monitor do mesmo fps, o
@@ -37,16 +34,23 @@ impl Pace {
         self.due.checked_sub(self.step / 4).unwrap_or(self.due)
     }
 
-    /// Quando a imagem parada vai de novo.
-    pub fn repeat_at(&self) -> Instant {
+    /// Quando a imagem parada vai de novo. `None`: nada saiu ainda (uma janela minimizada não manda
+    /// nem o primeiro quadro), e não há o que repetir.
+    pub fn repeat_at(&self) -> Option<Instant> {
+        let sent = self.sent?;
         // Uma folga: o quadro novo que chega na hora certa passa na frente da repetição.
-        let sharpening = self.sent.saturating_duration_since(self.changed) < SHARPEN;
-        self.sent + if sharpening { self.step * 3 / 2 } else { IDLE.max(self.step) }
+        let sharpening = sent.saturating_duration_since(self.changed) < SHARPEN;
+        Some(sent + if sharpening { self.step * 3 / 2 } else { IDLE.max(self.step) })
+    }
+
+    /// Quanto esperar por um quadro novo: até a hora da repetição, no máximo um passo.
+    pub fn wait(&self, now: Instant) -> Duration {
+        self.repeat_at().map_or(self.step, |at| at.saturating_duration_since(now).min(self.step))
     }
 
     /// Um quadro saiu em `now`; `new`: a tela tinha mudado.
     pub fn sent(&mut self, now: Instant, new: bool) {
-        self.sent = now;
+        self.sent = Some(now);
         if new {
             self.changed = now;
         }
@@ -107,14 +111,29 @@ mod tests {
         let mut pace = Pace::new(60, start);
         pace.sent(start, true);
         let mut repeats = 0;
-        while pace.repeat_at() < start + Duration::from_secs(2) {
-            let now = pace.repeat_at();
+        while let Some(now) = pace.repeat_at().filter(|at| *at < start + Duration::from_secs(2)) {
             pace.sent(now, false);
             repeats += 1;
             // Parada ou não, uma mudança sai logo.
-            assert!(pace.open_at() <= now + pace.step());
+            assert!(pace.open_at() <= now + pace.step);
         }
         // Uns 20 no primeiro meio segundo, e 10 por segundo depois.
         assert!((30..=40).contains(&repeats), "{repeats}");
+    }
+
+    /// A janela minimizada: sem o primeiro quadro, a captura dorme um passo por vez, em vez de girar
+    /// sem parar atrás de uma repetição que não existe.
+    #[test]
+    fn without_a_first_frame_the_capture_sleeps() {
+        let start = Instant::now();
+        let mut pace = Pace::new(60, start);
+        let later = start + Duration::from_secs(5);
+        assert_eq!(pace.repeat_at(), None);
+        assert_eq!(pace.wait(later), pace.step);
+        // Com um quadro, vale a hora da repetição.
+        pace.sent(later, true);
+        assert_eq!(pace.wait(later), pace.step);
+        assert_eq!(pace.wait(later + pace.step), pace.step / 2);
+        assert_eq!(pace.wait(later + pace.step * 2), Duration::ZERO);
     }
 }

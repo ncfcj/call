@@ -269,9 +269,9 @@ impl Sink {
                 None
             }
         });
-        if self.preview.wanted()
-            && let Err(err) = self.preview(capturer, size)
-        {
+        if !self.preview.wanted() {
+            self.last_preview = None;
+        } else if let Err(err) = self.preview(capturer, size) {
             log::debug!("tela: sem a prévia ({err})");
         }
     }
@@ -279,7 +279,8 @@ impl Sink {
     /// Mostra o quadro da prévia que já desceu da placa e, no ritmo dela, pede o próximo. Nunca
     /// espera a placa: com um jogo a ocupando, a espera atrasaria o próximo quadro de quem assiste.
     fn preview(&mut self, capturer: &mut Capturer, size: (u32, u32)) -> Result<(), String> {
-        if capturer.take_small(&mut self.small)? {
+        // Sem uma prévia recente, o que desceu é de quando ela foi fechada: uma imagem velha.
+        if self.last_preview.is_some() && capturer.take_small(&mut self.small)? {
             let shown = Frame::Own(std::mem::take(&mut self.small));
             if let Some(Frame::Own(old)) = self.preview.put(shown) {
                 self.small = old;
@@ -325,7 +326,6 @@ fn capture(
     let _ = ready.send(Ok((source_size, projetor)));
     let mut pace = Pace::new(quality.fps, Instant::now());
     let mut checked = Instant::now();
-    let mut has_frame = false;
     // Desde quando a captura está quebrada.
     let mut broken: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) && sink.turn.mine() {
@@ -340,13 +340,13 @@ fn capture(
         }
         // Acorda quando a tela muda ou na hora de repetir a imagem, e a cada passo para ver se
         // alguém pediu um quadro-chave ou mandou parar.
-        let left = pace.repeat_at().saturating_duration_since(Instant::now());
-        let changed = capturer.wait(left.min(pace.step()));
+        let changed = capturer.wait(pace.wait(Instant::now()));
         if changed {
             // Mudou antes da vez (um monitor mais rápido que o fps): sai na hora dela, com o mais
             // novo que houver até lá.
             std::thread::sleep(pace.open_at().saturating_duration_since(Instant::now()));
-        } else if Instant::now() < pace.repeat_at() && !sink.sender.key_wanted() {
+        } else if pace.repeat_at().is_none_or(|at| Instant::now() < at) && !sink.sender.key_wanted()
+        {
             continue;
         }
         // A fonte muda de tamanho (janela redimensionada): o envio acompanha, sem passar do
@@ -355,7 +355,6 @@ fn capture(
         let now = Instant::now();
         match capturer.grab(out) {
             Ok(Grab::New(captured)) => {
-                has_frame = true;
                 broken = None;
                 pace.sent(now, true);
                 sink.push(&mut capturer, out, captured);
@@ -365,18 +364,19 @@ fn capture(
             // Tela parada: o quadro de antes vai de novo (quem entra no meio e o pedido de
             // quadro-chave precisam de quadro chegando). Ele ainda é o que está na tela: a hora é a
             // de agora.
-            Ok(Grab::Same) if has_frame => {
+            Ok(Grab::Same) => {
                 pace.sent(now, false);
                 sink.push(&mut capturer, out, now);
             }
-            Ok(Grab::Same | Grab::Nothing) => {}
+            Ok(Grab::Nothing) => {}
             Err(err) => {
                 let until = *broken.get_or_insert(now) + REOPEN_FOR;
                 let reopened = if capturer.closed() { None } else { reopen(source, stop, until) };
                 if let Some(again) = reopened {
                     log::warn!("tela: a captura quebrou ({err}) e abriu de novo");
                     capturer = again;
-                    has_frame = false;
+                    // Nada saiu desta ainda: não há o que repetir.
+                    pace = Pace::new(quality.fps, Instant::now());
                 } else {
                     log::info!("tela: a captura acabou ({err})");
                     stop.store(true, Ordering::Relaxed);
