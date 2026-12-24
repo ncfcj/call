@@ -74,7 +74,7 @@ impl Arrivals {
     /// Chegou o som que começa em `tempo`; devolve quanto juntar antes de tocar.
     fn arrived(&mut self, tempo: u64, now: Instant) -> usize {
         let forget = |list: &mut VecDeque<(Instant, i64)>, after: Duration| {
-            while list.front().is_some_and(|(at, _)| now.duration_since(*at) > after) {
+            while list.front().is_some_and(|(at, _)| now.duration_since(*at) >= after) {
                 list.pop_front();
             }
         };
@@ -84,7 +84,7 @@ impl Arrivals {
         let lag = i64::try_from(elapsed).unwrap_or(i64::MAX).saturating_sub_unsigned(tempo);
         let late = self.recent.iter().map(|(_, before)| before.saturating_sub(lag)).max();
         self.recent.push_back((now, lag));
-        if let Some(late) = late.filter(|late| *late > 0) {
+        if let Some(late) = late.filter(|late| late.is_positive()) {
             self.late.push_back((now, late));
         }
         let worst = self.late.iter().map(|(_, late)| *late).max().unwrap_or(0);
@@ -259,6 +259,62 @@ mod tests {
         assert!(next(&mut mixer).abs() < f32::EPSILON, "esvaziou: silêncio");
         mixer.push(id, &[0.1; FRAME], 1920, now + PACKET * 2);
         assert!(next(&mut mixer).abs() < f32::EPSILON, "e junta de novo antes de tocar");
+    }
+
+    #[test]
+    fn skipping_ahead_crosses_from_one_stretch_to_the_other() {
+        #[allow(clippy::cast_precision_loss)]
+        let old: Vec<f32> = (0..(FRAME + SPLICE) * 2).map(|i| i as f32).collect();
+        let queue =
+            |len: usize| Queue::<2> { samples: old[..len].to_vec().into(), ..Queue::new(PREFILL) };
+        let mut short = queue(old.len() - 1);
+        short.shorten(FRAME);
+        assert_eq!(short.samples.len(), old.len() - 1, "sem o bastante para emendar, não mexe");
+        let mut full = queue(old.len());
+        full.shorten(FRAME);
+        assert_eq!(full.samples.len(), 960, "10 ms, estéreo");
+        for (i, got) in full.samples.iter().enumerate() {
+            #[allow(clippy::cast_precision_loss)]
+            let want = i as f32 + (i / 2) as f32 / 480.0 * (FRAME * 2) as f32;
+            assert!((got - want).abs() < 0.01, "{i}: {got}, e não {want}");
+        }
+    }
+
+    #[test]
+    fn a_stereo_queue_plays_all_it_has_and_waits_again() {
+        let mut queue = Queue::<2>::new(3);
+        queue.push(&[0.1; 5]);
+        assert_eq!(queue.next(), None, "falta uma amostra");
+        queue.push(&[0.1]);
+        for _ in 0..3 {
+            assert_eq!(queue.next(), Some([0.1; 2]));
+        }
+        assert_eq!(queue.next(), None);
+        queue.push(&[0.1; 2]);
+        assert_eq!(queue.next(), None, "esvaziou, junta de novo");
+    }
+
+    #[test]
+    fn who_leaves_goes_silent_and_only_the_watched_screen_stays() {
+        let (a, b) = (ParticipanteId(1), ParticipanteId(2));
+        let filled = || {
+            let mut mixer = Mixer::default();
+            mixer.push(a, &[0.1; PREFILL], 0, Instant::now());
+            mixer.push_screen(a, &[0.2; PREFILL * 2]);
+            mixer.push_screen(b, &[0.4; PREFILL * 2]);
+            mixer
+        };
+        let plays = |mut mixer: Mixer| (next(&mut mixer) * 10.0).round();
+        assert_eq!(plays(filled()), 7.0);
+        let mut mixer = filled();
+        mixer.left(a);
+        assert_eq!(plays(mixer), 4.0);
+        let mut mixer = filled();
+        mixer.keep_screen(Some(a));
+        assert_eq!(plays(mixer), 3.0, "a voz não é a tela");
+        let mut mixer = filled();
+        mixer.keep_screen(None);
+        assert_eq!(plays(mixer), 1.0);
     }
 
     /// Um pacote de voz.
