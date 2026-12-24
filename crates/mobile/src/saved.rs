@@ -47,6 +47,8 @@ struct Saved {
     volumes: HashMap<UserId, u32>,
     #[serde(default)]
     own_cleaning: bool,
+    #[serde(default)]
+    video_on_mobile: bool,
 }
 
 /// O texto a gravar, ou `None` sem ninguém na conta.
@@ -72,6 +74,7 @@ pub fn encode(state: &State) -> Option<String> {
         synced: state.synced,
         volumes: state.volumes.clone(),
         own_cleaning: state.own_cleaning,
+        video_on_mobile: state.video_on_mobile,
     };
     serde_json::to_string(&saved).ok()
 }
@@ -115,6 +118,7 @@ pub fn read(dir: &Path) -> Option<State> {
         synced: saved.synced,
         volumes: saved.volumes,
         own_cleaning: saved.own_cleaning,
+        video_on_mobile: saved.video_on_mobile,
         ..State::default()
     })
 }

@@ -5,10 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use call_core::level_db;
 use call_voice::{FRAME, RATE};
+use nexus_cliente::TipoDePublicacao;
 use nexus_proto::token::{Permissao, assinar};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use super::*;
+use crate::video::Video;
 
 const SECRET: &[u8] = b"segredo-de-teste-com-mais-de-32-caracteres";
 
@@ -150,6 +152,79 @@ async fn the_voice_goes_through_and_survives_a_new_connection() {
 
     ana.phone.close();
     bia.sees(&[]).await;
+}
+
+/// Um quadro H.264 de mentira, com o número dele no fim.
+fn frame(n: u8, key: bool) -> Vec<u8> {
+    let mut data = vec![0, 0, 0, 1, if key { 0x65 } else { 0x41 }];
+    data.extend([0xaa; 3000]);
+    data.push(n);
+    data
+}
+
+/// O que chega de `video` durante `time`: o número de cada quadro.
+async fn seen(video: &Arc<Video>, time: Duration) -> Vec<u8> {
+    let (video, until) = (video.clone(), Instant::now() + time);
+    let read = move || {
+        std::iter::from_fn(|| (Instant::now() < until).then(|| video.next(50)))
+            .flatten()
+            .map(|f| *f.data.last().unwrap())
+            .collect()
+    };
+    tokio::task::spawn_blocking(read).await.unwrap()
+}
+
+/// O PC da Bia mostra a tela e a câmera. No celular da Ana só chega o que está à vista, começando
+/// por um quadro-chave, e continua chegando depois de uma troca de rede.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_what_is_on_the_screen_arrives() {
+    let url = nexus().await;
+    let mut ana = Person::new("ana");
+    ana.enter(&url).await;
+    let options =
+        Opcoes { url: url.clone(), token: token("bia"), publicar: true, ..Opcoes::default() };
+    let (bia, mut news) = Cliente::entrar(options).await.unwrap();
+    let (screen, camera) = (bia.publicar_tela(false), bia.publicar_camera());
+    let films = tokio::spawn(async move {
+        let mut clock = tokio::time::interval(Duration::from_millis(33));
+        let (mut screen_key, mut camera_key) = (true, true);
+        for n in 0..3000u64 {
+            clock.tick().await;
+            while let Ok(event) = news.try_recv() {
+                screen_key |= matches!(event, Aviso::PodeMostrarTela | Aviso::PedidoDeQuadroChave);
+                camera_key |=
+                    matches!(event, Aviso::PodeMostrarCamera | Aviso::PedidoDeQuadroChaveDaCamera);
+            }
+            let time = n * 3000;
+            screen.mostrar(frame(1, std::mem::take(&mut screen_key)), time);
+            camera.filmar(frame(2, std::mem::take(&mut camera_key)), time);
+        }
+    });
+
+    let kinds = |p: &Participante| p.publicacoes.iter().map(|x| x.tipo).collect::<HashSet<_>>();
+    let both = HashSet::from([TipoDePublicacao::Tela, TipoDePublicacao::Camera]);
+    ana.until(|e| matches!(e, RoomEvent::People(p) if p.first().map(kinds) == Some(both.clone())))
+        .await;
+
+    let videos = ana.phone.videos.clone();
+    let camera = videos.open("bia".into(), VideoKind::Camera);
+    let second = Duration::from_secs(1);
+    let got = seen(&camera, second).await;
+    assert!(got.len() > 10 && got.iter().all(|n| *n == 2), "a câmera: {got:?}");
+    let screen = videos.open("bia".into(), VideoKind::Screen);
+    let got = seen(&screen, second).await;
+    assert!(got.len() > 10 && got.iter().all(|n| *n == 1), "a tela: {got:?}");
+
+    // Outra imagem da mesma pessoa não depende desta.
+    let full = videos.open("bia".into(), VideoKind::Camera);
+    drop(camera);
+    assert!(seen(&full, second).await.len() > 10, "a câmera em tela cheia");
+    ana.enter(&url).await;
+    assert!(seen(&screen, second * 2).await.len() > 10, "depois da troca de rede");
+
+    drop((full, screen));
+    assert!(videos.nothing_asked(), "nada à vista, nada a receber");
+    films.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

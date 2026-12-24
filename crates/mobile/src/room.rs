@@ -15,6 +15,7 @@ use crate::{
     audio::Audio,
     call::{RoomEvent, Tuning},
     lock,
+    video::{VideoKind, Videos},
 };
 
 /// Para entrar na sala, e depois para a voz poder sair.
@@ -60,6 +61,7 @@ impl Line {
 #[derive(Default)]
 pub struct Phone {
     pub line: Arc<Line>,
+    pub videos: Arc<Videos>,
     audio: Mutex<Option<Audio>>,
     room: Mutex<Option<Arc<Cliente>>>,
 }
@@ -99,7 +101,9 @@ impl Phone {
         // Largar a antiga fecha a conexão dela.
         *lock(&self.room) = Some(client.clone());
         *lock(&self.line.sound.mixer) = Mixer::default();
-        tokio::spawn(follow(me, self.line.clone(), Arc::downgrade(&client), news, on));
+        self.videos.connected(Arc::downgrade(&client));
+        let (line, videos) = (self.line.clone(), self.videos.clone());
+        tokio::spawn(follow(me, line, videos, Arc::downgrade(&client), news, on));
     }
 
     /// Acabou a chamada: fecha a sala e o som.
@@ -118,7 +122,16 @@ pub async fn enter(
     url: String,
     token: String,
 ) -> Result<(Cliente, UnboundedReceiver<Aviso>), String> {
-    let options = Opcoes { url, token, publicar: true, escolhe_telas: true, ..Opcoes::default() };
+    let options = Opcoes {
+        url,
+        token,
+        publicar: true,
+        recebe_tela: true,
+        recebe_camera: true,
+        escolhe_telas: true,
+        escolhe_cameras: true,
+        ..Opcoes::default()
+    };
     tokio::time::timeout(ENTER_WITHIN, Cliente::entrar(options))
         .await
         .map_err(|_| "o servidor de voz não respondeu".to_owned())?
@@ -129,6 +142,7 @@ pub async fn enter(
 async fn follow(
     me: String,
     line: Arc<Line>,
+    videos: Arc<Videos>,
     client: std::sync::Weak<Cliente>,
     mut news: UnboundedReceiver<Aviso>,
     on: impl Fn(RoomEvent),
@@ -190,6 +204,18 @@ async fn follow(
                 listener.voice(sound, de, tempo, &dados);
                 continue;
             }
+            Aviso::SomDaTela { de, tempo, dados } => {
+                listener.screen(sound, de, tempo, &dados);
+                continue;
+            }
+            Aviso::Tela { de, tempo, dados, .. } => {
+                videos.frame(de, VideoKind::Screen, &dados, tempo);
+                continue;
+            }
+            Aviso::Camera { de, tempo, dados } => {
+                videos.frame(de, VideoKind::Camera, &dados, tempo);
+                continue;
+            }
             Aviso::Removido(why) => {
                 line.connected(None);
                 on(RoomEvent::Removed(why));
@@ -204,7 +230,8 @@ async fn follow(
             _ => continue,
         }
         // Ao entrar de novo, a sua conexão antiga ainda aparece por um instante.
-        let others = people.iter().filter(|p| p.identidade != me).cloned().collect();
+        let others: Vec<_> = people.iter().filter(|p| p.identidade != me).cloned().collect();
+        videos.people(others.iter());
         on(RoomEvent::People(others));
     }
 }

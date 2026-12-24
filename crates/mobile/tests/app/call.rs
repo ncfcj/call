@@ -149,7 +149,10 @@ async fn the_sound_choices_stay_on_the_phone(db: PgPool) {
     let server = Server::start(db).await;
     let ana = Device::registered(&server, "ana").await;
     assert!(!ana.app.own_cleaning());
+    assert!(!ana.app.video_on_mobile());
     ana.app.set_own_cleaning(true);
+    ana.app.set_video_on_mobile(true);
     let ana = ana.reopen(&server);
     assert!(ana.app.own_cleaning());
+    assert!(ana.app.video_on_mobile());
 }

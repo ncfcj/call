@@ -124,6 +124,8 @@ pub struct State {
     pub(crate) attempts: u64,
     /// O eco e o ruído saem pelo Call, e não pelo aparelho.
     pub own_cleaning: bool,
+    /// Telas e câmeras abrem nos dados móveis sem perguntar.
+    pub video_on_mobile: bool,
 }
 
 impl State {

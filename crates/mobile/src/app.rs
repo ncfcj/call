@@ -27,6 +27,7 @@ use crate::{
     room::{self, Phone},
     saved,
     state::{Effect, Outgoing, Page, State},
+    video::{Video, VideoKind},
     view::{Call, Chat, Connection, GuildPage, Home, Person, Stage},
 };
 
@@ -729,6 +730,24 @@ impl CallApp {
             Vec::new()
         });
         self.reopen_audio();
+    }
+
+    pub fn video_on_mobile(&self) -> bool {
+        self.with_state(|s| Some(s.video_on_mobile)).unwrap_or(false)
+    }
+
+    /// Se telas e câmeras abrem nos dados móveis sem perguntar.
+    pub fn set_video_on_mobile(&self, always: bool) {
+        self.change(|s| {
+            s.video_on_mobile = always;
+            Vec::new()
+        });
+    }
+
+    /// Passa a receber a tela ou a câmera de `user`, até fechar o que isto devolve. `None` sem
+    /// conta aberta.
+    pub fn open_video(&self, user: String, kind: VideoKind) -> Option<Arc<Video>> {
+        Some(self.core.session()?.phone.videos.open(user, kind))
     }
 
     pub fn join_voice(&self, channel: &str) {

@@ -156,6 +156,9 @@ pub struct CallPerson {
     pub deafened: bool,
     /// O volume da voz dela para você, de 0 a 200.
     pub volume: u32,
+    /// Mostra a tela do computador.
+    pub screen: bool,
+    pub camera: bool,
 }
 
 /// Uma conversa aberta, privada ou de canal.

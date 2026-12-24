@@ -9,7 +9,7 @@ use std::{collections::HashSet, time::Duration};
 
 use call_core::{CallPhase, CallState, RING_TIMEOUT_MS, VoiceControls, ui};
 use chrono::{DateTime, Utc};
-use nexus_cliente::{Participante, ParticipanteId};
+use nexus_cliente::{Participante, ParticipanteId, TipoDePublicacao};
 use proto::{CallEndReason, ChannelId, ClientEvent, GuildId, User, UserId, VoiceState};
 
 use crate::{
@@ -496,16 +496,24 @@ impl State {
 
     fn call_people(&self, me: &User, call: &Call) -> Vec<view::CallPerson> {
         let states = call.guild.and_then(|g| self.voice.get(&g));
-        let one = |id: &str, name: &str, controls: VoiceControls, volume, me| view::CallPerson {
-            id: id.to_owned(),
-            name: name.to_owned(),
-            initials: ui::initials(name),
-            me,
-            speaking: call.speaking.contains(id),
-            muted: controls.mic_shown_muted(),
-            deafened: controls.deafened,
-            volume,
+        let shows = |p: Option<&Participante>, kind| {
+            p.is_some_and(|p| p.publicacoes.iter().any(|x| x.tipo == kind))
         };
+        let one =
+            |id: &str, name: &str, controls: VoiceControls, volume, p: Option<&Participante>| {
+                view::CallPerson {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    initials: ui::initials(name),
+                    me: p.is_none(),
+                    speaking: call.speaking.contains(id),
+                    muted: controls.mic_shown_muted(),
+                    deafened: controls.deafened,
+                    volume,
+                    screen: shows(p, TipoDePublicacao::Tela),
+                    camera: shows(p, TipoDePublicacao::Camera),
+                }
+            };
         let mut others: Vec<_> = call
             .people
             .iter()
@@ -517,11 +525,11 @@ impl State {
                     deafened: s.deafened,
                 });
                 let volume = user.and_then(|u| self.volumes.get(&u)).copied();
-                one(&p.identidade, &p.nome, controls, volume.unwrap_or(VOLUME_NORMAL), false)
+                one(&p.identidade, &p.nome, controls, volume.unwrap_or(VOLUME_NORMAL), Some(p))
             })
             .collect();
         others.sort_by_cached_key(|p| p.name.to_lowercase());
-        let mine = one(&me.id.to_string(), &me.display_name, self.controls, VOLUME_NORMAL, true);
+        let mine = one(&me.id.to_string(), &me.display_name, self.controls, VOLUME_NORMAL, None);
         std::iter::once(mine).chain(others).collect()
     }
 }
