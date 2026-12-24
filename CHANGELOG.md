@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.30.1
+
+- Pequenos ajustes internos do app no Windows.
+
 ## 0.30.0
 
 - Controle remoto: quando quem controla clica numa janela de administrador, que não responde, a faixa no alto da tela avisa e oferece Liberar, sem precisar encerrar e começar de novo.
