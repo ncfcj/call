@@ -9,7 +9,7 @@ Retrato de 23/12/2026, lido no repositório e na aba Actions. **Confira antes de
 3. Fora do bloqueio: CodeQL, exe de teste do Windows, APK do Android, controle remoto e tela cheia no Windows.
 4. **Servidor:** "Deploy do servidor", por botão. Ele confere que o commit está na `main` e com `ci-ok` verde e cria um deployment. O servidor
    de casa consulta a cada minuto, compila, sobe, confere o `/health` e volta para a imagem anterior se não responder em 60 s.
-5. **Desktop:** tag `vX.Y.Z`. O workflow confere a versão e o `CHANGELOG.md`, monta e assina o instalador e publica com o `latest.json`,
+5. **Desktop:** tag `vX.Y.Z`. O workflow confere a versão, o `CHANGELOG.md`, a `main` e o `ci-ok`, monta e assina o instalador e publica com o `latest.json`,
    que o aplicativo consulta.
 
 | Arquivo | O quê |
@@ -32,32 +32,28 @@ Retrato de 23/12/2026, lido no repositório e na aba Actions. **Confira antes de
 
 ## O que já se sabe que falta
 
-Achados desta pesquisa, por ordem de valor. Os sem nota de correção são candidatos à backlog.
+Achados desta pesquisa, por ordem de valor. Os sem nota de correção são candidatos à backlog; os outros
+corrigidos estão no fim da seção.
 
 **1. A volta automática falhava se a versão nova trouxesse migração. Corrigido em 23/12/2026:** o `server` aceita subir num banco com
 migrações que não conhece (`server/src/migrations.rs`). A volta depende de a versão **anterior** já ter a correção, e a regra de só fazer
 mudança compatível continua valendo.
 
-**2. A mutação completa da semana não termina.** As cinco últimas rodadas agendadas falharam ou foram canceladas. [medido] Duas causas
-confirmadas:
-- O grupo `ci-${{ github.ref }}` é o mesmo para o push na `main` e para o agendamento. Em 21/12, um push cancelou a mutação aos 32
-  minutos. Conserto: pôr o evento no grupo.
-- Em 07/12 e em 15/12, ela bateu no limite de 90 minutos do job. Conserto: dividir em fatias (`cargo mutants --shard 0/4`, uma por job da
-  matriz) ou aumentar o limite.
+**2. Sete dos treze jobs não têm `timeout-minutes`.** Um job travado segura a vez por 6 horas; num runner próprio, por até 5 dias.
 
-**3. A release não confere a CI.** O `release.yml` compara a tag com a versão, mas não verifica que o commit está na `main` nem que o `ci-ok`
-passou, como o deploy do servidor já faz. Uma tag no commit errado publicaria para todos. Conserto: copiar aquele passo.
-
-**4. Push seguido na `main` cancela a CI do anterior.** O commit do meio fica sem `ci-ok` verde, e o deploy dele é recusado. Só importa
-para publicar um commit que não é o último. Conserto junto com o item 2: cancelar só em PR.
-
-**5. Oito dos doze jobs não têm `timeout-minutes`.** Um job travado segura a vez por 6 horas; num runner próprio, por até 5 dias.
-
-**6. Travas pela metade.** Actions de terceiros estão fixadas por SHA; as do GitHub (`actions/*`, `github/codeql-action`) usam a tag móvel. O
+**3. Travas pela metade.** Actions de terceiros estão fixadas por SHA; as do GitHub (`actions/*`, `github/codeql-action`) usam a tag móvel. O
 `actions.lock` cobriria todas. O `actionlint` (com ShellCheck) passa limpo; o `zizmor` aponta principalmente isto, e serviria como passo do `lint`.
 
-**7. Release com poder demais no mesmo job.** Compila centenas de dependências com `contents: write` e a chave de assinatura no mesmo job.
+**4. Release com poder demais no mesmo job.** Compila centenas de dependências com `contents: write` e a chave de assinatura no mesmo job.
 Separar "construir" de "assinar e publicar" reduz o alcance de uma dependência ruim.
+
+**Corrigidos em 23/12/2026**, e o que ensinam:
+- **A mutação completa da semana não terminava.** Passou pela última vez em 23/11, com 725 mutantes. Em 07/12 e 15/12, com mais de 1.700,
+  bateu nos 90 minutos do job; em 21/12, um push na `main` a cancelou, porque os dois usavam o mesmo grupo de `concurrency`. [medido] Agora
+  tem workflow próprio (`mutacao-completa.yml`), em quatro fatias. Trabalho agendado que cresce com o código precisa de folga e de dono.
+- **A release não conferia o commit.** Agora o `release.yml` exige que ele esteja na `main` e com o `ci-ok` verde
+  (`scripts/confere-commit.sh`), e espera a CI se ela ainda estiver rodando.
+- **Push seguido na `main` cancelava a CI do anterior**, e o commit do meio ficava sem `ci-ok`. Agora só PR cancela.
 
 **Segredo que os robôs não têm.** PR do Dependabot precisa do `NEXUS_SSH` também na seção de segredos do Dependabot, senão toda a CI dele
 falha.
