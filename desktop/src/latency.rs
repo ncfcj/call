@@ -124,6 +124,44 @@ impl Shots {
     }
 }
 
+/// As vezes em que a imagem parou, pela conta do W3C (`freezeCount`): um intervalo entre quadros de 3
+/// vezes a média ou da média mais 150 ms, o que for maior. Tela parada não conta, porque quem
+/// transmite repete a imagem 10 vezes por segundo.
+#[derive(Default)]
+struct Freezes {
+    last: Option<Instant>,
+    /// A média dos últimos 30 intervalos, mais ou menos.
+    usual: Option<Duration>,
+    count: u32,
+    total: Duration,
+    longest: Duration,
+}
+
+impl Freezes {
+    fn frame(&mut self, now: Instant) {
+        let Some(last) = self.last.replace(now) else { return };
+        let gap = now.saturating_duration_since(last);
+        let usual = *self.usual.get_or_insert(gap);
+        if gap >= (usual * 3).max(usual + Duration::from_millis(150)) {
+            self.count += 1;
+            self.total += gap;
+            self.longest = self.longest.max(gap);
+        }
+        self.usual = Some((usual * 29 + gap) / 30);
+    }
+
+    /// O resumo desde o último.
+    fn report(&mut self) -> String {
+        let (count, total) = (std::mem::take(&mut self.count), std::mem::take(&mut self.total));
+        let longest = std::mem::take(&mut self.longest);
+        format!(
+            "{count} congelamentos, {} ms ao todo, o maior de {} ms",
+            total.as_millis(),
+            longest.as_millis()
+        )
+    }
+}
+
 /// O lado de quem assiste: junta as etapas de cada quadro desenhado.
 pub struct Latency {
     clock: Relogio,
@@ -132,6 +170,7 @@ pub struct Latency {
 
 struct Seen {
     stages: Stages<7>,
+    freezes: Freezes,
     /// Os atrasos deste segundo, e desde quando.
     recent: Vec<u32>,
     since: Instant,
@@ -150,7 +189,13 @@ impl Latency {
             "decodificação",
             "desenho",
         ]);
-        let seen = Seen { stages, recent: Vec::new(), since: Instant::now(), shown: None };
+        let seen = Seen {
+            stages,
+            freezes: Freezes::default(),
+            recent: Vec::new(),
+            since: Instant::now(),
+            shown: None,
+        };
         Arc::new(Self { clock, seen: Mutex::new(seen) })
     }
 
@@ -190,7 +235,10 @@ impl Latency {
         }
         if let Some(line) = seen.stages.add(frame, now) {
             let error = self.clock.erro().map_or(0.0, |e| e.as_secs_f64() * 1e3);
-            log::info!("atraso da tela assistida: {line} (o relógio pode errar {error:.1} ms)");
+            let freezes = seen.freezes.report();
+            log::info!(
+                "atraso da tela assistida: {line} (o relógio pode errar {error:.1} ms); {freezes}"
+            );
         }
     }
 }
@@ -214,8 +262,12 @@ impl Trip {
         arrived: Instant,
         complete: Instant,
     ) -> Option<Self> {
+        let decoded = Instant::now();
+        if let Ok(mut seen) = latency.seen.lock() {
+            seen.freezes.frame(decoded);
+        }
         let stamp = Carimbo::ler(data)?;
-        Some(Self { latency: latency.clone(), stamp, arrived, complete, decoded: Instant::now() })
+        Some(Self { latency: latency.clone(), stamp, arrived, complete, decoded })
     }
 
     /// O quadro subiu para a placa de vídeo.
@@ -241,6 +293,28 @@ mod tests {
         assert_eq!(line, "101 quadros, mediana/p95 em ms: rede 51.0/96.0, desenho 0.5/0.5");
         assert_eq!(stages.add([1, 1], start + REPORT + MS), None);
         assert_eq!(stages.samples[0].len(), 1);
+    }
+
+    #[test]
+    fn a_freeze_is_a_gap_far_from_the_usual() {
+        let mut freezes = Freezes::default();
+        let mut now = Instant::now();
+        let mut wait = |ms: u32, times: u32, freezes: &mut Freezes| {
+            for _ in 0..times {
+                now += MS * ms;
+                freezes.frame(now);
+            }
+        };
+        wait(16, 60, &mut freezes);
+        // Tela parada: a imagem vai de novo a cada 100 ms.
+        wait(100, 60, &mut freezes);
+        assert_eq!(freezes.report(), "0 congelamentos, 0 ms ao todo, o maior de 0 ms");
+        wait(16, 90, &mut freezes);
+        wait(400, 1, &mut freezes);
+        wait(16, 60, &mut freezes);
+        wait(1000, 1, &mut freezes);
+        assert_eq!(freezes.report(), "2 congelamentos, 1400 ms ao todo, o maior de 1000 ms");
+        assert_eq!(freezes.report(), "0 congelamentos, 0 ms ao todo, o maior de 0 ms");
     }
 
     #[test]

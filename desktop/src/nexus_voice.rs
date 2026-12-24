@@ -83,6 +83,15 @@ const MAX_CONCEAL: u64 = 5;
 const PREFILL: usize = FRAME * 3;
 /// Mais que isso na fila de alguém, o mais velho sai (a voz atrasou demais).
 const MAX_QUEUE: usize = FRAME * 15;
+/// De quanto em quanto tempo de som ver se a fila de alguém tem mais do que precisa. Depois de um
+/// engasgo da rede, o que se atrasou chega de uma vez e a fila fica grande: um som contínuo (o da
+/// tela) seguia até 300 ms atrás da imagem até o fim. O que sobrou por esse tempo todo não faz falta;
+/// numa rede que engasga mais vezes que isso, a fila seca de novo antes, e a folga fica.
+const SPARE_CHECK: usize = RATE as usize * 10;
+/// A emenda quando a fila encurta: 10 ms de um trecho no outro, para não estalar.
+const SPLICE: usize = FRAME / 2;
+/// Quanto do corte do limitador resta de uma amostra para a outra: o volume volta em uns 0,2 s.
+const RELEASE: f32 = 0.9999;
 /// Acima disso, a pessoa está falando (o anel verde).
 const SPEAKING_DB: f32 = -45.0;
 /// Quanto tempo depois do último trecho alto a pessoa ainda conta como falando.
@@ -572,7 +581,11 @@ async fn run(
                 let _ = uplink.send(true);
             }
             Aviso::Voz { de, tempo, dados } => {
-                let samples = incoming.entry(de).or_default().receive(tempo, &dados);
+                let incoming = incoming.entry(de).or_default();
+                let samples = incoming.receive(tempo, &dados);
+                if let Some(losses) = incoming.losses() {
+                    log::info!("voz nova: a voz de {}: {losses}", de.0);
+                }
                 if samples.is_empty() {
                     continue;
                 }
@@ -670,10 +683,11 @@ async fn run(
                 if !watched {
                     continue;
                 }
-                let samples = screen_sound
-                    .entry(de)
-                    .or_insert_with(|| Incoming::new(2))
-                    .receive(tempo, &dados);
+                let sound = screen_sound.entry(de).or_insert_with(|| Incoming::new(2));
+                let samples = sound.receive(tempo, &dados);
+                if let Some(losses) = sound.losses() {
+                    log::info!("tela nova: o som dela: {losses}");
+                }
                 if let Ok(mut mixer) = shared.mixer.lock() {
                     mixer.push_screen(de, &samples);
                 }
@@ -715,76 +729,122 @@ fn who_speaks(
 #[derive(Default)]
 struct Mixer {
     /// A voz de cada um (mono).
-    queues: HashMap<ParticipanteId, Queue>,
+    queues: HashMap<ParticipanteId, Queue<1>>,
     /// O volume da voz de cada um; quem não está aqui, 1.0.
     gains: HashMap<ParticipanteId, f32>,
-    /// O som da tela assistida (estéreo intercalado), com volume próprio.
-    screen: HashMap<ParticipanteId, Queue>,
+    /// O som da tela assistida (estéreo), com volume próprio.
+    screen: HashMap<ParticipanteId, Queue<2>>,
     screen_gains: HashMap<ParticipanteId, f32>,
+    /// Quanto o limitador tira do volume agora: 0 não mexe.
+    cut: f32,
 }
 
+/// O som de alguém esperando a vez de tocar, em `N` canais intercalados.
 #[derive(Default)]
-struct Queue {
+struct Queue<const N: usize> {
     samples: VecDeque<f32>,
     /// Juntou o [`PREFILL`] e está tocando; esvaziou, junta de novo.
     playing: bool,
+    /// Quanto chegou desde a última olhada na sobra, e o menos que a fila teve nesse tempo.
+    arrived: usize,
+    floor: usize,
+}
+
+impl<const N: usize> Queue<N> {
+    fn push(&mut self, samples: &[f32]) {
+        self.floor = self.floor.min(self.samples.len() / N);
+        self.samples.extend(samples);
+        self.arrived += samples.len() / N;
+        if self.arrived >= SPARE_CHECK {
+            // O normal é restar o `PREFILL` menos o quadro que acabou de chegar.
+            let spare = self.floor.saturating_sub(PREFILL - FRAME);
+            if spare >= FRAME {
+                self.shorten(spare);
+            }
+            self.watch();
+        }
+        let excess = self.samples.len().saturating_sub(MAX_QUEUE * N);
+        self.samples.drain(..excess);
+    }
+
+    /// Recomeça a conta da sobra.
+    fn watch(&mut self) {
+        self.arrived = 0;
+        self.floor = usize::MAX;
+    }
+
+    /// Pula `spare` quadros de som, passando de um trecho ao outro aos poucos.
+    fn shorten(&mut self, spare: usize) {
+        let skip = spare * N;
+        if self.samples.len() < skip + SPLICE * N {
+            return;
+        }
+        for i in 0..SPLICE * N {
+            #[allow(clippy::cast_precision_loss)] // até 480
+            let new = (i / N) as f32 / SPLICE as f32;
+            self.samples[i + skip] = self.samples[i] * (1.0 - new) + self.samples[i + skip] * new;
+        }
+        self.samples.drain(..skip);
+        log::info!(
+            "voz nova: um som estava {} ms atrasado à toa, e pulou",
+            spare * 1000 / RATE as usize
+        );
+    }
+
+    /// A próxima amostra de cada canal; `None` enquanto junta o começo.
+    fn next(&mut self) -> Option<[f32; N]> {
+        if !self.playing {
+            if self.samples.len() < PREFILL * N {
+                return None;
+            }
+            self.playing = true;
+            self.watch();
+        }
+        if self.samples.len() < N {
+            self.playing = false;
+            return None;
+        }
+        Some(std::array::from_fn(|_| self.samples.pop_front().unwrap_or_default()))
+    }
 }
 
 impl Mixer {
     fn push(&mut self, from: ParticipanteId, samples: &[f32]) {
-        let queue = self.queues.entry(from).or_default();
-        queue.samples.extend(samples);
-        let excess = queue.samples.len().saturating_sub(MAX_QUEUE);
-        queue.samples.drain(..excess);
+        self.queues.entry(from).or_default().push(samples);
     }
 
     /// O som da tela de `from` (estéreo intercalado), com as mesmas regras da voz.
     fn push_screen(&mut self, from: ParticipanteId, samples: &[f32]) {
-        let queue = self.screen.entry(from).or_default();
-        queue.samples.extend(samples);
-        let excess = queue.samples.len().saturating_sub(MAX_QUEUE * 2);
-        queue.samples.drain(..excess);
+        self.screen.entry(from).or_default().push(samples);
     }
 
     /// O próximo par (esquerda, direita) da mistura: a voz no meio e o som da tela em estéreo.
     fn next_stereo(&mut self) -> (f32, f32) {
-        let voice = self.next();
-        let (mut left, mut right) = (voice, voice);
-        for (id, queue) in &mut self.screen {
-            if !queue.playing {
-                if queue.samples.len() < PREFILL * 2 {
-                    continue;
-                }
-                queue.playing = true;
-            }
-            let gain = self.screen_gains.get(id).copied().unwrap_or(1.0);
-            match (queue.samples.pop_front(), queue.samples.pop_front()) {
-                (Some(l), Some(r)) => {
-                    left += l * gain;
-                    right += r * gain;
-                }
-                _ => queue.playing = false,
+        let (mut left, mut right) = (0.0, 0.0);
+        for (id, queue) in &mut self.queues {
+            if let Some([voice]) = queue.next() {
+                let voice = voice * self.gains.get(id).copied().unwrap_or(1.0);
+                left += voice;
+                right += voice;
             }
         }
-        (left.clamp(-1.0, 1.0), right.clamp(-1.0, 1.0))
+        for (id, queue) in &mut self.screen {
+            if let Some([l, r]) = queue.next() {
+                let gain = self.screen_gains.get(id).copied().unwrap_or(1.0);
+                left += l * gain;
+                right += r * gain;
+            }
+        }
+        self.limit(left, right)
     }
 
-    /// A próxima amostra da voz, a 48 kHz.
-    fn next(&mut self) -> f32 {
-        let mut sum = 0.0;
-        for (id, queue) in &mut self.queues {
-            if !queue.playing {
-                if queue.samples.len() < PREFILL {
-                    continue;
-                }
-                queue.playing = true;
-            }
-            match queue.samples.pop_front() {
-                Some(s) => sum += s * self.gains.get(id).copied().unwrap_or(1.0),
-                None => queue.playing = false,
-            }
-        }
-        sum.clamp(-1.0, 1.0)
+    /// Abaixa tudo por um instante quando a soma passa do máximo (um jogo alto e alguém falando), em
+    /// vez de cortar o topo da onda, que sai rachado.
+    fn limit(&mut self, left: f32, right: f32) -> (f32, f32) {
+        let peak = left.abs().max(right.abs());
+        self.cut = (self.cut * RELEASE).max(1.0 - 1.0 / peak.max(1.0));
+        let gain = 1.0 - self.cut;
+        ((left * gain).clamp(-1.0, 1.0), (right * gain).clamp(-1.0, 1.0))
     }
 }
 
@@ -910,7 +970,15 @@ struct Incoming {
     decoder: Option<ruopus::OpusDecoder>,
     /// O relógio (48 kHz) do último quadro tocado.
     last: Option<u64>,
+    /// Desde o último resumo no log: os quadros que deviam tocar, os que não chegaram e, destes, os
+    /// que nem a cópia salvou.
+    expected: u64,
+    missed: u64,
+    invented: u64,
 }
+
+/// De quantos em quantos quadros resumir as perdas no log: 30 s.
+const LOSS_REPORT: u64 = 1500;
 
 impl Default for Incoming {
     fn default() -> Self {
@@ -920,7 +988,7 @@ impl Default for Incoming {
 
 impl Incoming {
     fn new(channels: usize) -> Self {
-        Self { channels, decoder: None, last: None }
+        Self { channels, decoder: None, last: None, expected: 0, missed: 0, invented: 0 }
     }
 
     /// As amostras a tocar por este pacote: os quadros que faltavam (do pacote anterior que veio
@@ -935,6 +1003,9 @@ impl Incoming {
         };
         let channels = self.channels;
         let decoder = self.decoder.get_or_insert_with(|| ruopus::OpusDecoder::new(channels));
+        self.expected += missing + 1;
+        self.missed += missing;
+        let mut saved = 0;
         let mut out = Vec::new();
         if (1..=MAX_CONCEAL).contains(&missing) {
             for _ in 1..missing {
@@ -944,11 +1015,15 @@ impl Incoming {
                 out.extend(decoder.decode_lost(FRAME));
             } else {
                 match decoder.decode_packet(previous) {
-                    Ok(samples) => out.extend(samples),
+                    Ok(samples) => {
+                        saved = 1;
+                        out.extend(samples);
+                    }
                     Err(_) => out.extend(decoder.decode_lost(FRAME)),
                 }
             }
         }
+        self.invented += missing - saved;
         match decoder.decode_packet(current) {
             Ok(samples) => out.extend(samples),
             Err(err) => {
@@ -958,6 +1033,20 @@ impl Incoming {
         }
         self.last = Some(tempo);
         out
+    }
+
+    /// A cada 30 s de som com perda, o resumo dela para o log.
+    fn losses(&mut self) -> Option<String> {
+        if self.expected < LOSS_REPORT {
+            return None;
+        }
+        let (expected, missed, invented) = (self.expected, self.missed, self.invented);
+        (self.expected, self.missed, self.invented) = (0, 0, 0);
+        (missed > 0).then(|| {
+            format!(
+                "de {expected} quadros, {missed} não chegaram, {invented} deles sem recuperação"
+            )
+        })
     }
 }
 
@@ -1315,34 +1404,95 @@ mod tests {
         out
     }
 
+    /// Tira uma amostra da mistura; a voz sai igual dos dois lados.
+    fn next(mixer: &mut Mixer) -> f32 {
+        mixer.next_stereo().0
+    }
+
     #[test]
     fn a_voice_waits_60_ms_then_plays_and_waits_again_when_it_runs_dry() {
         let id = ParticipanteId(1);
         let mut mixer = Mixer::default();
         mixer.push(id, &[0.1; FRAME * 2]);
-        assert!((mixer.next()).abs() < f32::EPSILON, "40 ms ainda não toca");
+        assert!(next(&mut mixer).abs() < f32::EPSILON, "40 ms ainda não toca");
         mixer.push(id, &[0.1; FRAME]);
-        assert!((mixer.next() - 0.1).abs() < 1e-6, "com 60 ms, toca");
+        assert!((next(&mut mixer) - 0.1).abs() < 1e-6, "com 60 ms, toca");
         for _ in 1..PREFILL {
-            mixer.next();
+            next(&mut mixer);
         }
-        assert!(mixer.next().abs() < f32::EPSILON, "esvaziou: silêncio");
+        assert!(next(&mut mixer).abs() < f32::EPSILON, "esvaziou: silêncio");
         mixer.push(id, &[0.1; FRAME]);
-        assert!(mixer.next().abs() < f32::EPSILON, "e junta de novo antes de tocar");
+        assert!(next(&mut mixer).abs() < f32::EPSILON, "e junta de novo antes de tocar");
     }
 
     #[test]
-    fn the_mix_sums_with_each_volume_and_clips() {
+    fn the_mix_sums_with_each_volume() {
         let (a, b) = (ParticipanteId(1), ParticipanteId(2));
         let mut mixer = Mixer::default();
         mixer.gains.insert(b, 0.5);
         mixer.push(a, &[0.2; PREFILL]);
         mixer.push(b, &[0.2; PREFILL]);
-        assert!((mixer.next() - 0.3).abs() < 1e-6);
-        mixer.gains.insert(a, 2.0);
-        mixer.push(a, &[0.9; PREFILL]);
-        mixer.queues.get_mut(&a).unwrap().samples.retain(|s| *s > 0.5);
-        assert!((mixer.next() - 1.0).abs() < f32::EPSILON, "estoura em 1.0");
+        assert!((next(&mut mixer) - 0.3).abs() < 1e-6);
+    }
+
+    /// Um jogo no máximo e uma voz: a onda abaixa inteira, sem perder o topo, e o volume volta.
+    #[test]
+    fn a_loud_mix_turns_down_instead_of_clipping() {
+        let mut mixer = Mixer::default();
+        let wave: Vec<f32> = tone(440.0).concat().iter().map(|s| s * 1.6 / 0.3).collect();
+        let out: Vec<f32> = wave.iter().map(|s| mixer.limit(*s, 0.0).0).collect();
+        let worst = wave.iter().zip(&out).skip(FRAME);
+        let worst = worst.map(|(w, o)| (w / 1.6 - o).abs()).fold(0.0, f32::max);
+        assert!(worst < 0.02, "a onda mudou de forma: {worst}");
+        for _ in 0..RATE {
+            mixer.limit(0.5, 0.5);
+        }
+        assert!(
+            (mixer.limit(0.5, 0.5).0 - 0.5).abs() < 0.01,
+            "um segundo depois, o volume é o de antes"
+        );
+    }
+
+    /// Toca `packets` pacotes de 20 ms que chegam na hora; devolve quanto resta na fila, em ms.
+    fn play(mixer: &mut Mixer, id: ParticipanteId, packets: usize) -> usize {
+        for _ in 0..packets {
+            mixer.push_screen(id, &[0.1; FRAME * 2]);
+            for _ in 0..FRAME {
+                let (l, _) = mixer.next_stereo();
+                assert!((l - 0.1).abs() < 1e-3, "o som não falha: {l}");
+            }
+        }
+        mixer.screen[&id].samples.len() / 2 * 1000 / RATE as usize
+    }
+
+    #[test]
+    fn the_screen_sound_catches_up_after_the_network_chokes() {
+        let id = ParticipanteId(1);
+        let mut mixer = Mixer::default();
+        mixer.push_screen(id, &[0.1; FRAME * 4]);
+        assert_eq!(play(&mut mixer, id, 50), 40, "no normal, espera 40 ms");
+        // 300 ms sem chegar nada, e tudo de uma vez.
+        for _ in 0..FRAME * 15 {
+            mixer.next_stereo();
+        }
+        mixer.push_screen(id, &[0.1; FRAME * 2 * 14]);
+        assert_eq!(play(&mut mixer, id, 50), 280, "atrasado");
+        assert_eq!(play(&mut mixer, id, 500), 40, "10 s depois, de volta ao normal");
+    }
+
+    #[test]
+    fn a_network_that_keeps_choking_keeps_the_slack() {
+        let id = ParticipanteId(1);
+        let mut mixer = Mixer::default();
+        mixer.push_screen(id, &[0.1; FRAME * 2 * 14]);
+        for _ in 0..5 {
+            assert_eq!(play(&mut mixer, id, 250), 280);
+            // Mais um engasgo, de 240 ms: a folga o cobre, e o som não falha.
+            for _ in 0..FRAME * 12 {
+                assert!(mixer.next_stereo().0 > 0.0);
+            }
+            mixer.push_screen(id, &[0.1; FRAME * 2 * 12]);
+        }
     }
 
     #[test]
@@ -1369,6 +1519,24 @@ mod tests {
         assert_eq!(lost_two.len(), whole.len());
         let (got, want) = (level_db(&lost_two[FRAME * 10..]), level_db(&whole[FRAME * 10..]));
         assert!((got - want).abs() < 1.0, "{got} dB, {want} dB");
+    }
+
+    #[test]
+    fn the_log_tells_what_was_lost() {
+        let mut encoder = Encoder::new();
+        let mut incoming = Incoming::default();
+        let mut report = None;
+        for i in 0..1500 {
+            let packet = encoder.encode(&[0.0; FRAME]).unwrap();
+            // Um sozinho, que a cópia salva, e dois seguidos, que perdem o primeiro.
+            if !matches!(i, 10 | 20 | 21) {
+                incoming.receive((i * FRAME) as u64, &packet);
+                report = report.or_else(|| incoming.losses());
+            }
+        }
+        let report = report.unwrap();
+        assert_eq!(report, "de 1500 quadros, 3 não chegaram, 1 deles sem recuperação");
+        assert_eq!(incoming.losses(), None, "recomeça a conta");
     }
 
     #[test]
