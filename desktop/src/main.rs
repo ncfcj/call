@@ -18,6 +18,7 @@ mod loopback;
 mod memory;
 mod mic_cleaner;
 mod mic_test;
+mod mixer;
 mod moderation;
 mod nexus_screen;
 mod nexus_voice;

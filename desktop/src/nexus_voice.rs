@@ -42,6 +42,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::{
     mic_cleaner::{Cleaner, FarEnd},
+    mixer::Mixer,
     nexus_screen::Watcher,
     remote::{self, Grant, Guest, Host, News},
     turn::Turn,
@@ -79,10 +80,6 @@ const BACKUP_BITRATE: u32 = 64_000;
 const MAX_PACKET: usize = 4 + bytes(MAIN_BITRATE) + bytes(BACKUP_BITRATE);
 /// Até quantos quadros perdidos seguidos inventar (a ocultação do Opus); mais que isso, silêncio.
 const MAX_CONCEAL: u64 = 5;
-/// Quanto juntar de alguém antes de começar a tocar: segura a variação de chegada da rede.
-const PREFILL: usize = FRAME * 3;
-/// Mais que isso na fila de alguém, o mais velho sai (a voz atrasou demais).
-const MAX_QUEUE: usize = FRAME * 15;
 /// Acima disso, a pessoa está falando (o anel verde).
 const SPEAKING_DB: f32 = -45.0;
 /// Quanto tempo depois do último trecho alto a pessoa ainda conta como falando.
@@ -554,8 +551,7 @@ async fn run(
                     people.retain(|p| p.id != id);
                 }
                 if let Ok(mut mixer) = shared.mixer.lock() {
-                    mixer.queues.remove(&id);
-                    mixer.screen.remove(&id);
+                    mixer.remove(id);
                 }
                 if let Ok(mut cameras) = shared.cameras.lock() {
                     cameras.remove(&id);
@@ -709,83 +705,6 @@ fn who_speaks(
         speaking.insert(me.0.to_owned());
     }
     speaking
-}
-
-/// As filas de cada um, somadas na saída.
-#[derive(Default)]
-struct Mixer {
-    /// A voz de cada um (mono).
-    queues: HashMap<ParticipanteId, Queue>,
-    /// O volume da voz de cada um; quem não está aqui, 1.0.
-    gains: HashMap<ParticipanteId, f32>,
-    /// O som da tela assistida (estéreo intercalado), com volume próprio.
-    screen: HashMap<ParticipanteId, Queue>,
-    screen_gains: HashMap<ParticipanteId, f32>,
-}
-
-#[derive(Default)]
-struct Queue {
-    samples: VecDeque<f32>,
-    /// Juntou o [`PREFILL`] e está tocando; esvaziou, junta de novo.
-    playing: bool,
-}
-
-impl Mixer {
-    fn push(&mut self, from: ParticipanteId, samples: &[f32]) {
-        let queue = self.queues.entry(from).or_default();
-        queue.samples.extend(samples);
-        let excess = queue.samples.len().saturating_sub(MAX_QUEUE);
-        queue.samples.drain(..excess);
-    }
-
-    /// O som da tela de `from` (estéreo intercalado), com as mesmas regras da voz.
-    fn push_screen(&mut self, from: ParticipanteId, samples: &[f32]) {
-        let queue = self.screen.entry(from).or_default();
-        queue.samples.extend(samples);
-        let excess = queue.samples.len().saturating_sub(MAX_QUEUE * 2);
-        queue.samples.drain(..excess);
-    }
-
-    /// O próximo par (esquerda, direita) da mistura: a voz no meio e o som da tela em estéreo.
-    fn next_stereo(&mut self) -> (f32, f32) {
-        let voice = self.next();
-        let (mut left, mut right) = (voice, voice);
-        for (id, queue) in &mut self.screen {
-            if !queue.playing {
-                if queue.samples.len() < PREFILL * 2 {
-                    continue;
-                }
-                queue.playing = true;
-            }
-            let gain = self.screen_gains.get(id).copied().unwrap_or(1.0);
-            match (queue.samples.pop_front(), queue.samples.pop_front()) {
-                (Some(l), Some(r)) => {
-                    left += l * gain;
-                    right += r * gain;
-                }
-                _ => queue.playing = false,
-            }
-        }
-        (left.clamp(-1.0, 1.0), right.clamp(-1.0, 1.0))
-    }
-
-    /// A próxima amostra da voz, a 48 kHz.
-    fn next(&mut self) -> f32 {
-        let mut sum = 0.0;
-        for (id, queue) in &mut self.queues {
-            if !queue.playing {
-                if queue.samples.len() < PREFILL {
-                    continue;
-                }
-                queue.playing = true;
-            }
-            match queue.samples.pop_front() {
-                Some(s) => sum += s * self.gains.get(id).copied().unwrap_or(1.0),
-                None => queue.playing = false,
-            }
-        }
-        sum.clamp(-1.0, 1.0)
-    }
 }
 
 /// Abre o microfone, a saída e o codificador numa thread própria (as streams do `cpal` vivem
@@ -1316,36 +1235,6 @@ mod tests {
     }
 
     #[test]
-    fn a_voice_waits_60_ms_then_plays_and_waits_again_when_it_runs_dry() {
-        let id = ParticipanteId(1);
-        let mut mixer = Mixer::default();
-        mixer.push(id, &[0.1; FRAME * 2]);
-        assert!((mixer.next()).abs() < f32::EPSILON, "40 ms ainda não toca");
-        mixer.push(id, &[0.1; FRAME]);
-        assert!((mixer.next() - 0.1).abs() < 1e-6, "com 60 ms, toca");
-        for _ in 1..PREFILL {
-            mixer.next();
-        }
-        assert!(mixer.next().abs() < f32::EPSILON, "esvaziou: silêncio");
-        mixer.push(id, &[0.1; FRAME]);
-        assert!(mixer.next().abs() < f32::EPSILON, "e junta de novo antes de tocar");
-    }
-
-    #[test]
-    fn the_mix_sums_with_each_volume_and_clips() {
-        let (a, b) = (ParticipanteId(1), ParticipanteId(2));
-        let mut mixer = Mixer::default();
-        mixer.gains.insert(b, 0.5);
-        mixer.push(a, &[0.2; PREFILL]);
-        mixer.push(b, &[0.2; PREFILL]);
-        assert!((mixer.next() - 0.3).abs() < 1e-6);
-        mixer.gains.insert(a, 2.0);
-        mixer.push(a, &[0.9; PREFILL]);
-        mixer.queues.get_mut(&a).unwrap().samples.retain(|s| *s > 0.5);
-        assert!((mixer.next() - 1.0).abs() < f32::EPSILON, "estoura em 1.0");
-    }
-
-    #[test]
     fn the_voice_survives_the_opus_round_trip() {
         let frames = tone(440.0);
         let out = through(&frames, |_| true);
@@ -1393,25 +1282,6 @@ mod tests {
         let tone = frames.concat();
         let (sent, got) = (level_db(&tone[FRAME * 5..]), level_db(&out[FRAME * 5..]));
         assert!((sent - got).abs() < 3.0, "{sent} dB enviados, {got} dB recebidos");
-    }
-
-    #[test]
-    fn the_screen_sound_plays_in_stereo_with_its_own_volume() {
-        let id = ParticipanteId(1);
-        let mut mixer = Mixer::default();
-        mixer.gains.insert(id, 0.0);
-        mixer.screen_gains.insert(id, 0.5);
-        mixer.push(id, &[0.4; PREFILL]);
-        // Esquerda 0,2 e direita -0,2: o estéreo não vira mono no caminho.
-        let stereo: Vec<f32> = (0..PREFILL).flat_map(|_| [0.2, -0.2]).collect();
-        mixer.push_screen(id, &stereo);
-        let (l, r) = mixer.next_stereo();
-        assert!((l - 0.1).abs() < 1e-6 && (r + 0.1).abs() < 1e-6, "{l} {r}");
-        // Voz a 100% e tela muda: só a voz, igual nos dois lados.
-        mixer.gains.insert(id, 1.0);
-        mixer.screen_gains.insert(id, 0.0);
-        let (l, r) = mixer.next_stereo();
-        assert!((l - 0.4).abs() < 1e-6 && (r - 0.4).abs() < 1e-6, "{l} {r}");
     }
 
     #[test]
@@ -1509,16 +1379,5 @@ mod tests {
         shared.can_speak.store(false, Ordering::Relaxed);
         assert!(!lights(0.1), "sem a conexão de envio, ninguém ouve");
         assert_eq!(sent.try_iter().count(), 2);
-    }
-
-    #[test]
-    fn a_late_voice_drops_the_oldest() {
-        let id = ParticipanteId(1);
-        let mut mixer = Mixer::default();
-        mixer.push(id, &vec![0.1; MAX_QUEUE]);
-        mixer.push(id, &[0.2; FRAME]);
-        let queue = &mixer.queues[&id];
-        assert_eq!(queue.samples.len(), MAX_QUEUE);
-        assert!((queue.samples.back().unwrap() - 0.2).abs() < f32::EPSILON);
     }
 }
