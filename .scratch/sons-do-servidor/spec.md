@@ -9,8 +9,8 @@ arquivo no servidor. As duas coisas mudaram (ver "O que mudou").
 
 ## Objetivo
 
-Cada servidor tem um **quadro de áudios**: sons curtos, com nome, que o dono e os moderadores
-escolhem. Quem está num canal de voz abre o quadro, clica num som, e todos no mesmo canal o ouvem.
+Cada servidor tem um **quadro de áudios**: sons curtos, com nome, que qualquer membro
+adiciona. Quem está num canal de voz abre o quadro, clica num som, e todos no mesmo canal o ouvem.
 
 Exemplos:
 
@@ -38,7 +38,8 @@ Exemplos:
 | Duração | de 50 ms a 5 s | App avisa; servidor recusa |
 | Tamanho | 240.000 bytes | Limite do corpo só nessa rota |
 | Nome | de 1 a 32 caracteres, sem caracteres de controle | Servidor |
-| Quem adiciona, renomeia e apaga | O dono; os moderadores, se ele deixar | Servidor (`access.rs`) |
+| Quem adiciona | Qualquer membro, menos em timeout | Servidor (`access.rs`) |
+| Quem renomeia e apaga | Quem adicionou o som; o dono; os moderadores, se ele deixar | Servidor (`access.rs`) |
 | Quem toca | Qualquer membro que esteja num canal de voz do servidor | Servidor (`VoiceStates`) |
 | Quem não toca | Quem está em timeout ou sem som | Servidor |
 | Intervalo | Um som a cada 3 s por pessoa | Servidor (`RateLimit`); o app apaga os botões |
@@ -48,7 +49,8 @@ Exemplos:
 - **Mudo pode tocar.** O mudo fecha o microfone, e o quadro não passa por ele. O Discord não deixa,
   mas aqui quem joga mudo também quer brincar.
 - **Sem som não toca,** porque a pessoa não ouviria o que está fazendo com os outros.
-- O interruptor novo dos moderadores, "Gerenciar os áudios", nasce desligado, como os outros quatro.
+- O interruptor novo dos moderadores, "Gerenciar os áudios", deixa renomear e apagar os sons dos
+  outros. Nasce desligado, como os outros quatro.
 
 ## Como o som chega a todos
 
@@ -115,22 +117,24 @@ canal de servidor. Ele abre um painel acima dos controles:
 - O painel fica aberto depois do clique. Esc e clique fora fecham, como nos outros diálogos.
 - O nome de quem tocou aparece por 3 s na faixa da chamada: "Ana tocou Buzina". É o que segura o
   abuso: todos veem quem foi.
-- "Adicionar áudio…" só aparece para quem gerencia, e leva à tela abaixo.
+- "Adicionar áudio…" aparece para todos, menos em timeout, e leva à tela abaixo.
 
 | Estado | O que mostra |
 | --- | --- |
 | Carregando | "Carregando os áudios…" |
-| Vazio, para quem gerencia | "Nenhum áudio ainda." e "Adicionar áudio…" |
-| Vazio, para os outros | "Nenhum áudio ainda. O dono do servidor pode adicionar." |
+| Vazio | "Nenhum áudio ainda." e "Adicionar áudio…" |
+| Cheio | "Adicionar áudio…" apagado, e "24 de 24: apague um para adicionar outro" |
 | Esperando os 3 s | Botões apagados |
 | Você está sem som | Botões apagados e "Ative o som para usar o quadro" |
 | Lista não carregou | O erro e "Tentar de novo" |
 
-**Gerenciar.** Em Configurações > Servidor, uma seção "Quadro de áudios" para quem pode:
+**Gerenciar.** Em Configurações > Servidor, uma seção "Quadro de áudios" para todos os membros:
 
 - a contagem ("7 de 24") e "Adicionar áudio…", que aceita mp3, wav, ogg, opus e flac;
 - antes de enviar: o nome, preenchido com o do arquivo, e "Ouvir", que toca só para a pessoa;
-- em cada som: "Ouvir", "Renomear" e "Apagar", este com confirmação, porque não tem volta;
+- em cada som: quem adicionou e "Ouvir";
+- nos seus sons, ou em todos para quem gerencia: "Renomear" e "Apagar", este com confirmação, porque
+  não tem volta;
 - as recusas dizem o que fazer: "O áudio tem 8,2 s, e o limite é 5 s. Corte o trecho e envie de
   novo."
 
@@ -148,10 +152,10 @@ O limite de 24 é contado com a linha do servidor travada (`SELECT ... FOR UPDAT
 
 | Rota | Quem | O que faz |
 | --- | --- | --- |
-| `GET /guilds/{id}/sounds` | Membro | A lista, sem o áudio |
-| `POST /guilds/{id}/sounds?name=` | Quem gerencia | Envia; o corpo é o PCM |
-| `PATCH /guilds/{id}/sounds/{som}` | Quem gerencia | Renomeia |
-| `DELETE /guilds/{id}/sounds/{som}` | Quem gerencia | Apaga |
+| `GET /guilds/{id}/sounds` | Membro | A lista, com quem adicionou e sem o áudio |
+| `POST /guilds/{id}/sounds?name=` | Membro, fora de timeout | Envia; o corpo é o PCM |
+| `PATCH /guilds/{id}/sounds/{som}` | Quem adicionou ou gerencia | Renomeia |
+| `DELETE /guilds/{id}/sounds/{som}` | Quem adicionou ou gerencia | Apaga |
 | `GET /guilds/{id}/sounds/{som}` | Membro | O PCM, com os cabeçalhos do `GET /user-sounds/{id}` |
 | `POST /guilds/{id}/sounds/{som}/play` | Membro na voz | Toca no canal em que a pessoa está |
 
@@ -173,14 +177,17 @@ Vale o ADR 0002: nenhum byte do arquivo original chega ao servidor, só amostras
 explorar, nem metadado ou arquivo disfarçado. O arquivo é aberto no computador de quem o escolheu,
 pelo `ringtone::decode`, que já limita tamanho, taxa, canais e duração.
 
-O que a validação não vê é o conteúdo. Por isso só o dono e quem ele escolher adicionam sons, o
-registro guarda quem enviou, e cada pessoa pode zerar o volume.
+O que a validação não vê é o conteúdo. Como qualquer membro adiciona, a
+lista mostra quem enviou cada som, o registro guarda isso mesmo depois de apagado, o dono e os
+moderadores autorizados apagam, e cada pessoa pode zerar o volume.
 
 ## Pontos de atenção
 
 - **Barulho demais** é a queixa conhecida no Discord, onde há pedidos de intervalo entre os sons [3].
   Aqui há os 3 s por pessoa, o nome de quem tocou e o volume. Se não bastar, o próximo passo é um
   intervalo por canal.
+- **Uma pessoa enchendo o quadro:** as 24 vagas são de todos, sem cota por pessoa. O dono apaga o que
+  sobrar; se virar problema, entra uma cota.
 - **Banco e backup:** um servidor cheio ocupa 5,8 MB, e o `pg_dump` diário leva isso junto. Cinquenta
   servidores cheios dariam ~290 MB, o ponto em que o ADR 0002 manda rever o formato.
 - **Agudos:** 24 kHz guarda até 12 kHz. Basta para efeito e fala; um prato de bateria perde brilho. Se
@@ -210,7 +217,8 @@ sem mudo e sem ensurdecer [1].
 
 **Servidor (`server/tests/guild_sounds.rs`):**
 
-- membro comum não envia, renomeia nem apaga; moderador só com o interruptor; o dono sempre;
+- membro comum envia, renomeia e apaga os seus, e não mexe nos dos outros; em timeout, nada disso;
+- moderador mexe nos dos outros só com o interruptor; o dono, sempre;
 - o 25º som é recusado, também com dois envios ao mesmo tempo;
 - PCM acima de 5 s, com byte sobrando, curto demais ou em silêncio é recusado, e nada é gravado;
 - corpo acima do limite dá `413`; nome vazio, longo ou com caractere de controle é recusado;
@@ -241,12 +249,13 @@ sem mudo e sem ensurdecer [1].
 
 A 2 e a 3 saem na mesma versão: sem a 3, não há som para tocar.
 
-## Decisões a confirmar
+## Decisões
 
-O texto acima já assume a recomendação de cada uma.
+- **Quem adiciona sons:** qualquer membro. Escolha do Nilton em 24/12/2026.
 
-1. **Quem adiciona sons?** O dono, e os moderadores se ele ligar o interruptor. A outra opção é
-   qualquer membro, o que é mais divertido entre amigos e mais fácil de abusar.
+A confirmar, com o texto acima já na recomendação:
+
+1. **Quem adicionou também renomeia e apaga o próprio som?** Sim.
 2. **5 segundos e 24 sons bastam?** São constantes num lugar só, fáceis de mudar até sair a primeira
    versão.
 3. **Quem está mudo pode tocar?** Sim, ao contrário do Discord.
