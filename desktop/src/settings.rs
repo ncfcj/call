@@ -26,7 +26,7 @@ pub struct Settings {
     pub seen: Option<String>,
     /// A versão que o instalador foi rodar; se a abertura seguinte ainda for a antiga, falhou.
     pub updating: Option<String>,
-    /// `read.<id da conversa>=<id da mensagem>`: a última mensagem lida de cada conversa privada.
+    /// `read.<id da conversa>=<id da mensagem>`: a última mensagem lida de cada canal e conversa.
     pub read: BTreeMap<ChannelId, MessageId>,
     /// As linhas `alert_*` (`1` ou `0`).
     pub alerts: Alerts,

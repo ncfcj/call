@@ -6,11 +6,11 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use call_core::{MessageLog, Typing, ui, unread_count};
+use call_core::{MessageLog, ReadMarks, Typing, ui, unread_count};
 use chrono::{DateTime, Duration, Utc};
 use proto::{
     Channel, ChannelId, ChannelKind, Dm, Guild, GuildId, Member, Message, MessageId, MessageKind,
-    PresenceStatus, Relation, Relationship, Role, ServerEvent, User, UserId, VoiceState,
+    PresenceStatus, ReadState, Relation, Relationship, Role, ServerEvent, User, UserId, VoiceState,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX},
 };
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,10 @@ pub enum Effect {
     Members(GuildId),
     Friends,
     Dms,
+    /// Até onde você leu cada conversa. Depois de [`Effect::Dms`].
+    Reads,
+    /// Contar aos outros aparelhos que você leu até aqui.
+    Read(ChannelId, MessageId),
     /// A página mais recente de uma conversa.
     Latest(ChannelId),
     /// O que chegou depois desta mensagem.
@@ -66,13 +70,11 @@ pub struct State {
     pub friends: Vec<Relationship>,
     pub dms: Vec<Dm>,
     pub logs: HashMap<ChannelId, MessageLog>,
-    /// A última mensagem lida de cada conversa privada.
-    pub read: HashMap<ChannelId, MessageId>,
-    /// Os canais de servidor com mensagem nova.
-    pub unread: HashSet<ChannelId>,
+    /// Até onde você leu cada canal e conversa privada.
+    pub marks: ReadMarks,
     pub drafts: HashMap<ChannelId, String>,
     pub outbox: Vec<Outgoing>,
-    /// Já recebeu a lista de conversas uma vez, neste celular.
+    /// Já soube uma vez, neste celular, até onde você leu.
     pub synced: bool,
     pub(crate) online: HashMap<GuildId, HashSet<UserId>>,
     pub(crate) voice: HashMap<GuildId, HashMap<UserId, VoiceState>>,
@@ -150,6 +152,9 @@ impl State {
                 return self.ensure_member(guild_id, user_id);
             }
             ServerEvent::MessageCreate(message) => return self.message(message),
+            ServerEvent::ReadUpdate { channel_id, message_id } => {
+                self.marks.told_elsewhere(channel_id, message_id);
+            }
             ServerEvent::TypingStart { channel_id, user_id, .. }
             | ServerEvent::DmTyping { channel_id, user_id } => {
                 self.typing.start(channel_id, user_id, millis(now));
@@ -234,9 +239,6 @@ impl State {
             if let Some(author) = author {
                 effects = self.ensure_member(guild, author);
             }
-            if !mine {
-                self.unread.insert(channel);
-            }
             if self.open == Some(channel) && !self.logs.contains_key(&channel) {
                 // A primeira página pode ter saído do servidor antes desta mensagem.
                 effects.push(Effect::Latest(channel));
@@ -244,6 +246,9 @@ impl State {
         } else {
             // Uma conversa que o amigo acabou de abrir com você.
             effects.push(Effect::Dms);
+        }
+        if !mine {
+            self.marks.arrived(channel, message.id);
         }
         self.merge(channel, vec![message]);
         self.settle();
@@ -292,10 +297,10 @@ impl State {
                 }
             }
             Page::After => {
-                let others =
-                    messages.iter().any(|m| m.author.as_ref().map(|a| a.id) != self.my_id());
-                if others && self.guild_of(channel).is_some() {
-                    self.unread.insert(channel);
+                let me = self.my_id();
+                let others = messages.iter().filter(|m| m.author.as_ref().map(|a| a.id) != me);
+                if let Some(newest) = others.map(|m| m.id).max() {
+                    self.marks.arrived(channel, newest);
                 }
                 self.merge(channel, messages);
                 if count == MESSAGES_PAGE_MAX as usize
@@ -319,13 +324,8 @@ impl State {
     /// O que está na tela fica lido.
     fn settle(&mut self) {
         let Some(open) = self.open else { return };
-        self.unread.remove(&open);
-        if let Some(newest) = self.logs.get(&open).and_then(MessageLog::newest_id)
-            && self.is_dm(open)
-        {
-            let read = self.read.entry(open).or_insert(newest);
-            *read = newest.max(*read);
-        }
+        let newest = self.logs.get(&open).and_then(MessageLog::newest_id);
+        self.marks.saw(open, newest);
     }
 
     /// Guarda o rascunho. Devolve se é hora de dizer aos outros que você está digitando.
@@ -402,19 +402,36 @@ impl State {
         self.friends.iter().find(|f| f.user.id == user).map_or(Relation::None, |f| f.relation)
     }
 
-    /// As conversas do servidor. Busca as mensagens das que ainda não estão no celular.
+    /// As conversas do servidor. Busca as mensagens das que ainda não estão no celular, e até
+    /// onde você leu cada uma.
     pub fn set_dms(&mut self, dms: Vec<Dm>) -> Vec<Effect> {
-        if !self.synced {
-            // Celular novo na conta: o que já existia não é novidade.
-            self.synced = true;
-            self.read.extend(dms.iter().filter_map(|d| Some((d.channel_id, d.last_message_id?))));
-        }
         self.dms = dms;
-        self.dms
+        let pages = self
+            .dms
             .iter()
             .filter(|d| d.last_message_id.is_some() && !self.logs.contains_key(&d.channel_id))
-            .map(|d| Effect::Latest(d.channel_id))
-            .collect()
+            .map(|d| Effect::Latest(d.channel_id));
+        pages.chain([Effect::Reads]).collect()
+    }
+
+    /// Até onde você leu, segundo o servidor. `None` se ele é antigo e não guarda isso.
+    pub fn set_reads(&mut self, reads: Option<&[ReadState]>) {
+        if let Some(reads) = reads {
+            self.marks.sync(reads);
+        }
+        if !self.synced {
+            // Celular novo na conta: numa conversa que nenhum aparelho marcou, o que já existia
+            // não é novidade.
+            self.synced = true;
+            for dm in &self.dms {
+                if let Some(last) = dm.last_message_id
+                    && self.marks.last_read(dm.channel_id).is_none()
+                {
+                    self.marks.saw(dm.channel_id, Some(last));
+                }
+            }
+        }
+        self.settle();
     }
 
     /// Uma conversa que você acabou de abrir.
@@ -503,7 +520,7 @@ impl State {
         self.guilds.retain(|g| g.id != guild);
         for channel in self.channels.remove(&guild).unwrap_or_default() {
             self.logs.remove(&channel.id);
-            self.unread.remove(&channel.id);
+            self.marks.forget(channel.id);
             self.drafts.remove(&channel.id);
             self.outbox.retain(|o| o.channel != channel.id);
         }
@@ -518,7 +535,10 @@ impl State {
         let (Some(me), Some(log)) = (self.my_id(), self.logs.get(&dm.channel_id)) else {
             return 0;
         };
-        let read = self.read.get(&dm.channel_id).copied();
+        if !self.synced {
+            return 0;
+        }
+        let read = self.marks.last_read(dm.channel_id);
         u32::try_from(unread_count(log.messages(), read, me)).unwrap_or(u32::MAX)
     }
 
@@ -566,7 +586,7 @@ impl State {
                     unread: self
                         .channels
                         .get(&g.id)
-                        .is_some_and(|list| list.iter().any(|c| self.unread.contains(&c.id))),
+                        .is_some_and(|list| list.iter().any(|c| self.marks.is_unread(c.id))),
                 })
                 .collect(),
             pending,
@@ -624,7 +644,7 @@ impl State {
                 .map(|c| TextChannel {
                     id: c.id.to_string(),
                     name: c.name.clone(),
-                    unread: self.unread.contains(&c.id),
+                    unread: self.marks.is_unread(c.id),
                 })
                 .collect(),
             voice: of(ChannelKind::Voice)

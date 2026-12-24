@@ -757,6 +757,31 @@ async fn dm_messages_and_typing_reach_only_the_two(db: PgPool) {
 }
 
 #[sqlx::test(migrations = "../migrations")]
+async fn reading_reaches_only_your_other_devices_and_only_when_it_advances(db: PgPool) {
+    let server = serve(db).await;
+    let (ana, bia) = (user(&server, "ana").await, user(&server, "bia").await);
+    rest(&server, &ana, "POST", "/friends/requests", Some(json!({"username": "bia"}))).await;
+    rest(&server, &bia, "POST", &format!("/friends/requests/{}/accept", ana.id), None).await;
+    let dm = rest(&server, &ana, "POST", "/dms", Some(json!({"user_id": bia.id}))).await;
+    let channel = dm["channel_id"].as_str().unwrap().to_owned();
+    let uri = format!("/channels/{channel}/messages");
+    let message = rest(&server, &bia, "POST", &uri, Some(json!({"content": "oi"}))).await;
+    let mut pc = Client::connect(&server, &ana).await;
+    let mut phone = Client::connect(&server, &ana).await;
+    let mut other = Client::connect(&server, &bia).await;
+
+    let read = format!("/channels/{channel}/read");
+    let body = json!({"message_id": message["id"]});
+    rest(&server, &ana, "PUT", &read, Some(body.clone())).await;
+    let expected = json!({"channel_id": channel, "message_id": message["id"]});
+    assert_eq!(pc.next_of("READ_UPDATE").await["d"], expected);
+    assert_eq!(phone.next_of("READ_UPDATE").await["d"], expected);
+    rest(&server, &ana, "PUT", &read, Some(body)).await;
+    phone.assert_silent().await;
+    other.assert_silent().await;
+}
+
+#[sqlx::test(migrations = "../migrations")]
 async fn hello_tells_only_the_admin_that_it_is_the_admin(db: PgPool) {
     let mut state = state(db);
     state.admin_login = Some("login_ana".into());

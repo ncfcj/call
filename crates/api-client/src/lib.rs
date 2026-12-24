@@ -16,10 +16,10 @@ use std::sync::{Arc, Mutex};
 use proto::{
     AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
     CreateInviteRequest, CreateMessageRequest, Dm, ErrorResponse, FlashId, FriendRequest, Guild,
-    GuildId, HealthResponse, Invite, LoginRequest, Member, Message, MessagesQuery, MySounds,
-    OpenDmRequest, RegisterRequest, Relationship, Role, SetRoleRequest, SoundId, SoundKind,
-    TimeoutDuration, TimeoutRequest, TransferOwnershipRequest, UpdateModerationRequest, User,
-    UserId, VoiceTokenResponse, WsTicketResponse,
+    GuildId, HealthResponse, Invite, LoginRequest, MarkReadRequest, Member, Message, MessageId,
+    MessagesQuery, MySounds, OpenDmRequest, ReadState, RegisterRequest, Relationship, Role,
+    SetRoleRequest, SoundId, SoundKind, TimeoutDuration, TimeoutRequest, TransferOwnershipRequest,
+    UpdateModerationRequest, User, UserId, VoiceTokenResponse, WsTicketResponse,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
@@ -434,6 +434,18 @@ impl ApiClient {
     /// `POST /dms`: abre (ou devolve) a conversa com um amigo.
     pub async fn open_dm(&self, user: UserId) -> ApiResult<Dm> {
         self.json(Method::POST, "/dms", Some(&OpenDmRequest { user_id: user })).await
+    }
+
+    /// `GET /users/@me/reads`: até onde você leu cada canal e conversa. Um servidor antigo
+    /// responde 404.
+    pub async fn reads(&self) -> ApiResult<Vec<ReadState>> {
+        self.get("/users/@me/reads").await
+    }
+
+    /// `PUT /channels/{id}/read`: você leu até `message_id`.
+    pub async fn mark_read(&self, channel: ChannelId, message_id: MessageId) -> ApiResult<()> {
+        let path = format!("/channels/{channel}/read");
+        self.send(Method::PUT, &path, Some(&MarkReadRequest { message_id })).await.map(drop)
     }
 
     /// `POST /dms/{id}/call{action}`: liga (`""`), atende (`"/accept"`), recusa (`"/decline"`)

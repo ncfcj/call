@@ -38,6 +38,22 @@ pub struct CreateMessageRequest {
     pub content: String,
 }
 
+/// `PUT /channels/{id}/read`: a última mensagem que você viu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkReadRequest {
+    pub message_id: MessageId,
+}
+
+/// Até onde você leu um canal ou uma conversa privada (`GET /users/@me/reads`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadState {
+    pub channel_id: ChannelId,
+    /// `None` numa conversa privada que nenhum aparelho marcou ainda.
+    pub read: Option<MessageId>,
+    /// A mensagem mais nova de outra pessoa depois de `read`, se houver.
+    pub unread: Option<MessageId>,
+}
+
 /// Query de `GET /channels/{id}/messages`.
 ///
 /// - Sem cursor: as `limit` mensagens mais recentes.

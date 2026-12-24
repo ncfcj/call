@@ -9,7 +9,8 @@ use std::{
 
 use api_client::{ApiClient, ApiError};
 use call_core::{
-    AutoThreshold, CallClocks, ConnState, InputKind, InputMode, MessageLog, Typing, VoiceControls,
+    AutoThreshold, CallClocks, ConnState, InputKind, InputMode, MessageLog, ReadMarks, Typing,
+    VoiceControls,
     ui::{call_time_label, initials, starts_group, typing_label},
 };
 use iced::{
@@ -26,8 +27,8 @@ use nexus_cliente::ParticipanteId;
 use proto::{
     Channel, ChannelId, ChannelKind, ChannelRestriction, ClientEvent, CreateChannelRequest,
     CreateInviteRequest, Dm, ErrorCode, Guild, GuildId, Invite, InviteDuration, Member, Message,
-    MessageId, MessageKind, MessagesQuery, MySounds, PresenceStatus, Relation, Relationship,
-    RestrictionTarget, Role, ServerEvent, SoundId, SoundKind, TimeoutDuration,
+    MessageId, MessageKind, MessagesQuery, MySounds, PresenceStatus, ReadState, Relation,
+    Relationship, RestrictionTarget, Role, ServerEvent, SoundId, SoundKind, TimeoutDuration,
     UpdateModerationRequest, User, UserId, VoiceState,
     guild::INVITE_NOTE_MAX,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
@@ -239,6 +240,9 @@ pub enum Msg {
     /// Abre a conversa com este amigo (clique na lista de mensagens diretas).
     OpenDm(UserId),
     Dms(Res<Vec<Dm>>),
+    Reads(Res<Vec<ReadState>>),
+    /// O servidor soube até onde você leu. Se o aviso se perder, a próxima conexão o repete.
+    ReadTold,
     DmOpened(Res<Dm>),
     /// A janela ganhou (`true`) ou perdeu o foco.
     Focus(bool),
@@ -525,9 +529,8 @@ pub struct Chat {
     logs: HashMap<ChannelId, MessageLog>,
     /// O texto selecionável de cada mensagem do canal aberto (só dele, para não pesar).
     texts: HashMap<MessageId, text_editor::Content>,
-    unread: HashSet<ChannelId>,
-    /// A última mensagem lida de cada conversa privada, guardada no `config.txt`.
-    read: BTreeMap<ChannelId, MessageId>,
+    /// Até onde você leu cada canal e conversa privada, guardado também no `config.txt`.
+    marks: ReadMarks,
     /// A janela está em foco: só assim a conversa aberta conta como lida.
     focused: bool,
     /// O número no ícone da barra de tarefas (0 apagado).
@@ -705,8 +708,7 @@ impl Chat {
             online: HashMap::new(),
             logs: HashMap::new(),
             texts: HashMap::new(),
-            unread: HashSet::new(),
-            read: saved.read.clone(),
+            marks: ReadMarks::restore(saved.read.clone(), BTreeMap::new()),
             focused: true,
             // Diferente de tudo: a primeira conta acerta o que uma sessão anterior deixou.
             taskbar: usize::MAX,
@@ -978,8 +980,22 @@ impl Chat {
             | Msg::DmOpened(Err(err)) => self.report(&err),
             Msg::Dms(Ok(list)) => {
                 self.dms = list;
+                return self.call(|api| async move { api.reads().await }, Msg::Reads);
+            }
+            Msg::Reads(res) => {
+                match res {
+                    Ok(list) => self.marks.sync(&list),
+                    // Um servidor antigo não guarda as marcas: vale o que este PC sabe.
+                    Err(err)
+                        if matches!(
+                            &*err,
+                            ApiError::Api { status: 404, .. } | ApiError::Status(404)
+                        ) => {}
+                    Err(err) => self.report(&err),
+                }
                 return self.load_unread();
             }
+            Msg::ReadTold => {}
             Msg::Focus(focused) => {
                 self.focused = focused;
             }
@@ -2745,7 +2761,7 @@ impl Chat {
             input_mode: self.input_mode,
             noise: self.noise,
             volumes: self.volumes.clone(),
-            read: self.read.clone(),
+            read: self.marks.read().clone(),
             alerts: self.alerts,
             ringtone: self.ringtone.as_ref().map(|(name, _)| name.clone()),
             call_keys: self.call_keys.clone(),
@@ -2988,6 +3004,9 @@ impl Chat {
                 }
                 let mine = message.author.as_ref().is_some_and(|a| a.id == self.me.id);
                 self.message_sound(&message, mine);
+                if !mine {
+                    self.marks.arrived(channel, message.id);
+                }
                 if let Some(dm) = self.dms.iter_mut().find(|d| d.channel_id == channel) {
                     dm.last_message_id = dm.last_message_id.max(Some(message.id));
                     // Sem a conversa carregada, a página traz esta e as outras não lidas.
@@ -3001,10 +3020,10 @@ impl Chat {
                 if let Some(log) = self.logs.get_mut(&channel) {
                     log.merge([message]);
                 }
-                if !mine && self.selected_channel != Some(channel) {
-                    self.unread.insert(channel);
-                }
                 return task;
+            }
+            ServerEvent::ReadUpdate { channel_id, message_id } => {
+                self.marks.told_elsewhere(channel_id, message_id);
             }
             ServerEvent::TypingStart { channel_id, user_id, .. }
             | ServerEvent::DmTyping { channel_id, user_id } => {
@@ -3168,7 +3187,7 @@ impl Chat {
             self.dms
                 .iter()
                 .filter(|d| !self.logs.contains_key(&d.channel_id))
-                .filter(|d| d.last_message_id > self.read.get(&d.channel_id).copied())
+                .filter(|d| d.last_message_id > self.marks.last_read(d.channel_id))
                 .map(|d| self.fetch(d.channel_id, Page::Latest, q.clone())),
         )
     }
@@ -3176,29 +3195,45 @@ impl Chat {
     /// As não lidas da conversa, contadas na página carregada.
     fn dm_unread(&self, channel: ChannelId) -> usize {
         self.logs.get(&channel).map_or(0, |log| {
-            call_core::unread_count(log.messages(), self.read.get(&channel).copied(), self.me.id)
+            call_core::unread_count(log.messages(), self.marks.last_read(channel), self.me.id)
         })
     }
 
-    /// A conversa na tela, com a janela em foco, fica lida; e o ponto da barra de tarefas
-    /// mostra quantas sobraram.
+    /// O canal ou a conversa na tela, com a janela em foco, fica lido aqui e nos seus outros
+    /// aparelhos; e o ponto da barra de tarefas mostra quantas sobraram.
     fn sync_read(&mut self) -> Task<Msg> {
         let open = self.selected_channel.filter(|c| {
-            self.focused && self.friends_open && self.dms.iter().any(|d| d.channel_id == *c)
+            let dm = self.dms.iter().any(|d| d.channel_id == *c);
+            self.focused && self.friends_open == dm
         });
         if let Some(channel) = open
-            && let Some(newest) = self.logs.get(&channel).and_then(MessageLog::newest_id)
-            && self.read.get(&channel) < Some(&newest)
+            // Só depois de carregado: antes, não há o que ler na tela.
+            && let Some(log) = self.logs.get(&channel)
         {
-            self.read.insert(channel, newest);
-            self.save_settings();
+            let before = self.marks.last_read(channel);
+            self.marks.saw(channel, log.newest_id());
+            if self.marks.last_read(channel) != before {
+                self.save_settings();
+            }
         }
+        let tell: Vec<_> = self
+            .marks
+            .take_untold()
+            .into_iter()
+            .map(|(channel, message)| {
+                self.call(
+                    move |api| async move { api.mark_read(channel, message).await },
+                    |_| Msg::ReadTold,
+                )
+            })
+            .collect();
+        let tell = Task::batch(tell);
         let shown = if self.alerts.taskbar { self.dm_unread_total() } else { 0 };
         if shown == self.taskbar {
-            return Task::none();
+            return tell;
         }
         self.taskbar = shown;
-        taskbar::set_dot(shown)
+        Task::batch([tell, taskbar::set_dot(shown)])
     }
 
     /// As não lidas de todas as conversas da lista. Só as dos amigos: a de um ex-amigo não
@@ -3323,7 +3358,6 @@ impl Chat {
 
     fn select_channel(&mut self, channel: ChannelId) -> Task<Msg> {
         self.selected_channel = Some(channel);
-        self.unread.remove(&channel);
         if self.logs.contains_key(&channel) {
             return Task::none();
         }
@@ -3895,7 +3929,7 @@ impl Chat {
                 && self
                     .channels
                     .get(&guild.id)
-                    .is_some_and(|list| list.iter().any(|c| self.unread.contains(&c.id)));
+                    .is_some_and(|list| list.iter().any(|c| self.marks.is_unread(c.id)));
             let icon = if unread { corner(icon, red_dot()) } else { icon.into() };
             bar = bar.push(bar_tip(icon, &guild.name));
         }
@@ -3944,7 +3978,7 @@ impl Chat {
                 let active = self.selected_channel == Some(channel.id);
                 // Não lido: o nome em negrito e na cor cheia, sem ponto; lido: atenuado.
                 let label = text!("# {}", channel.name);
-                let label = if self.unread.contains(&channel.id) {
+                let label = if self.marks.is_unread(channel.id) {
                     label.font(bold())
                 } else if active {
                     label

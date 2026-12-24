@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use chrono::{DateTime, Utc};
 
 use crate::{
-    CallEndReason, ChannelId, ErrorCode, FlashId, Guild, GuildId, Member, Message, Relationship,
-    Role, User, UserId, VoiceState,
+    CallEndReason, ChannelId, ErrorCode, FlashId, Guild, GuildId, Member, Message, MessageId,
+    Relationship, Role, User, UserId, VoiceState,
 };
 
 /// Resposta de `POST /ws/ticket`.
@@ -77,6 +77,12 @@ pub enum ServerEvent {
     DmTyping {
         channel_id: ChannelId,
         user_id: UserId,
+    },
+    /// Você leu até esta mensagem, neste ou em outro aparelho. Chega a todas as suas conexões, sem
+    /// inscrição. Clients antigos ignoram.
+    ReadUpdate {
+        channel_id: ChannelId,
+        message_id: MessageId,
     },
     /// Alguém ficou online ou offline neste servidor.
     PresenceUpdate {
