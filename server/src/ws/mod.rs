@@ -24,7 +24,7 @@ use tokio::time::Instant;
 use crate::voice_state::VoiceFlags;
 use crate::{
     access::{MessagePlace, channel_member, channel_rights, guild_member, message_place},
-    auth::AuthUser,
+    auth::{jwt::Access, refresh},
     calls,
     error::{AppError, AppResult},
     routes::{MAX_BODY, flashbangs, friends},
@@ -40,13 +40,24 @@ const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(60);
 /// `POST /ws/ticket`
 pub async fn ticket(
     State(state): State<AppState>,
-    AuthUser(user): AuthUser,
+    access: Access,
 ) -> AppResult<Json<WsTicketResponse>> {
-    state.limits.ws_ticket.check(user)?;
+    state.limits.ws_ticket.check(access.user)?;
+    // O access token vale por mais uns minutos depois do logout; uma conexão nova, não.
+    if !session_active(&state, access).await? {
+        return Err(AppError::Unauthorized);
+    }
     Ok(Json(WsTicketResponse {
-        ticket: state.tickets.issue(user),
+        ticket: state.tickets.issue(access),
         expires_in: ticket::TICKET_TTL.as_secs(),
     }))
+}
+
+async fn session_active(state: &AppState, access: Access) -> AppResult<bool> {
+    match access.session {
+        Some(session) => refresh::is_active(&state.db, session).await,
+        None => Ok(true),
+    }
 }
 
 /// `GET /ws?ticket=...`: faz o upgrade.
@@ -58,14 +69,27 @@ pub async fn upgrade(
     Query(q): Query<WsQuery>,
     ws: WebSocketUpgrade,
 ) -> AppResult<Response> {
-    let user = state.tickets.redeem(&q.ticket).ok_or(AppError::Unauthorized)?;
+    let access = state.tickets.redeem(&q.ticket).ok_or(AppError::Unauthorized)?;
     // O padrão do axum aceita mensagens de 64 MB.
     let ws = ws.max_message_size(MAX_BODY).max_frame_size(MAX_BODY);
-    Ok(ws.on_upgrade(move |socket| run(state, user, socket)))
+    Ok(ws.on_upgrade(move |socket| run(state, access, socket)))
 }
 
-async fn run(state: AppState, user: UserId, mut socket: WebSocket) {
-    let (conn, mut queue) = state.hub.register(user);
+async fn run(state: AppState, access: Access, mut socket: WebSocket) {
+    let user = access.user;
+    let (conn, mut queue) = state.hub.register(user, access.session);
+    // Depois do `register`: um logout que chega agora fecha a conexão pelo hub, e um que chegou
+    // antes aparece aqui.
+    match session_active(&state, access).await {
+        Ok(true) => {}
+        result => {
+            if let Err(err) = result {
+                tracing::error!(error = ?err, "não conferi a sessão do WS");
+            }
+            state.hub.unregister(conn);
+            return;
+        }
+    }
     tracing::info!(conn, %user, "WS conectado");
     // A primeira conexão deixa o usuário online para os amigos.
     if state.hub.connections(user) == 1 {
@@ -109,7 +133,7 @@ async fn run(state: AppState, user: UserId, mut socket: WebSocket) {
                     Some(json) => {
                         if socket.send(WsMessage::Text(json.as_ref().into())).await.is_err() { break }
                     }
-                    // O hub desligou esta conexão por estar lenta demais.
+                    // O hub desligou esta conexão: estava lenta demais, ou a sessão acabou.
                     None => break,
                 },
                 () = tokio::time::sleep_until(deadline) => {

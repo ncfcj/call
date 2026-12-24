@@ -28,12 +28,13 @@ Mexeu num destes arquivos? A linha é o que o seu teste tem que continuar provan
 | Onde | O que garante |
 |---|---|
 | `server/src/access.rs` | Toda permissão passa por aqui. Quem não é membro recebe **404** |
-| `server/src/auth/password.rs` | Argon2id; conta que não existe gasta o mesmo tempo; roda fora das threads de rede |
+| `server/src/auth/password.rs` | Argon2id; conta que não existe gasta o mesmo tempo; roda fora das threads de rede, e no máximo 4 por vez |
 | `server/src/auth/jwt.rs` | Só HS256; 15 min; segredo de 32 bytes ou mais |
 | `server/src/auth/refresh.rs` | 256 bits; só o SHA-256 no banco; reuso derruba a família; janela para resposta perdida |
 | `server/src/auth/cookie.rs` | `HttpOnly`, `Secure`, `SameSite=Lax`, caminho `/auth` |
 | `server/src/routes/mod.rs` | Origem conferida em toda rota e no WebSocket; corpo de 64 KB por padrão |
 | `server/src/ws/ticket.rs` | Bilhete de uso único, 30 s, para abrir o WebSocket |
+| `server/src/ws/hub.rs` | Encerrar a sessão fecha os WebSockets dela, e só os dela |
 | `server/src/limit.rs` | Ritmo por IP (IPv6 por /64) e por usuário; IP do proxy só quando configurado |
 | `server/src/trace.rs` | O log leva o **padrão** da rota, nunca a URL com ids |
 | `server/src/config.rs` | Recusa subir mal configurado: segredo curto, cadastro aberto na internet |
@@ -43,6 +44,7 @@ Mexeu num destes arquivos? A linha é o que o seu teste tem que continuar provan
 | `desktop/src/update.rs` | Assinatura minisign conferida **antes** de instalar |
 | `desktop/src/remote/admin.rs` | Só o controle pede administrador; canal local com conferência do processo **nos dois lados** |
 | Android | Sessão com AES-GCM no Keystore, sem cópia na nuvem; atualização confere SHA-256 e a assinatura do Android |
+| `.github/workflows/release.yml` | Quem compila não tem a chave; quem assina não compila o app |
 | `Cargo.toml`, `deny.toml` | `unsafe` negado por padrão; avisos, licenças e origens conferidos na CI |
 | `compose.yaml` | Banco sem porta publicada; entrada só pelo túnel |
 

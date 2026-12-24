@@ -53,8 +53,8 @@ async fn only_the_admin_throws_and_only_the_target_downloads(db: PgPool) {
     // A bia está com o app fechado.
     assert_eq!(raw(&app, "POST", &at_bia, PNG.into(), &ana).await.0, StatusCode::CONFLICT);
 
-    let (_, mut queue) = state.hub.register(bia_id);
-    let (_, mut other) = state.hub.register(caio_id);
+    let (_, mut queue) = state.hub.register(bia_id, None);
+    let (_, mut other) = state.hub.register(caio_id, None);
     // Quem não é o administrador não joga em ninguém, nem em si mesmo; ninguém recebe nada.
     for token in [&bia, &caio] {
         assert_eq!(raw(&app, "POST", &at_bia, PNG.into(), token).await.0, StatusCode::FORBIDDEN);
@@ -79,7 +79,7 @@ async fn only_the_admin_throws_and_only_the_target_downloads(db: PgPool) {
     // Outra na mesma pessoa espera; em outra pessoa (ou em si, para testar), não.
     let again = raw(&app, "POST", &at_bia, PNG.into(), &ana).await.0;
     assert_eq!(again, StatusCode::TOO_MANY_REQUESTS);
-    let _mine = state.hub.register(ana_id);
+    let _mine = state.hub.register(ana_id, None);
     for target in [caio_id, ana_id] {
         let (status, _) =
             raw(&app, "POST", &format!("/flashbangs/{target}"), PNG.into(), &ana).await;
@@ -92,7 +92,7 @@ async fn without_admin_login_nobody_throws(db: PgPool) {
     let state = state(db);
     let app = router(state.clone());
     let (ana, id) = user(&app, "ana").await;
-    let _open = state.hub.register(id);
+    let _open = state.hub.register(id, None);
     let (status, _) = raw(&app, "POST", &format!("/flashbangs/{id}"), PNG.into(), &ana).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
@@ -110,7 +110,7 @@ async fn every_admin_throws_and_a_login_without_account_is_dropped(db: PgPool) {
 
     state.admin_logins = admins;
     let app = router(state.clone());
-    let _open = state.hub.register(ana_id);
+    let _open = state.hub.register(ana_id, None);
     let at_ana = format!("/flashbangs/{ana_id}");
     // Quem se cadastra depois com o login que sobrou não vira administrador.
     let (futuro, _) = user(&app, "futuro").await;

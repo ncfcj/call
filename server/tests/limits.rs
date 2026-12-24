@@ -11,6 +11,7 @@ use common::{app, call, register};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest};
 use tower::ServiceExt;
 
 async fn raw(app: &Router, method: &str, uri: &str, ip: &str, body: String) -> Response<Body> {
@@ -129,4 +130,34 @@ async fn longest_message_fits_the_body_limit(db: PgPool) {
         .body(Body::from(escaped))
         .unwrap();
     assert_eq!(app.oneshot(req).await.unwrap().status(), StatusCode::CREATED);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn nexus_signaling_is_limited_per_ip(db: PgPool) {
+    // Ninguém escuta na porta 9: cada tentativa que passa do limite responde 503.
+    let nexus = call_server::nexus::Nexus::new(common::NEXUS_URL, common::NEXUS_SEGREDO.as_bytes())
+        .com_interno("ws://127.0.0.1:9/rtc");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = common::router(common::state_with_nexus(db, Some(nexus)));
+    tokio::spawn(axum::serve(listener, app).into_future());
+    let connect = async |ip: &str| {
+        let mut req = format!("ws://{addr}/nexus/rtc").into_client_request().unwrap();
+        req.headers_mut().insert("X-Forwarded-For", ip.parse().unwrap());
+        match tokio_tungstenite::connect_async(req).await {
+            Err(tungstenite::Error::Http(res)) => res.status(),
+            other => panic!("{other:?}"),
+        }
+    };
+
+    for _ in 0..60 {
+        assert_eq!(connect("203.0.113.1").await, StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let mut last = StatusCode::OK;
+    // Sobra de 5: o saldo pode repor alguma enquanto o teste roda.
+    for _ in 0..5 {
+        last = connect("203.0.113.1").await;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(connect("203.0.113.2").await, StatusCode::SERVICE_UNAVAILABLE);
 }

@@ -21,6 +21,7 @@ use std::{
 
 use proto::{GuildId, PresenceStatus, ServerEvent, UserId};
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
 /// Eventos que cabem na fila de uma conexão antes de ela ser considerada lenta.
 const QUEUE_CAPACITY: usize = 256;
@@ -32,6 +33,8 @@ pub type Outbound = std::sync::Arc<str>;
 
 struct Conn {
     user: UserId,
+    /// A sessão do login. Sem ela, só em quem conectou com um token de servidor antigo.
+    session: Option<Uuid>,
     tx: mpsc::Sender<Outbound>,
     guilds: HashSet<GuildId>,
 }
@@ -110,11 +113,15 @@ impl Hub {
     }
 
     /// Registra uma conexão nova. A fila fecha (o `recv` devolve `None`) quando o hub desliga a
-    /// conexão por lentidão.
-    pub fn register(&self, user: UserId) -> (ConnId, mpsc::Receiver<Outbound>) {
+    /// conexão, por lentidão ou porque a sessão acabou.
+    pub fn register(
+        &self,
+        user: UserId,
+        session: Option<Uuid>,
+    ) -> (ConnId, mpsc::Receiver<Outbound>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
-        let conn = Conn { user, tx, guilds: HashSet::new() };
+        let conn = Conn { user, session, tx, guilds: HashSet::new() };
         self.inner.lock().unwrap().conns.insert(id, conn);
         (id, rx)
     }
@@ -200,6 +207,14 @@ impl Hub {
         Self::drop_slow(&mut inner, slow);
     }
 
+    /// A sessão foi encerrada: desliga as conexões abertas com ela.
+    pub fn close_session(&self, session: Uuid) {
+        let mut inner = self.inner.lock().unwrap();
+        let conns = inner.conns.iter().filter(|(_, c)| c.session == Some(session));
+        let conns = conns.map(|(id, _)| *id).collect();
+        Self::disconnect(&mut inner, conns);
+    }
+
     /// O usuário saiu do servidor: as conexões dele param de receber os eventos de lá.
     pub fn remove_member(&self, guild: GuildId, user: UserId) {
         let mut inner = self.inner.lock().unwrap();
@@ -236,13 +251,19 @@ impl Hub {
         Self::drop_slow(inner, slow);
     }
 
-    /// Desliga conexões lentas: tirar o `Sender` do mapa fecha a fila, e o loop da conexão
-    /// encerra o socket. A presença delas é atualizada para os outros.
     fn drop_slow(inner: &mut Inner, slow: Vec<ConnId>) {
-        let mut pending = slow;
+        for conn in &slow {
+            tracing::warn!(conn, "conexão WS lenta demais; desligando");
+        }
+        Self::disconnect(inner, slow);
+    }
+
+    /// Desliga conexões: tirar o `Sender` do mapa fecha a fila, e o loop da conexão encerra o
+    /// socket. A presença delas é atualizada para os outros, e quem estiver lento sai junto.
+    fn disconnect(inner: &mut Inner, conns: Vec<ConnId>) {
+        let mut pending = conns;
         while let Some(conn) = pending.pop() {
             let Some(guilds) = inner.conns.get(&conn).map(|c| c.guilds.clone()) else { continue };
-            tracing::warn!(conn, "conexão WS lenta demais; desligando");
             let mut events = Vec::new();
             for guild in guilds {
                 if let Some(event) = inner.leave(conn, guild) {
@@ -260,7 +281,6 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use uuid::Uuid;
 
     fn user(n: u128) -> UserId {
         UserId(Uuid::from_u128(n))
@@ -278,11 +298,11 @@ mod tests {
     fn presence_follows_the_last_connection() {
         let hub = Hub::new();
         let guild = GuildId(Uuid::from_u128(9));
-        let (a, mut rx_a) = hub.register(user(1));
+        let (a, mut rx_a) = hub.register(user(1), None);
         hub.subscribe(a, guild);
 
-        let (b1, mut rx_b1) = hub.register(user(2));
-        let (b2, _rx_b2) = hub.register(user(2));
+        let (b1, mut rx_b1) = hub.register(user(2), None);
+        let (b2, _rx_b2) = hub.register(user(2), None);
         assert_eq!(hub.subscribe(b1, guild), vec![user(1), user(2)]);
         hub.subscribe(b2, guild);
         let events = drain(&mut rx_a);
@@ -301,9 +321,9 @@ mod tests {
     fn slow_connection_is_dropped() {
         let hub = Hub::new();
         let guild = GuildId(Uuid::from_u128(9));
-        let (a, mut rx_a) = hub.register(user(1));
+        let (a, mut rx_a) = hub.register(user(1), None);
         hub.subscribe(a, guild);
-        let (b, _rx_b) = hub.register(user(2));
+        let (b, _rx_b) = hub.register(user(2), None);
         hub.subscribe(b, guild);
         drain(&mut rx_a);
 
@@ -317,13 +337,38 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_session_disconnects_only_its_connections() {
+        let hub = Hub::new();
+        let guild = GuildId(Uuid::from_u128(9));
+        let (friend, mut rx_friend) = hub.register(user(1), None);
+        let (pc, mut rx_pc) = hub.register(user(2), Some(Uuid::from_u128(1)));
+        let (phone, mut rx_phone) = hub.register(user(2), Some(Uuid::from_u128(2)));
+        for conn in [friend, pc, phone] {
+            hub.subscribe(conn, guild);
+        }
+        for rx in [&mut rx_friend, &mut rx_pc, &mut rx_phone] {
+            drain(rx);
+        }
+
+        hub.close_session(Uuid::from_u128(1));
+        let closed = rx_pc.try_recv();
+        assert_eq!(closed, Err(mpsc::error::TryRecvError::Disconnected));
+        assert!(drain(&mut rx_friend).is_empty(), "o celular ainda está online");
+        hub.send_to(&[user(2)], &ServerEvent::HeartbeatAck);
+        assert_eq!(drain(&mut rx_phone).len(), 1, "a outra sessão continua");
+
+        hub.close_session(Uuid::from_u128(2));
+        assert_eq!(drain(&mut rx_friend)[0]["d"]["status"], "offline");
+    }
+
+    #[test]
     fn publish_skips_the_sender_and_other_guilds() {
         let hub = Hub::new();
         let guild = GuildId(Uuid::from_u128(9));
         let other = GuildId(Uuid::from_u128(8));
-        let (a, mut rx_a) = hub.register(user(1));
-        let (b, mut rx_b) = hub.register(user(2));
-        let (c, mut rx_c) = hub.register(user(3));
+        let (a, mut rx_a) = hub.register(user(1), None);
+        let (b, mut rx_b) = hub.register(user(2), None);
+        let (c, mut rx_c) = hub.register(user(3), None);
         hub.subscribe(a, guild);
         hub.subscribe(b, guild);
         hub.subscribe(c, other);
@@ -341,8 +386,8 @@ mod tests {
     fn removed_member_stops_receiving_and_goes_offline() {
         let hub = Hub::new();
         let guild = GuildId(Uuid::from_u128(9));
-        let (a, mut rx_a) = hub.register(user(1));
-        let (b, mut rx_b) = hub.register(user(2));
+        let (a, mut rx_a) = hub.register(user(1), None);
+        let (b, mut rx_b) = hub.register(user(2), None);
         hub.subscribe(a, guild);
         hub.subscribe(b, guild);
         drain(&mut rx_a);
@@ -361,7 +406,7 @@ mod tests {
     fn removed_guild_reaches_nobody() {
         let hub = Hub::new();
         let guild = GuildId(Uuid::from_u128(9));
-        let (a, mut rx_a) = hub.register(user(1));
+        let (a, mut rx_a) = hub.register(user(1), None);
         hub.subscribe(a, guild);
         hub.remove_guild(guild);
         hub.publish(guild, &ServerEvent::HeartbeatAck, None);
@@ -372,9 +417,9 @@ mod tests {
     #[test]
     fn send_to_reaches_every_connection_of_the_user_without_subscribing() {
         let hub = Hub::new();
-        let (_a1, mut rx_a1) = hub.register(user(1));
-        let (_a2, mut rx_a2) = hub.register(user(1));
-        let (_b, mut rx_b) = hub.register(user(2));
+        let (_a1, mut rx_a1) = hub.register(user(1), None);
+        let (_a2, mut rx_a2) = hub.register(user(1), None);
+        let (_b, mut rx_b) = hub.register(user(2), None);
         assert_eq!(hub.connections(user(1)), 2);
         assert!(hub.is_online(user(2)));
         assert!(!hub.is_online(user(3)));
@@ -388,8 +433,8 @@ mod tests {
     #[test]
     fn closing_the_last_connection_goes_offline_for_friends() {
         let hub = Hub::new();
-        let (a1, _r1) = hub.register(user(1));
-        let (a2, _r2) = hub.register(user(1));
+        let (a1, _r1) = hub.register(user(1), None);
+        let (a2, _r2) = hub.register(user(1), None);
         hub.unregister(a1);
         assert!(hub.is_online(user(1)), "ainda tem uma conexão");
         hub.unregister(a2);
@@ -407,9 +452,9 @@ mod tests {
     fn subscribe_lists_each_online_user_once_in_order() {
         let hub = Hub::new();
         let guild = GuildId(Uuid::from_u128(9));
-        let (b1, _r1) = hub.register(user(2));
-        let (b2, _r2) = hub.register(user(2));
-        let (a, _r3) = hub.register(user(1));
+        let (b1, _r1) = hub.register(user(2), None);
+        let (b2, _r2) = hub.register(user(2), None);
+        let (a, _r3) = hub.register(user(1), None);
         hub.subscribe(b1, guild);
         hub.subscribe(b2, guild);
         assert_eq!(hub.subscribe(a, guild), vec![user(1), user(2)]);
