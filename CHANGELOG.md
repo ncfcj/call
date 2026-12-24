@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.29.0
+
+- Quando o servidor do Call reinicia para atualizar, a chamada continua: a voz, a tela e a câmera não param mais.
+
 ## 0.28.1
 
 - A tela dos outros abre logo, em vez de ficar carregando para sempre, também quando a pessoa para e volta a transmitir.
