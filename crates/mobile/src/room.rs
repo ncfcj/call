@@ -203,7 +203,9 @@ async fn follow(
             }
             _ => continue,
         }
-        on(RoomEvent::People(people.clone()));
+        // Ao entrar de novo, a sua conexão antiga ainda aparece por um instante.
+        let others = people.iter().filter(|p| p.identidade != me).cloned().collect();
+        on(RoomEvent::People(others));
     }
 }
 

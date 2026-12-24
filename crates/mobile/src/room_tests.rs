@@ -134,6 +134,9 @@ async fn the_voice_goes_through_and_survives_a_new_connection() {
     assert!(loud(level), "a volta, {level} dB");
     while let Ok(event) = ana.events.try_recv() {
         assert!(!matches!(event, RoomEvent::Removed(_) | RoomEvent::Lost), "{event:?}");
+        if let RoomEvent::People(people) = event {
+            assert!(people.iter().all(|p| p.nome == "bia"), "a conexão antiga dela: {people:?}");
+        }
     }
 
     // O mudo cala, e o volume vale por pessoa.
