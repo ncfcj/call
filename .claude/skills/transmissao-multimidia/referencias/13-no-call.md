@@ -1,6 +1,6 @@
 # 13. O Call comparado com os outros
 
-Retrato de 24/12/2026, tirado do código e da documentação do Call (versão 0.29.1). **Confira antes de usar.**
+Retrato de 24/12/2026, tirado do código e da documentação do Call (versão 0.30.0). **Confira antes de usar.**
 Repositório público: nada de segredo, IP ou detalhe interno do Nexus aqui.
 
 A rede está no capítulo 14 da `fundamentos-de-rede`; medições de atraso e o laboratório, na `udp-tela-em-tempo-real`.
@@ -37,7 +37,7 @@ As nove hipóteses da primeira versão deste capítulo, com a resposta de 24/12/
 | # | Hipótese | Resultado |
 |---|---|---|
 | 1 | O som da tela ficava até 300 ms atrás da imagem depois de um engasgo | confirmado; corrigido na 0.29.0: volta ao normal em 10 s |
-| 2 | Fila de voz fixa em 60 ms | confirmado em rede simulada: 21 falhas por minuto num 4G ruim e 20 ms à toa no cabo. Na 0.29.1 a fila vai de 40 a 160 ms: 1,4 falha no 4G, com 56 ms a mais; 30 ms no cabo |
+| 2 | Fila de voz fixa em 60 ms | confirmado em rede simulada: 21 falhas por minuto num 4G ruim e 20 ms à toa no cabo. Na 0.30.0 a fila vai de 40 a 160 ms: 1,4 falha no 4G, com 56 ms a mais; 30 ms no cabo |
 | 3 | A mistura cortava em ±1 | confirmado; na 0.29.0 há um limitador |
 | 4 | 0,05 bit por pixel em qualquer tamanho | confirmado por VMAF; 1080p60 foi de 6 para 10 Mbps na 0.29.0 |
 | 5 | Só 4:2:0 borra texto colorido | confirmado: com x264 e código na tela, o erro de cor para em 35,6 dB **com qualquer taxa**; em 4:4:4 chega a 54 a 56 dB com taxa parecida. **Falta fazer** |

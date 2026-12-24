@@ -5,8 +5,9 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
-## 0.29.1
+## 0.30.0
 
+- Controle remoto: quando quem controla clica numa janela de administrador, que não responde, a faixa no alto da tela avisa e oferece Liberar, sem precisar encerrar e começar de novo.
 - A voz dos outros se ajusta à internet de cada um: chega um pouco mais cedo quando a conexão é boa e picota bem menos no Wi-Fi ruim ou no 4G.
 
 ## 0.29.0
@@ -15,7 +16,6 @@ existir.
 - A tela que você transmite sai no instante em que muda e vai direto da placa de vídeo para o codificador, sem passar pelo processador: menos atraso para quem assiste e menos peso no seu PC. A imagem ficou mais nítida, principalmente jogos em 1080p e 720p, e o som da tela não fica mais atrasado depois de um engasgo da internet nem racha quando está alto.
 - Quando o servidor do Call reinicia para atualizar, a chamada continua: a voz, a tela e a câmera não param mais.
 - Transmitir a tela pesa menos: sem ninguém assistindo, o app não gasta a placa de vídeo nem a internet, e uma janela minimizada não ocupa mais um núcleo inteiro do processador. Trocar de tela ou de janela no meio da transmissão não a derruba se a nova não abrir, e desistir logo no começo não deixa mais uma tela carregando para sempre nos outros.
-- Controle remoto: quando quem controla clica numa janela de administrador, que não responde, a faixa no alto da tela avisa e oferece Liberar, sem precisar encerrar e começar de novo.
 
 ## 0.28.1
 
