@@ -6,24 +6,40 @@ import android.net.Network
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import uniffi.call_mobile.CallApp
 
 class CallApplication : Application() {
     lateinit var store: Store
         private set
+    lateinit var line: PhoneLine
+        private set
+    val notices by lazy { CallNotices(this) }
 
     override fun onCreate() {
         super.onCreate()
         // `noBackupFilesDir`: outra tranca, além do manifesto, para nada disto sair do aparelho.
         val updater = BuildConfig.UPDATE_URL?.let { url ->
-            Updater(url, BuildConfig.VERSION_CODE.toLong(), cacheDir, PackageUpdate(this))
+            Updater(
+                url, BuildConfig.VERSION_CODE.toLong(), cacheDir, PackageUpdate(this),
+                idle = { store.call.first { it == null } },
+            )
         }
         store = Store(Vault(noBackupFilesDir.resolve("sessao")), updater) { session, watcher ->
             CallApp(BuildConfig.CALL_URL, noBackupFilesDir.path, session, watcher)
         }
-        // A conexão só existe com o app na tela: o Android a congelaria de qualquer jeito.
+        line = PhoneLine(this, store.app)
+        watchCall()
+        // Fora de chamada, a conexão só existe com o app na tela: o Android a congelaria.
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
+                // A permissão pode ter mudado nas configurações do Android.
+                store.app.microphone(hasMicrophone())
                 store.app.front()
                 updater?.front()
             }
@@ -32,9 +48,17 @@ class CallApplication : Application() {
         })
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = store.app.networkChanged()
-                override fun onLost(network: Network) = store.app.networkChanged()
+                override fun onAvailable(network: Network) = store.app.networkUp()
+                override fun onLost(network: Network) = store.app.networkDown()
             },
         )
+    }
+
+    /** O serviço e o toque acompanham a chamada, com ou sem uma tela aberta. */
+    private fun watchCall() {
+        val scope = MainScope()
+        store.call.map { it != null }.distinctUntilChanged()
+            .onEach { if (it) CallService.start(this) }.launchIn(scope)
+        store.ringing.onEach(notices::ring).launchIn(scope)
     }
 }

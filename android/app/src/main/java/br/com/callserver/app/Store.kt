@@ -10,12 +10,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.call_mobile.AppException
+import uniffi.call_mobile.Call
 import uniffi.call_mobile.CallAppInterface
+import uniffi.call_mobile.Person
 import uniffi.call_mobile.Watcher
 
 /**
@@ -35,9 +38,30 @@ class Store(
     /** Os avisos curtos do pé da tela. */
     val notices = messages.receiveAsFlow()
 
+    private val current = MutableStateFlow<Call?>(null)
+    private val caller = MutableStateFlow<Person?>(null)
+
+    /** A chamada em que você está. */
+    val call: StateFlow<Call?> = current
+
+    /** Quem liga para você agora. */
+    val ringing: StateFlow<Person?> = caller
+
+    /** O que a pessoa tocou no aviso da chamada, para a tela fazer. */
+    val asked = MutableStateFlow<CallAsk?>(null)
+
     val app: CallAppInterface = open(vault.read(), this)
 
     override fun changed() = changes.update { it + 1 }
+
+    override fun callChanged() {
+        // De qualquer thread, e várias vezes por segundo enquanto alguém fala: um retrato por vez,
+        // para um velho não ficar no lugar do novo.
+        synchronized(current) {
+            current.value = app.call()
+            caller.value = app.ringing()
+        }
+    }
 
     override fun notice(text: String) {
         messages.trySend(text)
@@ -69,6 +93,9 @@ class Store(
         return state
     }
 }
+
+/** O que se pede à tela pelo aviso da chamada. */
+enum class CallAsk { Show, Answer }
 
 /** O texto para mostrar; ele já vem pronto do miolo. */
 fun AppException.text() = (this as AppException.Refused).text

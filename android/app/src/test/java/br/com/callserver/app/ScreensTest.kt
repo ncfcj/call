@@ -38,7 +38,7 @@ class ScreensTest {
     private var updater: Updater? = null
     private val store by lazy { Store(testVault(), updater) { _, _ -> app } }
 
-    private fun start() = ui.setContent { CallUi(store) }
+    private fun start() = ui.setContent { CallUi(store, PhoneLine(ui.activity, app)) }
 
     private fun change(f: FakeApp.() -> Unit) {
         app.f()
@@ -331,7 +331,7 @@ class ScreensTest {
         val real = Store(testVault()) { session, watcher ->
             CallApp("http://127.0.0.1:1", dir.path, session, watcher)
         }
-        ui.setContent { CallUi(real) }
+        ui.setContent { CallUi(real, PhoneLine(ui.activity, real.app)) }
         field("Login").performTextInput("nilo")
         field("Senha").performTextInput("segredo123")
         ui.onAllNodesWithText("Entrar")[1].performClick()

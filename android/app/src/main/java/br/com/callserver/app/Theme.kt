@@ -16,6 +16,8 @@ object Colors {
     val muted = Color(0xFFA3A9B2)
     val online = Color(0xFF23A55A)
     val call = Color(0xFF57D68D)
+    /** O verde de fundo do botão de atender: o branco se lê sobre ele. */
+    val answer = Color(0xFF1A7F45)
     val danger = Color(0xFFF23F43)
     val dangerFill = Color(0xFFD22D39)
     val primary = Color(0xFF5865F2)

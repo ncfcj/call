@@ -3,6 +3,7 @@ package br.com.callserver.app
 import java.io.File
 import javax.crypto.spec.SecretKeySpec
 import uniffi.call_mobile.AppException
+import uniffi.call_mobile.Call
 import uniffi.call_mobile.CallAppInterface
 import uniffi.call_mobile.Chat
 import uniffi.call_mobile.ChatMessage
@@ -69,6 +70,10 @@ class FakeApp : CallAppInterface {
         loaded = true, hasOlder = false, typing = null, blocked = null, draft = "",
     )
 
+    var callNow: Call? = null
+    var ringingNow: Person? = null
+    var cleaning = false
+
     private fun note(text: String) {
         did += text
         refuse?.let { throw AppException.Refused(it) }
@@ -81,6 +86,23 @@ class FakeApp : CallAppInterface {
     override fun front() = note("front")
     override fun back() = note("back")
     override fun networkChanged() = note("rede")
+    override fun networkUp() = note("rede nova")
+    override fun networkDown() = note("sem rede")
+    override fun call() = callNow
+    override fun ringing() = ringingNow
+    override fun microphone(allowed: Boolean) = note("microfone: $allowed")
+    override fun ownCleaning() = cleaning
+    override fun setOwnCleaning(own: Boolean) = note("limpar: $own").also { cleaning = own }
+    override fun joinVoice(channel: String) = note("entrar em $channel")
+    override fun placeCall(channel: String) = note("ligar em $channel")
+    override fun acceptCall() = note("atender")
+    override fun declineCall() = note("recusar")
+    override fun hangUp() = note("desligar")
+    override fun toggleMute() = note("mudo")
+    override fun toggleDeaf() = note("surdo")
+    override fun setMuted(muted: Boolean) = note("mudo: $muted")
+    override fun hold(held: Boolean) = note("espera: $held")
+    override fun setVolume(user: String, volume: UInt) = note("volume de $user: $volume")
     override fun showChat(channel: String?) = note("na tela: $channel")
     override fun draft(channel: String, text: String) = note("rascunho: $text")
     override fun send(channel: String, text: String) = note("enviar: $text")

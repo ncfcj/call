@@ -86,6 +86,8 @@ class Updater(
     private val installer: Installer,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
     private val now: () -> Long = System::currentTimeMillis,
+    /** Espera a hora de instalar: isso fecha o app, e nunca no meio de uma chamada. */
+    private val idle: suspend () -> Unit = {},
 ) {
     private val mutable = MutableStateFlow<Update>(Update.Unknown)
     val state: StateFlow<Update> = mutable
@@ -134,6 +136,7 @@ class Updater(
                 mutable.value = Update.Available(release, "Não deu para baixar. Confira a internet.")
                 return@launch
             }
+            idle()
             mutable.value = Update.Installing(release)
             installer.install(apk) { outcome ->
                 val problem = (outcome as? Outcome.Failed)?.reason
