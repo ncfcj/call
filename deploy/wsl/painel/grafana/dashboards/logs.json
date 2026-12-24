@@ -1,0 +1,186 @@
+{
+  "uid": "call-logs",
+  "title": "Call — logs",
+  "tags": [
+    "call",
+    "logs"
+  ],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "schemaVersion": 39,
+  "editable": true,
+  "links": [
+    {
+      "title": "Voz (Nexus)",
+      "type": "link",
+      "url": "/d/call-nexus",
+      "icon": "dashboard"
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "servico",
+        "label": "Serviço",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": {
+          "label": "servico",
+          "stream": "",
+          "type": 1,
+          "refId": "servico"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "name": "nivel",
+        "label": "Nível",
+        "type": "custom",
+        "query": "Todos : .*, Erro : error|critical|fatal, Aviso e erro : warn|error|critical|fatal, Info : info",
+        "current": {
+          "text": "Todos",
+          "value": ".*"
+        },
+        "options": [
+          {
+            "text": "Todos",
+            "value": ".*",
+            "selected": true
+          },
+          {
+            "text": "Erro",
+            "value": "error|critical|fatal",
+            "selected": false
+          },
+          {
+            "text": "Aviso e erro",
+            "value": "warn|error|critical|fatal",
+            "selected": false
+          },
+          {
+            "text": "Info",
+            "value": "info",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "name": "busca",
+        "label": "Buscar",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Linhas por serviço",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "right"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "queryType": "range",
+          "expr": "sum by (servico) (count_over_time({servico=~\"$servico\"} | detected_level=~\"$nivel\" |~ `(?i)$busca` [$__auto]))",
+          "legendFormat": "{{servico}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "logs",
+      "title": "Logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 20
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "queryType": "range",
+          "expr": "{servico=~\"$servico\"} | detected_level=~\"$nivel\" |~ `(?i)$busca`"
+        }
+      ]
+    }
+  ]
+}

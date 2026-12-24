@@ -1,0 +1,96 @@
+# Teste de mutação do workspace inteiro, toda segunda de manhã. O dos PRs (job "mutation" do
+# ci.yml) olha só as linhas alteradas; este acha o que ficou descoberto de outro jeito, como um
+# teste que saiu. Não faz parte do ci-ok: uma mutação que sobrevive aqui não barra PR nem deploy.
+#
+# Fica fora do ci.yml porque um push na main cancelava a rodada, e dividido em fatias porque os
+# mais de 2.200 mutantes passavam dos 90 min num job só.
+#
+# Roda sempre nos runners do GitHub: são horas de compilação, e no servidor de casa as fatias
+# formariam fila na frente da CI da main.
+name: Mutação completa
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+  # Quem muda este arquivo vê a rodada inteira no próprio PR.
+  pull_request:
+    paths:
+      - ".github/workflows/mutacao-completa.yml"
+
+concurrency:
+  group: mutacao-completa-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  DATABASE_URL: postgres://call:call@localhost:5432/call
+
+jobs:
+  fatia:
+    name: fatia ${{ matrix.fatia }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      # Uma fatia com sobrevivente não cancela as outras: a lista precisa sair inteira.
+      fail-fast: false
+      matrix:
+        # Ao mudar o número de fatias, mude também o total no --shard.
+        fatia: [0, 1, 2, 3]
+    services:
+      postgres:
+        # O mesmo espelho do ci.yml (o Docker Hub recusa os downloads anônimos do CI).
+        image: mirror.gcr.io/library/postgres:17
+        env:
+          POSTGRES_USER: call
+          POSTGRES_PASSWORD: call
+          POSTGRES_DB: call
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U call -d call"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: ./.github/actions/nexus
+        with:
+          chave: ${{ secrets.NEXUS_SSH }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # As quatro fatias compilam o mesmo: um cache só.
+          shared-key: mutacao-completa
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
+        with:
+          tool: cargo-mutants
+      - name: Cabeçalhos do ALSA (o cpal do app desktop compila contra eles)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
+      # Em rodízio, e não em blocos: os mutantes do servidor são os mais lentos e ficam juntos na
+      # lista.
+      - name: Mutação
+        run: >-
+          cargo mutants --workspace --no-shuffle -j 2 --timeout 300
+          --shard ${{ matrix.fatia }}/4 --sharding round-robin
+      - name: Sobreviventes
+        if: failure()
+        run: |
+          {
+            echo '## Mutações que sobreviveram (fatia ${{ matrix.fatia }})'
+            echo 'Cada uma é um comportamento que nenhum teste verifica.'
+            echo '```'
+            cat mutants.out/missed.txt mutants.out/timeout.txt 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: mutants-${{ matrix.fatia }}
+          path: mutants.out
+          if-no-files-found: ignore

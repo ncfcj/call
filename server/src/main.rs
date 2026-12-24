@@ -5,7 +5,7 @@ use sentry::integrations::tracing::{ErrorLayer, LogLayer, SpanLayer};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::{EnvFilter, filter::LevelFilter, prelude::*};
 
-use call_server::{config::Config, retention, routes, state::AppState, trace};
+use call_server::{config::Config, migrations, retention, routes, state::AppState, trace};
 
 fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
@@ -46,7 +46,7 @@ async fn serve() -> anyhow::Result<()> {
         .await
         .context("não foi possível conectar ao Postgres (DATABASE_URL)")?;
 
-    sqlx::migrate!("../migrations").run(&db).await.context("falha ao aplicar migrations")?;
+    migrations::run(&db).await.context("falha ao aplicar migrations")?;
 
     tokio::spawn(retention::run(db.clone(), config.message_ttl_days));
 

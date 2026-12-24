@@ -403,3 +403,59 @@ async fn presence_check_runs_on_start(db: PgPool) {
     }
     panic!("a conferência não rodou");
 }
+
+/// O Call reiniciou com uma chamada privada em andamento: ela volta da lista do Nexus, e quem está
+/// nela consegue entrar de novo e desligar para os dois. Quem só tem a conversa, não.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_private_call_survives_a_restart(db: PgPool) {
+    let app = common::router(common::state(db.clone()));
+    let (ana, bia) = (user(&app, "ana").await, user(&app, "bia").await);
+    let teo = user(&app, "teo").await;
+    let mut dms = Vec::new();
+    for (other, name) in [(&bia, "bia"), (&teo, "teo")] {
+        let pedido = json!({"username": name});
+        call(&app, "POST", "/friends/requests", Some(pedido), Some(&ana.token), None).await;
+        let accept = format!("/friends/requests/{}/accept", ana.id);
+        call(&app, "POST", &accept, None, Some(&other.token), None).await;
+        let r =
+            call(&app, "POST", "/dms", Some(json!({"user_id": other.id})), Some(&ana.token), None)
+                .await;
+        dms.push(r.body["channel_id"].as_str().unwrap().to_owned());
+    }
+
+    let presentes = json!([
+        {"sala": dms[0], "identidade": ana.id, "participante": 7},
+        {"sala": dms[0], "identidade": bia.id, "participante": 8},
+        {"sala": "outra coisa", "identidade": "ninguém", "participante": 9},
+    ]);
+    let (interno, _) = nexus_de_pedidos(presentes).await;
+    let nexus =
+        call_server::nexus::Nexus::new(NEXUS_URL, NEXUS_SEGREDO.as_bytes()).com_interno(interno);
+    let state = common::state_with_nexus(db, Some(nexus));
+    let app = common::router(state.clone());
+    let token = |dm: &str, u: &User| {
+        let (app, uri, token) =
+            (app.clone(), format!("/channels/{dm}/voice/nexus-token"), u.token.clone());
+        async move { call(&app, "POST", &uri, None, Some(&token), None).await.status }
+    };
+    assert_eq!(token(&dms[0], &ana).await, StatusCode::FORBIDDEN, "o servidor acabou de subir");
+
+    call_server::routes::spawn_presence_sync(state.clone());
+    let in_room = || state.rooms_presence.snapshot().len();
+    for _ in 0..50 {
+        if in_room() == 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(token(&dms[0], &ana).await, StatusCode::OK);
+    assert_eq!(token(&dms[0], &bia).await, StatusCode::OK);
+    assert_eq!(token(&dms[1], &teo).await, StatusCode::FORBIDDEN);
+
+    let hang_up = format!("/dms/{}/call/end", dms[0]);
+    let r = call(&app, "POST", &hang_up, None, Some(&bia.token), None).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    // A lista do Nexus ainda tem os dois saindo: a chamada não volta.
+    call_server::routes::sync_presence(&state).await.unwrap();
+    assert_eq!(token(&dms[0], &ana).await, StatusCode::FORBIDDEN);
+}

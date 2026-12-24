@@ -65,7 +65,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json"] }
 [patch.crates-io]
 # O str0m do Nexus, com a janela de NACK maior para o vídeo (vendor/LEIA.md no Nexus). Mesmo rev
 # do nexus-cliente em desktop/Cargo.toml.
-str0m = { git = "https://github.com/ncfcj/nexus", rev = "23207a8ec1ae4f69ac99cbd5ff49520d261f52d2" }
+str0m = { git = "https://github.com/ncfcj/nexus", rev = "3512a590c408007bffa0641b1e33e231c2ae7576" }
 
 # As dependências no build de desenvolvimento, sem informação de depuração: o cache de build cai
 # bem (cada versão e cada branch deixam uma cópia dele). O código do workspace continua com ela,
@@ -79,7 +79,13 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
-# O release padrão é otimizado para o servidor (velocidade).
+# O app e o servidor saem com otimização entre todos os crates: compila mais devagar (de 7 para
+# 10 minutos em 4 núcleos), e o app fica 29% menor. No Nexus, o mesmo perfil gastou 14% menos CPU.
+# O `panic` continua "unwind": uma tarefa do servidor que falha não pode derrubar as outras.
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
 # O client usa o perfil `wasm-release` (tamanho), selecionado em web/index.html.
 [profile.wasm-release]
 inherits = "release"

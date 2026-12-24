@@ -90,19 +90,35 @@ Feche e abra o Ubuntu (o grupo `docker` vale a partir da próxima sessão) e con
 docker run --rm hello-world
 ```
 
+Deixe a hora por conta do WSL, que já a copia do Windows. No Ubuntu 24.04, o `systemd-timesyncd` disputa
+o relógio com ele, e o relógio pode andar no ritmo errado:
+
+```bash
+sudo systemctl disable --now systemd-timesyncd
+```
+
 ### 2.4 O WSL ligado e com memória limitada
 
 Crie (ou edite) o arquivo `%UserProfile%\.wslconfig` no Windows, com o Bloco de Notas:
 
 ```ini
 [wsl2]
-# Teto de memória da VM do WSL. 4 GB bastam para o banco e o Call; com o Elastic no PC, mais.
-memory=4GB
+# Teto de memória da VM do WSL: os tetos dos contêineres (o mem_limit do compose.yaml) somam 3,75 GB,
+# e o resto é do Ubuntu. Com o runner do GitHub no PC, mais: deploy/runner/LEIA.md.
+memory=6GB
 # Não desligar a VM por ociosidade.
 vmIdleTimeout=-1
+
+[general]
+# Nem a distro, que tem a sua própria espera (15 s por padrão). Serviço do systemd não conta como uso.
+instanceIdleTimeout=-1
 ```
 
-Não acrescente `networkingMode=mirrored` agora: ele só entra com a voz no PC (seção 6). No
+São duas esperas diferentes. Quem segura o Ubuntu ligado é a tarefa da seção 2.5; estas opções são a
+segunda proteção. Um WSL antigo ignora a opção que não conhece: veja a sua versão com `wsl --version`.
+
+Numa instalação nova, não acrescente `networkingMode=mirrored` agora: ele só entra com a voz no PC
+(seção 6). **Se a voz já roda no PC, mantenha essa linha**: sem ela, a voz para. No
 modo padrão, o que escuta no `127.0.0.1` do WSL não aparece na rede de casa. Aplique com
 `wsl --shutdown`.
 
@@ -144,7 +160,7 @@ Ele só lê e confere:
 - a distro rodando em WSL 2;
 - o systemd como PID 1 e o Docker ativo;
 - o `docker` sem `sudo`;
-- o `.wslconfig` com `vmIdleTimeout=-1` e sem o modo "mirrored".
+- o `.wslconfig` com `vmIdleTimeout=-1` ou `instanceIdleTimeout=-1`, e o modo de rede em uso.
 
 **O teste que importa:**
 
@@ -249,8 +265,9 @@ Quando sair uma versão nova na `main`:
 
 Ele baixa a `main`, compila, troca o `server` e espera o `/health` por 60 s. Se a versão nova não
 subir, ele volta sozinho para a anterior e mostra o fim do log. O banco não volta: as migrations da
-versão nova já rodaram. Por isso as versões só mudam o banco de forma compatível. Com
-`--ref <commit>`, ele publica um commit da `main` (o deploy pelo GitHub, seção 3.8, usa este).
+versão nova já rodaram. Por isso as versões só mudam o banco de forma compatível, e o `server` aceita
+subir num banco com migrations mais novas que ele. Com `--ref <commit>`, ele publica um commit da
+`main` (o deploy pelo GitHub, seção 3.8, usa este).
 
 ### 3.6 Comandos do dia a dia
 
@@ -261,11 +278,19 @@ Na pasta `~/call/deploy/wsl`:
 | Ver o estado | `docker compose ps` |
 | Ver o log da API | `docker compose logs --tail 100 -f server` |
 | Reiniciar a API | `docker compose restart server` |
-| Parar tudo (com o túnel) | `COMPOSE_PROFILES=tunel docker compose stop` |
-| Subir tudo (com o túnel) | `COMPOSE_PROFILES=tunel docker compose up -d` |
+| Parar tudo | `. ./comum.sh && docker compose stop` |
+| Subir tudo | `. ./comum.sh && docker compose up -d` |
+
+O `comum.sh` liga o que estiver configurado (túnel, Nexus, painel, Portainer) e escolhe a imagem do Nexus
+que está no ar. O que foi parado à mão **não volta sozinho**, nem ao reiniciar: suba de novo.
 
 **Nunca rode `docker compose down -v`** nem `docker volume rm call_pgdata`: o `-v` apaga o volume do
 banco. O `down` sem `-v` não apaga dados.
+
+**Limite de memória.** Cada serviço tem um teto no `compose.yaml` (`mem_limit`). Para ver o uso contra
+o teto: `docker stats --no-stream`. Quem passa do teto é morto e religado sozinho. Mudou um teto? Só vale
+quando o contêiner é recriado: rode `. ./comum.sh && docker compose up -d` numa hora sem chamada, porque
+o banco e o Nexus reiniciam.
 
 ### 3.7 O túnel do Cloudflare (issue 05)
 
@@ -726,16 +751,17 @@ sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
 - Além do IP público, o Nexus anuncia o IP do PC na rede de casa e o do próprio contêiner
   (`CALL_NEXUS_IPS_LOCAIS`, calculado pelo `comum.sh`). O roteador da Vivo não devolve para dentro
   o que vai ao IP público, então quem está em casa (e os bots do teste) entra por eles.
-- O IP público vem do STUN ao subir e de novo a cada 5 minutos: se o IP de casa mudar, quem entra
+- O IP público vem do STUN ao subir e de novo a cada 10 segundos: se o IP de casa mudar, quem entra
   depois já recebe o novo, sem reiniciar.
-- A sinalização passa pelo server: reiniciar o server (deploy, `atualizar.sh`) derruba a
-  sinalização de quem estiver na voz, e o app entra de novo sozinho.
+- A sinalização passa pelo server: reiniciar o server (deploy, `atualizar.sh`) corta a
+  sinalização de quem estiver na voz. A mídia não passa por ele: do app 0.29.0 em diante, a chamada
+  continua e a sinalização volta sozinha. Os apps mais antigos saem e entram de novo.
 - Os avisos de entrou e saiu vão direto ao server (`/nexus/avisos`), assinados com o segredo: é
   por eles que o Call sabe quem está em cada canal de voz e encerra a chamada privada que esvaziou.
   A cada 30 s o server também pergunta ao Nexus quem está em cada sala (`POST /call`, assinado),
   para corrigir um aviso perdido. Tirar alguém da chamada (moderação, canal apagado) usa a mesma
   rota.
-- Sobe junto o painel da voz (7.5).
+- Sobem junto o painel da voz (7.5) e os logs (7.7).
 
 ### 7.3 Deploy pelo GitHub
 
@@ -750,7 +776,7 @@ roda `nexus.sh atualizar <commit>`:
 
 A imagem no ar fica em `~/call-env/nexus-imagem`, e o `atualizar.sh` do Call a mantém. Antes do
 primeiro deploy, o `nexus.sh ligar` usa a `main`. O server do Call não é reiniciado; quem estiver
-na voz cai por alguns segundos e o app entra de novo sozinho.
+na voz cai por alguns segundos e o app entra de novo sozinho: a mídia vive no próprio Nexus.
 
 À mão, no PC: `~/call/deploy/wsl/nexus.sh atualizar <commit>`.
 
@@ -777,6 +803,7 @@ repassados e pedidos de quadro-chave, e tokens recusados. Atualiza a cada 10 s e
   `CALL_GRAFANA_PORTA` troca a porta.
 - O painel vem do git (`deploy/wsl/painel/grafana/dashboards/nexus.json`): para mudar, edite o
   JSON e suba de novo.
+- Os logs dos contêineres ficam em outro painel do mesmo Grafana (7.7).
 
 **De outro PC da casa:** `http://192.168.15.10:3001`. Antes, no **PowerShell (Admin)**, libere a
 3001 só para a rede de casa, nos dois firewalls (o do WSL espelhado bloqueia tudo que chega). Nunca
@@ -811,9 +838,45 @@ janela, sem a prévia). O codificador vai pela placa de vídeo quando ela tem um
 `$env:CALL_CODIFICADOR = "software"`. A memória do Nexus no servidor de verdade se vê no painel (7.5) ou com
 `docker stats call-nexus-1`.
 
+### 7.7 Os logs (Loki)
+
+No mesmo Grafana: **`http://localhost:3001/d/call-logs`** (de outro PC da casa,
+`http://192.168.15.10:3001/d/call-logs`). O painel **Call — logs** mostra os logs de todos os
+contêineres do compose, com filtro por serviço (`server`, `nexus`, `db`, `cloudflared`...), por
+nível e por texto.
+
+- O **Alloy** lê os logs pelo Docker, o **Loki** os guarda, e o Grafana mostra. Só o Grafana tem
+  porta aberta.
+- **Prazo: 24 horas** (`retention_period` em `painel/loki.yaml`). Passou disso, a busca não acha
+  mais, e o arquivo sai do disco em até cerca de 3 horas. O `docker compose logs` continua como
+  antes, com o limite dele (até 100 MB por serviço, sem prazo).
+- Os logs têm ids de usuário, quem entrou em qual chamada e o IP de login recusado, e o painel não
+  tem login: quem estiver na rede de casa com a 3001 liberada (7.5) consegue ler. Nunca ponha a
+  3001 no túnel nem no roteador.
+- Do deploy (`journalctl -u call-deploy`) e do backup (`journalctl -u call-backup`) os logs ficam
+  no Ubuntu, fora do Loki.
+
+**Ligar pela primeira vez**, no Ubuntu, depois de atualizar o código (3.5 ou 3.8). Dali em diante
+o `atualizar.sh` e o deploy pelo GitHub fazem isto sozinhos:
+
+```bash
+cd ~/call/deploy/wsl && . ./comum.sh && docker compose up -d --force-recreate prometheus loki alloy grafana
+```
+
+**Pelo terminal**, de qualquer PC que abra o Grafana, sem SSH (no PowerShell, use `curl.exe`). As
+últimas 100 linhas do Nexus na última hora:
+
+```bash
+curl -sG http://192.168.15.10:3001/api/datasources/proxy/uid/loki/loki/api/v1/query_range \
+    --data-urlencode 'query={servico="nexus"}' --data-urlencode since=1h --data-urlencode limit=100
+```
+
+Só os erros do server: `query={servico="server"} | detected_level="error"`. Se algo não aparecer:
+`docker compose logs --tail 30 alloy loki`.
+
 ## 8. O CI da main neste PC (runners do GitHub Actions)
 
 Os jobs da `main` do Call e do Nexus podem rodar aqui em vez de nos runners do GitHub: um runner
 no Ubuntu do WSL e outro no Windows, para cada repositório. O passo a passo está em
 [`deploy/runner/LEIA.md`](../runner/LEIA.md). Antes, suba a memória do WSL (seção 2.4): compilar o
-Call pede mais que 4 GB.
+Call pede mais que os 6 GB da seção 2.4.

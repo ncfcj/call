@@ -6,13 +6,16 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Teste de mutação completo toda segunda de manhã (o dos PRs olha só as linhas alteradas).
+  # Toda segunda de manhã, para achar vulnerabilidade nova em dependência que não mudou. A mutação
+  # do workspace inteiro tem o próprio workflow (mutacao-completa.yml).
   schedule:
     - cron: "0 9 * * 1"
   workflow_dispatch:
 
+# Um push novo no PR cancela a CI do anterior. Na main, cada commit termina a sua: sem o ci-ok
+# verde, o deploy e a release dele são recusados.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 permissions:
@@ -122,7 +125,8 @@ jobs:
       - run: cargo deny check advisories bans licenses sources
 
   # Teste de mutação: muda o código de propósito e exige que algum teste falhe.
-  # Em PRs, só nas linhas alteradas; no agendamento semanal, no workspace inteiro.
+  # Só nas linhas alteradas pelo PR; fora de PR, o job passa sem testar nada. O workspace inteiro
+  # roda toda segunda, no mutacao-completa.yml.
   mutation:
     runs-on: ${{ vars.RUNNER_CASA == 'sim' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","casa"]') || 'ubuntu-latest' }}
     timeout-minutes: 90
@@ -165,12 +169,6 @@ jobs:
         run: |
           git diff origin/${{ github.base_ref }}...HEAD > pr.diff
           cargo mutants --workspace --in-diff pr.diff --no-shuffle -j 2 --timeout 300
-      # Só na rodada semanal (ou à mão): a completa passa das 90 min do job, e no push para a main
-      # ela era cancelada e deixava o ci-ok vermelho, o que barra o deploy do servidor. O commit da
-      # main já passou pela mutação das linhas alteradas no PR.
-      - name: Mutação completa
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-        run: cargo mutants --workspace --no-shuffle -j 2 --timeout 300
       - name: Sobreviventes
         if: failure()
         run: |
