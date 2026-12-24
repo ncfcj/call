@@ -199,6 +199,18 @@ Regressão: sem ninguém controlando, nenhum gancho existe e a CPU da tela e do 
   da janela, "Fulano oferece para controlar a tela", também para quem ainda não assiste: Recusar só
   fecha, e Aceitar abre a tela e começa o controle (segundo teste, 22/12).
 
+## Pedido do Nilton (24/12/2026): janelas que não respondem
+
+O PowerShell e o Winhance, abertos como administrador, não respondiam, e nada no app dizia por quê.
+Quando um clique, a rolagem ou uma tecla do convidado vai para uma janela com mais permissão que o
+Call, a faixa troca o texto por "Janela de administrador. Liberar?", com o botão **Liberar**. Ele
+chama a confirmação do Windows e troca o controle em andamento pelo do ajudante, sem encerrar. Se a
+pessoa não confirmar, tudo segue como estava. Quem controla lê o mesmo aviso na imagem, e não alcança
+o botão. O [TeamViewer](https://www.teamviewer.com/en/global/support/knowledge-base/teamviewer-remote/remote-control/request-administrator-permissions-during-active-session/)
+também eleva no meio da sessão. Dispensar a confirmação exigiria o app
+[assinado e em Arquivos de Programas](https://learn.microsoft.com/windows/win32/winauto/uiauto-securityoverview)
+(`uiAccess`) ou um serviço instalado: fora por enquanto.
+
 O UAC e a tela de bloqueio continuam fora: ficam numa área separada do Windows, e quem está no
 computador responde. Para abrir algo como administrador sem o UAC, o convidado usa o Gerenciador de
 Tarefas (Executar nova tarefa, com privilégios de administrador).

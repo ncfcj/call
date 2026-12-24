@@ -71,6 +71,12 @@ Write-Host "   Com ele em foco, aperte Ctrl+Alt+Shift+F11 no host."
 Confirm-Step "cortou, a faixa sumiu e não sobrou um segundo call-desktop.exe no Gerenciador de Tarefas"
 Write-Host "   Ofereça de novo com administrador e recuse o aviso do Windows."
 Confirm-Step "o controle não começou e o Call disse por quê"
+Write-Host "   Abra no host um PowerShell como administrador. Permita o controle SEM incluir programas de administrador e, no convidado, tente minimizar o PowerShell."
+Confirm-Step "a faixa disse 'Janela de administrador. Liberar?', e o convidado viu o aviso mas não conseguiu clicar em Liberar"
+Write-Host "   No host, clique em Liberar e recuse o aviso do Windows."
+Confirm-Step "o aviso do Windows apareceu na frente, a faixa voltou ao normal e o convidado segue mexendo nas janelas comuns"
+Write-Host "   No convidado, tente minimizar o PowerShell de novo. No host, clique em Liberar e confirme."
+Confirm-Step "o controle não acabou, e agora o convidado minimiza o PowerShell"
 
 Write-Host ""
 Write-Host "7. Cortar." -ForegroundColor Cyan

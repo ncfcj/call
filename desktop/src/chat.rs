@@ -6970,8 +6970,9 @@ fn control_dialog(guest: &remote::Person, admin: bool, offering: bool) -> Elemen
                 .label("Incluir programas de administrador")
                 .on_toggle(Msg::ControlAdmin),
             text(
-                "O Windows vai pedir a sua confirmação. Vale só para este controle. Os avisos de \
-                 permissão do próprio Windows continuam sendo respondidos só por você."
+                "Sem isso, janelas como a do Gerenciador de Tarefas não respondem; dá para liberar \
+                 depois, pela faixa. O Windows pede a sua confirmação, que vale só para este \
+                 controle, e os avisos de permissão dele continuam só com você."
             )
             .size(13)
             .color(theme::MUTED),
