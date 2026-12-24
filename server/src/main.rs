@@ -60,19 +60,7 @@ async fn serve() -> anyhow::Result<()> {
     );
     state.client_ip_header = config.client_ip_header.clone();
     state.signup_code = config.signup_code.clone();
-    state.admin_login = config.admin_login.clone();
-    if let Some(login) = &state.admin_login {
-        let known: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE login = $1)")
-                .bind(login)
-                .fetch_one(&state.db)
-                .await?;
-        if !known {
-            // Senão, quem se cadastrasse com esse login viraria o administrador.
-            tracing::warn!("ADMIN_LOGIN não é o login de nenhuma conta: ninguém é administrador");
-            state.admin_login = None;
-        }
-    }
+    state.admin_logins = routes::known_admins(&state.db, &config.admin_logins).await?;
     if state.nexus.is_none() {
         tracing::warn!("sem NEXUS_URL e NEXUS_SEGREDO: o servidor sobe sem chamada de voz");
     }

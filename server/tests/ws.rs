@@ -784,7 +784,7 @@ async fn reading_reaches_only_your_other_devices_and_only_when_it_advances(db: P
 #[sqlx::test(migrations = "../migrations")]
 async fn hello_tells_only_the_admin_that_it_is_the_admin(db: PgPool) {
     let mut state = state(db);
-    state.admin_login = Some("login_ana".into());
+    state.admin_logins = vec!["login_ana".into()];
     let server = serve_app(router(state)).await;
     for (name, admin) in [("ana", Value::from(true)), ("bia", Value::Null)] {
         let u = user(&server, name).await;

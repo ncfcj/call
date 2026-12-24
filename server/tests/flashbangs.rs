@@ -7,6 +7,7 @@ use axum::{
     body::Body,
     http::{Request, StatusCode, header},
 };
+use call_server::routes::known_admins;
 use common::{register, router, state};
 use http_body_util::BodyExt;
 use proto::UserId;
@@ -43,7 +44,7 @@ async fn raw(
 #[sqlx::test(migrations = "../migrations")]
 async fn only_the_admin_throws_and_only_the_target_downloads(db: PgPool) {
     let mut state = state(db);
-    state.admin_login = Some("login_ana".into());
+    state.admin_logins = vec!["login_ana".into()];
     let app = router(state.clone());
     let ((ana, ana_id), (bia, bia_id), (caio, caio_id)) =
         (user(&app, "ana").await, user(&app, "bia").await, user(&app, "caio").await);
@@ -94,4 +95,30 @@ async fn without_admin_login_nobody_throws(db: PgPool) {
     let _open = state.hub.register(id);
     let (status, _) = raw(&app, "POST", &format!("/flashbangs/{id}"), PNG.into(), &ana).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn every_admin_throws_and_a_login_without_account_is_dropped(db: PgPool) {
+    let mut state = state(db.clone());
+    let app = router(state.clone());
+    let ((_, ana_id), _, (caio, _)) =
+        (user(&app, "ana").await, user(&app, "bia").await, user(&app, "caio").await);
+
+    let logins = ["login_ana", "login_bia", "login_futuro"].map(String::from);
+    let admins = known_admins(&db, &logins).await.unwrap();
+    assert_eq!(admins, ["login_ana", "login_bia"], "sem conta, fica de fora");
+
+    state.admin_logins = admins;
+    let app = router(state.clone());
+    let _open = state.hub.register(ana_id);
+    let at_ana = format!("/flashbangs/{ana_id}");
+    // Quem se cadastra depois com o login que sobrou não vira administrador.
+    let (futuro, _) = user(&app, "futuro").await;
+    for token in [&caio, &futuro] {
+        assert_eq!(raw(&app, "POST", &at_ana, PNG.into(), token).await.0, StatusCode::FORBIDDEN);
+    }
+    let login = serde_json::json!({"login": "login_bia", "password": "senha-forte-1"});
+    let bia = common::call(&app, "POST", "/auth/login", Some(login), None, None).await.body;
+    let bia = bia["access_token"].as_str().unwrap();
+    assert_eq!(raw(&app, "POST", &at_ana, PNG.into(), bia).await.0, StatusCode::CREATED);
 }

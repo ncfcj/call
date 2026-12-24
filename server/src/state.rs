@@ -46,8 +46,8 @@ pub struct AppState {
     pub client_ip_header: Option<HeaderName>,
     /// Código exigido para criar conta. Sem ele, o cadastro é aberto.
     pub signup_code: Option<String>,
-    /// O login do administrador do Call. Sem ele, ninguém é.
-    pub admin_login: Option<String>,
+    /// Os logins dos administradores do Call. Vazia, ninguém é.
+    pub admin_logins: Vec<String>,
     /// As imagens das flashbangs esperando o download.
     pub flashbangs: Arc<Flashbangs>,
     /// Prazo das mensagens, para o client avisar até onde vai o histórico.
@@ -83,7 +83,7 @@ impl AppState {
             limits: Arc::default(),
             client_ip_header: None,
             signup_code: None,
-            admin_login: None,
+            admin_logins: Vec::new(),
             flashbangs: Arc::default(),
             message_ttl_days,
         }
