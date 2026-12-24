@@ -39,6 +39,8 @@ mod loopback;
 mod memory;
 #[path = "../src/nexus_screen.rs"]
 mod nexus_screen;
+#[path = "../src/pace.rs"]
+mod pace;
 #[path = "../src/remote.rs"]
 mod remote;
 #[path = "../src/screen.rs"]

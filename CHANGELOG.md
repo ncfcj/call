@@ -7,6 +7,7 @@ existir.
 
 ## 0.29.0
 
+- A tela que você transmite sai no instante em que muda e vai direto da placa de vídeo para o codificador, sem passar pelo processador: menos atraso para quem assiste, menos peso no seu PC e mais nitidez na mesma internet.
 - Quando o servidor do Call reinicia para atualizar, a chamada continua: a voz, a tela e a câmera não param mais.
 
 ## 0.28.1

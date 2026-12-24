@@ -21,6 +21,7 @@ mod mic_test;
 mod moderation;
 mod nexus_screen;
 mod nexus_voice;
+mod pace;
 mod ptt;
 mod remote;
 mod ringtone;
