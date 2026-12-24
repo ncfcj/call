@@ -144,6 +144,10 @@ impl Capture {
     }
 }
 
+/// Quantos blocos de 10 ms da mistura a troca de taxa pede, no máximo, antes de devolver som. Se ela
+/// falhar, sai silêncio, e o aparelho de som não fica preso aqui.
+const MOST_BLOCKS: usize = 4;
+
 /// O lado da saída: a mistura em estéreo, reamostrada para o dispositivo. Num dispositivo mono,
 /// a média dos dois lados; com mais de dois canais, os outros ficam em silêncio.
 pub struct Playback {
@@ -180,7 +184,10 @@ impl Playback {
             return;
         };
         for frame in data.chunks_mut(self.channels.max(1)) {
-            while self.ready.len() < 2 {
+            for _ in 0..MOST_BLOCKS {
+                if self.ready.len() >= 2 {
+                    break;
+                }
                 self.chunk.clear();
                 for _ in 0..480 {
                     let (l, r) = mixer.next_stereo();
