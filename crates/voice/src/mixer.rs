@@ -394,6 +394,7 @@ mod tests {
         let worst = wave.iter().zip(&out).skip(FRAME);
         let worst = worst.map(|(w, o)| (w / 1.6 - o).abs()).fold(0.0, f32::max);
         assert!(worst < 0.02, "a onda mudou de forma: {worst}");
+        assert_eq!(Mixer::default().limit(2.0, 1.0), (1.0, 0.5), "os dois lados abaixam juntos");
         for _ in 0..RATE {
             mixer.limit(0.5, 0.5);
         }
