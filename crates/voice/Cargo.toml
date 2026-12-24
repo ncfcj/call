@@ -11,8 +11,9 @@ publish.workspace = true
 call-core.workspace = true
 log = "0.4"
 nexus-cliente.workspace = true
-# Opus em Rust puro.
-ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
+# Opus em Rust puro. Sem o `spectrograms` a transformada dele é a ingênua, O(n²): 8,3 ms para
+# codificar e 4,9 ms para decodificar um quadro de 20 ms, contra 0,13 e 0,04 com ele (medido em 24/12).
+ruopus = { version = "0.1.2", default-features = false, features = ["std", "spectrograms"] }
 # O cancelamento de eco (AEC3) e a supressão clássica de ruído, em Rust puro (a porta do
 # processamento de áudio do WebRTC), e o RNNoise do modo Avançado.
 sonora = "0.3"
