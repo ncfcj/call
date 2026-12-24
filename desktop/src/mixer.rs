@@ -59,6 +59,11 @@ impl Mixer {
         self.screens.entry(from).or_default().push(samples);
     }
 
+    /// Só o som da tela de `who` continua: você trocou de tela, ou parou de assistir.
+    pub fn only_screen(&mut self, who: Option<ParticipanteId>) {
+        self.screens.retain(|id, _| Some(*id) == who);
+    }
+
     /// `who` saiu da sala.
     pub fn remove(&mut self, who: ParticipanteId) {
         self.voices.remove(&who);
@@ -195,6 +200,11 @@ mod tests {
         mixer.push(ParticipanteId(2), &[0.2; PREFILL]);
         assert_eq!(mixer.next_stereo(), (0.5, 0.5));
         mixer.remove(ParticipanteId(2));
+        mixer.screen_gains.insert(ID, 0.5);
+        mixer.only_screen(Some(ID));
+        assert_eq!(mixer.next_stereo(), (0.5, 0.3), "a mesma tela segue");
+        mixer.only_screen(None);
+        assert_eq!(mixer.next_stereo(), (0.4, 0.4), "parou de assistir");
         mixer.remove(ID);
         assert_eq!(mixer.next_stereo(), (0.0, 0.0), "saiu da sala");
     }

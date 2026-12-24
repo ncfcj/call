@@ -233,7 +233,7 @@ impl Room {
                 Watcher::start(who, client.espectador(), client.relogio())
             });
             if let Ok(mut mixer) = self.shared.mixer.lock() {
-                mixer.screen.retain(|id, _| Some(*id) == who);
+                mixer.only_screen(who);
             }
         }
         watcher.as_ref().map(Watcher::tap)
