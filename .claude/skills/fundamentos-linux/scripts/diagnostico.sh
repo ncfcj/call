@@ -54,11 +54,13 @@ echo "  processos parados em E/S (estado D):"
 ps -eo state,pid,wchan:24,comm | awk '$1 ~ /^D/ {print "  " $0; n++} END {if (!n) print "  nenhum"}'
 
 titulo "Disco"
+# Montagem só de leitura (como as do próprio WSL) vem cheia de fábrica: não merece alerta.
+so_leitura=$(awk '$4 ~ /^ro(,|$)/ {print $2}' /proc/mounts | paste -sd '|')
 timeout 10 df -hT -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null
 timeout 10 df -P -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null |
-    awk 'NR>1 && $5+0 >= 80 {print "  [!] " $6 " com " $5 " em uso"}'
+    awk -v ro="|$so_leitura|" 'NR>1 && $5+0 >= 80 && !index(ro, "|" $6 "|") {print "  [!] " $6 " com " $5 " em uso"}'
 timeout 10 df -Pi -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null |
-    awk 'NR>1 && $5+0 >= 80 {print "  [!] " $6 " com " $5 " dos inodes em uso"}'
+    awk -v ro="|$so_leitura|" 'NR>1 && $5+0 >= 80 && !index(ro, "|" $6 "|") {print "  [!] " $6 " com " $5 " dos inodes em uso"}'
 
 titulo "Mortes por falta de memória, por grupo ainda vivo"
 achou=nao
