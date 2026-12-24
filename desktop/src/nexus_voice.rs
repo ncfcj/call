@@ -12,8 +12,9 @@
 //! `ruopus`, a troca de taxa é o `rubato` (FFT) e a sala é o `nexus-cliente`:
 //! - captura: mono, em 48 kHz, em quadros do tamanho do pacote; a porta do limiar e o mute
 //!   decidem o que passa; uma thread codifica e manda;
-//! - recepção: cada pessoa tem a sua fila (60 ms antes de começar a tocar); a saída soma as
-//!   filas, com o volume de cada um, e converte para a taxa do dispositivo.
+//! - recepção: cada pessoa tem a sua fila, que espera de 40 a 160 ms antes de tocar, conforme a
+//!   rede dela ([`Arrivals`]); a saída soma as filas, com o volume de cada um, e converte para a
+//!   taxa do dispositivo.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
@@ -76,11 +77,31 @@ const BACKUP_BITRATE: u32 = 64_000;
 /// A cópia em SILK ou híbrido não serve depois de um CELT: o decodificador troca de modo no meio
 /// e o quadro recuperado sai ruim. O PESQ-WB só olha até 8 kHz; acima disso, só o CELT em banda
 /// cheia guarda os agudos.
+///
+/// Refeito em 24/12 com o ViSQOL (de 1 a 5, banda cheia), que tomou o lugar do PESQ, em duas falas e
+/// duas músicas, até 20% de perda: 128 + 64 continua a melhor, empatada com 144 + 48. Sem a cópia, a
+/// fala cai de 4,50 para 4,30 com 5% de perda, e de 4,25 para 3,50 com 20%.
 const MAX_PACKET: usize = 4 + bytes(MAIN_BITRATE) + bytes(BACKUP_BITRATE);
 /// Até quantos quadros perdidos seguidos inventar (a ocultação do Opus); mais que isso, silêncio.
 const MAX_CONCEAL: u64 = 5;
-/// Quanto juntar de alguém antes de começar a tocar: segura a variação de chegada da rede.
+/// Quanto juntar do som da tela antes de começar a tocar: segura a variação de chegada da rede.
 const PREFILL: usize = FRAME * 3;
+/// O menos e o mais que a voz de alguém junta antes de tocar; entre os dois, a rede decide.
+///
+/// Medido em 24/12 numa rede simulada (20 min de fala com pausas em cada uma), contra os 60 ms fixos
+/// de antes. As falhas são por minuto de fala, e o atraso é a média do que a fila acrescenta:
+///
+/// | rede                        | 60 ms fixos      | de 40 a 160 ms     |
+/// |-----------------------------|------------------|--------------------|
+/// | cabo                        | 0 falha, 50 ms   | 0 falha, 30 ms     |
+/// | Wi-Fi bom                   | 1,1 falha, 50 ms | 0,7 falha, 58 ms   |
+/// | 4G, engasgos de 40 a 120 ms | 21 falhas, 78 ms | 1,4 falha, 134 ms  |
+/// | Wi-Fi ruim, de 60 a 180 ms  | 16 falhas, 88 ms | 4,1 falhas, 153 ms |
+const VOICE_PREFILL: (usize, usize) = (FRAME * 2, FRAME * 8);
+/// Por quanto tempo um atraso conta para a espera da voz.
+const LATE_MEMORY: Duration = Duration::from_secs(20);
+/// Até quando um pacote que chega na hora mostra que os anteriores se atrasaram.
+const LATE_WINDOW: Duration = Duration::from_secs(1);
 /// Mais que isso na fila de alguém, o mais velho sai (a voz atrasou demais).
 const MAX_QUEUE: usize = FRAME * 15;
 /// De quanto em quanto tempo de som ver se a fila de alguém tem mais do que precisa. Depois de um
@@ -642,7 +663,7 @@ async fn run(
                     loud.insert(de, Instant::now());
                 }
                 if let Ok(mut mixer) = shared.mixer.lock() {
-                    mixer.push(de, &samples);
+                    mixer.push(de, &samples, tempo, Instant::now());
                 }
             }
             Aviso::Publicou { de, publicacao } => {
@@ -777,8 +798,8 @@ fn who_speaks(
 /// As filas de cada um, somadas na saída.
 #[derive(Default)]
 struct Mixer {
-    /// A voz de cada um (mono).
-    queues: HashMap<ParticipanteId, Queue<1>>,
+    /// A voz de cada um (mono), e como ela chega.
+    queues: HashMap<ParticipanteId, (Queue<1>, Arrivals)>,
     /// O volume da voz de cada um; quem não está aqui, 1.0.
     gains: HashMap<ParticipanteId, f32>,
     /// O som da tela assistida (estéreo), com volume próprio.
@@ -788,11 +809,52 @@ struct Mixer {
     cut: f32,
 }
 
+/// O quanto a voz de alguém chega fora de hora, para saber quanto juntar antes de tocar.
+///
+/// O relógio da voz não anda no silêncio: uma pausa e um engasgo da rede começam iguais, com a
+/// chegada se afastando do relógio. Só no engasgo ela volta, com os pacotes seguintes chegando na
+/// hora. O atraso de um pacote é o quanto ela voltou depois dele.
+struct Arrivals {
+    start: Instant,
+    /// A chegada menos o relógio da voz, em amostras, no último [`LATE_WINDOW`].
+    recent: VecDeque<(Instant, i64)>,
+    /// Os atrasos dos últimos [`LATE_MEMORY`], em amostras.
+    late: VecDeque<(Instant, i64)>,
+}
+
+impl Arrivals {
+    fn new(start: Instant) -> Self {
+        Self { start, recent: VecDeque::new(), late: VecDeque::new() }
+    }
+
+    /// Chegou o som que começa em `tempo`; devolve quanto juntar antes de tocar.
+    fn arrived(&mut self, tempo: u64, now: Instant) -> usize {
+        let forget = |list: &mut VecDeque<(Instant, i64)>, after: Duration| {
+            while list.front().is_some_and(|(at, _)| now.duration_since(*at) > after) {
+                list.pop_front();
+            }
+        };
+        forget(&mut self.recent, LATE_WINDOW);
+        forget(&mut self.late, LATE_MEMORY);
+        let elapsed = now.duration_since(self.start).as_micros() * u128::from(RATE) / 1_000_000;
+        let lag = i64::try_from(elapsed).unwrap_or(i64::MAX).saturating_sub_unsigned(tempo);
+        let late = self.recent.iter().map(|(_, before)| before.saturating_sub(lag)).max();
+        self.recent.push_back((now, lag));
+        if let Some(late) = late.filter(|late| *late > 0) {
+            self.late.push_back((now, late));
+        }
+        let worst = self.late.iter().map(|(_, late)| *late).max().unwrap_or(0);
+        let worst = usize::try_from(worst).unwrap_or(0).min(VOICE_PREFILL.1);
+        (FRAME + worst.next_multiple_of(FRAME)).clamp(VOICE_PREFILL.0, VOICE_PREFILL.1)
+    }
+}
+
 /// O som de alguém esperando a vez de tocar, em `N` canais intercalados.
-#[derive(Default)]
 struct Queue<const N: usize> {
     samples: VecDeque<f32>,
-    /// Juntou o [`PREFILL`] e está tocando; esvaziou, junta de novo.
+    /// Quanto juntar antes de tocar.
+    prefill: usize,
+    /// Juntou o `prefill` e está tocando; esvaziou, junta de novo.
     playing: bool,
     /// Quanto chegou desde a última olhada na sobra, e o menos que a fila teve nesse tempo.
     arrived: usize,
@@ -800,13 +862,17 @@ struct Queue<const N: usize> {
 }
 
 impl<const N: usize> Queue<N> {
+    fn new(prefill: usize) -> Self {
+        Self { samples: VecDeque::new(), prefill, playing: false, arrived: 0, floor: 0 }
+    }
+
     fn push(&mut self, samples: &[f32]) {
         self.floor = self.floor.min(self.samples.len() / N);
         self.samples.extend(samples);
         self.arrived += samples.len() / N;
         if self.arrived >= SPARE_CHECK {
-            // O normal é restar o `PREFILL` menos o quadro que acabou de chegar.
-            let spare = self.floor.saturating_sub(PREFILL - FRAME);
+            // O normal é restar o `prefill` menos o quadro que acabou de chegar.
+            let spare = self.floor.saturating_sub(self.prefill - FRAME);
             if spare >= FRAME {
                 self.shorten(spare);
             }
@@ -843,7 +909,7 @@ impl<const N: usize> Queue<N> {
     /// A próxima amostra de cada canal; `None` enquanto junta o começo.
     fn next(&mut self) -> Option<[f32; N]> {
         if !self.playing {
-            if self.samples.len() < PREFILL * N {
+            if self.samples.len() < self.prefill * N {
                 return None;
             }
             self.playing = true;
@@ -858,19 +924,36 @@ impl<const N: usize> Queue<N> {
 }
 
 impl Mixer {
-    fn push(&mut self, from: ParticipanteId, samples: &[f32]) {
-        self.queues.entry(from).or_default().push(samples);
+    /// A voz de `from` que chegou `now`, de um pacote no horário `tempo` do relógio dela.
+    fn push(&mut self, from: ParticipanteId, samples: &[f32], tempo: u64, now: Instant) {
+        let (queue, arrivals) = self
+            .queues
+            .entry(from)
+            .or_insert_with(|| (Queue::new(VOICE_PREFILL.0), Arrivals::new(now)));
+        // Os quadros recuperados deviam ter chegado antes do pacote que os trouxe.
+        let recovered = samples.len().saturating_sub(FRAME) as u64;
+        let prefill = arrivals.arrived(tempo.saturating_sub(recovered), now);
+        if prefill != queue.prefill {
+            log::info!(
+                "voz nova: a voz de {} espera {} ms",
+                from.0,
+                prefill * 1000 / RATE as usize
+            );
+            queue.prefill = prefill;
+        }
+        queue.push(samples);
     }
 
-    /// O som da tela de `from` (estéreo intercalado), com as mesmas regras da voz.
+    /// O som da tela de `from` (estéreo intercalado). A espera dele é fixa: ele acompanha a imagem,
+    /// que mostra sempre o quadro mais novo.
     fn push_screen(&mut self, from: ParticipanteId, samples: &[f32]) {
-        self.screen.entry(from).or_default().push(samples);
+        self.screen.entry(from).or_insert_with(|| Queue::new(PREFILL)).push(samples);
     }
 
     /// O próximo par (esquerda, direita) da mistura: a voz no meio e o som da tela em estéreo.
     fn next_stereo(&mut self) -> (f32, f32) {
         let (mut left, mut right) = (0.0, 0.0);
-        for (id, queue) in &mut self.queues {
+        for (id, (queue, _)) in &mut self.queues {
             if let Some([voice]) = queue.next() {
                 let voice = voice * self.gains.get(id).copied().unwrap_or(1.0);
                 left += voice;
@@ -1459,19 +1542,77 @@ mod tests {
     }
 
     #[test]
-    fn a_voice_waits_60_ms_then_plays_and_waits_again_when_it_runs_dry() {
-        let id = ParticipanteId(1);
+    fn a_voice_waits_40_ms_then_plays_and_waits_again_when_it_runs_dry() {
+        let (id, now) = (ParticipanteId(1), Instant::now());
         let mut mixer = Mixer::default();
-        mixer.push(id, &[0.1; FRAME * 2]);
-        assert!(next(&mut mixer).abs() < f32::EPSILON, "40 ms ainda não toca");
-        mixer.push(id, &[0.1; FRAME]);
-        assert!((next(&mut mixer) - 0.1).abs() < 1e-6, "com 60 ms, toca");
-        for _ in 1..PREFILL {
+        mixer.push(id, &[0.1; FRAME], 0, now);
+        assert!(next(&mut mixer).abs() < f32::EPSILON, "20 ms ainda não toca");
+        mixer.push(id, &[0.1; FRAME], 960, now + PACKET);
+        assert!((next(&mut mixer) - 0.1).abs() < 1e-6, "com 40 ms, toca");
+        for _ in 1..FRAME * 2 {
             next(&mut mixer);
         }
         assert!(next(&mut mixer).abs() < f32::EPSILON, "esvaziou: silêncio");
-        mixer.push(id, &[0.1; FRAME]);
+        mixer.push(id, &[0.1; FRAME], 1920, now + PACKET * 2);
         assert!(next(&mut mixer).abs() < f32::EPSILON, "e junta de novo antes de tocar");
+    }
+
+    /// Um pacote de voz.
+    const PACKET: Duration = Duration::from_millis(20);
+
+    /// Quanto juntar da voz, em ms, depois de `packets` pacotes que chegam na hora.
+    fn on_time(arrivals: &mut Arrivals, tempo: &mut u64, now: &mut Instant, packets: u32) -> usize {
+        let mut prefill = 0;
+        for _ in 0..packets {
+            *now += PACKET;
+            prefill = arrivals.arrived(*tempo, *now);
+            *tempo += FRAME as u64;
+        }
+        prefill * 1000 / RATE as usize
+    }
+
+    #[test]
+    fn the_voice_waits_more_only_while_the_network_chokes() {
+        let mut now = Instant::now();
+        let (mut arrivals, mut tempo) = (Arrivals::new(now), 0);
+        assert_eq!(on_time(&mut arrivals, &mut tempo, &mut now, 50), 40);
+        // 90 ms sem chegar nada, e os quatro que faltavam de uma vez.
+        now += Duration::from_millis(90);
+        for _ in 0..4 {
+            arrivals.arrived(tempo, now);
+            tempo += FRAME as u64;
+        }
+        now -= Duration::from_millis(10);
+        assert_eq!(on_time(&mut arrivals, &mut tempo, &mut now, 1), 100, "cobre o engasgo");
+        assert_eq!(on_time(&mut arrivals, &mut tempo, &mut now, 900), 100, "e lembra dele");
+        assert_eq!(on_time(&mut arrivals, &mut tempo, &mut now, 200), 40, "20 s depois, esquece");
+    }
+
+    #[test]
+    fn a_pause_in_the_speech_is_not_a_late_packet() {
+        let mut now = Instant::now();
+        let (mut arrivals, mut tempo) = (Arrivals::new(now), 0);
+        for pause in [30, 100, 300, 700, 5000] {
+            assert_eq!(on_time(&mut arrivals, &mut tempo, &mut now, 50), 40, "antes de {pause}");
+            now += Duration::from_millis(pause);
+        }
+        assert_eq!(on_time(&mut arrivals, &mut tempo, &mut now, 50), 40);
+    }
+
+    #[test]
+    fn a_frame_recovered_from_the_next_packet_counts_as_late() {
+        let (id, start) = (ParticipanteId(1), Instant::now());
+        let mut mixer = Mixer::default();
+        let mut push = |packet: u32, frames: usize| {
+            let samples = vec![0.1; FRAME * frames];
+            // O segundo chega 5 ms depois da hora, com o que faltava.
+            let late = Duration::from_millis(if frames > 1 { 5 } else { 0 });
+            mixer.push(id, &samples, u64::from(packet) * 960, start + PACKET * packet + late);
+            mixer.queues[&id].0.prefill
+        };
+        assert_eq!(push(0, 1), FRAME * 2);
+        push(2, 2);
+        assert_eq!(push(3, 1), FRAME * 3);
     }
 
     #[test]
@@ -1479,8 +1620,8 @@ mod tests {
         let (a, b) = (ParticipanteId(1), ParticipanteId(2));
         let mut mixer = Mixer::default();
         mixer.gains.insert(b, 0.5);
-        mixer.push(a, &[0.2; PREFILL]);
-        mixer.push(b, &[0.2; PREFILL]);
+        mixer.push(a, &[0.2; PREFILL], 0, Instant::now());
+        mixer.push(b, &[0.2; PREFILL], 0, Instant::now());
         assert!((next(&mut mixer) - 0.3).abs() < 1e-6);
     }
 
@@ -1618,7 +1759,7 @@ mod tests {
         let mut mixer = Mixer::default();
         mixer.gains.insert(id, 0.0);
         mixer.screen_gains.insert(id, 0.5);
-        mixer.push(id, &[0.4; PREFILL]);
+        mixer.push(id, &[0.4; PREFILL], 0, Instant::now());
         // Esquerda 0,2 e direita -0,2: o estéreo não vira mono no caminho.
         let stereo: Vec<f32> = (0..PREFILL).flat_map(|_| [0.2, -0.2]).collect();
         mixer.push_screen(id, &stereo);
@@ -1732,9 +1873,9 @@ mod tests {
     fn a_late_voice_drops_the_oldest() {
         let id = ParticipanteId(1);
         let mut mixer = Mixer::default();
-        mixer.push(id, &vec![0.1; MAX_QUEUE]);
-        mixer.push(id, &[0.2; FRAME]);
-        let queue = &mixer.queues[&id];
+        mixer.push(id, &vec![0.1; MAX_QUEUE], 0, Instant::now());
+        mixer.push(id, &[0.2; FRAME], 960, Instant::now());
+        let queue = &mixer.queues[&id].0;
         assert_eq!(queue.samples.len(), MAX_QUEUE);
         assert!((queue.samples.back().unwrap() - 0.2).abs() < f32::EPSILON);
     }
