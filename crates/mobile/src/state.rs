@@ -210,10 +210,13 @@ impl State {
                     caller.display_name
                 ))];
             }
-            // As chamadas entram na etapa 2. O servidor recusar um evento não muda a tela.
+            // As chamadas e o quadro de áudios entram na etapa 2. O servidor recusar um evento não
+            // muda a tela.
             ServerEvent::CallAccepted { .. }
             | ServerEvent::CallEnded { .. }
             | ServerEvent::Flashbang { .. }
+            | ServerEvent::SoundPlay { .. }
+            | ServerEvent::GuildSoundsUpdate { .. }
             | ServerEvent::HeartbeatAck
             | ServerEvent::Error { .. } => {}
         }

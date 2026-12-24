@@ -13,6 +13,7 @@ pub mod health;
 pub mod ids;
 pub mod message;
 pub mod sound;
+pub mod soundboard;
 pub mod voice;
 pub mod ws;
 
@@ -32,5 +33,6 @@ pub use message::{
     CreateMessageRequest, MarkReadRequest, Message, MessageKind, MessagesQuery, ReadState,
 };
 pub use sound::{MySound, MySounds, SoundKind, UserSounds};
+pub use soundboard::{GuildSound, RenameSoundRequest};
 pub use voice::{VoiceState, VoiceTokenResponse};
 pub use ws::{ClientEvent, PresenceStatus, ServerEvent, WsQuery, WsTicketResponse};

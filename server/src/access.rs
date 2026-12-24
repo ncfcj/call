@@ -66,6 +66,17 @@ impl GuildAccess {
         }
     }
 
+    /// Renomeia e apaga um som do quadro de áudios quem o adicionou, o dono e, com o interruptor
+    /// ligado, os moderadores.
+    pub fn require_sound_manager(&self, created_by: Option<UserId>) -> AppResult<()> {
+        let moderator = self.role == Role::Moderator && self.moderation.manage_sounds;
+        if self.is_owner() || moderator || created_by == Some(self.user_id) {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden("só quem adicionou o som ou quem modera pode mudá-lo"))
+        }
+    }
+
     /// Quem pode fazer o quê, num lugar só. Ninguém age sobre si mesmo nem sobre o dono; o dono
     /// age sobre todos os outros; um moderador age só sobre membros comuns (ou o cargo de
     /// membro), e só se o dono ligou o interruptor daquela ação.
@@ -143,12 +154,13 @@ struct AccessRow {
     mods_can_timeout: bool,
     mods_can_remove_from_voice: bool,
     mods_can_restrict_channels: bool,
+    mods_can_manage_sounds: bool,
     timeout_until: Option<DateTime<Utc>>,
 }
 
 /// O `SELECT` dessas colunas nas consultas de acesso (`g` é `guilds`, `m` é `guild_members`).
 const ACCESS_COLUMNS: &str = "g.owner_id, m.role, g.mods_can_kick, g.mods_can_timeout, \
-     g.mods_can_remove_from_voice, g.mods_can_restrict_channels, \
+     g.mods_can_remove_from_voice, g.mods_can_restrict_channels, g.mods_can_manage_sounds, \
      CASE WHEN m.timeout_until > now() THEN m.timeout_until END AS timeout_until";
 
 impl AccessRow {
@@ -165,6 +177,7 @@ impl AccessRow {
                 timeout: self.mods_can_timeout,
                 remove_from_voice: self.mods_can_remove_from_voice,
                 restrict_channels: self.mods_can_restrict_channels,
+                manage_sounds: self.mods_can_manage_sounds,
             },
             timeout_until: self.timeout_until,
         })
@@ -381,8 +394,13 @@ mod tests {
     const ACTIONS: [Action; 4] =
         [Action::Kick, Action::Timeout, Action::RemoveFromVoice, Action::RestrictChannels];
 
-    const ALL: Moderation =
-        Moderation { kick: true, timeout: true, remove_from_voice: true, restrict_channels: true };
+    const ALL: Moderation = Moderation {
+        kick: true,
+        timeout: true,
+        remove_from_voice: true,
+        restrict_channels: true,
+        manage_sounds: true,
+    };
 
     /// Só o interruptor de `action` ligado.
     fn only(action: Action) -> Moderation {
@@ -391,6 +409,7 @@ mod tests {
             timeout: action == Action::Timeout,
             remove_from_voice: action == Action::RemoveFromVoice,
             restrict_channels: action == Action::RestrictChannels,
+            manage_sounds: false,
         }
     }
 

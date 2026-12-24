@@ -127,7 +127,7 @@ pub fn prepare(path: &Path) -> Result<Vec<u8>, String> {
         return Err(format!("o áudio tem {secs:.1} s, e o limite é {MAX_SECS} s"));
     }
     let pcm = to_pcm(&clip);
-    sound::check_pcm(&pcm)?;
+    sound::check_pcm(&pcm, MAX_BYTES)?;
     Ok(pcm)
 }
 

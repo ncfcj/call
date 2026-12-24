@@ -2901,6 +2901,8 @@ impl Chat {
                 return self
                     .call(move |api| async move { api.flashbang(id).await }, Msg::FlashFetched);
             }
+            // O quadro de áudios ainda não tem tela (etapa 2 da spec sons-do-servidor).
+            ServerEvent::SoundPlay { .. } | ServerEvent::GuildSoundsUpdate { .. } => {}
             ServerEvent::CallRing { channel_id, caller } => {
                 return self.on_ring(channel_id, caller);
             }

@@ -556,8 +556,11 @@ impl Store {
             ServerEvent::Error { message, .. } => {
                 leptos::logging::warn!("WS recusou um evento: {message}");
             }
-            // A web está congelada: não toca nem atende a chamada privada, nem mostra a flashbang.
+            // A web está congelada: não toca nem atende a chamada privada, nem mostra a flashbang nem
+            // o quadro de áudios.
             ServerEvent::Flashbang { .. }
+            | ServerEvent::SoundPlay { .. }
+            | ServerEvent::GuildSoundsUpdate { .. }
             | ServerEvent::CallRing { .. }
             | ServerEvent::CallAccepted { .. }
             | ServerEvent::CallEnded { .. } => {}

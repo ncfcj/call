@@ -9,7 +9,7 @@ use axum::{
 };
 use proto::{
     MySound, MySounds, SoundId, SoundKind, UserId, UserSounds,
-    sound::{check_pcm, clean_name, samples},
+    sound::{MAX_BYTES, check_pcm, clean_name, samples},
 };
 use serde::Deserialize;
 use sqlx::PgPool;
@@ -98,7 +98,7 @@ pub async fn upload(
 ) -> AppResult<Json<MySounds>> {
     let kind = kind(&raw)?;
     state.limits.user_sound.check(user)?;
-    check_pcm(&body).map_err(AppError::Validation)?;
+    check_pcm(&body, MAX_BYTES).map_err(AppError::Validation)?;
     sqlx::query(
         "INSERT INTO user_sounds (id, user_id, kind, name, pcm) VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (user_id, kind)
@@ -147,7 +147,11 @@ pub async fn get(
     .bind(user.0)
     .fetch_optional(&state.db)
     .await?;
-    let pcm = pcm.ok_or(AppError::NotFound)?;
+    Ok(pcm_response(pcm.ok_or(AppError::NotFound)?))
+}
+
+/// O PCM de um som, que nunca muda para o mesmo id.
+pub(super) fn pcm_response(pcm: Vec<u8>) -> Response {
     let headers = [
         (header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")),
         (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
@@ -159,11 +163,11 @@ pub async fn get(
             HeaderValue::from_static("same-origin"),
         ),
     ];
-    Ok((headers, pcm).into_response())
+    (headers, pcm).into_response()
 }
 
 /// Leva o pico a [`PEAK`] e limita a energia a [`MAX_RMS`].
-fn normalize(pcm: &[u8]) -> Vec<u8> {
+pub(super) fn normalize(pcm: &[u8]) -> Vec<u8> {
     let values: Vec<f32> = samples(pcm).map(f32::from).collect();
     let peak = values.iter().fold(0.0_f32, |m, v| m.max(v.abs())).max(1.0);
     #[allow(clippy::cast_precision_loss)] // até 72 mil amostras

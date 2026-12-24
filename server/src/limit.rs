@@ -72,6 +72,10 @@ pub struct Limits {
     pub friend_request: RateLimit<UserId>,
     /// Trocar o som de entrada ou de saída: 10 por hora.
     pub user_sound: RateLimit<UserId>,
+    /// Adicionar um som ao quadro de áudios: 10 por hora.
+    pub guild_sound: RateLimit<UserId>,
+    /// Tocar um som do quadro: um a cada 3 s.
+    pub sound_play: RateLimit<UserId>,
     /// Flashbangs em cada pessoa (a chave é quem recebe): uma a cada 20 s.
     pub flashbang: RateLimit<UserId>,
 }
@@ -90,6 +94,8 @@ impl Default for Limits {
             ws_event: RateLimit::new(60, Duration::from_millis(250)),
             friend_request: RateLimit::new(10, secs(30)),
             user_sound: RateLimit::new(10, secs(360)),
+            guild_sound: RateLimit::new(10, secs(360)),
+            sound_play: RateLimit::new(1, secs(3)),
             flashbang: RateLimit::new(1, secs(20)),
         }
     }
