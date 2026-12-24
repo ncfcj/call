@@ -1,5 +1,6 @@
 package br.com.callserver.app
 
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,6 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.call_mobile.CallApp
 import uniffi.call_mobile.Connection
@@ -33,7 +35,8 @@ class ScreensTest {
     @get:Rule
     val ui = createAndroidComposeRule<ComponentActivity>()
     private val app = FakeApp()
-    private val store by lazy { Store(testVault()) { _, _ -> app } }
+    private var updater: Updater? = null
+    private val store by lazy { Store(testVault(), updater) { _, _ -> app } }
 
     private fun start() = ui.setContent { CallUi(store) }
 
@@ -54,6 +57,12 @@ class ScreensTest {
         ui.waitForIdle()
     }
 
+    /** Espera algo que vem de outra thread e volta pela da tela. */
+    private fun until(ready: () -> Boolean) = ui.waitUntil(10_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        ready()
+    }
+
     private fun back() {
         ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         ui.waitForIdle()
@@ -71,6 +80,46 @@ class ScreensTest {
         ui.onNodeWithText("Login ou senha incorretos").assertIsDisplayed()
         assertEquals(listOf("entrar nilo segredo123"), app.did)
         ui.onNodeWithText("nilo").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a versao nova aparece com as novidades e se instala com um toque`() {
+        val installer = FakeInstaller()
+        FakeReleases().use { releases ->
+            releases.publish(6)
+            val dir = ui.activity.cacheDir
+            updater = Updater(releases.url("/android.json"), 5, dir, installer)
+            start()
+            tap("Você")
+            tap("Procurar")
+            until { updater?.state?.value is Update.Available }
+            ui.onNodeWithText("há uma mais nova", substring = true).assertIsDisplayed()
+            tap("Ver")
+            ui.onNodeWithText("• dois").assertIsDisplayed()
+            tap("Atualizar")
+            until { installer.installed.isNotEmpty() }
+            assertEquals(listOf("apk 6"), installer.installed)
+            ui.onNodeWithText("Instalando", substring = true).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `quem esta fora da conta tambem ve a versao nova`() {
+        app.stageNow = Stage.ENTRANCE
+        FakeReleases().use { releases ->
+            releases.publish(6)
+            val dir = ui.activity.cacheDir
+            val ready = Updater(releases.url("/android.json"), 5, dir, FakeInstaller(false))
+            updater = ready
+            start()
+            ready.front()
+            until { ready.state.value is Update.Available }
+            tap("Ver")
+            tap("Atualizar")
+            ui.onNodeWithText("Permitir desta fonte", substring = true).assertIsDisplayed()
+            tap("Agora não")
+            tap("Ver")
+        }
     }
 
     @Test

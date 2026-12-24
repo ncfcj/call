@@ -39,7 +39,7 @@ fun ConversationsScreen(store: Store, nav: Nav, home: Home) {
         actions = {
             GlyphButton(R.drawable.ic_add_person, "Adicionar amigo") { nav.addFriend() }
         },
-        bottomBar = { TabBar(nav, home) },
+        bottomBar = { TabBar(store, nav, home) },
     ) { padding ->
         Column(Modifier.padding(padding)) {
             ConnectionBar(home.connection, store.app::networkChanged)

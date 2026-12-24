@@ -340,9 +340,16 @@ app lembra disso antes de começar.
 
 ## Instalar e atualizar
 
-- **APK na release do GitHub**, assinado, junto do instalador do Windows e com a mesma versão.
-- **Atualização:** o app confere a release nova, baixa e abre o instalador do Android. A pessoa
-  confirma; o Android não deixa ser silencioso como no Windows. Nunca durante uma chamada.
+- **Release própria, separada da do Windows** (decidido em 23/12/2026): versão em
+  `android/gradle.properties`, novidades em `android/CHANGELOG.md` e o workflow
+  `release-android.yml`. As releases do Android nunca são a "latest" do GitHub, porque é nela que o
+  app do Windows se atualiza.
+- **Atualização** (adiantada da etapa 6, feita em 23/12/2026): o app confere a release nova ao abrir
+  e a cada 6 h, mostra as novidades, baixa e instala. Na primeira vez a pessoa deixa o Call instalar
+  apps. Do Android 12 em diante, o app pede para pular a pergunta seguinte, e o Android decide. Nunca
+  durante uma chamada (a conferir na etapa 2).
+- **Num Samsung**, o Bloqueador automático impede instalar e atualizar por fora da loja; é preciso
+  desligá-lo.
 - **Identificador:** `br.com.callserver.app`, do domínio que já é seu (aprovado em 22/12). **Não dá
   para trocar depois.**
 - **A chave de assinatura não pode se perder:** sem ela, ninguém atualiza, só desinstalando. Fica

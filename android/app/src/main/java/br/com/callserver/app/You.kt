@@ -27,7 +27,7 @@ import uniffi.call_mobile.Home
 @Composable
 fun YouScreen(store: Store, nav: Nav, home: Home) {
     var leaving by remember { mutableStateOf(false) }
-    Screen({ Title("Você") }, bottomBar = { TabBar(nav, home) }) { padding ->
+    Screen({ Title("Você") }, bottomBar = { TabBar(store, nav, home) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
             ConnectionBar(home.connection, store.app::networkChanged)
             Row(
@@ -42,7 +42,7 @@ fun YouScreen(store: Store, nav: Nav, home: Home) {
                 }
             }
             HorizontalDivider()
-            Line("Versão", subtitle = BuildConfig.VERSION_NAME)
+            VersionLine(store.updater)
             Line(
                 "Chamadas e avisos",
                 subtitle = "Chegam nas próximas versões do app",

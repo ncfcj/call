@@ -2,7 +2,9 @@ package br.com.callserver.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Badge
@@ -97,8 +99,8 @@ fun CallUi(store: Store) = CallTheme {
     Surface(Modifier.fillMaxSize(), color = Colors.background) {
         Box {
             when (stage) {
-                Stage.ENTRANCE -> EntranceScreen(store)
-                Stage.OPENING -> OpeningScreen(store)
+                Stage.ENTRANCE -> Outside(store) { EntranceScreen(store) }
+                Stage.OPENING -> Outside(store) { OpeningScreen(store) }
                 Stage.HOME -> HomeScreens(store)
             }
             // Acima das abas e da caixa de mensagem.
@@ -109,6 +111,13 @@ fun CallUi(store: Store) = CallTheme {
             )
         }
     }
+}
+
+/** Fora da conta não há abas, mas a versão nova pode ser justo a que conserta a entrada. */
+@Composable
+private fun Outside(store: Store, screen: @Composable () -> Unit) = Column {
+    Box(Modifier.weight(1f)) { screen() }
+    store.updater?.let { UpdateBar(it, Modifier.navigationBarsPadding()) }
 }
 
 @Composable
@@ -141,7 +150,13 @@ private fun TabScreen(store: Store, nav: Nav, home: Home) = when (nav.tab) {
 }
 
 @Composable
-fun TabBar(nav: Nav, home: Home) = NavigationBar(containerColor = Colors.bar) {
+fun TabBar(store: Store, nav: Nav, home: Home) = Column {
+    store.updater?.let { UpdateBar(it) }
+    Tabs(nav, home)
+}
+
+@Composable
+private fun Tabs(nav: Nav, home: Home) = NavigationBar(containerColor = Colors.bar) {
     for (tab in Tab.entries) {
         NavigationBarItem(
             nav.tab == tab,

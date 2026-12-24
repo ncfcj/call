@@ -1,0 +1,89 @@
+# Release do app Android, separada da do Windows. Rode à mão, na main: Actions > Release Android >
+# Run workflow. A versão é o `callVersao` do android/gradle.properties, e as novidades, a seção
+# dela no android/CHANGELOG.md.
+#
+# Publica duas releases:
+# - `android-vX.Y.Z`: o APK daquela versão, que não muda mais;
+# - `android`: sempre a mais nova. O app lê o `android.json` dela para se atualizar, e o
+#   `call-android.apk` é o link fixo para instalar.
+#
+# Nenhuma das duas pode virar a "latest" do GitHub: é nela que o app do Windows procura a
+# atualização dele.
+#
+# Segredos: ANDROID_CHAVE (o .p12 em base64) e ANDROID_CHAVE_SENHA, de scripts/chave-android.ps1.
+name: Release Android
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release-android
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  apk:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Versão e novidades
+        shell: pwsh
+        run: |
+          $versao = (Select-String -Path android/gradle.properties -Pattern '^callVersao=(.+)$').Matches[0].Groups[1].Value
+          "VERSAO=$versao" >> $env:GITHUB_ENV
+          ./scripts/notas-da-versao.ps1 -Versao $versao -Arquivo android/CHANGELOG.md |
+            Set-Content notas.md -Encoding utf8NoBOM
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Versão ainda não publicada, e chave no lugar
+        env:
+          CHAVE: ${{ secrets.ANDROID_CHAVE }}
+          SENHA: ${{ secrets.ANDROID_CHAVE_SENHA }}
+        run: |
+          if gh release view "android-v$VERSAO" > /dev/null 2>&1; then
+            echo "::error::A android-v$VERSAO já saiu. Suba o callVersao em android/gradle.properties."
+            exit 1
+          fi
+          if [[ -z $CHAVE || -z $SENHA ]]; then
+            echo "::error::Faltam os segredos ANDROID_CHAVE e ANDROID_CHAVE_SENHA (scripts/chave-android.ps1)."
+            exit 1
+          fi
+      - uses: ./.github/actions/android
+        with:
+          chave-nexus: ${{ secrets.NEXUS_SSH }}
+      - name: Testes e APK assinado
+        working-directory: android
+        env:
+          CHAVE: ${{ secrets.ANDROID_CHAVE }}
+          CALL_ANDROID_SENHA: ${{ secrets.ANDROID_CHAVE_SENHA }}
+          CALL_ANDROID_CHAVE: ${{ runner.temp }}/call-android.p12
+        run: |
+          trap 'rm -f "$CALL_ANDROID_CHAVE"' EXIT
+          base64 -d <<< "$CHAVE" > "$CALL_ANDROID_CHAVE"
+          ./gradlew --no-daemon testDebugUnitTest lintRelease assembleRelease
+          mkdir -p ../dist
+          cp app/build/outputs/apk/release/app-release.apk ../dist/call-android.apk
+      - name: A mesma chave da release anterior
+        run: |
+          digital() {
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" \
+              verify --print-certs "$1" | grep -m1 'certificate SHA-256 digest'
+          }
+          nova=$(digital dist/call-android.apk)
+          echo "$nova"
+          if gh release view android > /dev/null 2>&1; then
+            gh release download android --pattern call-android.apk --dir anterior
+            if [[ $nova != "$(digital anterior/call-android.apk)" ]]; then
+              echo "::error::A chave mudou: quem já tem o app não conseguiria atualizar."
+              exit 1
+            fi
+          fi
+      - name: Publicar
+        run: ./scripts/publicar-android.sh

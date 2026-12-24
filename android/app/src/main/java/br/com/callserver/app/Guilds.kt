@@ -33,7 +33,7 @@ fun GuildsScreen(store: Store, nav: Nav, home: Home) {
     Screen(
         { Title("Servidores") },
         actions = { GlyphButton(R.drawable.ic_add, "Entrar com um convite") { nav.join() } },
-        bottomBar = { TabBar(nav, home) },
+        bottomBar = { TabBar(store, nav, home) },
     ) { padding ->
         Column(Modifier.padding(padding)) {
             ConnectionBar(home.connection, store.app::networkChanged)

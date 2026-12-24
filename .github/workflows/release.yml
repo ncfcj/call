@@ -78,4 +78,7 @@ jobs:
             # O app mostra estas novidades na tela de atualização.
             notes    = (Get-Content notas.md -Raw).Trim()
           } | ConvertTo-Json | Set-Content dist/latest.json -Encoding utf8NoBOM
-          gh release create $tag "dist/$nome" dist/latest.json --title "Call $tag" --notes-file notas.md --generate-notes
+          # As notas automáticas partem da release anterior do Windows, e não de uma do Android.
+          $anterior = gh release list --limit 100 --json tagName --jq '[.[].tagName | select(startswith("v"))][0]'
+          $desde = if ($anterior) { @("--notes-start-tag", $anterior) } else { @() }
+          gh release create $tag "dist/$nome" dist/latest.json --latest --title "Call $tag" --notes-file notas.md --generate-notes @desde

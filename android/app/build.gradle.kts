@@ -6,12 +6,22 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// A mesma versão do resto do Call: a do Cargo.toml da raiz.
-val callVersion = Regex("(?m)^version = \"(\\d+)\\.(\\d+)\\.(\\d+)\"")
-    .find(rootDir.resolve("../Cargo.toml").readText())!!
+// A versão do app Android, em android/gradle.properties. Não segue a do Windows.
+val callVersion = Regex("(\\d+)\\.(\\d+)\\.(\\d+)")
+    .matchEntire(providers.gradleProperty("callVersao").get())!!
 
 // -PcallUrl=http://10.0.2.2:3000 aponta o app para um servidor de desenvolvimento.
 val callUrl = providers.gradleProperty("callUrl").getOrElse("https://callserver.com.br")
+
+// A chave definitiva (um .p12) e a senha dela, que só o release-android.yml tem.
+val chave = providers.environmentVariable("CALL_ANDROID_CHAVE").orNull
+val senha = providers.environmentVariable("CALL_ANDROID_SENHA").orNull
+
+// Onde o app procura versão nova. Um APK com a chave de teste não procura: o Android recusaria a
+// atualização, que vem assinada com a outra. -PupdateUrl aponta para um arquivo de teste.
+val updateUrl = providers.gradleProperty("updateUrl").orNull ?: chave?.let {
+    "https://github.com/ncfcj/call/releases/download/android/android.json"
+}
 
 android {
     namespace = "br.com.callserver.app"
@@ -29,6 +39,18 @@ android {
         // aparelho de 32 bits para fechar na abertura.
         ndk { abiFilters += file("src/main/jniLibs").list().orEmpty() }
         buildConfigField("String", "CALL_URL", "\"$callUrl\"")
+        buildConfigField("String", "UPDATE_URL", updateUrl?.let { "\"$it\"" } ?: "null")
+    }
+    signingConfigs {
+        if (chave != null) {
+            create("definitiva") {
+                storeFile = file(chave)
+                storeType = "PKCS12"
+                storePassword = senha
+                keyAlias = "call"
+                keyPassword = senha
+            }
+        }
     }
     buildTypes {
         release {
@@ -36,9 +58,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "regras.pro")
-            // Provisória: a chave definitiva entra com a primeira release (spec, "Instalar e
-            // atualizar"), e trocar de chave obriga a desinstalar o app antes.
-            signingConfig = signingConfigs.getByName("debug")
+            // Trocar de chave obriga a desinstalar o app antes: um APK de teste não vira o da
+            // release por cima.
+            signingConfig = signingConfigs.getByName(if (chave != null) "definitiva" else "debug")
         }
     }
     buildFeatures {
