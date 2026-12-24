@@ -265,8 +265,9 @@ Quando sair uma versão nova na `main`:
 
 Ele baixa a `main`, compila, troca o `server` e espera o `/health` por 60 s. Se a versão nova não
 subir, ele volta sozinho para a anterior e mostra o fim do log. O banco não volta: as migrations da
-versão nova já rodaram. Por isso as versões só mudam o banco de forma compatível. Com
-`--ref <commit>`, ele publica um commit da `main` (o deploy pelo GitHub, seção 3.8, usa este).
+versão nova já rodaram. Por isso as versões só mudam o banco de forma compatível, e o `server` aceita
+subir num banco com migrations mais novas que ele. Com `--ref <commit>`, ele publica um commit da
+`main` (o deploy pelo GitHub, seção 3.8, usa este).
 
 ### 3.6 Comandos do dia a dia
 

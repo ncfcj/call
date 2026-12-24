@@ -5,7 +5,7 @@
 #   --ref <sha>   um commit que já esteja na main (o deploy-github.sh usa este);
 #   --sem-pull    o que já está na pasta (para testar uma mudança local).
 # Atenção: as migrations da versão nova já rodaram quando ela falha e não voltam; por isso só
-# mudanças compatíveis no banco.
+# mudanças compatíveis no banco. A anterior sobe mesmo com elas (server/src/migrations.rs).
 set -euo pipefail
 
 # Tudo numa função: o git troca este arquivo no meio, e o bash já leu a função inteira.

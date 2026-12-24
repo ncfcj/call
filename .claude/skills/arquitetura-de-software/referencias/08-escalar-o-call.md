@@ -43,8 +43,8 @@ Um contêiner de cada, no mesmo PC, pelo Docker Compose no WSL. [código: `deplo
 - **UUIDv7 gerado pelo `server`** e página por cursor: não dependem de sequência do banco.
 - **Sala com teto de 10 pessoas** (`VOICE_MAX_PARTICIPANTS`): cada sala cabe com folga em um SFU, então
   escalar mídia é **espalhar salas**, sem cascata.
-- **Deploy que confere a saúde e volta à imagem anterior** sozinho. Vale quando a versão nova **não** traz
-  migração (ponto 1 abaixo).
+- **Deploy que confere a saúde e volta à imagem anterior** sozinho, também quando a versão nova já
+  mudou o banco (ponto 1 abaixo).
 - **Já se economiza banda:** a tela só vai a quem assiste, e voz abaixo do limiar ou no mudo não é enviada.
   [código: `desktop/src/nexus_voice.rs`, `frame_ready`]
 
@@ -124,11 +124,10 @@ Postgres; o expurgo rodaria nas duas (inofensivo, porque apagar é idempotente).
 Valem mesmo com uma instância. São deduções da leitura, **sem medição**, salvo indicação: reproduza antes de
 corrigir.
 
-1. **A volta automática do deploy falha se a versão nova trouxe migração.** O `sqlx` recusa subir quando o
-   banco tem uma migração que a imagem não conhece. Se a nova migrar e falhar, a anterior também não sobe, e o
-   `server` fica fora até alguém agir. **Reproduzido em 23/12/2026** com o binário da 0.28.1: "was previously
-   applied but is missing in the resolved migrations", saída 1. Conserto: `set_ignore_missing(true)` no
-   migrador, mais um teste da volta com migração nova. [código: `server/src/main.rs`, `deploy/wsl/atualizar.sh`]
+1. **A volta do deploy com migração (corrigido em 23/12/2026).** O `sqlx` recusava subir quando o banco tinha
+   uma migração que a imagem não conhece, e a versão anterior não voltava. Agora ela sobe. Ficam duas regras:
+   só mudança compatível no banco, e a volta só funciona se a versão **anterior** já tiver a correção.
+   [código: `server/src/migrations.rs`, teste em `scripts/teste-compose-producao.sh`]
 2. **O sorteio da reconexão é estreito e some no teto.** `Backoff` soma de 0 a 25% à espera e depois corta
    em 30 s. Na primeira tentativa, todos voltam em uma janela de 250 ms; da sexta em diante, a conta dá
    exatamente 30 s para todos, sem sorteio. O sorteio cheio (cap. 6) conserta o teto, mas, com base de 1 s, a primeira onda ainda cabe em 1 s. Para reinício, sorteie a
@@ -172,7 +171,7 @@ medidos.
 | # | Degrau | Gatilho | Custo |
 |---|---|---|---|
 | 0 | **Medir**: subida usada, conexões, p99 por rota, espera do pool | Já | Baixo |
-| 1 | **Tirar risco barato**: volta do deploy com migração (ponto 1); cópia automática, cifrada, fora de casa; ensaio de restauração cronometrado; sorteio largo | Já | Baixo |
+| 1 | **Tirar risco barato**: cópia automática, cifrada, fora de casa; ensaio de restauração cronometrado; sorteio largo | Já | Baixo |
 | 2 | **Gastar menos banda**: teto de resolução ou de taxa quando a subida aperta, camadas de qualidade. O dono já decidiu manter a máxima por padrão: leve os números a ele | Subida acima de 60% no pico | Médio |
 | 3 | **Nexus fora de casa**, um nó em datacenter perto dos usuários, controle em casa | Subida acima de 70% mesmo após o 2, ou queixa de quem está longe | Médio; banda paga |
 | 4 | **Vários Nexus, sala por nó**: registro com prazo, escolha na entrada, esvaziar antes de atualizar | Um nó acima de 60% de banda, ou de uma thread sua; deploy não pode cortar chamada | Médio |
