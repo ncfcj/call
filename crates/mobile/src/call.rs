@@ -81,6 +81,8 @@ pub enum RoomEvent {
 pub struct Tuning {
     pub mic_open: bool,
     pub silent: bool,
+    /// A sua câmera sai agora.
+    pub camera: bool,
     /// O volume da voz de cada um, de 0 a 2.
     pub gains: Vec<(ParticipanteId, f32)>,
 }
@@ -126,7 +128,7 @@ impl State {
 
     fn leave_room(&mut self) -> Vec<Effect> {
         let Some(call) = self.call.take() else { return Vec::new() };
-        self.held = false;
+        (self.held, self.camera) = (false, false);
         let mut effects = vec![Effect::CloseRoom];
         if call.guild.is_some() {
             effects.push(Effect::Tell(self.voice_state()));
@@ -375,7 +377,26 @@ impl State {
     /// Uma ligação da operadora começou (ou acabou): enquanto ela dura, o Call se cala.
     pub fn hold(&mut self, held: bool) -> Vec<Effect> {
         self.held = held && self.call.is_some();
-        vec![Effect::Tune]
+        if self.camera { self.controls_changed() } else { vec![Effect::Tune] }
+    }
+
+    /// Liga ou desliga a sua câmera, até o fim da chamada.
+    pub fn set_camera(&mut self, on: bool) -> Vec<Effect> {
+        if on == self.camera || self.call.is_none() {
+            return Vec::new();
+        }
+        self.camera = on;
+        self.controls_changed()
+    }
+
+    /// O app saiu da tela, ou voltou: fora dela, o Android não deixa filmar, e a câmera pausa.
+    pub fn set_away(&mut self, away: bool) -> Vec<Effect> {
+        self.away = away;
+        if self.camera { self.controls_changed() } else { Vec::new() }
+    }
+
+    fn filming(&self) -> bool {
+        self.camera && !self.away && !self.held
     }
 
     /// O volume da voz de `user` para você, de 0 a 200.
@@ -406,7 +427,7 @@ impl State {
             muted: self.controls.muted,
             deafened: self.controls.deafened,
             screen: false,
-            camera: false,
+            camera: self.filming(),
         }
     }
 
@@ -419,6 +440,7 @@ impl State {
         Tuning {
             mic_open: self.controls.mic_open() && !self.held,
             silent: self.controls.deafened || self.held,
+            camera: self.filming(),
             #[allow(clippy::cast_precision_loss, reason = "até 200")]
             gains: people.map(|p| (p.id, volume(p) as f32 / 100.0)).collect(),
         }
@@ -511,7 +533,10 @@ impl State {
                     deafened: controls.deafened,
                     volume,
                     screen: shows(p, TipoDePublicacao::Tela),
-                    camera: shows(p, TipoDePublicacao::Camera),
+                    camera: match p {
+                        Some(_) => shows(p, TipoDePublicacao::Camera),
+                        None => self.camera,
+                    },
                 }
             };
         let mut others: Vec<_> = call

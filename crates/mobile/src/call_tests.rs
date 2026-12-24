@@ -344,7 +344,7 @@ fn coming_back_online_repeats_what_the_server_may_have_forgotten() {
 #[test]
 fn mute_and_deafen_reach_the_sound_and_the_others() {
     let mut s = live();
-    assert_eq!(s.tuning(), Tuning { mic_open: true, silent: false, gains: vec![] });
+    assert_eq!(s.tuning(), Tuning { mic_open: true, silent: false, camera: false, gains: vec![] });
     assert_eq!(s.toggle_mute(), [Effect::Tune, tell(Some(ROOM), true, false)]);
     assert!(!s.tuning().mic_open && !s.tuning().silent && call(&s).muted);
     assert_eq!(s.set_muted(true), [], "já está");
@@ -434,4 +434,40 @@ fn the_people_come_with_who_speaks_and_who_is_muted() {
     );
     s.join_voice(cid(ROOM));
     assert_eq!(call(&s).since_ms, None, "essa acabou");
+}
+
+fn camera_told(effects: &[Effect]) -> Option<bool> {
+    effects.iter().find_map(|e| match e {
+        Effect::Tell(ClientEvent::VoiceStateUpdate { camera, .. }) => Some(*camera),
+        _ => None,
+    })
+}
+
+#[test]
+fn the_camera_pauses_away_from_the_app_and_ends_with_the_call() {
+    let mut s = live();
+    assert!(!call(&s).people[0].camera);
+    assert_eq!(camera_told(&s.set_camera(true)), Some(true));
+    assert!(s.tuning().camera && call(&s).people[0].camera);
+    assert!(s.set_camera(true).is_empty(), "já ligada");
+
+    assert_eq!(camera_told(&s.set_away(true)), Some(false));
+    assert!(!s.tuning().camera && call(&s).people[0].camera, "pausada, mas ligada");
+    assert_eq!(camera_told(&s.set_away(false)), Some(true));
+    assert!(s.tuning().camera);
+
+    assert_eq!(camera_told(&s.hold(true)), Some(false), "uma ligação da operadora");
+    assert_eq!(camera_told(&s.hold(false)), Some(true));
+
+    s.hang_up();
+    s.join_voice(cid(ROOM));
+    assert!(!s.tuning().camera, "cada chamada começa sem ela");
+}
+
+#[test]
+fn without_a_call_there_is_no_camera() {
+    let mut s = state();
+    assert!(s.set_camera(true).is_empty());
+    assert!(!s.tuning().camera);
+    assert!(s.set_away(true).is_empty(), "sem câmera, sair do app não muda a chamada");
 }

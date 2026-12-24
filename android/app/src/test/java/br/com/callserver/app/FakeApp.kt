@@ -10,6 +10,7 @@ import uniffi.call_mobile.ChatMessage
 import uniffi.call_mobile.Connection
 import uniffi.call_mobile.Conversation
 import uniffi.call_mobile.Delivery
+import uniffi.call_mobile.Film
 import uniffi.call_mobile.Friendship
 import uniffi.call_mobile.GuildItem
 import uniffi.call_mobile.GuildMember
@@ -99,6 +100,8 @@ class FakeApp : CallAppInterface {
     override fun videoOnMobile() = mobileVideo
     override fun setVideoOnMobile(always: Boolean) = note("vídeo: $always").also { mobileVideo = always }
     override fun openVideo(user: String, kind: VideoKind): Video? = null
+    override fun film(): Film? = null
+    override fun setCamera(on: Boolean) = note("câmera: $on")
     override fun joinVoice(channel: String) = note("entrar em $channel")
     override fun placeCall(channel: String) = note("ligar em $channel")
     override fun acceptCall() = note("atender")

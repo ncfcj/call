@@ -203,9 +203,8 @@ async fn only_what_is_on_the_screen_arrives() {
 
     // A voz dela pode aparecer antes ou depois.
     let shows = |p: &Participante, kind| p.publicacoes.iter().any(|x| x.tipo == kind);
-    let both = |p: &Participante| {
-        shows(p, TipoDePublicacao::Tela) && shows(p, TipoDePublicacao::Camera)
-    };
+    let both =
+        |p: &Participante| shows(p, TipoDePublicacao::Tela) && shows(p, TipoDePublicacao::Camera);
     ana.until(|e| matches!(e, RoomEvent::People(p) if p.iter().any(both))).await;
 
     let videos = ana.phone.videos.clone();
@@ -227,6 +226,54 @@ async fn only_what_is_on_the_screen_arrives() {
     drop((full, screen));
     assert!(videos.nothing_asked(), "nada à vista, nada a receber");
     films.abort();
+}
+
+/// Filma por `time`, como o Kotlin. Devolve quantos quadros saíram e quantos foram chave.
+async fn shoot(film: &Film, time: Duration) -> (u32, u32) {
+    let (end, mut sent, mut keys) = (Instant::now() + time, 0, 0);
+    while Instant::now() < end {
+        if let Some(take) = film.next() {
+            film.send(frame(7, take.key));
+            sent += 1;
+            keys += u32::from(take.key);
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    (sent, keys)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn my_camera_goes_out_only_while_someone_sees_it() {
+    let url = nexus().await;
+    let (mut ana, mut bia) = (Person::new("ana"), Person::new("bia"));
+    ana.enter(&url).await;
+    bia.enter(&url).await;
+    let film = ana.phone.film.clone();
+    let second = Duration::from_secs(1);
+    assert_eq!(shoot(&film, second / 5).await, (0, 0), "desligada");
+
+    let on = Tuning { mic_open: true, camera: true, ..Tuning::default() };
+    let filming =
+        |p: &Participante| p.publicacoes.iter().any(|x| x.tipo == TipoDePublicacao::Camera);
+    ana.phone.tune(&on);
+    bia.until(|e| matches!(e, RoomEvent::People(p) if p.iter().any(filming))).await;
+    shoot(&film, second).await;
+    assert_eq!(shoot(&film, second / 2).await.0, 0, "ninguém vê");
+
+    let seen_by_bia = bia.phone.videos.open("ana".into(), VideoKind::Camera);
+    let ((sent, keys), got) =
+        tokio::join!(shoot(&film, second * 2), seen(&seen_by_bia, second * 2));
+    assert!(sent > 20 && keys >= 1, "{sent} quadros, {keys} chave");
+    assert!(got.len() > 10 && got.iter().all(|n| *n == 7), "{got:?}");
+
+    // Uma troca de rede: a câmera volta sozinha na conexão nova.
+    ana.enter(&url).await;
+    let ((_, keys), got) = tokio::join!(shoot(&film, second * 2), seen(&seen_by_bia, second * 2));
+    assert!(got.len() > 10 && keys >= 1, "depois da troca: {got:?}");
+
+    ana.phone.tune(&Tuning { camera: false, ..on });
+    bia.until(|e| matches!(e, RoomEvent::People(p) if !p.iter().any(filming))).await;
+    assert_eq!(shoot(&film, second / 5).await, (0, 0), "desligada de novo");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

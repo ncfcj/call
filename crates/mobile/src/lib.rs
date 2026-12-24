@@ -14,6 +14,7 @@
 pub mod app;
 mod audio;
 pub mod call;
+pub mod film;
 pub mod gateway;
 pub mod room;
 pub mod saved;

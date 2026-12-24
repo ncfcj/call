@@ -14,6 +14,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::{
     audio::Audio,
     call::{RoomEvent, Tuning},
+    film::Film,
     lock,
     video::{VideoKind, Videos},
 };
@@ -65,6 +66,7 @@ impl Line {
 pub struct Phone {
     pub line: Arc<Line>,
     pub videos: Arc<Videos>,
+    pub film: Arc<Film>,
     audio: Mutex<Option<Audio>>,
     room: Mutex<Option<Arc<Cliente>>>,
 }
@@ -89,6 +91,7 @@ impl Phone {
         sound.mic_open.store(tuning.mic_open, Relaxed);
         sound.deafened.store(tuning.silent, Relaxed);
         lock(&sound.mixer).gains = tuning.gains.iter().copied().collect();
+        self.film.want(tuning.camera);
     }
 
     /// Passa a usar a conexão `client`, no lugar da que houver, e conta em `on` o que vier dela.
@@ -104,14 +107,17 @@ impl Phone {
         // Largar a antiga fecha a conexão dela.
         *lock(&self.room) = Some(client.clone());
         *lock(&self.line.sound.mixer) = Mixer::default();
-        self.videos.connected(Arc::downgrade(&client));
-        let (line, videos) = (self.line.clone(), self.videos.clone());
-        tokio::spawn(follow(me, line, videos, Arc::downgrade(&client), news, on));
+        let weak = Arc::downgrade(&client);
+        self.videos.connected(weak.clone());
+        self.film.connected(weak.clone());
+        let ends = (self.line.clone(), self.videos.clone(), self.film.clone());
+        tokio::spawn(follow(me, ends, weak, news, on));
     }
 
     /// Acabou a chamada: fecha a sala e o som.
     pub fn close(&self) {
         self.line.connected(None);
+        self.film.want(false);
         lock(&self.room).take();
         // Fechar o aparelho de som espera as threads dele, e quem chama pode ser a da tela.
         let audio = lock(&self.audio).take();
@@ -144,8 +150,7 @@ pub async fn enter(
 /// A tarefa de uma conexão: quem entra e sai, a voz que chega e quem está falando.
 async fn follow(
     me: String,
-    line: Arc<Line>,
-    videos: Arc<Videos>,
+    (line, videos, film): (Arc<Line>, Arc<Videos>, Arc<Film>),
     client: std::sync::Weak<Cliente>,
     mut news: UnboundedReceiver<Aviso>,
     on: impl Fn(RoomEvent),
@@ -219,6 +224,14 @@ async fn follow(
             }
             Aviso::Camera { de, tempo, dados } => {
                 videos.frame(de, VideoKind::Camera, &dados, tempo);
+                continue;
+            }
+            Aviso::PodeMostrarCamera => {
+                film.ready();
+                continue;
+            }
+            Aviso::PedidoDeQuadroChaveDaCamera => {
+                film.restart();
                 continue;
             }
             Aviso::Removido(why) => {

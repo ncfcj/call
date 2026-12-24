@@ -118,6 +118,10 @@ pub struct State {
     pub(crate) clocks: CallClocks,
     /// Uma ligação da operadora tomou o lugar da chamada.
     pub(crate) held: bool,
+    /// Você ligou a sua câmera nesta chamada.
+    pub(crate) camera: bool,
+    /// O app não está na tela.
+    pub(crate) away: bool,
     /// O celular está sem rede nenhuma.
     pub(crate) offline: bool,
     /// O número da última entrada numa sala, ou do último toque.

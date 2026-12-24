@@ -108,6 +108,10 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.4")
     // A chamada como o sistema a conhece: fone, carro, relógio e a ligação da operadora.
     implementation("androidx.core:core-telecom:1.1.0")
+    val camera = "1.6.2"
+    implementation("androidx.camera:camera-core:$camera")
+    implementation("androidx.camera:camera-camera2:$camera")
+    implementation("androidx.camera:camera-lifecycle:$camera")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")

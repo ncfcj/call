@@ -158,6 +158,7 @@ pub struct CallPerson {
     pub volume: u32,
     /// Mostra a tela do computador.
     pub screen: bool,
+    /// A sua fica ligada também enquanto pausa fora do app.
     pub camera: bool,
 }
 

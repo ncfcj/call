@@ -88,7 +88,9 @@ class CallService : Service() {
     @SuppressLint("WakelockTimeout")
     private fun CoroutineScope.watchFace(lock: PowerManager.WakeLock?) =
         combine(store.call, line.outputs) { call, outputs ->
-            call?.person != null && outputs.current?.kind == Outlet.Kind.Ear
+            // Quem mostra a câmera olha para o celular, mesmo com ele perto.
+            call?.person != null && call.people.none { it.me && it.camera } &&
+                outputs.current?.kind == Outlet.Kind.Ear
         }.distinctUntilChanged().onEach { near ->
             when {
                 lock == null -> {}

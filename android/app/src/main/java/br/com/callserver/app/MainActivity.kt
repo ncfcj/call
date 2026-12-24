@@ -13,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -27,7 +28,11 @@ class MainActivity : ComponentActivity() {
         val call = application as CallApplication
         // Só o toque novo no aviso: girar a tela recria a activity com o mesmo pedido.
         if (savedInstanceState == null) follow(intent)
-        setContent { CallUi(call.store, call.line) }
+        setContent {
+            CompositionLocalProvider(LocalSelfCamera provides call.camera) {
+                CallUi(call.store, call.line)
+            }
+        }
         lifecycleScope.launch {
             combine(call.store.looking, call.store.place, ::Pair)
                 .collect { (looking, place) -> offerFloating(looking, place) }

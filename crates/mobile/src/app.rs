@@ -22,6 +22,7 @@ use tokio::{
 
 use crate::{
     call::{GIVE_UP, RING_OUT, RoomEvent},
+    film::Film,
     gateway::{self, Command, Event, Timing},
     lock,
     room::{self, Phone},
@@ -672,12 +673,14 @@ impl CallApp {
             session.awake.store(true, SeqCst);
         }
         self.command(Command::Front);
+        self.change_call(|s| s.set_away(false));
     }
 
     /// O app foi para trás de outro: o processo pode morrer a qualquer momento.
     pub fn back(&self) {
         if let Some(session) = self.core.session() {
             session.front.store(false, SeqCst);
+            self.change_call(|s| s.set_away(true));
             self.core.mind_sleep(&session);
             self.core.save(&session);
         }
@@ -748,6 +751,16 @@ impl CallApp {
     /// conta aberta.
     pub fn open_video(&self, user: String, kind: VideoKind) -> Option<Arc<Video>> {
         Some(self.core.session()?.phone.videos.open(user, kind))
+    }
+
+    /// Liga ou desliga a sua câmera, até o fim da chamada. Fora do app ela pausa.
+    pub fn set_camera(&self, on: bool) {
+        self.change_call(|s| s.set_camera(on));
+    }
+
+    /// Por onde os quadros da sua câmera saem. `None` sem conta aberta.
+    pub fn film(&self) -> Option<Arc<Film>> {
+        Some(self.core.session()?.phone.film.clone())
     }
 
     pub fn join_voice(&self, channel: &str) {

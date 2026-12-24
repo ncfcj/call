@@ -7,11 +7,13 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
 import uniffi.call_mobile.CallApp
 
 class CallApplication : Application() {
@@ -19,6 +21,7 @@ class CallApplication : Application() {
         private set
     lateinit var line: PhoneLine
         private set
+    val camera by lazy { SelfCamera(this, store) }
     val notices by lazy { CallNotices(this) }
 
     override fun onCreate() {
@@ -60,5 +63,9 @@ class CallApplication : Application() {
         store.call.map { it != null }.distinctUntilChanged()
             .onEach { if (it) CallService.start(this) }.launchIn(scope)
         store.ringing.onEach(notices::ring).launchIn(scope)
+        scope.launch {
+            store.call.map { call -> call?.people?.any { it.me && it.camera } == true }
+                .distinctUntilChanged().collectLatest { if (it) camera.run() }
+        }
     }
 }

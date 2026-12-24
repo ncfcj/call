@@ -4,6 +4,7 @@ import android.content.pm.ActivityInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
@@ -37,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -167,6 +169,30 @@ private fun VideoSurface(
                 player?.close()
                 player = null
             }
+        })
+        view
+    },
+    modifier,
+)
+
+/** A câmera deste celular. Sem ela (nos testes), a prévia fica vazia. */
+val LocalSelfCamera = staticCompositionLocalOf<SelfCamera?> { null }
+
+/** O que a sua câmera mostra, como num espelho. */
+@Composable
+fun SelfVideo(camera: SelfCamera, modifier: Modifier = Modifier) = AndroidView(
+    { context ->
+        val view = SurfaceView(context)
+        view.keepScreenOn = true
+        view.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) = Unit
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, w: Int, h: Int) {
+                val turn = (view.display?.rotation ?: Surface.ROTATION_0) * 90
+                camera.show(Mirror(holder.surface, IntSize(w, h), turn))
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) = camera.show(null)
         })
         view
     },
