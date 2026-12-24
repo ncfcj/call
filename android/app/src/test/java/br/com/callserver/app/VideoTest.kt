@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -35,7 +36,7 @@ class VideoTest {
     @get:Rule
     val ui = createAndroidComposeRule<ComponentActivity>()
     private val app = FakeApp()
-    private val store by lazy { Store(testVault()) { _, _ -> app } }
+    private val store by lazy { Store(testVault(), reading = Dispatchers.Unconfined) { _, _ -> app } }
 
     private val watched = Shown("ana", VideoKind.SCREEN)
     private val room = Call(
