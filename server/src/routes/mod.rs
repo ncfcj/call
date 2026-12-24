@@ -14,7 +14,7 @@ pub(crate) mod voice;
 mod web;
 
 pub use flashbangs::Flashbangs;
-pub use voice::{spawn_presence_sync, sync_presence};
+pub use voice::{restore_calls, spawn_presence_sync, sync_presence};
 
 use std::sync::Arc;
 

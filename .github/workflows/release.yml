@@ -3,7 +3,9 @@
 # As novidades vêm da seção da versão no CHANGELOG.md: vão no `notes` do `latest.json` e no topo
 # do texto da release, acima das notas automáticas do GitHub.
 #
-# A versão da tag precisa ser a do `[workspace.package]` do Cargo.toml.
+# A versão da tag precisa ser a do `[workspace.package]` do Cargo.toml, e o commit dela precisa
+# estar na main com o ci-ok verde (scripts/confere-commit.sh). Se a CI da main ainda estiver
+# rodando, a release compila enquanto isso e espera o resultado antes de publicar.
 # Segredos: UPDATER_PRIVATE_KEY e UPDATER_PRIVATE_KEY_PASSWORD (de `cargo packager signer generate`).
 name: Release
 
@@ -13,12 +15,19 @@ on:
 
 permissions:
   contents: write
+  checks: read
 
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+      - name: O commit da tag está na main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/confere-commit.sh main "$GITHUB_SHA"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -44,6 +53,11 @@ jobs:
           CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
           CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}
         run: cargo packager --release -p call-desktop
+      - name: A CI do commit passou (espera, se ainda estiver rodando)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/confere-commit.sh ci "$GITHUB_SHA"
       - name: latest.json e release
         shell: pwsh
         env:

@@ -56,9 +56,10 @@ fazer_backup() {
         echo "O pg_dump terminou, mas o arquivo ficou vazio: nenhum backup novo." >&2
         exit 1
     fi
-    # Lê o índice do dump sem restaurar nada: um arquivo truncado falha aqui.
-    if ! db pg_restore --list <"$parcial" >/dev/null; then
-        echo "O dump não se deixa ler pelo pg_restore: nenhum backup novo." >&2
+    # Lê o dump inteiro sem restaurar nada: um arquivo truncado falha aqui. O --list não serve: só lê o
+    # índice, que fica no começo, e aceita um arquivo cortado.
+    if ! db pg_restore --file=/dev/null <"$parcial"; then
+        echo "O dump está incompleto ou estragado: nenhum backup novo." >&2
         exit 1
     fi
     mv -f -- "$parcial" "$final"

@@ -26,7 +26,7 @@ GitHub como antes: os workflows já podem estar na main antes de os runners exis
    **"Require approval for all external contributors"** → Save. Um PR de fora poderia trocar o
    `runs-on` do workflow para `casa`; com isso, nada dele roda antes de você aprovar. Nunca aprove
    um PR de fora que mexa em `.github/`.
-2. **Memória do WSL.** Compilar o Call (com o libwebrtc do app) pede mais que os 4 GB da seção 2.4
+2. **Memória do WSL.** Compilar o Call (com o libwebrtc do app) pede mais que os 6 GB da seção 2.4
    do `deploy/wsl/LEIA.md`. No `%UserProfile%\.wslconfig`, suba o `memory=` para metade da RAM do
    notebook (ex.: `memory=8GB` com 16 GB) e rode `wsl --shutdown` no PowerShell. A tarefa
    "Call - WSL" religa o Ubuntu em até 1 minuto (ou `Start-ScheduledTask -TaskName "Call - WSL"`).
@@ -46,7 +46,7 @@ deploy/runner/instalar-linux.sh ncfcj/nexus    # cola o token do Nexus
 O script instala os pacotes que os jobs usam, cria o usuário `gh-runner` (sem sudo, no grupo
 `docker`), o Rust dele, baixa o runner em `/opt/actions-runner/<repo>` e o liga como serviço do
 systemd com **prioridade baixa** (`Nice=10`, `CPUWeight=20`): o Call e o Nexus no ar têm a CPU
-primeiro. O WSL já liga sozinho com o Windows (seção 2.5 do `deploy/wsl/LEIA.md`), e o systemd
+primeiro. Se faltar memória na VM, o Linux mata a compilação antes do banco (`OOMScoreAdjust=500`). O WSL já liga sozinho com o Windows (seção 2.5 do `deploy/wsl/LEIA.md`), e o systemd
 sobe os runners com ele.
 
 ## 3. Os runners Windows

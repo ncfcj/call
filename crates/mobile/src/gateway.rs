@@ -210,7 +210,7 @@ async fn at(when: Option<Instant>) {
 }
 
 fn whole_secs(wait: Duration) -> u32 {
-    u32::try_from(wait.as_millis().div_ceil(1000)).unwrap_or(u32::MAX)
+    u32::try_from(wait.as_nanos().div_ceil(1_000_000_000)).unwrap_or(u32::MAX)
 }
 
 /// De 0.0 a 1.0, para os apps não voltarem todos no mesmo instante. Não precisa ser aleatório de
@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn the_countdown_rounds_up() {
         assert_eq!(whole_secs(Duration::from_millis(1000)), 1);
-        assert_eq!(whole_secs(Duration::from_millis(1001)), 2);
+        assert_eq!(whole_secs(Duration::from_nanos(1_000_000_001)), 2);
     }
 
     #[test]

@@ -8,11 +8,13 @@ existir.
 ## 0.29.0
 
 - As mensagens não lidas valem para todos os seus aparelhos: o que você lê num PC ou no celular deixa de aparecer como novo nos outros. Os canais de servidor também mostram o que chegou com o app fechado.
+- Quando o servidor do Call reinicia para atualizar, a chamada continua: a voz, a tela e a câmera não param mais.
 
 ## 0.28.1
 
 - A tela dos outros abre logo, em vez de ficar carregando para sempre, também quando a pessoa para e volta a transmitir.
 - Perder alguns pacotes no caminho não derruba mais a nitidez nem trava a imagem: o que se perde é reenviado na hora.
+- Se a conexão com o servidor de voz cair, o app tenta voltar para a chamada por até 10 minutos, em vez de 2.
 
 ## 0.28.0
 

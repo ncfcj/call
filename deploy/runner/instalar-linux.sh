@@ -64,7 +64,8 @@ cd "$dir"
 sudo ./svc.sh install "$usuario"
 unidade=$(cat .service)
 sudo mkdir -p "/etc/systemd/system/$unidade.d"
-printf '[Service]\nNice=10\nCPUWeight=20\nIOWeight=20\n' |
+# OOMScoreAdjust: se faltar memória na VM, o Linux mata a compilação antes do banco.
+printf '[Service]\nNice=10\nCPUWeight=20\nIOWeight=20\nOOMScoreAdjust=500\n' |
     sudo tee "/etc/systemd/system/$unidade.d/prioridade.conf" >/dev/null
 sudo systemctl daemon-reload
 sudo ./svc.sh start
