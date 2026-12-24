@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -13,6 +14,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -26,13 +28,18 @@ class MainActivity : ComponentActivity() {
         // Só o toque novo no aviso: girar a tela recria a activity com o mesmo pedido.
         if (savedInstanceState == null) follow(intent)
         setContent { CallUi(call.store, call.line) }
-        lifecycleScope.launch { call.store.looking.collect(::offerFloating) }
+        lifecycleScope.launch {
+            combine(call.store.looking, call.store.place, ::Pair)
+                .collect { (looking, place) -> offerFloating(looking, place) }
+        }
     }
 
     /** Assistindo, sair do app encolhe a imagem numa janela por cima dos outros. */
-    private fun offerFloating(looking: Boolean) {
+    private fun offerFloating(looking: Boolean, place: Rect?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !canFloat()) return
-        setPictureInPictureParams(floatingParams().setAutoEnterEnabled(looking).build())
+        setPictureInPictureParams(
+            floatingParams().setAutoEnterEnabled(looking).setSourceRectHint(place).build(),
+        )
     }
 
     override fun onUserLeaveHint() {

@@ -427,6 +427,10 @@ de rede e o estado por aparelho. Aceite: as metas de chamada da tabela, nos trê
 H.264 por hardware no `nexus-video`, tela com som, câmeras com `escolhe_cameras` e janela flutuante.
 Aceite: 30 min de 1080p60 e uma sala com quatro câmeras.
 
+Feito como está, com uma diferença: o celular decodifica com o `MediaCodec`, no Kotlin, direto na
+superfície da tela, e o `nexus-video` não entra no app. Sair do app assistindo encolhe a imagem numa
+janela flutuante.
+
 ### Etapa 4: a câmera do celular
 
 Aceite: o desktop vê a imagem sempre em pé, também ao girar o aparelho e trocar de câmera.

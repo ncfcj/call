@@ -1,5 +1,6 @@
 package br.com.callserver.app
 
+import android.graphics.Rect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -58,6 +59,9 @@ class Store(
 
     /** O destaque está mesmo na tela: ao sair do app, ele segue numa janela flutuante. */
     val looking = MutableStateFlow(false)
+
+    /** Onde o destaque está na janela do app: é dali que a janela flutuante sai. */
+    val place = MutableStateFlow<Rect?>(null)
 
     /** O app está encolhido na janela flutuante. */
     val floating = MutableStateFlow(false)

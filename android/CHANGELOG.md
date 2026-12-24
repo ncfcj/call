@@ -10,6 +10,7 @@ atualizar.
 - Chamadas de voz: toque num canal de voz para entrar, ou no telefone da conversa para ligar para um amigo.
 - A chamada continua com a tela apagada, fora do app e ao trocar do Wi-Fi para o 4G, e volta sozinha se a internet cair.
 - Escolha entre alto-falante, ouvido e fone Bluetooth, e ajuste o volume de cada pessoa com um toque no nome dela.
+- Assista à tela dos outros, com pinça para aumentar e tela cheia, e siga vendo numa janela flutuante fora do app. As câmeras também aparecem.
 - O celular toca quando alguém liga e o Call está aberto. Com ele fechado, ainda não.
 
 ## 0.1.0

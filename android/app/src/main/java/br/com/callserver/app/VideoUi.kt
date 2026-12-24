@@ -43,7 +43,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toAndroidRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -53,6 +56,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
+import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -118,6 +122,11 @@ fun VideoBox(
             Text(text, Modifier.padding(16.dp), Colors.muted, textAlign = TextAlign.Center)
         }
     }
+}
+
+/** Conta de onde a janela flutuante deve sair, para a animação partir da imagem. */
+fun Modifier.floatsFrom(store: Store) = onGloballyPositioned {
+    store.place.value = it.boundsInWindow().roundToIntRect().toAndroidRect()
 }
 
 /** O maior tamanho de `size` que cabe inteiro em `room`; sem saber dele, o espaço todo. */
@@ -209,7 +218,8 @@ fun FullVideo(store: Store, shown: Shown, title: String, floating: Boolean, onCl
                 }
             },
     ) {
-        VideoBox(store, shown, Modifier.fillMaxSize(), zoom) { picture = it }
+        val place = if (floating) Modifier else Modifier.floatsFrom(store)
+        VideoBox(store, shown, place.fillMaxSize(), zoom) { picture = it }
         if (controls && !floating) {
             Row(
                 Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.6f))

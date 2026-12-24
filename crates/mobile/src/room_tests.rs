@@ -201,10 +201,12 @@ async fn only_what_is_on_the_screen_arrives() {
         }
     });
 
-    let kinds = |p: &Participante| p.publicacoes.iter().map(|x| x.tipo).collect::<HashSet<_>>();
-    let both = HashSet::from([TipoDePublicacao::Tela, TipoDePublicacao::Camera]);
-    ana.until(|e| matches!(e, RoomEvent::People(p) if p.first().map(kinds) == Some(both.clone())))
-        .await;
+    // A voz dela pode aparecer antes ou depois.
+    let shows = |p: &Participante, kind| p.publicacoes.iter().any(|x| x.tipo == kind);
+    let both = |p: &Participante| {
+        shows(p, TipoDePublicacao::Tela) && shows(p, TipoDePublicacao::Camera)
+    };
+    ana.until(|e| matches!(e, RoomEvent::People(p) if p.iter().any(both))).await;
 
     let videos = ana.phone.videos.clone();
     let camera = videos.open("bia".into(), VideoKind::Camera);

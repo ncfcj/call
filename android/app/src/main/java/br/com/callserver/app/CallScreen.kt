@@ -51,8 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -198,10 +198,10 @@ private fun rememberVideos(store: Store, open: (Shown, Boolean) -> Unit): Videos
 /** A imagem em destaque, no alto. Um toque a leva para a tela inteira. */
 @Composable
 private fun StageVideo(store: Store, stage: Stage, onFull: () -> Unit, onClose: () -> Unit) = Column {
-    val most = (LocalConfiguration.current.screenHeightDp * 0.45f).dp
+    val most = LocalWindowInfo.current.containerDpSize.height * 0.45f
     VideoBox(
         store, stage.shown,
-        Modifier.fillMaxWidth().heightIn(max = most).aspectRatio(16f / 9f)
+        Modifier.floatsFrom(store).fillMaxWidth().heightIn(max = most).aspectRatio(16f / 9f)
             .clickable(onClickLabel = "ver na tela inteira", onClick = onFull)
             .semantics { contentDescription = stage.title },
     )
