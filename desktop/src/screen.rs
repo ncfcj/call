@@ -16,6 +16,7 @@ use std::{
 };
 
 use iced::{futures::Stream, widget::image};
+use nexus_cliente::Projetor;
 
 use crate::{
     capture::{Capturer, Grab},
@@ -23,6 +24,7 @@ use crate::{
     latency::Shots,
     loopback, nexus_screen,
     pace::Pace,
+    turn::Turn,
     video::{Frame, Tap},
 };
 
@@ -219,8 +221,25 @@ impl Share {
     }
 }
 
-/// O que a thread da captura entrega ao começar: o tamanho medido da tela ou janela.
-type Ready = Result<Option<(u32, u32)>, String>;
+/// O que a thread da captura entrega ao começar: o tamanho medido da tela ou janela e por onde mandar
+/// o som.
+type Ready = Result<(Option<(u32, u32)>, Projetor), String>;
+
+/// Por quanto tempo, no máximo, tentar de novo uma captura que quebrou (o driver de vídeo reiniciou, a
+/// tela mudou de modo), e de quanto em quanto.
+const REOPEN_FOR: Duration = Duration::from_secs(5);
+const REOPEN_EVERY: Duration = Duration::from_millis(250);
+
+/// Abre de novo a captura de `source`, que quebrou, até `until`.
+fn reopen(source: &Source, stop: &AtomicBool, until: Instant) -> Option<Capturer> {
+    while !stop.load(Ordering::Relaxed) && Instant::now() < until {
+        std::thread::sleep(REOPEN_EVERY);
+        if let Ok(capturer) = Capturer::open(source.id, source.window, true) {
+            return Some(capturer);
+        }
+    }
+    None
+}
 
 /// Para onde vão os quadros capturados: o codificador, na própria thread da captura, e a prévia,
 /// direto à `Slot`.
@@ -228,6 +247,10 @@ struct Sink {
     sender: Box<nexus_screen::Sender>,
     preview: Tap,
     last_preview: Option<Instant>,
+    /// O quadro da prévia: os buffers do que já foi mostrado voltam para cá.
+    small: I420,
+    /// A vez desta tela na sala. Largar o `Sink` a tira do ar.
+    turn: Turn,
     /// Lê o quadro direto da placa (`CALL_CODIFICADOR=memoria` desliga, para comparar).
     direct: bool,
     /// O quadro na memória, quando o codificador não o lê da placa.
@@ -246,30 +269,41 @@ impl Sink {
                 None
             }
         });
-        // A prévia, no ritmo dela e só com alguém olhando.
-        let now = Instant::now();
         if self.preview.wanted()
-            && self.last_preview.is_none_or(|t| now.duration_since(t) >= PREVIEW_GAP)
+            && let Err(err) = self.preview(capturer, size)
         {
-            self.last_preview = Some(now);
-            let mut small = I420::default();
-            match capturer.read_small(fit(size.0, size.1, PREVIEW), &mut small) {
-                Ok(()) => drop(self.preview.put(Frame::Own(small))),
-                Err(err) => log::debug!("tela: sem a prévia ({err})"),
+            log::debug!("tela: sem a prévia ({err})");
+        }
+    }
+
+    /// Mostra o quadro da prévia que já desceu da placa e, no ritmo dela, pede o próximo. Nunca
+    /// espera a placa: com um jogo a ocupando, a espera atrasaria o próximo quadro de quem assiste.
+    fn preview(&mut self, capturer: &mut Capturer, size: (u32, u32)) -> Result<(), String> {
+        if capturer.take_small(&mut self.small)? {
+            let shown = Frame::Own(std::mem::take(&mut self.small));
+            if let Some(Frame::Own(old)) = self.preview.put(shown) {
+                self.small = old;
             }
         }
+        let now = Instant::now();
+        if self.last_preview.is_none_or(|t| now.duration_since(t) >= PREVIEW_GAP) {
+            self.last_preview = Some(now);
+            capturer.start_small(fit(size.0, size.1, PREVIEW))?;
+        }
+        Ok(())
     }
 }
 
 /// A thread da captura: mede a fonte, cria o destino (`sink`) do tamanho que cabe nela e manda cada
-/// quadro assim que a tela muda, no máximo 1 a cada 1/fps s ([`Pace`]), até mandarem parar ou a
-/// fonte sumir (janela fechada). Uma janela que muda de tamanho continua cabendo no mesmo envio.
+/// quadro assim que a tela muda, no máximo 1 a cada 1/fps s ([`Pace`]), até mandarem parar, outra tela
+/// tomar a vez ou a fonte sumir (janela fechada). Uma janela que muda de tamanho continua cabendo no
+/// mesmo envio.
 fn capture(
     source: &Source,
     quality: Quality,
     stop: &Arc<AtomicBool>,
     ready: &mpsc::Sender<Ready>,
-    sink: impl FnOnce((u32, u32)) -> Result<Sink, String>,
+    sink: impl FnOnce((u32, u32)) -> Result<(Sink, Projetor), String>,
 ) {
     crate::capture::hurry();
     let mut capturer = match Capturer::open(source.id, source.window, true) {
@@ -281,18 +315,20 @@ fn capture(
     };
     let source_size = capturer.source_size();
     let max = source_size.map_or(quality.max(), |s| quality.size(s));
-    let mut sink = match sink(max) {
+    let (mut sink, projetor) = match sink(max) {
         Ok(sink) => sink,
         Err(err) => {
             let _ = ready.send(Err(err));
             return;
         }
     };
-    let _ = ready.send(Ok(source_size));
+    let _ = ready.send(Ok((source_size, projetor)));
     let mut pace = Pace::new(quality.fps, Instant::now());
     let mut checked = Instant::now();
     let mut has_frame = false;
-    while !stop.load(Ordering::Relaxed) {
+    // Desde quando a captura está quebrada.
+    let mut broken: Option<Instant> = None;
+    while !stop.load(Ordering::Relaxed) && sink.turn.mine() {
         // Confere uma vez por segundo se a janela ainda existe.
         if source.window && checked.elapsed() >= Duration::from_secs(1) {
             checked = Instant::now();
@@ -320,6 +356,7 @@ fn capture(
         match capturer.grab(out) {
             Ok(Grab::New(captured)) => {
                 has_frame = true;
+                broken = None;
                 pace.sent(now, true);
                 sink.push(&mut capturer, out, captured);
             }
@@ -334,27 +371,35 @@ fn capture(
             }
             Ok(Grab::Same | Grab::Nothing) => {}
             Err(err) => {
-                log::info!("tela: a captura acabou ({err})");
-                stop.store(true, Ordering::Relaxed);
+                let until = *broken.get_or_insert(now) + REOPEN_FOR;
+                let reopened = if capturer.closed() { None } else { reopen(source, stop, until) };
+                if let Some(again) = reopened {
+                    log::warn!("tela: a captura quebrou ({err}) e abriu de novo");
+                    capturer = again;
+                    has_frame = false;
+                } else {
+                    log::info!("tela: a captura acabou ({err})");
+                    stop.store(true, Ordering::Relaxed);
+                }
             }
         }
     }
 }
 
-/// A tela publicada no Nexus, do jeito que a captura precisa: por onde mandar, quando o próximo
-/// quadro deve ser chave e o que fazer ao parar (tirar a tela da sala). A sala é do
-/// `nexus_voice`; aqui não se sabe dela.
+/// O que a captura precisa do Nexus: como pôr a tela no ar e quando o próximo quadro deve ser chave.
+/// A sala é do `nexus_voice`.
 pub struct NexusLink {
-    pub projetor: nexus_cliente::Projetor,
+    /// Põe a tela na sala. Só depois de a captura abrir: a janela escolhida pode ter fechado, e a
+    /// tela que já está no ar não pode cair por isso. `None`: a sala fechou.
+    pub publish: Box<dyn FnOnce() -> Option<(Projetor, Turn)> + Send>,
     /// A hora comum da sala, para marcar a captura de cada quadro.
     pub clock: nexus_cliente::Relogio,
     /// Quanto vídeo cabe na rede: a taxa segue ela.
     pub budget: nexus_cliente::Banda,
     pub keyframe: Arc<AtomicBool>,
-    pub on_end: Box<dyn FnOnce() + Send>,
 }
 
-/// Começa a capturar `source` em `quality` e a mandar pelo Nexus (`link`, publicada com o som se
+/// Começa a capturar `source` em `quality` e a mandar pelo Nexus (`link`, que publica o som também se
 /// `audio`); com `audio` e uma janela, o som dela vai numa faixa à parte (o volume de quem
 /// assiste é separado do da voz).
 pub async fn start_nexus(
@@ -364,36 +409,38 @@ pub async fn start_nexus(
     quality: Quality,
 ) -> Result<Share, String> {
     let with_audio = audio && source.window;
-    let NexusLink { projetor, clock, budget, keyframe, on_end } = link;
+    let NexusLink { publish, clock, budget, keyframe } = link;
     let stop = Arc::new(AtomicBool::new(false));
     let preview = Tap::default();
     let (ready_tx, ready_rx) = mpsc::channel();
     {
         let (stop, source, preview) = (stop.clone(), source.clone(), preview.clone());
-        let projetor = projetor.clone();
         std::thread::spawn(move || {
             let sink = |max: (u32, u32)| {
+                let (projetor, turn) = publish().ok_or("a chamada caiu")?;
                 let sender = nexus_screen::Sender::new(
-                    nexus_screen::Out::Screen(projetor, Shots::new(clock)),
+                    nexus_screen::Out::Screen(projetor.clone(), Shots::new(clock)),
                     budget,
                     keyframe,
                     bitrate(max, quality.fps),
                     quality.fps,
                 )?;
-                Ok(Sink {
+                let sink = Sink {
                     sender: Box::new(sender),
                     preview,
                     last_preview: None,
+                    small: I420::default(),
+                    turn,
                     direct: std::env::var("CALL_CODIFICADOR").as_deref() != Ok("memoria"),
                     frame: I420::default(),
-                })
+                };
+                Ok((sink, projetor))
             };
             capture(&source, quality, &stop, &ready_tx, sink);
-            on_end();
             log::info!("tela: parou");
         });
     }
-    let source_size = tokio::task::spawn_blocking(move || ready_rx.recv())
+    let (source_size, projetor) = tokio::task::spawn_blocking(move || ready_rx.recv())
         .await
         .map_err(|err| err.to_string())?
         .map_err(|_| "a captura não começou".to_owned())??;

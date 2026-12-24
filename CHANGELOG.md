@@ -10,6 +10,8 @@ existir.
 - As mensagens não lidas valem para todos os seus aparelhos: o que você lê num PC ou no celular deixa de aparecer como novo nos outros. Os canais de servidor também mostram o que chegou com o app fechado.
 - A tela que você transmite sai no instante em que muda e vai direto da placa de vídeo para o codificador, sem passar pelo processador: menos atraso para quem assiste, menos peso no seu PC e mais nitidez na mesma internet.
 - Quando o servidor do Call reinicia para atualizar, a chamada continua: a voz, a tela e a câmera não param mais.
+- Transmitir a tela pesa menos: sem ninguém assistindo, o app não gasta a placa de vídeo nem a internet, e a prévia não atrasa mais o que os outros veem.
+- Trocar de tela ou de janela no meio da transmissão não a derruba se a nova não abrir, e desistir logo no começo não deixa mais uma tela carregando para sempre nos outros.
 
 ## 0.28.1
 

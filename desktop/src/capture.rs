@@ -78,7 +78,15 @@ mod other {
             Err("a captura de tela só funciona no Windows".into())
         }
 
-        pub fn read_small(&mut self, _size: (u32, u32), _dest: &mut I420) -> Result<(), String> {
+        pub fn closed(&self) -> bool {
+            true
+        }
+
+        pub fn start_small(&mut self, _size: (u32, u32)) -> Result<(), String> {
+            Err("a captura de tela só funciona no Windows".into())
+        }
+
+        pub fn take_small(&mut self, _dest: &mut I420) -> Result<bool, String> {
             Err("a captura de tela só funciona no Windows".into())
         }
     }
@@ -119,7 +127,7 @@ mod wgc {
                         DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_RATIONAL,
                         DXGI_SAMPLE_DESC,
                     },
-                    IDXGIDevice,
+                    DXGI_ERROR_WAS_STILL_DRAWING, IDXGIDevice,
                 },
                 Gdi::{EnumDisplayMonitors, HDC, HMONITOR},
             },
@@ -272,6 +280,8 @@ mod wgc {
         convert: Option<Convert>,
         /// O conversor da prévia.
         small: Option<Convert>,
+        /// Um quadro da prévia está descendo para a memória.
+        small_coming: bool,
         /// O último quadro já foi convertido para o envio de agora.
         fresh: bool,
     }
@@ -371,6 +381,7 @@ mod wgc {
                 bgra: None,
                 convert: None,
                 small: None,
+                small_coming: false,
                 fresh: false,
             })
         }
@@ -379,6 +390,11 @@ mod wgc {
         pub fn source_size(&self) -> Option<(u32, u32)> {
             let size = self.item.Size().ok()?;
             (size.Width > 0 && size.Height > 0).then_some((size.Width as u32, size.Height as u32))
+        }
+
+        /// A janela fechou ou a tela sumiu: não adianta abrir de novo.
+        pub fn closed(&self) -> bool {
+            self.closed.load(Ordering::Relaxed)
         }
 
         /// Espera até `limit` por um quadro novo. `false`: nada mudou na tela.
@@ -395,7 +411,7 @@ mod wgc {
         /// Pega o quadro mais novo e, se mudou algo, o converte na placa para o tamanho `out` (par).
         /// Erra quando a captura acabou (a janela fechou, a tela sumiu).
         pub fn grab(&mut self, out: (u32, u32)) -> Result<Grab, String> {
-            if self.closed.load(Ordering::Relaxed) {
+            if self.closed() {
                 return Err("a tela ou a janela fechou".into());
             }
             let mut latest = None;
@@ -432,15 +448,38 @@ mod wgc {
         /// Traz o último quadro do [`Self::grab`] para a memória.
         pub fn read(&mut self, dest: &mut I420) -> Result<(), String> {
             let convert = self.convert.as_ref().ok_or("sem quadro")?;
-            convert.read(&self.context, dest).map_err(|e| error("a leitura do quadro falhou", &e))
+            convert.download(&self.context);
+            convert
+                .read(&self.context, 0, dest)
+                .map_err(|e| error("a leitura do quadro falhou", &e))
         }
 
-        /// Traz o último quadro para a memória em outro tamanho (par), já reduzido na placa.
-        pub fn read_small(&mut self, size: (u32, u32), dest: &mut I420) -> Result<(), String> {
+        /// Começa a trazer o último quadro para a memória em outro tamanho (par), reduzido na placa.
+        /// Não espera por ela: o [`Self::take_small`] pega o quadro quando ele chegar.
+        pub fn start_small(&mut self, size: (u32, u32)) -> Result<(), String> {
             let small = self.converter(self.small.as_ref(), size)?;
-            let read = small.run().and_then(|()| small.read(&self.context, dest));
+            let ran = small.run();
+            small.download(&self.context);
+            // Sem isto os comandos podem ficar parados na fila do driver, e o quadro nunca chega.
+            unsafe { self.context.Flush() };
             self.small = Some(small);
-            read.map_err(|e| error("a leitura da prévia falhou", &e))
+            self.small_coming = ran.is_ok();
+            ran.map_err(|e| error("a redução da prévia falhou", &e))
+        }
+
+        /// O quadro do último [`Self::start_small`], se já chegou (`true`: está em `dest`).
+        pub fn take_small(&mut self, dest: &mut I420) -> Result<bool, String> {
+            let Some(small) = self.small.as_ref().filter(|_| self.small_coming) else {
+                return Ok(false);
+            };
+            let flags = D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32;
+            match small.read(&self.context, flags, dest) {
+                Err(e) if e.code() == DXGI_ERROR_WAS_STILL_DRAWING => Ok(false),
+                read => {
+                    self.small_coming = false;
+                    read.map(|()| true).map_err(|e| error("a leitura da prévia falhou", &e))
+                }
+            }
         }
 
         /// O conversor `now`, se ainda serve para o quadro de agora no tamanho `to`, ou um novo.
@@ -491,6 +530,7 @@ mod wgc {
                 self.bgra = Some((tex, size));
                 self.convert = None;
                 self.small = None;
+                self.small_coming = false;
             }
             let Some((bgra, _)) = &self.bgra else { return Ok(()) };
             let region =
@@ -628,11 +668,21 @@ mod wgc {
             blt
         }
 
-        /// Traz o NV12 para a memória e escreve em `dest`.
-        fn read(&self, context: &ID3D11DeviceContext, dest: &mut I420) -> windows_core::Result<()> {
+        /// Pede à placa a cópia do NV12 para a memória.
+        fn download(&self, context: &ID3D11DeviceContext) {
             unsafe { context.CopyResource(&self.staging, &self.texture) };
+        }
+
+        /// Escreve em `dest` a cópia pedida no [`Self::download`]. Espera por ela, a não ser que
+        /// `flags` diga o contrário.
+        fn read(
+            &self,
+            context: &ID3D11DeviceContext,
+            flags: u32,
+            dest: &mut I420,
+        ) -> windows_core::Result<()> {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            unsafe { context.Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))? };
+            unsafe { context.Map(&self.staging, 0, D3D11_MAP_READ, flags, Some(&mut mapped))? };
             let (w, h) = self.to;
             let pitch = mapped.RowPitch as usize;
             // No NV12 mapeado, o UV vem logo depois das `h` linhas do Y, com o mesmo passo.
