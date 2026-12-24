@@ -34,7 +34,7 @@ use cpal::{
 };
 use nexus_cliente::{
     Aviso, Banda, Cliente, Controlador, Espectador, Falante, Filmadora, Opcoes, Participante,
-    ParticipanteId, Projetor, Relogio, TipoDePublicacao,
+    ParticipanteId, TipoDePublicacao,
 };
 use proto::ChannelId;
 use rubato::{Fft, FixedSync, Resampler as _};
@@ -44,6 +44,7 @@ use crate::{
     mic_cleaner::{Cleaner, FarEnd},
     nexus_screen::Watcher,
     remote::{self, Grant, Guest, Host, News},
+    turn::Turn,
     voice::{Event, Prefs, stream_volume_key},
 };
 
@@ -142,9 +143,9 @@ pub struct Room {
     events: Mutex<Option<UnboundedReceiver<Event>>>,
     /// Avisa o [`Room::uplink`] quando a voz pode sair.
     uplink: tokio::sync::watch::Receiver<bool>,
-    /// Muda a cada tela começada: a captura de uma tela substituída não tira a nova do ar.
-    screen_owner: AtomicU64,
-    /// O mesmo para a câmera.
+    /// O número da última tela que tomou a vez ([`Turn`]).
+    screen_turn: Arc<Mutex<u64>>,
+    /// Muda a cada câmera ligada: a captura de uma câmera substituída não tira a nova do ar.
     camera_owner: AtomicU64,
 }
 
@@ -183,48 +184,35 @@ impl Room {
         }
     }
 
-    /// Publica a sua tela (e, com `audio`, o som dela) e devolve o que a captura precisa. Ao
-    /// parar, tira a tela da sala, a não ser que outra já a tenha substituído.
+    /// O que a captura precisa para pôr a sua tela no ar (e, com `audio`, o som dela). A que já
+    /// estiver no ar segue até a nova abrir, e trocar não republica.
     pub fn screen_link(self: &Arc<Self>, audio: bool) -> Option<crate::screen::NexusLink> {
-        let (projetor, clock, budget, owner) = self.publish_screen(audio)?;
+        let (clock, budget) = {
+            let client = self.client.lock().ok()?;
+            let client = client.as_ref()?;
+            (client.relogio(), client.banda())
+        };
         let room = Arc::downgrade(self);
         Some(crate::screen::NexusLink {
-            projetor,
+            publish: Box::new(move || {
+                let ended = room.clone();
+                let room = room.upgrade()?;
+                let end = move || {
+                    if let Some(room) = ended.upgrade() {
+                        room.with_client(Cliente::parar_tela);
+                    }
+                };
+                let (projetor, turn) = Turn::take(&room.screen_turn, end, || {
+                    Some(room.client.lock().ok()?.as_ref()?.publicar_tela(audio))
+                });
+                // A tela nova (ou a mesma, com outra janela) começa por um quadro-chave.
+                room.shared.keyframe.store(true, Ordering::Relaxed);
+                Some((projetor?, turn))
+            }),
             clock,
             budget,
             keyframe: self.shared.keyframe.clone(),
-            on_end: Box::new(move || {
-                if let Some(room) = room.upgrade() {
-                    room.unpublish_screen(owner);
-                }
-            }),
         })
-    }
-
-    /// Começa a publicar a sua tela (e, com `audio`, o som dela), ou passa a ser dona da que já
-    /// está no ar (trocar de janela não republica). O [`Projetor`] manda os quadros; o número
-    /// é o da dona, para o [`unpublish_screen`](Self::unpublish_screen).
-    fn publish_screen(&self, audio: bool) -> Option<(Projetor, Relogio, Banda, u64)> {
-        let client = self.client.lock().ok()?;
-        let client = client.as_ref()?;
-        let (projetor, clock, budget) =
-            (client.publicar_tela(audio), client.relogio(), client.banda());
-        let owner = self.screen_owner.fetch_add(1, Ordering::Relaxed) + 1;
-        // A tela nova (ou a mesma, com outra janela) começa por um quadro-chave.
-        self.shared.keyframe.store(true, Ordering::Relaxed);
-        Some((projetor, clock, budget, owner))
-    }
-
-    /// Para de publicar a sua tela e o som dela, se `owner` ainda é a dona.
-    fn unpublish_screen(&self, owner: u64) {
-        if self.screen_owner.load(Ordering::Relaxed) != owner {
-            return;
-        }
-        if let Ok(client) = self.client.lock()
-            && let Some(client) = client.as_ref()
-        {
-            client.parar_tela();
-        }
     }
 
     /// Assiste à tela de `identity` (ou para, com `None`): os quadros dela vão para o
@@ -486,7 +474,7 @@ pub async fn connect(
         audio: Mutex::new(Some(audio)),
         events: Mutex::new(Some(events)),
         uplink,
-        screen_owner: AtomicU64::new(0),
+        screen_turn: Arc::default(),
         camera_owner: AtomicU64::new(0),
     })
 }

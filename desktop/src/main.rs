@@ -30,6 +30,7 @@ mod session;
 mod settings;
 mod taskbar;
 mod theme;
+mod turn;
 mod update;
 mod video;
 mod voice;

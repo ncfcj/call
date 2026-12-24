@@ -17,8 +17,9 @@
 //!
 //! Opções: `<segundos>` (60), `--qualidade <altura>x<fps>` (1080x30), `--fonte <trecho do
 //! título>` (a Tela 1 por padrão; uma janela pelo título), `--som` (com o som da janela),
-//! `--sem-assistir` (ninguém recebe), `--sem-previa`, `--janela` (desenha a tela assistida e a
-//! prévia numa janela do iced, pelo mesmo caminho do app), `--url` (`ws://127.0.0.1:7880/rtc`) e
+//! `--sem-assistir` (ninguém recebe, e por isso nada é codificado), `--sem-previa`, `--janela`
+//! (desenha a tela assistida e a prévia numa janela do iced, pelo mesmo caminho do app), `--url`
+//! (`ws://127.0.0.1:7880/rtc`) e
 //! `--segredo` (ou a variável `NEXUS_SEGREDO`).
 #![allow(
     clippy::print_stdout,
@@ -45,6 +46,8 @@ mod pace;
 mod remote;
 #[path = "../src/screen.rs"]
 mod screen;
+#[path = "../src/turn.rs"]
+mod turn;
 #[path = "../src/video.rs"]
 mod video;
 
@@ -203,14 +206,17 @@ async fn setup(o: &Options) -> (screen::Share, Option<video::Tap>) {
     println!("fonte: {} ({})", source.title, o.quality);
     let host = Arc::new(host);
     let link = screen::NexusLink {
-        projetor: host.publicar_tela(o.audio && source.window),
+        publish: Box::new({
+            let (host, audio) = (host.clone(), o.audio && source.window);
+            move || {
+                let ended = host.clone();
+                let end = move || ended.parar_tela();
+                Some(turn::Turn::take(&Arc::default(), end, || host.publicar_tela(audio)))
+            }
+        }),
         clock: host.relogio(),
         budget: host.banda(),
         keyframe,
-        on_end: Box::new({
-            let host = host.clone();
-            move || host.parar_tela()
-        }),
     };
     let share = screen::start_nexus(link, source, o.audio, o.quality).await.expect("tela");
     // Quem transmite fica na sala até o fim do processo.
