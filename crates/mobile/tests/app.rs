@@ -26,6 +26,9 @@ use sqlx::PgPool;
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
 
+#[path = "app/call.rs"]
+mod call;
+
 static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
 struct Server {
@@ -42,15 +45,15 @@ impl Server {
     }
 
     async fn on(db: PgPool, addr: SocketAddr) -> Self {
-        Self::with_code(db, addr, None).await
+        Self::with(db, addr, |_| {}).await
     }
 
-    /// `code`: o código que o cadastro exige, como em produção.
-    async fn with_code(db: PgPool, addr: SocketAddr, code: Option<&str>) -> Self {
+    /// `adjust` muda o servidor antes de ele subir, sabendo o endereço dele.
+    async fn with(db: PgPool, addr: SocketAddr, adjust: impl FnOnce(&mut AppState)) -> Self {
         let origin = vec![HeaderValue::from_static("http://localhost:8080")];
         let secret = "segredo-de-teste-com-mais-de-32-bytes";
         let mut state = AppState::new(db.clone(), secret, false, origin, None, 30);
-        state.signup_code = code.map(Into::into);
+        adjust(&mut state);
         let refuse = Arc::<AtomicBool>::default();
         let flag = refuse.clone();
         let gate = middleware::from_fn(move |request: Request, next: Next| {
@@ -96,6 +99,7 @@ struct Phone {
 
 impl Watcher for Phone {
     fn changed(&self) {}
+    fn call_changed(&self) {}
     fn notice(&self, text: String) {
         self.notices.lock().unwrap().push(text);
     }
@@ -231,7 +235,10 @@ async fn an_account_opens_survives_closing_the_app_and_ends_on_logout(db: PgPool
 
 #[sqlx::test(migrator = "MIGRATIONS")]
 async fn the_signup_code_reaches_the_server(db: PgPool) {
-    let server = Server::with_code(db, "127.0.0.1:0".parse().unwrap(), Some("entra")).await;
+    let server = Server::with(db, "127.0.0.1:0".parse().unwrap(), |s| {
+        s.signup_code = Some("entra".into());
+    })
+    .await;
     let ana = Device::new(&server);
     let register = |code: &str| {
         let (login, name) = ("login_ana".into(), "Ana".into());

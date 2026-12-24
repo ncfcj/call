@@ -140,6 +140,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 
 [[package]]
+name = "android_log-sys"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84521a3cf562bc62942e294181d9eef17eb38ceb8c68677bc49f144e4c3d4f8d"
+
+[[package]]
+name = "android_logger"
+version = "0.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dbb4e440d04be07da1f1bf44fb4495ebd58669372fe0cffa6e48595ac5bd88a3"
+dependencies = [
+ "android_log-sys",
+ "env_filter",
+ "log",
+]
+
+[[package]]
 name = "android_system_properties"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -919,12 +936,19 @@ dependencies = [
 name = "call-mobile"
 version = "0.30.1"
 dependencies = [
+ "android_logger",
  "api-client",
  "axum",
  "call-core",
  "call-server",
+ "call-voice",
  "chrono",
  "futures",
+ "log",
+ "ndk",
+ "nexus-cliente",
+ "nexus-proto",
+ "nexus-sfu",
  "proto",
  "serde",
  "serde_json",
@@ -2218,6 +2242,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "env_filter"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bf3c259d255ca70051b30e2e95b5446cdb8949ac4cd22c0d7fd634d89f568e2"
+dependencies = [
+ "log",
 ]
 
 [[package]]
@@ -4395,6 +4428,25 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "nexus-sfu"
+version = "0.1.0"
+source = "git+https://github.com/ncfcj/nexus?rev=15428df1767be6030b8262922817c8bb9d3def18#15428df1767be6030b8262922817c8bb9d3def18"
+dependencies = [
+ "axum",
+ "futures-util",
+ "getrandom 0.3.4",
+ "nexus-proto",
+ "nexus-transporte",
+ "reqwest 0.12.28",
+ "serde_json",
+ "socket2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

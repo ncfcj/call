@@ -6,7 +6,7 @@ use proto::{ChannelId, GuildId};
 
 /// O começo da chamada de cada canal, no relógio do client em ms. Uma chamada pode ter começado
 /// antes de o app abrir: aí o começo é negativo.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallClocks {
     starts: HashMap<ChannelId, (GuildId, i64)>,
 }

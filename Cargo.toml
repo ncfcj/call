@@ -55,6 +55,9 @@ call-voice = { path = "crates/voice" }
 # A voz, a tela e a câmera pelo Nexus. O repositório é privado: no CI entra pela deploy key
 # (segredo NEXUS_SSH); no PC, pelo git de quem compila (`git-fetch-with-cli` no .cargo/config.toml).
 nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "15428df1767be6030b8262922817c8bb9d3def18", features = ["tls"] }
+nexus-proto = { git = "https://github.com/ncfcj/nexus", rev = "15428df1767be6030b8262922817c8bb9d3def18" }
+# Só nos testes: o servidor de verdade.
+nexus-sfu = { git = "https://github.com/ncfcj/nexus", rev = "15428df1767be6030b8262922817c8bb9d3def18" }
 
 # Compartilhadas
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }

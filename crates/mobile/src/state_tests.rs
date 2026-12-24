@@ -474,11 +474,8 @@ fn only_friends_can_write_in_private() {
 }
 
 #[test]
-fn a_call_for_now_only_warns() {
+fn what_is_not_for_now_changes_nothing() {
     let mut state = talking();
-    let ring = ServerEvent::CallRing { channel_id: cid(20), caller: user(ANA) };
-    let warning = "Ana está ligando. Por enquanto, atenda pelo computador.";
-    assert_eq!(state.apply(ring, at(0)), [Effect::Notice(warning.into())]);
     let before = state.clone();
     for quiet in [
         ServerEvent::HeartbeatAck,

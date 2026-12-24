@@ -3,7 +3,7 @@
 use std::{
     path::PathBuf,
     sync::{
-        Arc, LazyLock, Mutex, MutexGuard, PoisonError,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicBool, Ordering::SeqCst},
     },
     time::Duration,
@@ -21,10 +21,13 @@ use tokio::{
 };
 
 use crate::{
+    call::{GIVE_UP, RING_OUT, RoomEvent},
     gateway::{self, Command, Event, Timing},
+    lock,
+    room::{self, Phone},
     saved,
     state::{Effect, Outgoing, Page, State},
-    view::{Chat, Connection, GuildPage, Home, Stage},
+    view::{Call, Chat, Connection, GuildPage, Home, Stage},
 };
 
 /// Uma só para o processo: o app nasce e morre com ele.
@@ -47,6 +50,8 @@ const OFFLINE: &str = "Sem conexão com o Call. Confira a internet e tente de no
 pub trait Watcher: Send + Sync {
     /// Algum retrato mudou: leia de novo o que está na tela.
     fn changed(&self);
+    /// A chamada mudou, e só ela: enquanto alguém fala, isto vem várias vezes por segundo.
+    fn call_changed(&self);
     /// Um aviso curto para a pessoa.
     fn notice(&self, text: String);
     /// Guarde a sessão, cifrada, antes de devolver; `None` a apaga.
@@ -84,6 +89,11 @@ struct Session {
     commands: mpsc::UnboundedSender<Command>,
     ended: AtomicBool,
     unsaved: Notify,
+    phone: Phone,
+    /// O app está na tela.
+    front: AtomicBool,
+    /// O último recado à conexão foi para ficar aberta.
+    awake: AtomicBool,
 }
 
 struct Core {
@@ -93,10 +103,8 @@ struct Core {
     session: Mutex<Option<Arc<Session>>>,
     /// Um de cada vez no arquivo: gravar depois de sair deixaria a conta no celular.
     disk: Mutex<()>,
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    /// A pessoa deixou o Call usar o microfone.
+    microphone: AtomicBool,
 }
 
 impl Core {
@@ -120,6 +128,9 @@ impl Core {
             commands,
             ended: AtomicBool::new(false),
             unsaved: Notify::new(),
+            phone: Phone::default(),
+            front: AtomicBool::new(true),
+            awake: AtomicBool::new(true),
         });
         *lock(&self.session) = Some(session.clone());
         let (core, open) = (self.clone(), session.clone());
@@ -136,6 +147,7 @@ impl Core {
             return false;
         }
         *lock(&self.session) = None;
+        session.phone.close();
         session.unsaved.notify_one();
         {
             let _disk = lock(&self.disk);
@@ -143,6 +155,7 @@ impl Core {
         }
         self.watcher.keep_session(None);
         self.watcher.changed();
+        self.watcher.call_changed();
         true
     }
 
@@ -160,8 +173,35 @@ impl Core {
         };
         session.unsaved.notify_one();
         self.watcher.changed();
+        self.call_changed(session, effects);
+    }
+
+    /// Como o [`Core::update`], para o que só mexe na chamada: não relê as listas nem grava.
+    fn update_call(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        f: impl FnOnce(&mut State) -> Vec<Effect>,
+    ) {
+        if !session.ended.load(SeqCst) {
+            let effects = f(&mut lock(&session.state));
+            self.call_changed(session, effects);
+        }
+    }
+
+    fn call_changed(self: &Arc<Self>, session: &Arc<Session>, effects: Vec<Effect>) {
+        self.watcher.call_changed();
         for effect in effects {
             self.perform(session, effect);
+        }
+        self.mind_sleep(session);
+    }
+
+    /// Fora da tela, a conexão só continua aberta durante uma chamada.
+    fn mind_sleep(&self, session: &Session) {
+        let awake = session.front.load(SeqCst) || lock(&session.state).in_call();
+        if session.awake.swap(awake, SeqCst) != awake {
+            let command = if awake { Command::Front } else { Command::Back };
+            let _ = session.commands.send(command);
         }
     }
 
@@ -171,7 +211,17 @@ impl Core {
                 let event = ClientEvent::Subscribe { guild_id };
                 let _ = session.commands.send(Command::Send(event));
             }
+            Effect::Tell(event) => {
+                let _ = session.commands.send(Command::Send(event));
+            }
             Effect::Notice(text) => self.watcher.notice(text),
+            Effect::Tune => session.phone.tune(&lock(&session.state).tuning()),
+            Effect::CloseRoom => session.phone.close(),
+            Effect::Join { channel, attempt, wait } => {
+                RUNTIME.spawn(self.clone().join(session.clone(), channel, attempt, wait));
+            }
+            Effect::RingOut { ring } => self.later(session, RING_OUT, move |s| s.ring_out(ring)),
+            Effect::GiveUp { since } => self.later(session, GIVE_UP, move |s| s.give_up(since)),
             fetch => {
                 RUNTIME.spawn(self.clone().fetch(session.clone(), fetch));
             }
@@ -216,6 +266,15 @@ impl Core {
                 });
             }),
             Effect::Read(channel, message) => api.mark_read(channel, message).await,
+            Effect::PlaceCall(channel) => {
+                self.answered(&session, channel, api.place_call(channel).await)
+            }
+            Effect::AcceptCall(channel) => {
+                self.answered(&session, channel, api.accept_call(channel).await)
+            }
+            // Se a chamada já tinha acabado, tanto melhor.
+            Effect::DeclineCall(channel) => api.decline_call(channel).await,
+            Effect::EndCall(channel) => api.end_call(channel).await,
             Effect::Latest(channel) => {
                 self.messages(&session, channel, Page::Latest, MessagesQuery::default()).await
             }
@@ -227,11 +286,92 @@ impl Core {
                 };
                 self.messages(&session, channel, Page::After, q).await
             }
-            Effect::Subscribe(_) | Effect::Notice(_) => Ok(()),
+            Effect::Subscribe(_)
+            | Effect::Notice(_)
+            | Effect::Tell(_)
+            | Effect::Tune
+            | Effect::CloseRoom
+            | Effect::Join { .. }
+            | Effect::RingOut { .. }
+            | Effect::GiveUp { .. } => Ok(()),
         };
         if let Err(err) = result {
             self.check_session(&session, &err);
         }
+    }
+
+    /// O servidor respondeu ao pedido de ligar ou atender. Se recusou, a chamada sai da tela.
+    fn answered(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        channel: ChannelId,
+        answer: Result<(), ApiError>,
+    ) -> Result<(), ApiError> {
+        if let Err(err) = &answer {
+            self.update_call(session, |s| s.call_refused(channel));
+            self.watcher.notice(explain(err).to_string());
+        }
+        answer
+    }
+
+    /// Faz `f` depois de `wait`, se a sessão ainda for a mesma.
+    fn later(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        wait: Duration,
+        f: impl FnOnce(&mut State) -> Vec<Effect> + Send + 'static,
+    ) {
+        let (core, session) = (self.clone(), session.clone());
+        RUNTIME.spawn(async move {
+            tokio::time::sleep(wait).await;
+            core.update_call(&session, f);
+        });
+    }
+
+    /// Uma tentativa de entrar na sala. Se a pessoa saiu ou outra tomou o lugar, para no caminho.
+    async fn join(
+        self: Arc<Self>,
+        session: Arc<Session>,
+        channel: ChannelId,
+        attempt: u64,
+        wait: Duration,
+    ) {
+        tokio::time::sleep(wait).await;
+        if !lock(&session.state).wants(attempt) {
+            return;
+        }
+        let entered = match session.api.nexus_token(channel).await {
+            Ok(token) => room::enter(token.url, token.token).await,
+            Err(err) => {
+                self.check_session(&session, &err);
+                Err(explain(&err).to_string())
+            }
+        };
+        let (client, news) = match entered {
+            Ok(entered) => entered,
+            Err(why) => {
+                log::warn!("não entrou na sala: {why}");
+                return self.on_room(&session, attempt, RoomEvent::Failed(why));
+            }
+        };
+        let (core, open) = (self.clone(), session.clone());
+        let on = move |event| core.on_room(&open, attempt, event);
+        let state = lock(&session.state);
+        let me = state.my_id().map(|id| id.to_string()).unwrap_or_default();
+        // Com o estado preso: quem sai da chamada agora fecha a sala que acabou de abrir.
+        if state.wants(attempt) {
+            session.phone.enter(me, client, news, on);
+        }
+    }
+
+    fn on_room(self: &Arc<Self>, session: &Arc<Session>, attempt: u64, event: RoomEvent) {
+        if event == RoomEvent::Joined {
+            let state = lock(&session.state);
+            if state.wants(attempt) {
+                session.phone.start_audio(self.microphone.load(SeqCst), state.own_cleaning);
+            }
+        }
+        self.update_call(session, |s| s.on_room(attempt, event, Utc::now()));
     }
 
     async fn messages(
@@ -374,6 +514,19 @@ impl CallApp {
         }
     }
 
+    fn change_call(&self, f: impl FnOnce(&mut State) -> Vec<Effect>) {
+        if let Some(session) = self.core.session() {
+            self.core.update_call(&session, f);
+        }
+    }
+
+    fn reopen_audio(&self) {
+        if let Some(session) = self.core.session() {
+            let clean = lock(&session.state).own_cleaning;
+            session.phone.reopen_audio(self.core.microphone.load(SeqCst), clean);
+        }
+    }
+
     fn command(&self, command: Command) {
         if let Some(session) = self.core.session() {
             let _ = session.commands.send(command);
@@ -427,12 +580,19 @@ impl CallApp {
         session: Option<String>,
         watcher: Arc<dyn Watcher>,
     ) -> Arc<Self> {
+        #[cfg(target_os = "android")]
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_tag("call")
+                .with_max_level(log::LevelFilter::Info),
+        );
         let core = Arc::new(Core {
             url,
             dir: dir.into(),
             watcher,
             session: Mutex::default(),
             disk: Mutex::default(),
+            microphone: AtomicBool::default(),
         });
         if let Some(cookie) = session {
             let api = core.api();
@@ -504,19 +664,115 @@ impl CallApp {
 
     /// O app apareceu na tela.
     pub fn front(&self) {
+        if let Some(session) = self.core.session() {
+            session.front.store(true, SeqCst);
+            session.awake.store(true, SeqCst);
+        }
         self.command(Command::Front);
     }
 
     /// O app foi para trás de outro: o processo pode morrer a qualquer momento.
     pub fn back(&self) {
-        self.command(Command::Back);
         if let Some(session) = self.core.session() {
+            session.front.store(false, SeqCst);
+            self.core.mind_sleep(&session);
             self.core.save(&session);
         }
     }
 
+    /// A pessoa quer tentar conectar já.
     pub fn network_changed(&self) {
         self.command(Command::NetworkChanged);
+    }
+
+    /// Há rede, e é outra (Wi-Fi no lugar do 4G, ou o contrário).
+    pub fn network_up(&self) {
+        self.command(Command::NetworkChanged);
+        self.change_call(State::network_up);
+    }
+
+    /// Não há mais rede nenhuma.
+    pub fn network_down(&self) {
+        self.command(Command::NetworkChanged);
+        self.change_call(|s| s.network_down(Utc::now()));
+    }
+
+    // --- Chamada ----------------------------------------------------------------------------
+
+    /// A chamada em que você está, ou que toca; [`Watcher::call_changed`] diz quando reler.
+    pub fn call(&self) -> Option<Call> {
+        self.with_state(|s| s.call_view(Utc::now()))
+    }
+
+    /// Se a pessoa deixou usar o microfone. Sem ele, a chamada só ouve.
+    pub fn microphone(&self, allowed: bool) {
+        if self.core.microphone.swap(allowed, SeqCst) != allowed {
+            self.reopen_audio();
+        }
+    }
+
+    /// Se o eco e o ruído saem pelo Call, e não pelo aparelho.
+    pub fn own_cleaning(&self) -> bool {
+        self.with_state(|s| Some(s.own_cleaning)).unwrap_or(false)
+    }
+
+    pub fn set_own_cleaning(&self, own: bool) {
+        self.change(|s| {
+            s.own_cleaning = own;
+            Vec::new()
+        });
+        self.reopen_audio();
+    }
+
+    pub fn join_voice(&self, channel: &str) {
+        if let Some(channel) = id(channel) {
+            self.change_call(|s| s.join_voice(channel));
+        }
+    }
+
+    /// Liga para a pessoa da conversa `channel`.
+    pub fn place_call(&self, channel: &str) {
+        if let Some(channel) = id(channel) {
+            self.change_call(|s| s.place_call(channel, Utc::now()));
+        }
+    }
+
+    pub fn accept_call(&self) {
+        self.change_call(State::accept_call);
+    }
+
+    pub fn decline_call(&self) {
+        self.change_call(State::decline_call);
+    }
+
+    /// Sai do canal de voz, desliga ou cancela.
+    pub fn hang_up(&self) {
+        self.change_call(State::hang_up);
+    }
+
+    pub fn toggle_mute(&self) {
+        self.change_call(State::toggle_mute);
+    }
+
+    pub fn toggle_deaf(&self) {
+        self.change_call(State::toggle_deaf);
+    }
+
+    /// O mudo pedido pelo botão do fone, do carro ou do relógio.
+    pub fn set_muted(&self, muted: bool) {
+        self.change_call(|s| s.set_muted(muted));
+    }
+
+    /// Uma ligação da operadora começou (`true`) ou acabou.
+    pub fn hold(&self, held: bool) {
+        self.change_call(|s| s.hold(held));
+    }
+
+    /// O volume da voz de alguém para você, de 0 a 200.
+    pub fn set_volume(&self, user: &str, volume: u32) {
+        if let Some(user) = id(user) {
+            self.change(|s| s.set_volume(user, volume));
+        }
     }
 
     // --- Mensagens --------------------------------------------------------------------------

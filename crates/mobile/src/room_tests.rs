@@ -1,0 +1,166 @@
+//! Duas pessoas numa sala de verdade, com um Nexus em 127.0.0.1. O microfone e a caixa são os
+//! próprios testes.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use call_core::level_db;
+use call_voice::{FRAME, RATE};
+use nexus_proto::token::{Permissao, assinar};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+use super::*;
+
+const SECRET: &[u8] = b"segredo-de-teste-com-mais-de-32-caracteres";
+
+async fn nexus() -> String {
+    let server = nexus_sfu::iniciar(nexus_sfu::Configuracao {
+        http: "127.0.0.1:0".parse().unwrap(),
+        udp: "127.0.0.1:0".parse().unwrap(),
+        udp_anunciado: None,
+        stun: None,
+        ips_locais: Vec::new(),
+        segredo: SECRET.to_vec(),
+        url_dos_avisos: None,
+    })
+    .await
+    .unwrap();
+    format!("ws://{}/rtc", server.http)
+}
+
+fn token(name: &str) -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let permission = Permissao {
+        identidade: name.into(),
+        nome: name.into(),
+        sala: "sala".into(),
+        publicar: true,
+        expira: now + 600,
+    };
+    assinar(&permission, SECRET)
+}
+
+struct Person {
+    name: &'static str,
+    phone: Phone,
+    mic: Capture,
+    speaker: Playback,
+    tx: UnboundedSender<RoomEvent>,
+    events: UnboundedReceiver<RoomEvent>,
+}
+
+impl Person {
+    fn new(name: &'static str) -> Self {
+        let phone = Phone::default();
+        phone.tune(&Tuning { mic_open: true, ..Tuning::default() });
+        let mic = phone.line.microphone(false).unwrap();
+        let speaker = phone.line.speaker(1).unwrap();
+        let (tx, events) = unbounded_channel();
+        Self { name, phone, mic, speaker, tx, events }
+    }
+
+    async fn enter(&mut self, url: &str) {
+        let (client, news) = enter(url.to_owned(), token(self.name)).await.unwrap();
+        let tx = self.tx.clone();
+        self.phone.enter(self.name.into(), client, news, move |event| {
+            let _ = tx.send(event);
+        });
+        self.until(|e| *e == RoomEvent::Joined).await;
+    }
+
+    async fn until(&mut self, f: impl Fn(&RoomEvent) -> bool) -> RoomEvent {
+        let wait = async {
+            loop {
+                let event = self.events.recv().await.unwrap();
+                if f(&event) {
+                    return event;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), wait).await.expect("o aviso não chegou")
+    }
+
+    async fn sees(&mut self, names: &[&str]) {
+        self.until(|e| match e {
+            RoomEvent::People(people) => {
+                people.iter().map(|p| p.nome.as_str()).eq(names.iter().copied())
+            }
+            _ => false,
+        })
+        .await;
+    }
+}
+
+/// `from` fala um tom por 1,5 s; devolve o nível, em dB, do que `to` toca no fim.
+async fn talk(from: &mut Person, to: &mut Person) -> f32 {
+    let mut clock = tokio::time::interval(Duration::from_millis(20));
+    let mut heard = Vec::new();
+    for n in 0..75 {
+        clock.tick().await;
+        #[allow(clippy::cast_precision_loss)]
+        let tone: Vec<f32> = (n * FRAME..(n + 1) * FRAME)
+            .map(|i| 0.5 * (i as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin())
+            .collect();
+        from.mic.push(&tone);
+        let mut played = vec![0.0; FRAME];
+        to.speaker.fill(&mut played, |s| s);
+        heard.extend(played);
+    }
+    level_db(&heard[FRAME * 50..])
+}
+
+/// O tom de 0,5 tem -9 dB.
+fn loud(level: f32) -> bool {
+    (level + 9.0).abs() < 1.5
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_voice_goes_through_and_survives_a_new_connection() {
+    let url = nexus().await;
+    let (mut ana, mut bia) = (Person::new("ana"), Person::new("bia"));
+    ana.enter(&url).await;
+    bia.enter(&url).await;
+    ana.sees(&["bia"]).await;
+    let level = talk(&mut ana, &mut bia).await;
+    assert!(loud(level), "{level} dB");
+    let speaking = |who: &str| RoomEvent::Speaking(HashSet::from([who.to_owned()]));
+    bia.until(|e| *e == speaking("ana")).await;
+    ana.until(|e| *e == speaking("ana")).await;
+
+    // A rede da Ana mudou: a conexão nova toma o lugar da antiga, que sai calada.
+    ana.enter(&url).await;
+    let level = talk(&mut ana, &mut bia).await;
+    assert!(loud(level), "depois da troca, {level} dB");
+    let level = talk(&mut bia, &mut ana).await;
+    assert!(loud(level), "a volta, {level} dB");
+    while let Ok(event) = ana.events.try_recv() {
+        assert!(!matches!(event, RoomEvent::Removed(_) | RoomEvent::Lost), "{event:?}");
+    }
+
+    // O mudo cala, e o volume vale por pessoa.
+    ana.phone.tune(&Tuning::default());
+    let level = talk(&mut ana, &mut bia).await;
+    assert!(level < -60.0, "muda, {level} dB");
+    ana.phone.tune(&Tuning { mic_open: true, ..Tuning::default() });
+    bia.phone.tune(&Tuning { silent: true, ..Tuning::default() });
+    let level = talk(&mut ana, &mut bia).await;
+    assert!(level < -90.0, "ensurdecida, {level} dB");
+
+    ana.phone.close();
+    bia.sees(&[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn entering_on_another_device_removes_this_one() {
+    let url = nexus().await;
+    let (mut phone, mut desktop) = (Person::new("ana"), Person::new("ana"));
+    phone.enter(&url).await;
+    desktop.enter(&url).await;
+    phone.until(|e| matches!(e, RoomEvent::Removed(_))).await;
+    assert!(!phone.phone.line.sound.can_speak.load(Relaxed));
+    assert!(desktop.phone.line.sound.can_speak.load(Relaxed));
+}
+
+#[tokio::test]
+async fn without_a_server_it_says_so() {
+    assert!(enter("ws://127.0.0.1:1/rtc".into(), token("ana")).await.is_err());
+}
