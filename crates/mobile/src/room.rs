@@ -21,6 +21,9 @@ use crate::{
 /// Para entrar na sala, e depois para a voz poder sair.
 const ENTER_WITHIN: Duration = Duration::from_secs(10);
 const SPEAK_WITHIN: Duration = Duration::from_secs(15);
+/// Mais avisos que isto esperando, e o celular não está dando conta de decodificar: a voz da fila
+/// já é velha. Pular até a de agora mantém a conversa ao vivo, e uma queda não fica sem ser vista.
+const BEHIND: usize = 100;
 
 /// O que a conexão, o microfone e a caixa de som dividem. Sobrevive às trocas de conexão: numa
 /// troca de rede, o aparelho de som não fecha.
@@ -201,7 +204,9 @@ async fn follow(
                 continue;
             }
             Aviso::Voz { de, tempo, dados } => {
-                listener.voice(sound, de, tempo, &dados);
+                if news.len() < BEHIND {
+                    listener.voice(sound, de, tempo, &dados);
+                }
                 continue;
             }
             Aviso::SomDaTela { de, tempo, dados } => {

@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +30,8 @@ class Store(
     private val vault: Vault,
     /** `null` num APK de teste, que não se atualiza. */
     val updater: Updater? = null,
+    /** Onde os retratos são lidos. */
+    private val reading: CoroutineDispatcher = Dispatchers.Default,
     open: (session: String?, Watcher) -> CallAppInterface,
 ) : Watcher {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -112,7 +115,7 @@ class Store(
     fun <T> watch(vararg keys: Any?, read: CallAppInterface.() -> T): State<T> {
         val state = remember(*keys) { mutableStateOf(app.read()) }
         LaunchedEffect(state) {
-            changes.collect { state.value = withContext(Dispatchers.Default) { app.read() } }
+            changes.collect { state.value = withContext(reading) { app.read() } }
         }
         return state
     }
