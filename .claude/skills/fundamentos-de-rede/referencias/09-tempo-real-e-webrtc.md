@@ -4,6 +4,7 @@ Conteúdo: o que muda em tempo real · orçamento de atraso · RTP e RTCP · Web
 prioridade.
 
 Taxa de vídeo, perda, FEC, quadro-chave, ritmo de envio e relógios: skill `udp-tela-em-tempo-real`.
+Codecs, qualidade, arquivos e como fazem Discord, Parsec e outros: skill `transmissao-multimidia`.
 
 ## O que muda
 
