@@ -64,7 +64,8 @@ falha.
 
 ## Cuidados próprios
 
-- **Chamada ativa:** trocar o servidor derruba as conexões. O aplicativo reconecta, mas publique com a sala vazia.
+- **Chamada ativa:** trocar o `server` não tira da chamada quem tem o app 0.29.0 ou mais novo. Trocar o **Nexus** tira todos por alguns
+  segundos, porque a mídia passa por ele: publique com a sala vazia.
 - **Versões misturadas:** quem está com o app aberto continua na versão antiga. O servidor precisa aceitar a versão anterior.
 - **Migração** roda ao subir e não volta. Use expandir e contrair ([Entrega contínua](entrega-continua.md#banco-de-dados)).
 - **Uma máquina só** hospeda produção e, se ligados, os runners. O runner Linux está no grupo `docker`: na prática, alcança a produção. Por

@@ -753,8 +753,9 @@ sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
   o que vai ao IP público, então quem está em casa (e os bots do teste) entra por eles.
 - O IP público vem do STUN ao subir e de novo a cada 10 segundos: se o IP de casa mudar, quem entra
   depois já recebe o novo, sem reiniciar.
-- A sinalização passa pelo server: reiniciar o server (deploy, `atualizar.sh`) derruba a
-  sinalização de quem estiver na voz, e o app entra de novo sozinho.
+- A sinalização passa pelo server: reiniciar o server (deploy, `atualizar.sh`) corta a
+  sinalização de quem estiver na voz. A mídia não passa por ele: do app 0.29.0 em diante, a chamada
+  continua e a sinalização volta sozinha. Os apps mais antigos saem e entram de novo.
 - Os avisos de entrou e saiu vão direto ao server (`/nexus/avisos`), assinados com o segredo: é
   por eles que o Call sabe quem está em cada canal de voz e encerra a chamada privada que esvaziou.
   A cada 30 s o server também pergunta ao Nexus quem está em cada sala (`POST /call`, assinado),
@@ -775,7 +776,7 @@ roda `nexus.sh atualizar <commit>`:
 
 A imagem no ar fica em `~/call-env/nexus-imagem`, e o `atualizar.sh` do Call a mantém. Antes do
 primeiro deploy, o `nexus.sh ligar` usa a `main`. O server do Call não é reiniciado; quem estiver
-na voz cai por alguns segundos e o app entra de novo sozinho.
+na voz cai por alguns segundos e o app entra de novo sozinho: a mídia vive no próprio Nexus.
 
 À mão, no PC: `~/call/deploy/wsl/nexus.sh atualizar <commit>`.
 

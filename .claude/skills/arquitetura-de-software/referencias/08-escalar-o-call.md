@@ -141,12 +141,11 @@ corrigir.
    **cada servidor do Call**, não o total online.
    [código: `subscribe`, `user_conns_in`, `drop_slow`]
 4. **`send_to` percorre todas as conexões** para achar as de uma pessoa. Um índice por usuário resolve.
-5. **Reiniciar o `server` tira todos da chamada por alguns segundos.** A sinalização passa por ele
-   (`/nexus/rtc`), e o Nexus trata o fim desse WebSocket como saída da pessoa, mesmo com a mídia indo
-   direto. O app entra de novo sozinho, mas cada deploy do chat interrompe a voz, o que esbarra na regra de
-   a chamada não cair sozinha. Duas saídas: um caminho próprio da sinalização até o Nexus (o túnel já
-   alcança o contêiner dele), ou o Nexus segurar a vaga por alguns segundos e aceitar a retomada. A
-   segunda também cobre a queda do próprio túnel. [código: `routes/voice.rs` e a sinalização do Nexus]
+5. **Reiniciar o `server` não tira mais ninguém da chamada, a partir do app 0.29.0.** A sinalização passa por
+   ele (`/nexus/rtc`); a mídia, não. Quando a sinalização cai, o Nexus segura a vaga e o app retoma de onde
+   parou, o que também cobre a queda do túnel. Reiniciar o **Nexus** ainda derruba: o estado da conexão de
+   mídia vive no processo. Zero queda ali exige dois lado a lado, em portas UDP diferentes: as salas novas
+   vão para o novo e o antigo esvazia. [código: `server/src/nexus.rs`, `restore_calls`]
 6. **O `/health` responde 200 mesmo com o banco fora.** A verdade está no campo `database` do corpo. O deploy
    lê o corpo; um monitor ou balanceador que olhe só o código HTTP nunca verá a falha. Também não deve virar
    motivo de reinício automático. [código: `routes/health.rs`]
