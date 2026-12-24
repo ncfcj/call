@@ -25,7 +25,7 @@ use nexus_proto::controle::{Mensagem, TAMANHO_MAXIMO};
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, ERROR_CANCELLED, ERROR_PIPE_CONNECTED, HANDLE, RECT, WAIT_TIMEOUT,
+            CloseHandle, ERROR_CANCELLED, ERROR_PIPE_CONNECTED, HANDLE, HWND, RECT, WAIT_TIMEOUT,
         },
         Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect},
         Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
@@ -45,7 +45,7 @@ use windows::{
             Shell::{
                 SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
             },
-            WindowsAndMessaging::SW_SHOWNORMAL,
+            WindowsAndMessaging::{GetForegroundWindow, SW_SHOWNORMAL},
         },
     },
     core::{HSTRING, PCWSTR, PWSTR, w},
@@ -53,7 +53,7 @@ use windows::{
 
 use super::{
     super::{ADMIN_ARG, Grant, Host, Shared},
-    monitor_info,
+    monitor_info, process_of,
 };
 
 /// Quanto esperar o ajudante aparecer, depois da confirmação do Windows.
@@ -71,11 +71,13 @@ fn text(err: impl std::fmt::Display) -> String {
 // --- No app --------------------------------------------------------------------------------------
 
 /// Abre o ajudante e devolve a thread que leva as ações a ele. `on_cut` roda se a pessoa cortar
-/// ou se o ajudante morrer. Espera a confirmação do Windows.
+/// ou se o ajudante morrer. Espera a confirmação do Windows; `ready` roda depois dela e antes de
+/// o ajudante abrir a faixa, e pode desistir.
 pub fn elevate(
     grant: &Grant,
     actions: Receiver<Acao>,
     end: Arc<Shared>,
+    ready: impl FnOnce() -> Result<(), String>,
     on_cut: Box<dyn Fn() + Send>,
 ) -> Result<JoinHandle<()>, String> {
     let random = RandomState::new();
@@ -87,7 +89,7 @@ pub fn elevate(
     let helper = std::thread::spawn(move || start_as_admin(&name, app))
         .join()
         .map_err(|_| "o ajudante não abriu".to_owned())??;
-    lead([to_helper, from_helper], &helper, grant, actions, end, on_cut)
+    lead([to_helper, from_helper], &helper, grant, actions, end, ready, on_cut)
 }
 
 /// Com o ajudante aberto: espera ele chegar aos canais (a ida e a volta), manda o controle e, dali
@@ -98,6 +100,7 @@ fn lead(
     grant: &Grant,
     actions: Receiver<Acao>,
     end: Arc<Shared>,
+    ready: impl FnOnce() -> Result<(), String>,
     on_cut: Box<dyn Fn() + Send>,
 ) -> Result<JoinHandle<()>, String> {
     let deadline = Instant::now() + START_IN;
@@ -107,6 +110,7 @@ fn lead(
     let area = monitor_info(grant.monitor)
         .ok_or("o monitor compartilhado não está mais ligado")?
         .rcMonitor;
+    ready()?;
     let header = format!(
         "{} {} {} {} {} {}",
         grant.guest.0, area.left, area.top, area.right, area.bottom, grant.name
@@ -171,9 +175,13 @@ fn pipe(name: &str) -> Result<File, String> {
 fn start_as_admin(pipe: &str, app: u32) -> Result<OwnedHandle, String> {
     let exe = HSTRING::from(std::env::current_exe().map_err(text)?.as_path());
     let args = HSTRING::from(format!("{ADMIN_ARG} {pipe} {app}"));
+    // Sem uma janela do app em primeiro plano, a pergunta só pisca na barra de tarefas.
+    let front = unsafe { GetForegroundWindow() };
+    let owner = if process_of(front) == app { front } else { HWND::default() };
     let mut info = SHELLEXECUTEINFOW {
         cbSize: u32::try_from(size_of::<SHELLEXECUTEINFOW>()).unwrap_or(0),
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        hwnd: owner,
         lpVerb: w!("runas"),
         lpFile: PCWSTR(exe.as_ptr()),
         lpParameters: PCWSTR(args.as_ptr()),
@@ -235,9 +243,10 @@ pub fn help(pipe: &str, app: u32) -> Result<(), String> {
     let header = read_block(&mut from_app).map_err(text)?;
     let (cut_tx, cut_rx) = channel();
     let host = read_header(&header).and_then(|(guest, monitor, name)| {
-        Host::start(guest, &name, monitor, app, move || {
+        let on_cut = move || {
             let _ = cut_tx.send(());
-        })
+        };
+        Host::start(guest, &name, monitor, app, on_cut, None)
     });
     let host = match host {
         Ok(host) => host,
@@ -346,6 +355,7 @@ mod tests {
     /// verdade.
     #[test]
     fn the_app_and_the_helper_talk_until_the_control_ends() {
+        let _one = super::super::tests::ONE_STRIP.lock();
         let app = std::process::id();
         let name = format!("call-teste-{app}");
         let pipes = [pipe(&format!("{name}-ida")), pipe(&format!("{name}-volta"))]
@@ -367,7 +377,8 @@ mod tests {
             let _ = cut.send(());
         });
         let end = Shared::new();
-        let thread = lead(pipes, &me, &grant, inbox, end.clone(), on_cut).expect("o controle");
+        let thread =
+            lead(pipes, &me, &grant, inbox, end.clone(), || Ok(()), on_cut).expect("o controle");
         actions.send(Acao::Mover(Posicao { x: 30_000, y: 30_000 })).expect("uma ação");
         assert_eq!(
             was_cut.recv_timeout(Duration::from_millis(500)),

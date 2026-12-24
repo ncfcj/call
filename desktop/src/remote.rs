@@ -47,6 +47,9 @@ const HOST_FIRST: Duration = Duration::from_secs(1);
 const SILENCE: Duration = Duration::from_secs(1);
 /// De quanto em quanto tempo o convidado diz que segue aí, com algo apertado.
 const STILL_HERE: Duration = Duration::from_millis(300);
+/// Quanto o aviso de janela de administrador fica na faixa depois do último clique perdido.
+#[cfg_attr(not(windows), allow(dead_code))]
+const OUT_OF_REACH_FOR: Duration = Duration::from_secs(15);
 /// O intervalo mínimo entre dois movimentos.
 pub const MOVE_EVERY: Duration = Duration::from_millis(8);
 
@@ -648,6 +651,9 @@ pub trait Input {
     fn under(&self, at: Posicao) -> Under;
     /// O Call está em primeiro plano: as teclas iriam para ele.
     fn call_focused(&self) -> bool;
+    /// A janela em `at` (`None`: a que recebe as teclas) é de um programa com mais permissão que
+    /// este: o Windows ignora o que vai para ela, sem dizer.
+    fn out_of_reach(&self, at: Option<Posicao>) -> bool;
     fn key(&mut self, key: Key, down: bool);
     fn go(&mut self, at: Posicao);
     /// Aperta ou solta, levando o ponteiro para `at` antes (`None`: onde ele estiver).
@@ -662,12 +668,21 @@ struct Injector<M: Input> {
     keys: Vec<Key>,
     /// O arrasto começou na moldura do Call: a janela está sendo movida.
     moving_call: bool,
+    /// Uma ação foi para uma janela fora do alcance.
+    lost: bool,
     heard: Instant,
 }
 
 impl<M: Input> Injector<M> {
     fn new(mouse: M, now: Instant) -> Self {
-        Self { mouse, held: Vec::new(), keys: Vec::new(), moving_call: false, heard: now }
+        Self {
+            mouse,
+            held: Vec::new(),
+            keys: Vec::new(),
+            moving_call: false,
+            lost: false,
+            heard: now,
+        }
     }
 
     fn allowed(&self, at: Posicao) -> bool {
@@ -709,6 +724,7 @@ impl<M: Input> Injector<M> {
                 let frame = under == Under::Frame && botao == Botao::Esquerdo;
                 if under == Under::Other || (frame && self.held.is_empty()) {
                     self.moving_call = frame;
+                    self.lost |= self.mouse.out_of_reach(Some(posicao));
                     self.held.push(botao);
                     self.mouse.button(botao, true, Some(posicao));
                 }
@@ -723,6 +739,7 @@ impl<M: Input> Injector<M> {
             }
             Acao::Rolar { horizontal, vertical, posicao } => {
                 if self.mouse.under(posicao) == Under::Other {
+                    self.lost |= self.mouse.out_of_reach(Some(posicao));
                     self.mouse.scroll(horizontal, vertical, posicao);
                 }
             }
@@ -733,6 +750,7 @@ impl<M: Input> Injector<M> {
                     if !self.keys.contains(&key) {
                         self.keys.push(key);
                     }
+                    self.lost |= self.mouse.out_of_reach(None);
                     self.mouse.key(key, true);
                 } else if !apertada && self.keys.contains(&key) {
                     self.keys.retain(|k| *k != key);
@@ -779,17 +797,37 @@ pub struct Shared {
     cut: AtomicBool,
     /// Quando o host mexeu no mouse ou no teclado, em ms desde a primeira leitura do relógio (0: nunca).
     host_moved: AtomicU64,
+    /// Quando uma ação se perdeu numa janela de administrador, na mesma conta.
+    lost: AtomicU64,
+    /// A pessoa clicou em Liberar: o Windows está pedindo a confirmação dela.
+    releasing: AtomicBool,
+}
+
+/// O que a faixa diz das janelas de administrador, quando o controle não as inclui.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admin {
+    /// Nada a dizer.
+    Quiet,
+    /// O convidado esbarrou numa delas: a faixa oferece Liberar.
+    OutOfReach,
+    /// Esperando a confirmação do Windows.
+    Releasing,
 }
 
 static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 impl Shared {
     fn new() -> Arc<Self> {
-        Arc::new(Self { cut: AtomicBool::new(false), host_moved: AtomicU64::new(0) })
+        Arc::new(Self {
+            cut: AtomicBool::new(false),
+            host_moved: AtomicU64::new(0),
+            lost: AtomicU64::new(0),
+            releasing: AtomicBool::new(false),
+        })
     }
 
     /// O controle acabou deste lado.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn ended(&self) -> bool {
         self.cut.load(Ordering::SeqCst)
     }
@@ -805,8 +843,40 @@ impl Shared {
     }
 
     fn since_host_moved(&self) -> Option<Duration> {
-        let at = self.host_moved.load(Ordering::Relaxed);
+        Self::since(&self.host_moved)
+    }
+
+    fn since(at: &AtomicU64) -> Option<Duration> {
+        let at = at.load(Ordering::Relaxed);
         (at > 0).then(|| Duration::from_millis(Self::now_ms().saturating_sub(at)))
+    }
+
+    /// Uma ação do convidado foi para uma janela de administrador, e o Windows a ignorou.
+    fn lost(&self) {
+        self.lost.store(Self::now_ms().max(1), Ordering::Relaxed);
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn admin(&self) -> Admin {
+        if self.releasing.load(Ordering::SeqCst) {
+            Admin::Releasing
+        } else if Self::since(&self.lost).is_some_and(|ago| ago < OUT_OF_REACH_FOR) {
+            Admin::OutOfReach
+        } else {
+            Admin::Quiet
+        }
+    }
+
+    /// A pessoa clicou em Liberar. `false` se já tinha clicado.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn release(&self) -> bool {
+        !self.releasing.swap(true, Ordering::SeqCst)
+    }
+
+    /// Ela não confirmou, ou não deu certo: tudo segue como estava, sem insistir.
+    fn not_released(&self) {
+        self.lost.store(0, Ordering::Relaxed);
+        self.releasing.store(false, Ordering::SeqCst);
     }
 }
 
@@ -816,7 +886,7 @@ pub struct Host {
     actions: Sender<Acao>,
     shared: Arc<Shared>,
     /// `None` quando quem tem a faixa é o ajudante de administrador.
-    _strip: Option<platform::Strip>,
+    strip: Option<platform::Strip>,
     /// A thread das ações, ou a que as leva ao ajudante.
     thread: Option<JoinHandle<()>>,
 }
@@ -835,29 +905,62 @@ pub struct Grant {
 impl Host {
     /// Começa o controle que a pessoa permitiu: aqui mesmo ou, com os programas de administrador,
     /// pelo ajudante, que o Windows abre depois de a pessoa confirmar.
-    pub fn grant(grant: &Grant, on_cut: impl Fn() + Send + 'static) -> Result<Self, String> {
+    ///
+    /// `on_release` roda na thread da faixa quando a pessoa clica em Liberar, para incluir os
+    /// programas de administrador num controle que começou sem eles: chame o
+    /// [`release`](Self::release) noutra thread.
+    pub fn grant(
+        grant: &Grant,
+        on_cut: impl Fn() + Send + 'static,
+        on_release: impl Fn() + Send + 'static,
+    ) -> Result<Self, String> {
         if !grant.admin {
             let app = std::process::id();
-            return Self::start(grant.guest, &grant.name, grant.monitor, app, on_cut);
+            let release = Some(Box::new(on_release) as Box<dyn Fn() + Send>);
+            return Self::start(grant.guest, &grant.name, grant.monitor, app, on_cut, release);
         }
+        Self::elevated(grant, || Ok(()), on_cut)
+    }
+
+    /// Inclui os programas de administrador num controle já em andamento: devolve o que toma o
+    /// lugar dele. Espera a confirmação do Windows, com o de antes funcionando. `ready` roda com
+    /// ela dada, e fecha o de antes ([`close`](Self::close)): a faixa e o atalho são um só.
+    pub fn release(
+        grant: &Grant,
+        ready: impl FnOnce() -> Result<(), String>,
+        on_cut: impl Fn() + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::elevated(grant, ready, on_cut).inspect_err(|_| {
+            // O clique em Liberar deixou a faixa em primeiro plano.
+            platform::Pc::new(grant.monitor, std::process::id()).leave_call();
+        })
+    }
+
+    fn elevated(
+        grant: &Grant,
+        ready: impl FnOnce() -> Result<(), String>,
+        on_cut: impl Fn() + Send + 'static,
+    ) -> Result<Self, String> {
         let end = Shared::new();
         let (actions, inbox) = mpsc::channel();
-        let thread = platform::elevate(grant, inbox, end.clone(), Box::new(on_cut))?;
-        Ok(Self { guest: grant.guest, actions, shared: end, _strip: None, thread: Some(thread) })
+        let thread = platform::elevate(grant, inbox, end.clone(), ready, Box::new(on_cut))?;
+        Ok(Self { guest: grant.guest, actions, shared: end, strip: None, thread: Some(thread) })
     }
 
     /// Abre a faixa "`name` está controlando" no `monitor` compartilhado, registra o atalho e
     /// deixa `guest` mexer no mouse. `on_cut` roda na thread da faixa quando a pessoa corta; nada
     /// mais é aplicado a partir dali, com ou sem rede.
     ///
-    /// `app` é o processo do Call, que o convidado não pode tocar. Espera a faixa abrir: não
-    /// chame na thread da janela.
+    /// `app` é o processo do Call, que o convidado não pode tocar. Sem `release`, a faixa não
+    /// oferece liberar as janelas de administrador. Espera a faixa abrir: não chame na thread da
+    /// janela.
     pub fn start(
         guest: ParticipanteId,
         name: &str,
         monitor: u64,
         app: u32,
         on_cut: impl Fn() + Send + 'static,
+        release: Option<Box<dyn Fn() + Send>>,
     ) -> Result<Self, String> {
         let shared = Shared::new();
         let (actions, inbox) = mpsc::channel();
@@ -871,7 +974,7 @@ impl Host {
             }
         };
         let label = format!("{name} está controlando o seu computador");
-        let strip = platform::Strip::open(label, monitor, shared.clone(), Box::new(cut))?;
+        let strip = platform::Strip::open(label, monitor, shared.clone(), Box::new(cut), release)?;
         let mouse = platform::Pc::new(monitor, app);
         mouse.leave_call();
         let state = shared.clone();
@@ -879,7 +982,7 @@ impl Host {
             .name("controle".into())
             .spawn(move || run(mouse, &inbox, &state))
             .map_err(|err| err.to_string())?;
-        Ok(Self { guest, actions, shared, _strip: Some(strip), thread: Some(thread) })
+        Ok(Self { guest, actions, shared, strip: Some(strip), thread: Some(thread) })
     }
 
     /// Encerra e espera soltar tudo: o ajudante chama antes de o processo acabar.
@@ -896,12 +999,27 @@ impl Host {
     pub fn act(&self, action: Acao) {
         let _ = self.actions.send(action);
     }
+
+    /// Para de aplicar, solta tudo e fecha a faixa.
+    pub fn close(&mut self) {
+        self.shared.cut.store(true, Ordering::SeqCst);
+        let _ = self.actions.send(Acao::SoltarTudo);
+        self.strip = None;
+    }
+
+    pub fn closed(&self) -> bool {
+        self.shared.ended()
+    }
+
+    /// Liberar não deu certo: este controle continua.
+    pub fn not_released(&self) {
+        self.shared.not_released();
+    }
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
-        self.shared.cut.store(true, Ordering::SeqCst);
-        let _ = self.actions.send(Acao::SoltarTudo);
+        self.close();
     }
 }
 
@@ -935,6 +1053,9 @@ fn run(mouse: impl Input, inbox: &mpsc::Receiver<Acao>, shared: &Shared) {
             }
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        if std::mem::take(&mut injector.lost) {
+            shared.lost();
+        }
     }
 }
 
@@ -944,6 +1065,8 @@ mod tests {
 
     const ANA: ParticipanteId = ParticipanteId(1);
     const BIA: ParticipanteId = ParticipanteId(2);
+    /// Dali para baixo, na tela de mentira, é uma janela de administrador.
+    const ADMIN: u16 = 60_000;
 
     fn name(id: ParticipanteId) -> String {
         if id == ANA { "Ana".into() } else { "Bia".into() }
@@ -1131,6 +1254,9 @@ mod tests {
         fn call_focused(&self) -> bool {
             self.1
         }
+        fn out_of_reach(&self, at: Option<Posicao>) -> bool {
+            at.is_some_and(|at| at.y >= ADMIN)
+        }
         fn key(&mut self, key: Key, down: bool) {
             self.note(format!("{} {:x}", if down { "+" } else { "-" }, key.code));
         }
@@ -1158,6 +1284,35 @@ mod tests {
         i.apply(Acao::Mover(pos(0, 50)), now, None);
         i.apply(press(false, pos(0, 50)), now, None);
         assert_eq!(fake.done(), ["aperta Some(200)", "solta None"]);
+    }
+
+    #[test]
+    fn what_goes_to_an_admin_window_is_noticed() {
+        let now = Instant::now();
+        let mut i = Injector::new(Fake::default(), now);
+        i.apply(Acao::Mover(pos(0, ADMIN)), now, None);
+        i.apply(press(true, pos(0, 200)), now, None);
+        i.apply(press(false, pos(0, ADMIN)), now, None);
+        assert!(!i.lost, "passar por cima não é usar");
+        i.apply(press(true, pos(0, ADMIN)), now, None);
+        assert!(std::mem::take(&mut i.lost));
+        i.apply(Acao::Rolar { horizontal: 0, vertical: 120, posicao: pos(0, ADMIN) }, now, None);
+        assert!(i.lost);
+    }
+
+    #[test]
+    fn the_strip_offers_the_admin_windows_once_per_answer() {
+        let shared = Shared::new();
+        assert_eq!(shared.admin(), Admin::Quiet);
+        shared.lost();
+        assert_eq!(shared.admin(), Admin::OutOfReach);
+        assert!(shared.release());
+        assert!(!shared.release(), "o segundo clique não abre outra confirmação");
+        assert_eq!(shared.admin(), Admin::Releasing);
+        shared.not_released();
+        assert_eq!(shared.admin(), Admin::Quiet, "recusou: só volta se esbarrar de novo");
+        shared.lost();
+        assert_eq!(shared.admin(), Admin::OutOfReach);
     }
 
     #[test]

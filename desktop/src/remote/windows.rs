@@ -11,7 +11,7 @@
 mod admin;
 
 use std::{
-    cell::OnceCell,
+    cell::{Cell, OnceCell},
     sync::{Arc, Weak, mpsc},
     time::{Duration, Instant},
 };
@@ -21,16 +21,27 @@ pub use admin::{elevate, help};
 use nexus_cliente::{Botao, Posicao};
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Foundation::{
+            COLORREF, CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
+            POINT, RECT, WPARAM,
+        },
         Graphics::Gdi::{
             BeginPaint, CLEARTYPE_QUALITY, CreateFontW, CreateSolidBrush, DT_CENTER,
             DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
-            EndPaint, FW_SEMIBOLD, FillRect, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
-            PAINTSTRUCT, ScreenToClient, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+            EndPaint, FW_SEMIBOLD, FillRect, GetMonitorInfoW, HDC, HMONITOR, InvalidateRect,
+            MONITORINFO, PAINTSTRUCT, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
+            TRANSPARENT,
+        },
+        Security::{
+            GetSidSubAuthority, GetTokenInformation, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+            TokenIntegrityLevel,
         },
         System::{
             LibraryLoader::GetModuleHandleW,
-            Threading::{GetCurrentProcessId, GetCurrentThreadId},
+            Threading::{
+                GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, OpenProcess,
+                OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+            },
         },
         UI::{
             HiDpi::{
@@ -69,17 +80,18 @@ use windows::{
     core::{PCWSTR, w},
 };
 
-use super::{CUT_KEYS, Guest, Input, Key, Pixels, Shared, Under, absolute, pixel};
+use super::{Admin, CUT_KEYS, Guest, Input, Key, Pixels, Shared, Under, absolute, pixel};
 
 /// Vai em tudo que o app injeta: o gancho do convidado não devolve o que veio do outro lado.
 const OURS: usize = 0x4341_4C4C;
 /// A classe da janela da faixa.
 const STRIP_CLASS: PCWSTR = w!("CallControleRemoto");
 
-/// A largura e a altura da faixa, e a largura do botão, em 100% de escala.
-const WIDTH: i32 = 620;
+/// A largura e a altura da faixa, e a largura dos botões, em 100% de escala.
+const WIDTH: i32 = 660;
 const HEIGHT: i32 = 40;
 const BUTTON: i32 = 220;
+const RELEASE_BUTTON: i32 = 100;
 
 /// O app fechou a faixa: o controle acabou por outro caminho, não é um corte.
 const CLOSE: u32 = WM_APP;
@@ -107,11 +119,13 @@ pub struct Pc {
     monitor: u64,
     /// O processo do Call. No ajudante de administrador, é outro processo.
     app: u32,
+    /// O nível de permissão deste processo.
+    level: Option<u32>,
 }
 
 impl Pc {
     pub fn new(monitor: u64, app: u32) -> Self {
-        Self { monitor, app }
+        Self { monitor, app, level: level_of(unsafe { GetCurrentProcess() }).ok() }
     }
 
     /// A pessoa acabou de clicar em Permitir: o Call sai do primeiro plano, senão as teclas do
@@ -152,6 +166,43 @@ fn process_of(window: HWND) -> u32 {
     let mut process = 0;
     unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) };
     process
+}
+
+/// O nível de permissão do processo (o "integrity level", que o Windows compara para deixar um
+/// programa mexer na janela de outro). O erro é o do [`OpenProcessToken`].
+fn level_of(process: HANDLE) -> windows::core::Result<u32> {
+    // O rótulo e, logo depois, o SID de uma parte só para onde ele aponta.
+    let mut label = [0_u64; 8];
+    let mut size = 0;
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(process, TOKEN_QUERY, &raw mut token)?;
+        let read = GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            Some(label.as_mut_ptr().cast()),
+            u32::try_from(size_of_val(&label)).unwrap_or(0),
+            &raw mut size,
+        );
+        let _ = CloseHandle(token);
+        read?;
+        let sid = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+        Ok(*GetSidSubAuthority(sid, 0))
+    }
+}
+
+/// Se o processo tem mais permissão que `mine`. Um programa comum nem consegue ler o nível de um
+/// de administrador: acesso negado ali quer dizer que sim. Sem conseguir abrir o processo (um jogo
+/// com antitrapaça, por exemplo), não dá para saber, e nada é dito.
+fn above(process: u32, mine: u32) -> bool {
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) else {
+            return false;
+        };
+        let level = level_of(handle);
+        let _ = CloseHandle(handle);
+        level.map_or_else(|err| err.code() == ERROR_ACCESS_DENIED.to_hresult(), |its| its > mine)
+    }
 }
 
 /// A parte da janela do Call em `p`. Sem resposta dela, vale como o conteúdo.
@@ -220,6 +271,17 @@ impl Input for Pc {
 
     fn call_focused(&self) -> bool {
         self.is_call(unsafe { GetForegroundWindow() })
+    }
+
+    fn out_of_reach(&self, at: Option<Posicao>) -> bool {
+        let window = match at {
+            Some(at) => {
+                let Some((x, y)) = self.pixel(at) else { return false };
+                unsafe { WindowFromPoint(POINT { x, y }) }
+            }
+            None => unsafe { GetForegroundWindow() },
+        };
+        self.level.is_some_and(|mine| above(process_of(window), mine))
     }
 
     fn key(&mut self, key: Key, down: bool) {
@@ -291,18 +353,23 @@ pub struct Strip {
 }
 
 impl Strip {
-    /// Abre a faixa no alto do `monitor`, com o botão e o atalho que chamam `cut`. Só devolve
-    /// `Ok` com o corte funcionando.
+    /// Abre a faixa no alto do `monitor`, com o botão e o atalho que chamam `cut`. Quando o
+    /// convidado esbarra numa janela de administrador, ela oferece `release`, se houver. Só
+    /// devolve `Ok` com o corte funcionando.
     pub fn open(
         label: String,
         monitor: u64,
         shared: Arc<Shared>,
         cut: Box<dyn Fn() + Send>,
+        release: Option<Box<dyn Fn() + Send>>,
     ) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("faixa do controle".into())
-            .spawn(move || strip_thread(State { label, shared, cut }, monitor, &tx))
+            .spawn(move || {
+                let shown = Cell::new(Admin::Quiet);
+                strip_thread(State { label, shared, cut, release, shown }, monitor, &tx);
+            })
             .map_err(|err| err.to_string())?;
         // Se demorar, o `tx` da thread falha e ela fecha a faixa sozinha.
         let window = rx
@@ -324,6 +391,9 @@ struct State {
     label: String,
     shared: Arc<Shared>,
     cut: Box<dyn Fn() + Send>,
+    release: Option<Box<dyn Fn() + Send>>,
+    /// O que a faixa mostra agora.
+    shown: Cell<Admin>,
 }
 
 thread_local! {
@@ -404,7 +474,14 @@ fn open_window(monitor: u64) -> Result<(HWND, [HHOOK; 2]), String> {
         // Da janela, e não da thread: arrastando a faixa, quem lê a fila é o Windows, e um atalho
         // da thread se perderia.
         let keys = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
-        if RegisterHotKey(Some(window), HOTKEY, keys, u32::from(VK_F11.0)).is_err() {
+        // A faixa que esta substitui (Liberar) pode ainda estar largando o atalho.
+        let free = (0..20).any(|attempt| {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            RegisterHotKey(Some(window), HOTKEY, keys, u32::from(VK_F11.0)).is_ok()
+        });
+        if !free {
             let _ = DestroyWindow(window);
             return Err(format!("outro programa já usa o atalho {CUT_KEYS}, que corta o controle"));
         }
@@ -421,8 +498,9 @@ fn open_window(monitor: u64) -> Result<(HWND, [HHOOK; 2]), String> {
             }
         };
         on_top(window);
-        // Outra janela "sempre no topo" pode cobrir a faixa: ela volta a cada segundo.
-        SetTimer(Some(window), 1, 1000, None);
+        // Outra janela "sempre no topo" pode cobrir a faixa: ela volta. É também quando ela olha
+        // se o convidado esbarrou numa janela de administrador.
+        SetTimer(Some(window), 1, 250, None);
         Ok((window, hooks))
     }
 }
@@ -445,6 +523,40 @@ fn cut(window: HWND) {
         }
     });
     let _ = unsafe { DestroyWindow(window) };
+}
+
+/// Troca o que a faixa diz das janelas de administrador, se mudou.
+fn refresh(window: HWND) {
+    let changed = STATE.with(|s| {
+        s.get().is_some_and(|state| {
+            let now = if state.release.is_some() { state.shared.admin() } else { Admin::Quiet };
+            state.shown.replace(now) != now
+        })
+    });
+    if changed {
+        let _ = unsafe { InvalidateRect(Some(window), None, false) };
+    }
+}
+
+fn shown() -> Admin {
+    STATE.with(|s| s.get().map_or(Admin::Quiet, |state| state.shown.get()))
+}
+
+/// A pessoa clicou em Liberar: o app chama a confirmação do Windows.
+fn release(window: HWND) {
+    // A pergunta do Windows só aparece na frente se quem pede está em primeiro plano, e a faixa
+    // não fica assim com o clique.
+    let _ = unsafe { SetForegroundWindow(window) };
+    STATE.with(|s| {
+        if let Some(state) = s.get()
+            && let Some(release) = &state.release
+            && state.shared.release()
+        {
+            log::info!("controle remoto: liberando as janelas de administrador");
+            release();
+        }
+    });
+    refresh(window);
 }
 
 /// O gancho do mouse: anota quando o movimento é do host. O que o app injeta vem marcado.
@@ -609,6 +721,20 @@ fn point(lparam: LPARAM) -> POINT {
     POINT { x: i32::from(x), y: i32::from(y) }
 }
 
+/// O botão "Liberar", à esquerda do "Parar".
+fn release_area(window: HWND) -> RECT {
+    let stop = button_area(window);
+    let gap = stop.top;
+    let height = stop.bottom + gap;
+    let right = stop.left - gap;
+    RECT { left: (right - height * RELEASE_BUTTON / HEIGHT).max(0), right, ..stop }
+}
+
+/// Se `p` está no "Liberar", quando ele aparece.
+fn on_release(window: HWND, p: POINT) -> bool {
+    shown() == Admin::OutOfReach && inside(release_area(window), p)
+}
+
 fn inside(area: RECT, p: POINT) -> bool {
     (area.left..area.right).contains(&p.x) && (area.top..area.bottom).contains(&p.y)
 }
@@ -624,15 +750,20 @@ unsafe extern "system" fn strip_proc(
         // Alt+F4 ou outro programa fechando: sem a faixa, não há controle.
         WM_CLOSE => cut(window),
         WM_LBUTTONDOWN if inside(button_area(window), point(lparam)) => cut(window),
+        WM_LBUTTONDOWN if on_release(window, point(lparam)) => release(window),
         CLOSE => {
             let _ = unsafe { DestroyWindow(window) };
         }
-        WM_TIMER => on_top(window),
-        // Fora do botão, arrastar move a faixa.
+        WM_TIMER => {
+            on_top(window);
+            refresh(window);
+        }
+        // Fora dos botões, arrastar move a faixa.
         WM_NCHITTEST => {
             let mut at = point(lparam);
             let _ = unsafe { ScreenToClient(window, &raw mut at) };
-            let hit = if inside(button_area(window), at) { HTCLIENT } else { HTCAPTION };
+            let button = inside(button_area(window), at) || on_release(window, at);
+            let hit = if button { HTCLIENT } else { HTCAPTION };
             return LRESULT(isize::try_from(hit).unwrap_or(0));
         }
         WM_PAINT => paint(window),
@@ -681,9 +812,22 @@ fn paint(window: HWND) {
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, color(0xff_ffff));
         let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
-        let label = STATE.with(|s| s.get().map(|s| s.label.clone()).unwrap_or_default());
+        let admin = shown();
+        let label = match admin {
+            Admin::Quiet => STATE.with(|s| s.get().map(|s| s.label.clone()).unwrap_or_default()),
+            Admin::OutOfReach => "Janela de administrador. Liberar?".to_owned(),
+            Admin::Releasing => "Confirme no aviso do Windows".to_owned(),
+        };
+        let mut end = button.left;
+        if admin == Admin::OutOfReach {
+            let mut release = release_area(window);
+            end = release.left;
+            fill(dc, release, 0x1f_7a45);
+            let mut text: Vec<u16> = "Liberar".encode_utf16().collect();
+            DrawTextW(dc, &mut text, &raw mut release, flags | DT_CENTER);
+        }
         let mut text: Vec<u16> = label.encode_utf16().collect();
-        let mut left = RECT { left: height / 3, right: button.left - height / 4, ..area };
+        let mut left = RECT { left: height / 3, right: end - height / 4, ..area };
         DrawTextW(dc, &mut text, &raw mut left, flags);
         let mut text: Vec<u16> = format!("Parar ({CUT_KEYS})").encode_utf16().collect();
         let mut right = button;
@@ -699,5 +843,95 @@ unsafe fn fill(dc: HDC, area: RECT, rgb: u32) {
         let brush = CreateSolidBrush(color(rgb));
         FillRect(dc, &raw const area, brush);
         let _ = DeleteObject(brush.into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+    use windows::Win32::Security::{
+        CreateRestrictedToken, CreateWellKnownSid, DuplicateToken, ImpersonateLoggedOnUser,
+        LUA_TOKEN, PSID, RevertToSelf, SID_AND_ATTRIBUTES, SecurityImpersonation,
+        SetTokenInformation, TOKEN_ALL_ACCESS, WinMediumLabelSid,
+    };
+
+    use super::*;
+
+    /// O atalho do corte é um só no Windows: os testes que abrem a faixa vão um por vez.
+    pub static ONE_STRIP: Mutex<()> = Mutex::new(());
+
+    /// O convidado esbarrou, a faixa oferece, e a que a substitui abre logo depois dela.
+    #[test]
+    fn the_strip_offers_to_release_and_gives_way_to_the_next() {
+        let _one = ONE_STRIP.lock();
+        let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        let monitor = monitor.0 as u64;
+        let (released, was_released) = mpsc::channel();
+        let shared = Shared::new();
+        let release = Box::new(move || {
+            let _ = released.send(());
+        });
+        let strip =
+            Strip::open("a".into(), monitor, shared.clone(), Box::new(|| {}), Some(release))
+                .expect("a faixa");
+        let click = || {
+            let window = HWND(strip.window as *mut _);
+            let area = release_area(window);
+            let at = LPARAM(((area.top + 1) << 16 | (area.left + 1)) as isize);
+            unsafe { PostMessageW(Some(window), WM_LBUTTONDOWN, WPARAM(0), at) }.expect("o clique");
+        };
+        click();
+        let wait = Duration::from_millis(600);
+        assert!(was_released.recv_timeout(wait).is_err(), "sem esbarrar, não há botão");
+        shared.lost();
+        std::thread::sleep(wait);
+        click();
+        assert!(was_released.recv_timeout(wait).is_ok());
+        assert_eq!(shared.admin(), Admin::Releasing);
+        drop(strip);
+        let next = Strip::open("b".into(), monitor, Shared::new(), Box::new(|| {}), None);
+        assert!(next.is_ok(), "{:?}", next.err());
+    }
+
+    /// O nível de um programa comum.
+    const COMMON: u32 = 0x2000;
+
+    /// Como um programa comum veria este processo, quando os testes rodam como administrador (é
+    /// assim no CI): a thread assume a identidade comum da mesma pessoa.
+    #[test]
+    fn a_common_program_sees_an_admin_one_as_out_of_reach() {
+        let me = unsafe { GetCurrentProcessId() };
+        let mine = level_of(unsafe { GetCurrentProcess() }).expect("o próprio nível");
+        assert!(!above(me, mine), "o que é do mesmo nível está ao alcance");
+        assert!(!above(0, mine), "sem abrir o processo, nada é dito");
+        if mine <= COMMON {
+            println!("sem administrador: o resto não dá para testar aqui");
+            return;
+        }
+        unsafe {
+            let (mut own, mut common, mut thread) = Default::default();
+            OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &raw mut own).expect("abrir");
+            CreateRestrictedToken(own, LUA_TOKEN, None, None, None, &raw mut common)
+                .expect("a identidade comum");
+            let mut sid = [0_u64; 9];
+            let mut size = u32::try_from(size_of_val(&sid)).expect("cabe");
+            let sid = PSID(sid.as_mut_ptr().cast());
+            CreateWellKnownSid(WinMediumLabelSid, None, Some(sid), &raw mut size).expect("o SID");
+            let label =
+                TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: sid, Attributes: 0x20 } };
+            let size = u32::try_from(size_of_val(&label)).expect("cabe");
+            SetTokenInformation(common, TokenIntegrityLevel, (&raw const label).cast(), size)
+                .expect("baixar o nível");
+            DuplicateToken(common, SecurityImpersonation, &raw mut thread).expect("copiar");
+            ImpersonateLoggedOnUser(thread).expect("assumir");
+            let seen = above(me, COMMON);
+            RevertToSelf().expect("voltar");
+            for token in [own, common, thread] {
+                let _ = CloseHandle(token);
+            }
+            assert!(seen);
+        }
     }
 }

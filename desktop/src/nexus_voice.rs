@@ -337,13 +337,20 @@ impl Room {
     /// janela.
     pub fn allow_control(self: &Arc<Self>, grant: &Grant) -> Result<(), String> {
         let guest = grant.guest;
-        let room = Arc::downgrade(self);
-        let on_cut = move || {
-            if let Some(room) = room.upgrade() {
-                room.take_back();
+        let on_release = {
+            let room = Arc::downgrade(self);
+            let grant = Grant { admin: true, ..grant.clone() };
+            move || {
+                let (room, grant) = (room.clone(), grant.clone());
+                // A confirmação do Windows espera a pessoa, e quem chama é a faixa.
+                std::thread::spawn(move || {
+                    if let Some(room) = room.upgrade() {
+                        room.release_admin(&grant);
+                    }
+                });
             }
         };
-        match Host::grant(grant, on_cut) {
+        match Host::grant(grant, self.on_cut(), on_release) {
             Ok(host) => {
                 if let Ok(mut slot) = self.shared.host.lock() {
                     *slot = Some(host);
@@ -354,6 +361,39 @@ impl Room {
             Err(err) => {
                 self.refuse_control(guest);
                 Err(err)
+            }
+        }
+    }
+
+    /// O corte pela faixa ou pelo atalho.
+    fn on_cut(self: &Arc<Self>) -> impl Fn() + Send + 'static {
+        let room = Arc::downgrade(self);
+        move || {
+            if let Some(room) = room.upgrade() {
+                room.take_back();
+            }
+        }
+    }
+
+    /// A pessoa clicou em Liberar: inclui os programas de administrador no controle que já está
+    /// em andamento. Se ela não confirmar, ele segue como estava.
+    fn release_admin(self: &Arc<Self>, grant: &Grant) {
+        let ready = || self.shared.close_host(grant.guest);
+        let released = Host::release(grant, ready, self.on_cut());
+        let Ok(mut slot) = self.shared.host.lock() else { return };
+        // Sem o de antes, o controle acabou enquanto isso: o novo, se abriu, fecha aqui.
+        let Some(host) = slot.as_mut().filter(|h| h.guest == grant.guest) else { return };
+        match released {
+            Ok(new) if host.closed() => *host = new,
+            Ok(_) => {}
+            Err(err) => {
+                log::warn!("controle remoto: as janelas de administrador seguem de fora ({err})");
+                if host.closed() {
+                    drop(slot);
+                    self.take_back();
+                } else {
+                    host.not_released();
+                }
             }
         }
     }
@@ -427,6 +467,15 @@ impl Shared {
             .ok()
             .and_then(|mut host| host.take_if(|h| guest.is_none_or(|g| h.guest == g)));
         drop(ended);
+    }
+
+    /// Fecha a faixa de `guest` para outra tomar o lugar dela. O lugar fica guardado: se o
+    /// controle acabar no meio, quem o esvazia é o [`end_host`](Self::end_host).
+    fn close_host(&self, guest: ParticipanteId) -> Result<(), String> {
+        let mut slot = self.host.lock().map_err(|err| err.to_string())?;
+        let host = slot.as_mut().filter(|h| h.guest == guest && !h.closed());
+        host.ok_or("o controle já tinha acabado")?.close();
+        Ok(())
     }
 
     /// Os dois lados do controle acabam: a sala fechou.

@@ -19,6 +19,7 @@ impl Strip {
         _monitor: u64,
         _shared: Arc<Shared>,
         _cut: Box<dyn Fn() + Send>,
+        _release: Option<Box<dyn Fn() + Send>>,
     ) -> Result<Self, String> {
         Err(ONLY_WINDOWS.into())
     }
@@ -37,6 +38,7 @@ pub fn elevate(
     _grant: &Grant,
     _actions: Receiver<Acao>,
     _end: Arc<Shared>,
+    _ready: impl FnOnce() -> Result<(), String>,
     _on_cut: Box<dyn Fn() + Send>,
 ) -> Result<JoinHandle<()>, String> {
     Err(ONLY_WINDOWS.into())
@@ -63,6 +65,9 @@ impl Input for Pc {
     }
     fn call_focused(&self) -> bool {
         true
+    }
+    fn out_of_reach(&self, _at: Option<Posicao>) -> bool {
+        false
     }
     fn key(&mut self, _key: Key, _down: bool) {}
     fn go(&mut self, _at: Posicao) {}
