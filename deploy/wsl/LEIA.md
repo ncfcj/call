@@ -117,7 +117,8 @@ instanceIdleTimeout=-1
 São duas esperas diferentes. Quem segura o Ubuntu ligado é a tarefa da seção 2.5; estas opções são a
 segunda proteção. Um WSL antigo ignora a opção que não conhece: veja a sua versão com `wsl --version`.
 
-Não acrescente `networkingMode=mirrored` agora: ele só entra com a voz no PC (seção 6). No
+Numa instalação nova, não acrescente `networkingMode=mirrored` agora: ele só entra com a voz no PC
+(seção 6). **Se a voz já roda no PC, mantenha essa linha**: sem ela, a voz para. No
 modo padrão, o que escuta no `127.0.0.1` do WSL não aparece na rede de casa. Aplique com
 `wsl --shutdown`.
 
@@ -276,8 +277,11 @@ Na pasta `~/call/deploy/wsl`:
 | Ver o estado | `docker compose ps` |
 | Ver o log da API | `docker compose logs --tail 100 -f server` |
 | Reiniciar a API | `docker compose restart server` |
-| Parar tudo (com o túnel) | `COMPOSE_PROFILES=tunel docker compose stop` |
-| Subir tudo (com o túnel) | `COMPOSE_PROFILES=tunel docker compose up -d` |
+| Parar tudo | `. ./comum.sh && docker compose stop` |
+| Subir tudo | `. ./comum.sh && docker compose up -d` |
+
+O `comum.sh` liga o que estiver configurado (túnel, Nexus, painel, Portainer) e escolhe a imagem do Nexus
+que está no ar. O que foi parado à mão **não volta sozinho**, nem ao reiniciar: suba de novo.
 
 **Nunca rode `docker compose down -v`** nem `docker volume rm call_pgdata`: o `-v` apaga o volume do
 banco. O `down` sem `-v` não apaga dados.
@@ -873,4 +877,4 @@ Só os erros do server: `query={servico="server"} | detected_level="error"`. Se 
 Os jobs da `main` do Call e do Nexus podem rodar aqui em vez de nos runners do GitHub: um runner
 no Ubuntu do WSL e outro no Windows, para cada repositório. O passo a passo está em
 [`deploy/runner/LEIA.md`](../runner/LEIA.md). Antes, suba a memória do WSL (seção 2.4): compilar o
-Call pede mais que 4 GB.
+Call pede mais que os 6 GB da seção 2.4.
