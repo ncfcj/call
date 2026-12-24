@@ -24,6 +24,6 @@ if ((${#alvos[@]})); then
     # O release do workspace não corta os símbolos; no celular eles só ocupariam espaço.
     CARGO_PROFILE_RELEASE_STRIP=symbols cargo ndk "${alvos[@]}" -P 29 \
         -o "$app/src/main/jniLibs" build --release -p call-mobile --lib
-    # O Opus já vai dentro do miolo; a biblioteca solta dele só ocuparia espaço.
-    rm -f "$app"/src/main/jniLibs/*/libruopus.so
+    # O Opus e a transformada dele já vão dentro do miolo; soltas, só ocupariam espaço.
+    rm -f "$app"/src/main/jniLibs/*/{libruopus,libspectrograms}.so
 fi
