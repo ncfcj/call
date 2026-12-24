@@ -673,7 +673,8 @@ const MEMORY_LOG_EVERY: Duration = Duration::from_secs(30);
 const HUD_LINGER: Duration = Duration::from_secs(3);
 
 /// Por quanto tempo o app tenta voltar para a sala do Nexus depois de a conexão cair.
-const REJOIN_FOR: Duration = Duration::from_secs(120);
+/// Cobre o roteador do servidor reiniciando, que leva alguns minutos.
+const REJOIN_FOR: Duration = Duration::from_secs(600);
 
 /// A primeira espera antes de entrar de novo; dobra a cada tentativa, até 16 vezes ela.
 const REJOIN_FIRST_WAIT: Duration = Duration::from_millis(500);
@@ -2265,7 +2266,7 @@ impl Chat {
         if rejoin.since.elapsed() > REJOIN_FOR {
             log::error!("voz nova: {} tentativas sem voltar; saindo da chamada", rejoin.attempt);
             let task = if call.guild.is_none() { self.end_dm_call() } else { self.leave_voice() };
-            self.notify("A chamada caiu: sem conexão com o servidor de voz há 2 minutos.");
+            self.notify("A chamada caiu: sem conexão com o servidor de voz há 10 minutos.");
             return task;
         }
         let wait = REJOIN_FIRST_WAIT * (1 << rejoin.attempt.min(4));

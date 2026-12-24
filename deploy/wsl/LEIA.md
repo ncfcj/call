@@ -746,7 +746,7 @@ sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
 - Além do IP público, o Nexus anuncia o IP do PC na rede de casa e o do próprio contêiner
   (`CALL_NEXUS_IPS_LOCAIS`, calculado pelo `comum.sh`). O roteador da Vivo não devolve para dentro
   o que vai ao IP público, então quem está em casa (e os bots do teste) entra por eles.
-- O IP público vem do STUN ao subir e de novo a cada 5 minutos: se o IP de casa mudar, quem entra
+- O IP público vem do STUN ao subir e de novo a cada 10 segundos: se o IP de casa mudar, quem entra
   depois já recebe o novo, sem reiniciar.
 - A sinalização passa pelo server: reiniciar o server (deploy, `atualizar.sh`) derruba a
   sinalização de quem estiver na voz, e o app entra de novo sozinho.
