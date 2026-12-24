@@ -133,9 +133,8 @@ pub async fn refresh(
 ) -> AppResult<AuthReply> {
     state.limits.refresh.check(ip)?;
     let token = cookie::read_refresh(&jar).ok_or(AppError::Unauthorized)?;
-    // Em caso de 401 o cookie não é apagado: pode ser a corrida entre duas abas, e a outra
-    // aba já gravou um cookie novo, que não pode ser apagado.
-    let (user_id, next) = refresh::rotate(&state.db, &token).await?;
+    // Em caso de 401 o cookie não é apagado: outra aba pode já ter gravado um mais novo.
+    let (user_id, next) = refresh::rotate(&state.db, &state.refresh_key, &token).await?;
     let user = find_user(&state.db, user_id).await?.ok_or(AppError::Unauthorized)?;
     let body = response(&state, user)?;
     Ok((cookie::set_refresh(jar, next, state.cookie_secure), Json(body)))

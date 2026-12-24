@@ -118,6 +118,10 @@ e-mail, nem a virada desta versão.
 - **Servidor:** aumentar a tolerância de 10 s para **2 min** [palpite], e, dentro dela, devolver o
   token sucessor em vez de 401 quando o pedido vem com o mesmo token usado (o app que travou
   recebe a sessão de volta). Fora da janela, revoga a família como hoje.
+  **Feito em 23/12/2026**, com mais uma regra, pedida pelo app Android: fora da janela, se o
+  sucessor **nunca foi usado**, a resposta se perdeu; o servidor revoga esse sucessor e emite
+  outro. O risco: um token velho roubado vale até o dono voltar. Quando ele volta, com o sucessor
+  revogado, a família inteira cai, e o ladrão junto. O desktop (o item acima) ainda falta.
 
 ### Lista de sessões (aba Conta)
 
