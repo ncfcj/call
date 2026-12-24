@@ -11,20 +11,22 @@ use windows::{
         Graphics::Gdi::{
             AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
             CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
-            GetMonitorInfoW, GetStockObject, HBITMAP, HBRUSH, HDC, HGDIOBJ,
-            MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, SelectObject, WHITE_BRUSH,
+            GetMonitorInfoW, GetStockObject, HBITMAP, HBRUSH, HDC, HGDIOBJ, HMONITOR,
+            MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+            MonitorFromWindow, SelectObject, WHITE_BRUSH,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
             Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState},
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-                GetSystemMetrics, LWA_ALPHA, MSG, PM_REMOVE, PeekMessageW, RegisterClassExW,
-                SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-                SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_STYLE,
+                GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongW,
+                GetWindowRect, GetWindowThreadProcessId, LWA_ALPHA, MSG, PM_REMOVE, PeekMessageW,
+                RegisterClassExW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+                SM_YVIRTUALSCREEN, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                 SetLayeredWindowAttributes, SetWindowPos, ShowWindow, ULW_ALPHA,
-                UpdateLayeredWindow, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+                UpdateLayeredWindow, WNDCLASSEXW, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
                 WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
@@ -103,24 +105,67 @@ pub fn show(image: &DynamicImage) -> Result<()> {
     Ok(())
 }
 
-/// Um programa está em tela cheia exclusiva? Na dúvida, não: o clarão aparece.
-pub fn exclusive() -> bool {
+/// A pessoa está num jogo em tela cheia, exclusiva ou sem borda? Na dúvida, não: o clarão aparece.
+pub fn in_game() -> bool {
+    exclusive() || borderless()
+}
+
+/// Um programa está em tela cheia exclusiva?
+fn exclusive() -> bool {
     let state = unsafe { SHQueryUserNotificationState() };
     state.is_ok_and(|state| state == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
+/// A janela em uso é de outro programa e cobre o monitor inteiro? O Windows não diz se ela é de um
+/// jogo: um vídeo em tela cheia também conta.
+fn borderless() -> bool {
+    // Pixels de verdade, para comparar a janela com o monitor. Vale só nesta thread.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    let window = unsafe { GetForegroundWindow() };
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) };
+    // Assistir a uma tela em tela cheia no próprio Call não segura o clarão.
+    process != 0 && process != std::process::id() && !is_desktop(window) && fills_monitor(window)
+}
+
+/// A área de trabalho também é uma janela sem borda do tamanho do monitor.
+fn is_desktop(window: HWND) -> bool {
+    let mut name = [0; 32];
+    let len = usize::try_from(unsafe { GetClassNameW(window, &mut name) }).unwrap_or(0);
+    matches!(String::from_utf16_lossy(&name[..len]).as_str(), "Progman" | "WorkerW")
+}
+
+/// Sem barra de título e cobrindo o monitor. Uma janela comum maximizada também o cobre onde não há
+/// barra de tarefas, mas tem a barra de título.
+fn fills_monitor(window: HWND) -> bool {
+    let style = unsafe { GetWindowLongW(window, GWL_STYLE) }.cast_unsigned();
+    let mut rect = RECT::default();
+    if style & WS_CAPTION.0 == WS_CAPTION.0
+        || unsafe { GetWindowRect(window, &raw mut rect) }.is_err()
+    {
+        return false;
+    }
+    let screen = area(unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) });
+    rect.left <= screen.left
+        && rect.top <= screen.top
+        && rect.right >= screen.right
+        && rect.bottom >= screen.bottom
+}
+
 /// O monitor em que a pessoa está com o mouse.
 fn monitor() -> RECT {
+    let mut mouse = POINT::default();
+    // Sem o mouse (a tela bloqueada, por exemplo), fica no 0, 0: o monitor principal.
+    let _ = unsafe { GetCursorPos(&raw mut mouse) };
+    area(unsafe { MonitorFromPoint(mouse, MONITOR_DEFAULTTOPRIMARY) })
+}
+
+fn area(monitor: HMONITOR) -> RECT {
     let mut info = MONITORINFO {
         cbSize: u32::try_from(size_of::<MONITORINFO>()).unwrap_or(0),
         ..MONITORINFO::default()
     };
-    let mut mouse = POINT::default();
-    unsafe {
-        // Sem o mouse (a tela bloqueada, por exemplo), fica no 0, 0: o monitor principal.
-        let _ = GetCursorPos(&raw mut mouse);
-        let _ = GetMonitorInfoW(MonitorFromPoint(mouse, MONITOR_DEFAULTTOPRIMARY), &raw mut info);
-    }
+    let _ = unsafe { GetMonitorInfoW(monitor, &raw mut info) };
     info.rcMonitor
 }
 
@@ -258,7 +303,10 @@ mod tests {
     use std::time::Duration;
 
     use image::{Rgba, RgbaImage};
-    use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+    use windows::Win32::{
+        Graphics::Gdi::{GetDC, GetPixel, ReleaseDC},
+        UI::WindowsAndMessaging::{GetShellWindow, WINDOW_STYLE, WS_OVERLAPPEDWINDOW},
+    };
 
     use super::*;
 
@@ -283,7 +331,7 @@ mod tests {
     #[ignore = "abre a flashbang na tela"]
     fn the_screen_goes_white_and_then_shows_the_image() {
         unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        assert!(!exclusive(), "nenhum jogo aberto aqui");
+        assert!(!in_game(), "nenhum jogo aberto aqui");
         let before = center();
         let image = RgbaImage::from_pixel(400, 300, Rgba([200, 30, 90, 255]));
         let thread = std::thread::spawn(move || show(&image.into()));
@@ -294,5 +342,55 @@ mod tests {
         thread.join().unwrap().unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(center(), before, "tudo volta ao que era");
+    }
+
+    #[test]
+    fn only_a_window_without_title_over_the_whole_monitor_is_a_borderless_game() {
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let screen = area(unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) });
+        let (width, height) = (screen.right - screen.left, screen.bottom - screen.top);
+        let fills = |style: WINDOW_STYLE, width, height| {
+            let (x, y, ex) = (screen.left, screen.top, WS_EX_TOOLWINDOW);
+            let (class, title) = (w!("STATIC"), w!(""));
+            let window = unsafe {
+                CreateWindowExW(
+                    ex, class, title, style, x, y, width, height, None, None, None, None,
+                )
+            };
+            fills_monitor(Window(window.unwrap()).0)
+        };
+        assert!(fills(WS_POPUP, width, height), "jogo sem borda");
+        assert!(!fills(WS_POPUP, width, height - 1), "sobra uma linha da tela");
+        assert!(!fills(WS_POPUP, width - 1, height), "sobra uma coluna da tela");
+        assert!(!fills(WS_OVERLAPPEDWINDOW, width, height), "janela comum maximizada");
+    }
+
+    /// Outro programa, sem borda e do tamanho da tela, como um jogo.
+    #[test]
+    #[ignore = "abre uma janela na tela toda"]
+    fn a_borderless_game_holds_the_flash_until_it_leaves() {
+        let desktop = unsafe { GetShellWindow() };
+        assert!(desktop.is_invalid() || is_desktop(desktop), "a área de trabalho não é jogo");
+        let wait = |wanted: bool| {
+            let end = Instant::now() + Duration::from_secs(30);
+            while in_game() != wanted && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            in_game() == wanted
+        };
+        assert!(wait(false), "nenhum jogo aberto aqui");
+        let script = "Add-Type -AssemblyName System.Windows.Forms; \
+            $f = New-Object Windows.Forms.Form; $f.FormBorderStyle = 'None'; \
+            $f.WindowState = 'Maximized'; $f.TopMost = $true; \
+            $f.Add_Shown({ $f.Activate() }); [void]$f.ShowDialog()";
+        let mut game = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .spawn()
+            .unwrap();
+        let held = wait(true);
+        game.kill().unwrap();
+        game.wait().unwrap();
+        assert!(held, "com o jogo na frente, segura");
+        assert!(wait(false), "o jogo saiu: solta");
     }
 }
