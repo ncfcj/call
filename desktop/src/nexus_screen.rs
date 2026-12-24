@@ -555,10 +555,11 @@ mod tests {
 
     #[tokio::test]
     async fn frames_arrive_in_the_slot_one_by_one() {
+        let frames = encoded(20, &[]);
         let (watcher, asked) = watcher();
         let mut sizes = Box::pin(watcher.tap().attach(Slot::new()));
         assert_eq!(asked.load(Ordering::Relaxed), 1, "quem começa a assistir pede um quadro-chave");
-        for frame in encoded(20, &[]) {
+        for frame in frames {
             watcher.push(frame, Instant::now());
             let size = tokio::time::timeout(Duration::from_secs(2), sizes.next()).await;
             assert_eq!(size.unwrap(), Some((W, H)));
@@ -569,9 +570,11 @@ mod tests {
     /// A rede segurou e soltou vários de uma vez: a imagem alcança o último, sem recomeçar.
     #[tokio::test]
     async fn a_burst_catches_up_without_a_key() {
+        // Antes de assistir: codificar demora numa máquina ocupada, e a espera pediria a chave de novo.
+        let frames = encoded(48, &[]);
         let (watcher, asked) = watcher();
         let mut sizes = Box::pin(watcher.tap().attach(Slot::new()));
-        for burst in encoded(48, &[]).chunks(12) {
+        for burst in frames.chunks(12) {
             for frame in burst {
                 watcher.push(frame.clone(), Instant::now());
             }
