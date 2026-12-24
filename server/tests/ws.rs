@@ -461,6 +461,38 @@ async fn client_declared_channel_and_validation(db: PgPool) {
     ws_ana.assert_silent().await;
 }
 
+/// A mesma conta na chamada pelo celular e com o app aberto no PC.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_second_device_does_not_erase_the_one_in_the_call(db: PgPool) {
+    let server = serve(db).await;
+    let ana = user(&server, "ana").await;
+    let bia = user(&server, "bia").await;
+    let (g, _) = guild_with_two_members(&server, &ana, &bia).await;
+    let voice = voice_channel(&server, &ana, &g).await;
+    let state = |channel: Option<&str>, muted: bool| {
+        json!({"t": "VOICE_STATE_UPDATE", "d": {"channel_id": channel, "muted": muted, "deafened": false}})
+    };
+    let mut ws_ana = Client::connect(&server, &ana).await;
+    ws_ana.subscribe(&g).await;
+    let mut phone = Client::connect(&server, &bia).await;
+    let mut pc = Client::connect(&server, &bia).await;
+
+    phone.send(state(Some(&voice), false)).await;
+    ws_ana.next_of("VOICE_STATE_UPDATE").await;
+    phone.send(state(Some(&voice), true)).await;
+    assert_eq!(ws_ana.next_of("VOICE_STATE_UPDATE").await["d"]["muted"], true);
+
+    // O PC reconecta e diz que não está em chamada nenhuma.
+    pc.send(state(None, false)).await;
+    ws_ana.assert_silent().await;
+
+    // O celular caiu: o que vale volta a ser o do PC.
+    drop(phone);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    pc.send(state(None, true)).await;
+    assert_eq!(ws_ana.next_of("VOICE_STATE_UPDATE").await["d"]["channel_id"], Value::Null);
+}
+
 /// Depois de um restart, o servidor não lembra os sons de ninguém: quem volta a aparecer pelo
 /// próprio client ainda entra com o som que escolheu.
 #[sqlx::test(migrations = "../migrations")]

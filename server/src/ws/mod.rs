@@ -121,6 +121,7 @@ async fn run(state: AppState, user: UserId, mut socket: WebSocket) {
     }
 
     state.hub.unregister(conn);
+    state.voice_states.disconnected(user, conn);
     if !state.hub.is_online(user) {
         friends::announce(&state, user, PresenceStatus::Offline).await;
     }
@@ -185,6 +186,9 @@ async fn handle(state: &AppState, conn: ConnId, user: UserId, text: &str) -> Opt
             }
             ClientEvent::VoiceStateUpdate { channel_id, muted, deafened, screen, camera } => {
                 let voice = &state.voice_states;
+                if !voice.speaks_for(user, conn, channel_id.is_some()) {
+                    return Ok(None);
+                }
                 let flags = VoiceFlags { muted, deafened, screen, camera };
                 let mut events: Vec<_> = voice.set_flags(user, flags).into_iter().collect();
                 match channel_id {
