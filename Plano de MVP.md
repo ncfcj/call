@@ -406,7 +406,7 @@ teste antigo é ajustado no mesmo commit, e não apagado.
 | Governança: cargos de dono, moderador e membro; expulsar, timeout, remover da chamada e restringir quem escreve em canais | `.scratch/governanca/spec.md` | |
 | Clipes de áudio: salvar os últimos segundos da chamada (opção desligada por padrão) | `.scratch/clipes-de-audio/spec.md` | |
 | Atualização silenciosa, sem abrir a janela do instalador | `.scratch/atualizacao-silenciosa/spec.md` | |
-| Sons do servidor: mesa de sons tocada na chamada, com limite de quantidade, duração e tamanho | `.scratch/sons-do-servidor/spec.md` | Governança 01 (cargos) |
+| Quadro de áudios: sons do servidor tocados para todos na chamada, com limite de quantidade e duração | `.scratch/sons-do-servidor/spec.md` | Governança 01 (cargos) |
 | Sons de entrada e saída da sala de voz, escolhidos por cada pessoa | `.scratch/sons-de-entrada-e-saida/spec.md` | Sons do servidor (mixagem e validação do arquivo) |
 | Cancelamento de ruído no microfone, no estilo do Krisp (soluções em discussão na spec) | `.scratch/cancelamento-de-ruido/spec.md` | |
 | Limiar de acionamento do microfone (detecção de voz com sensibilidade manual ou automática) | `.scratch/limiar-do-microfone/spec.md` | |

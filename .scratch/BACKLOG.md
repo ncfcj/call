@@ -46,6 +46,7 @@ confirmar ou trocar.
 | 32 | App na bandeja do sistema: abrir o Call e sair da conta pelo ícone perto do relógio | `bandeja-do-sistema/spec.md` | Pedido seu; sem ela, fechar a janela perde mensagens e chamadas. needs-triage; fase 1 só o ícone e o menu. O sair da conta segue o 41 |
 | 42 | Som de mensagem nova | `som-de-mensagem/spec.md` | Pedido seu em 21/12. A 01 (o som e os interruptores) sai na v0.28.0 e espera o teste no Windows; a 02 (som próprio e silenciar) é needs-triage |
 | 44 | Contador de tempo da chamada | `contador-da-chamada/spec.md` | Pedido seu em 22/12. Sai na v0.28.0 e espera o teste no Windows |
+| 20 | Quadro de áudios: sons do servidor tocados para todos na chamada | `sons-do-servidor/spec.md` | Pedido seu em 24/12, no lugar da mesa de sons antiga. Spec refeita para o Nexus, em três etapas. needs-triage [palpite] |
 | 34 | Links no chat | `links-no-chat/spec.md` | Pequena e esperada em qualquer chat. needs-triage |
 | 29 | Visual dos canais: o resto (tokens, estados, ícones, o bloco da chamada) | `visual-dos-canais/spec.md` | Depois das escolhas do 28; o bloco já nasce pronto para o vídeo. needs-triage |
 | 15 | Resto da Fase 6 (inventário, tema, layout, estados, detalhes) | Plano de MVP, Fase 6 | Segue as escolhas do 28, que é a 6b e a 6c |
@@ -71,7 +72,6 @@ confirmar ou trocar.
 | 39 | Observabilidade com o Elastic | `servidor-em-casa/issues/11` | Os logs já saíram pelo Loki (24 h, LEIA.md 7.7); restam os alertas e as métricas do banco e do PC. needs-triage |
 | 19 | Mensagens de voz | `mensagens-de-voz/spec.md` | Depende do armazenamento e dos anexos (10 e 33) |
 | 35 | Chamada privada direta (P2P) | `chamada-p2p/spec.md` | Com o LiveKit em casa, a chamada a dois já não custa nada a mais; o ganho é privacidade. needs-triage |
-| 20 | Sons do servidor | `sons-do-servidor/spec.md` | Diversão; mexe na mixagem local |
 | 22 | Clipes de áudio | `clipes-de-audio/spec.md` | Opcional e desligado por padrão |
 | 23 | Aparência | `aparencia/spec.md` | Só cosmético; depois do 28 |
 | 24 | Seleção de idioma | `selecao-de-idioma/spec.md` | Depois da Fase 6, para não traduzir texto que vai mudar |

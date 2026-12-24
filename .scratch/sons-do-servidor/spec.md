@@ -1,293 +1,261 @@
-# Sons do servidor: uma mesa de sons tocada na chamada
+# Quadro de áudios: sons do servidor tocados para todos na chamada
 
 Status: needs-triage
-Prioridade: baixa (20; nem urgente nem importante) — diversão; mexe na mixagem local e no pipeline de arquivo
-Depende de: governança 01 (cargos), para decidir quem gerencia os sons. Reaproveita o pipeline
-seguro do avatar (spec de perfil) como modelo. A mixagem local usa o mesmo ponto do `AdmProxy` da
-spec de clipes de áudio.
+Prioridade: média (20) [palpite] — pedido do Nilton em 24/12/2026; antes era baixa
+Depende de: nada. A governança, os sons de entrada e saída e o Nexus, que ela usa, já estão no ar.
+
+Reescrita em 24/12/2026 sobre a versão de antes do Nexus, que se apoiava no LiveKit e decodificava o
+arquivo no servidor. As duas coisas mudaram (ver "O que mudou").
 
 ## Objetivo
 
-Cada servidor tem uma **mesa de sons**: áudios curtos enviados pelo dono e pelos moderadores. Quem
-está num canal de voz toca um som, e todos no mesmo canal o ouvem, como na mesa de sons do Discord.
+Cada servidor tem um **quadro de áudios**: sons curtos, com nome, que qualquer membro
+adiciona. Quem está num canal de voz abre o quadro, clica num som, e todos no mesmo canal o ouvem.
 
-- **Limites por servidor:**
-  - até **8 sons**;
-  - cada um com no máximo **5 segundos**;
-  - envio de no máximo **512 KB**.
-  
-  Os três ficam em constantes no servidor, num lugar só.
-- **Tocar:** um botão na barra da chamada abre a mesa, com a grade dos sons do servidor. Um clique
-  toca o som para todos no canal.
-- **Ouvir:** cada pessoa controla a própria experiência nas Configurações, na aba Áudio:
-  - "Sons do servidor" fica ligado por padrão, e pode ser desligado;
-  - um volume próprio para a mesa;
-  - quem está sem som (deaf) não ouve a mesa.
-- **Segurança em primeiro lugar:** o arquivo vem de qualquer moderador e toca no computador de
-  todos. A regra é a do avatar: **o servidor nunca guarda nem entrega os bytes que recebeu.** Ele
-  decodifica, valida e gera um áudio novo, e só esse áudio é guardado e servido. Ver a seção
-  "Segurança do arquivo".
+Exemplos:
 
-## Como o som chega aos outros
+- **Normal:** a Ana, o Beto e a Cris estão no canal Geral. A Ana clica em "Buzina". Os três ouvem, e
+  aparece "Ana tocou Buzina" na chamada.
+- **Borda:** o Beto está sem som. Ele não ouve, e os outros ouvem.
+- **Falha:** a Cris clica três vezes seguidas. O primeiro toca; o quadro fica apagado por 3 s, e os
+  outros dois cliques não fazem nada.
 
-Pelo **evento, sem passar o áudio pela chamada.** Quem toca não manda áudio pelo LiveKit. O
-servidor confere a permissão e difunde um evento `SOUND_PLAY` pelo WebSocket. Cada client no canal
-toca o som localmente, a partir de uma cópia em cache. O Discord faz igual: o efeito de voz é um
-evento, e cada client toca sozinho.
+## O que mudou desde a versão anterior
 
-Esse jeito foi escolhido por quatro motivos:
+| Antes | Agora | Por quê |
+| --- | --- | --- |
+| Mixar no `AdmProxy` do WebRTC, em `vendor/` | Somar no `Mixer` do `desktop/src/nexus_voice.rs` | O LiveKit saiu na v0.27.0; a mistura é código nosso |
+| O servidor decodifica MP3, WAV e OGG com `symphonia` | O app decodifica e envia PCM; o servidor só confere | É a decisão do ADR 0002, em uso nos sons de entrada e saída |
+| WAV de 48 kHz, ~480 KB por som | PCM de 24 kHz, 16 bits e mono, até 240 KB | O mesmo formato do ADR 0002 |
+| 8 sons, por causa do Render gratuito | 24 sons | O banco está no servidor de casa |
+| Emoji num campo próprio, interruptor para desligar o quadro | Fora | O emoji cabe no nome; cada um pode se calar, e o dono pode apagar |
 
-- **Qualidade:** se o som entrasse no microfone, o processamento do WebRTC (supressão de ruído e
-  cancelamento de eco) o destruiria. Também furaria o mudo e misturaria o som com a voz.
-- **Controle de quem ouve:** cada pessoa aplica o próprio volume e pode desligar a mesa.
-- **Sem segunda faixa:** publicar outra faixa de áudio no LiveKit pede um `NativeAudioSource` ao
-  lado do áudio da plataforma, e não sabemos se convivem bem.
-- **Peso:** o servidor só valida e difunde um evento. Não roda áudio nenhum.
+## Regras
 
-**O custo:** cada client baixa cada som uma vez, até 480 KB. Os clients também podem tocar o som
-com alguns milissegundos de diferença entre si, o que é aceitável para um efeito.
+| Regra | Valor | Quem garante |
+| --- | --- | --- |
+| Sons por servidor | 24 | Servidor, na transação do envio |
+| Duração | de 50 ms a 5 s | App avisa; servidor recusa |
+| Tamanho | 240.000 bytes | Limite do corpo só nessa rota |
+| Nome | de 1 a 32 caracteres, sem caracteres de controle | Servidor |
+| Quem adiciona | Qualquer membro, menos em timeout | Servidor (`access.rs`) |
+| Quem renomeia e apaga | Quem adicionou o som; o dono; os moderadores, se ele deixar | Servidor (`access.rs`) |
+| Quem toca | Qualquer membro que esteja num canal de voz do servidor | Servidor (`VoiceStates`) |
+| Quem não toca | Quem está em timeout ou sem som | Servidor |
+| Intervalo | Um som a cada 3 s por pessoa | Servidor (`RateLimit`); o app apaga os botões |
+| Ao mesmo tempo | 3 sons; o quarto substitui o mais antigo | App |
+| Volume | Igual para todos os sons, normalizado no envio | Servidor (o `normalize` de `sounds.rs`) |
 
-**Mixagem no client:** o som entra na saída que vai para o fone. O ponto é o `NeedMorePlayData` do
-`GatedTransport` (`vendor/webrtc-sys`), por um buffer circular sem trava. É o mesmo ponto que a
-spec de clipes usa para ler, aqui para escrever. Os clipes, se existirem, gravam o som da mesa
-também.
+- **Mudo pode tocar.** O mudo fecha o microfone, e o quadro não passa por ele. O Discord não deixa,
+  mas aqui quem joga mudo também quer brincar.
+- **Sem som não toca,** porque a pessoa não ouviria o que está fazendo com os outros.
+- O interruptor novo dos moderadores, "Gerenciar os áudios", deixa renomear e apagar os sons dos
+  outros. Nasce desligado, como os outros quatro.
 
-## Escopo inicial
+## Como o som chega a todos
 
-- **Banco:** uma migração com a tabela `guild_sounds`:
-  - `id` (UUID novo a cada versão), `guild_id` e `name` (2 a 32 caracteres);
-  - `emoji`, opcional, um só;
-  - `pcm` (`bytea`, gerado pelo servidor);
-  - `duration_ms`, `created_by` e `created_at`.
-  
-  O limite de 8 é conferido na mesma transação do `INSERT`, com o servidor travado
-  (`SELECT ... FOR UPDATE` na linha do servidor). Assim, dois envios simultâneos não passam de 8.
-- **Permissão:** o dono gerencia os sons. Moderadores gerenciam se o dono ligar um quinto
-  interruptor, `mods_can_manage_sounds`, desligado por padrão como os outros da governança.
-  - Entra no `Action` do `access.rs` e no registro de moderação.
-  - Membros só tocam.
-- **Rotas:**
-  - `GET /guilds/{id}/sounds`: a lista, sem o áudio;
-  - `POST /guilds/{id}/sounds?name=...&emoji=...`: o corpo é o arquivo bruto, sem multipart;
-  - `PATCH /guilds/{id}/sounds/{sound}`: renomeia ou troca o emoji, sem trocar o áudio;
-  - `DELETE /guilds/{id}/sounds/{sound}`;
-  - `GET /sounds/{sound}`: o áudio gerado pelo servidor, só para membros do servidor;
-  - `POST /guilds/{id}/sounds/{sound}/play`: toca no canal de voz em que a pessoa está.
-- **Tocar, no servidor:**
-  - a pessoa precisa estar num canal de voz desse servidor, segundo o `VoiceStates`;
-  - não pode estar em timeout (governança), nem sem som;
-  - **intervalo por pessoa:** um som a cada 3 s, para não virar spam. Fica num mapa em memória,
-    como o `RateLimit`;
-  - passando nas três regras, o evento `SOUND_PLAY {guild_id, channel_id, sound_id, user_id}` vai
-    para o servidor. Só os clients naquele canal tocam.
-- **Eventos:** `GUILD_SOUNDS_UPDATE {guild_id, sounds}` quando a lista muda. A web, congelada,
-  ignora os eventos novos, porque client antigo já ignora evento desconhecido.
-- **Desktop:**
-  - a mesa na barra da chamada;
-  - a aba "Sons" nas configurações do servidor (para quem gerencia): enviar, renomear, apagar e
-    ouvir antes de enviar;
-  - o cache em `AppData\Local\Call\sons\{id}.wav`;
-  - a mixagem local;
-  - o nome de quem tocou aparece por um instante ao lado do nome na lista da voz.
+**Por um aviso, e não pela voz.** O app de quem clica pede ao servidor, o servidor confere as regras
+e avisa a todos, e cada app toca a sua cópia do som. O Discord funciona assim: o envio dispara um
+evento, e não áudio [1].
 
-## Segurança do arquivo
+```
+clique ─ POST .../play ─▶ servidor (confere) ─ SOUND_PLAY ─▶ cada app no canal ─▶ mistura da chamada
+```
 
-Cada etapa abaixo é obrigatória. Um arquivo que falhar em qualquer uma é recusado com `400` e um
-código de erro próprio, e nada é gravado.
+- **Não estraga o som.** Pelo microfone, o cancelamento de ruído (RNNoise) o trataria como ruído.
+- **Cada um controla o que ouve,** com volume próprio.
+- **Não gasta banda na hora:** o aviso tem poucas centenas de bytes, e o som já foi baixado.
+- **O Nexus não muda.**
 
-### 1. Recebimento
+O custo: os apps não tocam no mesmo instante. A diferença é a do caminho de cada um até o servidor,
+o que não se percebe entre pessoas em casas diferentes.
 
-- **Corpo bruto com limite próprio de 512 KB** (`DefaultBodyLimit` só nessa rota; as outras
-  seguem com os 64 KB do `MAX_BODY`). Acima disso, `413`, sem ler o resto.
-- **Rate limit de envio:** 10 envios por hora por pessoa, e 30 por servidor.
-- **Permissão conferida antes de ler o corpo:** quem não pode gerenciar recebe `403` sem que o
-  arquivo seja processado.
-- **Nome e emoji validados como texto de usuário:**
-  - normalização Unicode (NFC);
-  - sem caracteres de controle nem de direção (bidi);
-  - entre 2 e 32 caracteres depois do `trim`.
-  
-  O nome do arquivo enviado nunca é usado para nada, nem para o caminho nem para o tipo.
+Quem clicou também só ouve quando o aviso volta. Assim há um caminho só, e o que a pessoa ouve é a
+prova de que saiu.
 
-### 2. Identificação do formato pelos bytes
+**Alternativa descartada:** publicar o som como mais uma faixa no Nexus. Daria sincronia melhor, mas
+pede mudança no Nexus, gasta banda de quem envia e tira o volume próprio do quadro.
 
-- **Só três formatos:** o tipo é descoberto pela assinatura no começo do arquivo, nunca pelo
-  `Content-Type` nem pela extensão. São aceitos:
-  - **WAV** (`RIFF`....`WAVE`, PCM inteiro ou float);
-  - **MP3** (cabeçalho `ID3` ou sincronismo de quadro);
-  - **OGG com Vorbis** (`OggS` e o cabeçalho Vorbis).
-- **O resto é recusado,** antes de qualquer decodificação: Opus, FLAC, AAC/M4A, WMA, vídeo,
-  executáveis, ZIP, HTML, SVG e qualquer outra coisa. Opus e FLAC podem entrar depois.
+### A mistura no app
 
-### 3. Decodificação com limites
+O som entra no `Mixer`, somado antes do limitador, no `next_stereo`. Isso importa por três motivos:
 
-- **Decodificador em Rust puro,** o `symphonia`, com só os recursos `wav`, `pcm`, `mp3`, `ogg` e
-  `vorbis`.
-  - Nada de `ffmpeg`, processo externo nem biblioteca C de codec. Parser de mídia escrito em C é
-    a origem clássica de execução remota por arquivo malicioso, e o Rust seguro tira essa classe
-    de falha.
-- **Uma faixa só, e de áudio:** arquivo com mais de uma faixa, ou com faixa de vídeo ou imagem,
-  é recusado.
-- **Formato declarado conferido antes de decodificar:**
-  - taxa de amostragem entre 8 kHz e 96 kHz;
-  - 1 ou 2 canais;
-  - se o cabeçalho declarar duração, no máximo 5 s.
-- **Limite durante a decodificação:** o cabeçalho pode mentir. Por isso o decodificador para e
-  recusa ao passar de 5,2 s de amostras decodificadas. É isso que barra a "bomba" (um MP3 de
-  512 KB a 8 kbps tem uns 8 minutos), e não o cabeçalho.
-- **Roda isolada do resto:** num `spawn_blocking`, com tempo máximo de 2 s, e no máximo dois ao
-  mesmo tempo no processo (um semáforo). Um arquivo feito para travar o decodificador não derruba
-  o servidor.
-- **Pânico vira erro:** a decodificação roda dentro de `catch_unwind`. Um pânico do decodificador
-  vira `400`, não um processo caído.
-- **Amostras inválidas recusam o arquivo:** `NaN` e infinitos no WAV float são recusados, e não
-  convertidos.
-- **Áudio vazio recusado:** silêncio total, ou menos de 0,1 s de som, é recusado.
+- **Eco:** a referência do cancelamento de eco (`FarEnd`) é a saída dessa mistura. O `play_once`, que
+  toca a entrada e a saída, abre outra saída de áudio e fica fora da referência: quem usa caixa de som
+  devolveria o som do quadro aos outros. **Não usar o `play_once` aqui.**
+- **Estouro:** o limitador que já existe segura a soma do som com as vozes.
+- **Sem som:** o `Playback` já silencia a mistura toda.
 
-### 4. Geração do áudio novo
+A troca de 24 para 48 kHz é feita antes, fora da thread de áudio, que só soma amostras prontas. Quem
+compartilha a janela de um jogo não manda o quadro junto, porque a captura pega só o processo dela.
 
-- **Formato normalizado:** canais misturados em mono e reamostragem para 48 kHz (`rubato`, em
-  Rust puro).
-- **Volume normalizado:** pico em -1 dBFS e loudness limitada (RMS máximo de -14 dBFS). Isso
-  protege os ouvidos de quem está na chamada contra um som saturado de propósito.
-- **Re-codificado pelo servidor:** WAV PCM de 16 bits, mono, a 48 kHz, com cabeçalho de 44 bytes
-  escrito à mão.
-  - Tudo do original fica para trás: metadados ID3 (que podem levar imagens), comentários Vorbis,
-    pedaços extras do RIFF e qualquer byte depois do fim do áudio.
-  - Um poliglota, um arquivo que é MP3 e HTML ou ZIP ao mesmo tempo, sai só áudio.
-- **Por que não usar antivírus (ClamAV):** o que é guardado são só amostras geradas pelo próprio
-  servidor, sem nenhum byte do arquivo enviado. Não sobra lugar para carga escondida, então o
-  antivírus não acrescentaria proteção, só uma dependência pesada.
-- **Tamanho guardado:** no máximo 5 s × 48.000 × 2 bytes, ou ~480 KB por som, e ~3,8 MB por
-  servidor cheio.
+### A cópia local
 
-### 5. Entrega (`GET /sounds/{id}`)
+- Ao entrar num canal de voz, o app pede a lista e baixa os sons que faltam, em
+  `%LOCALAPPDATA%\Call\sons\{servidor}\{id}.pcm`. Um quadro cheio dá até 5,8 MB, uma vez por pessoa.
+- O id é único por som, então a cópia nunca fica velha. O que saiu da lista é apagado do disco.
+- Só o que está tocando fica na memória: até 1 MB por som, no máximo três.
+- Som pedido que ainda não chegou: toca se terminar de baixar em até 2 s; depois disso, é descartado.
+- O app corta em 5 s o que ler, mesmo que o arquivo ou o servidor diga outra coisa.
 
-- **Só para membros:** com Bearer, e só para quem é membro do servidor do som. Os outros recebem
-  `404`, nem `403`, para não revelar que o som existe.
-- **Cache imutável:** o id muda a cada versão, então o cache pode ser longo (`immutable`).
-- **Cabeçalhos fixos:**
-  - `Content-Type: audio/wav`;
-  - `X-Content-Type-Options: nosniff`;
-  - `Content-Security-Policy: default-src 'none'; sandbox`;
-  - `Content-Disposition: attachment; filename="som.wav"`;
-  - `Cross-Origin-Resource-Policy: same-site`.
+## Telas
 
-### 6. No client (defesa dupla)
+**Tocar.** Um botão "Quadro de áudios" nos controles da faixa da chamada (`call_controls`), só em
+canal de servidor. Ele abre um painel acima dos controles:
 
-- **Leitura estrita do WAV:** o desktop não confia que o servidor validou. Antes de tocar ou
-  guardar, ele lê o WAV com um leitor próprio e estrito, e aceita só:
-  - o cabeçalho de 44 bytes;
-  - PCM de 16 bits, mono, a 48 kHz;
-  - o tamanho declarado igual ao real;
-  - no máximo 5,2 s.
-  
-  Se algo falhar, o som é ignorado e fica registrado no log.
-- **Cache local:** nomeado só pelo UUID, com caminho montado pelo app e nunca com texto vindo da
-  rede.
-- **Envio:** o client também confere o tamanho (até 512 KB) antes de enviar, só para dar um erro
-  mais rápido. Quem decide é o servidor.
+```
+┌ Quadro de áudios ─────────────────────── ✕ ┐
+│ [ Buzina   ] [ Aplausos ] [ Grilo    ]     │
+│ [ Que isso ] [ Tambor   ] [ 🎉 Festa ]     │
+│ Volume para mim  ────●───  80%             │
+│ Adicionar áudio…                           │
+└────────────────────────────────────────────┘
+```
 
-## Fora do escopo
+- Um botão por som, em ordem alfabética, com o nome inteiro na dica se não couber. Alvo de 32 px ou
+  mais de altura.
+- O painel fica aberto depois do clique. Esc e clique fora fecham, como nos outros diálogos.
+- O nome de quem tocou aparece por 3 s na faixa da chamada: "Ana tocou Buzina". É o que segura o
+  abuso: todos veem quem foi.
+- "Adicionar áudio…" aparece para todos, menos em timeout, e leva à tela abaixo.
 
-- **Sons padrão do app** e sons usados em vários servidores (os "sons globais" do Discord).
-- **Volume por som,** definido por quem enviou.
-- **Cortar o áudio no app:** quem envia já manda o trecho certo.
-- **Entrada e saída da chamada com som próprio.**
-- **Opus no armazenamento:** reduziria o tamanho para uns 40 KB por som, mas pede a `libopus` em
-  C no servidor. Fica para quando o espaço do banco pesar.
-- **Tocar sons na web.** Ela está congelada.
-- **Mais de 8 sons,** por exemplo com um plano pago.
+| Estado | O que mostra |
+| --- | --- |
+| Carregando | "Carregando os áudios…" |
+| Vazio | "Nenhum áudio ainda." e "Adicionar áudio…" |
+| Cheio | "Adicionar áudio…" apagado, e "24 de 24: apague um para adicionar outro" |
+| Esperando os 3 s | Botões apagados |
+| Você está sem som | Botões apagados e "Ative o som para usar o quadro" |
+| Lista não carregou | O erro e "Tentar de novo" |
+
+**Gerenciar.** Em Configurações > Servidor, uma seção "Quadro de áudios" para todos os membros:
+
+- a contagem ("7 de 24") e "Adicionar áudio…", que aceita mp3, wav, ogg, opus e flac;
+- antes de enviar: o nome, preenchido com o do arquivo, e "Ouvir", que toca só para a pessoa;
+- em cada som: quem adicionou e "Ouvir";
+- nos seus sons, ou em todos para quem gerencia: "Renomear" e "Apagar", este com confirmação, porque
+  não tem volta;
+- as recusas dizem o que fazer: "O áudio tem 8,2 s, e o limite é 5 s. Corte o trecho e envie de
+  novo."
+
+**Ouvir.** Em Configurações > Áudio, "Volume do quadro de áudios", o mesmo do painel, de 0 a 100% e
+com 100% de padrão. Em 0%, a pessoa não ouve o quadro. Fica no `config.txt`.
+
+## Servidor
+
+**Migração `guild_sounds`:** `id` (UUID), `guild_id` (apaga em cascata), `name`, `pcm` (`BYTEA`),
+`created_by` (vira nulo se a conta sair) e `created_at`. E a coluna `mods_can_manage_sounds` em
+`guilds`, com padrão `false`.
+
+O limite de 24 é contado com a linha do servidor travada (`SELECT ... FOR UPDATE`), na transação do
+`INSERT`. Sem isso, dois envios juntos passariam dele.
+
+| Rota | Quem | O que faz |
+| --- | --- | --- |
+| `GET /guilds/{id}/sounds` | Membro | A lista, com quem adicionou e sem o áudio |
+| `POST /guilds/{id}/sounds?name=` | Membro, fora de timeout | Envia; o corpo é o PCM |
+| `PATCH /guilds/{id}/sounds/{som}` | Quem adicionou ou gerencia | Renomeia |
+| `DELETE /guilds/{id}/sounds/{som}` | Quem adicionou ou gerencia | Apaga |
+| `GET /guilds/{id}/sounds/{som}` | Membro | O PCM, com os cabeçalhos do `GET /user-sounds/{id}` |
+| `POST /guilds/{id}/sounds/{som}/play` | Membro na voz | Toca no canal em que a pessoa está |
+
+- Quem não é membro recebe `404`, como nas outras rotas. O canal vem do `VoiceStates`, nunca do app:
+  ninguém toca num canal em que não está.
+- Envio: 10 por hora por pessoa. Enviar e apagar entram no `moderation_log`.
+- **Eventos:** `SOUND_PLAY {guild_id, channel_id, sound_id, user_id}`, que só toca em quem está
+  naquele canal por este aparelho; e `GUILD_SOUNDS_UPDATE {guild_id}`, para pedir a lista de novo.
+- O `Moderation` do `proto` ganha `manage_sounds` com `serde(default)`, para o app novo ler um
+  servidor antigo.
+- `check_pcm`, `from_pcm` e `prepare` passam a receber o limite: hoje os 3 s são fixos.
+
+**Ordem de publicar:** primeiro o servidor, depois o app. Os apps antigos ignoram eventos novos: quem
+não atualizou só não ouve.
+
+## Segurança
+
+Vale o ADR 0002: nenhum byte do arquivo original chega ao servidor, só amostras. Não há formato para
+explorar, nem metadado ou arquivo disfarçado. O arquivo é aberto no computador de quem o escolheu,
+pelo `ringtone::decode`, que já limita tamanho, taxa, canais e duração.
+
+O que a validação não vê é o conteúdo. Como qualquer membro adiciona, a
+lista mostra quem enviou cada som, o registro guarda isso mesmo depois de apagado, o dono e os
+moderadores autorizados apagam, e cada pessoa pode zerar o volume.
 
 ## Pontos de atenção
 
-- **Espaço no banco:** 8 sons de 480 KB são ~3,8 MB por servidor. Com 100 servidores cheios, são
-  ~380 MB, o que pesa no Postgres do plano gratuito. Por isso os limites ficam numa constante e o
-  Opus fica anotado. Medir o tamanho do banco depois de liberar.
-- **Eco com caixa de som:** se a mixagem entrar depois do ponto em que o WebRTC toma a referência
-  do cancelamento de eco, quem usa caixa de som devolve o som da mesa pelo microfone. A primeira
-  issue verifica onde a referência é tomada no `NeedMorePlayData`. Se não der para entrar antes,
-  o som da mesa precisa entrar como referência também.
-- **Spam:**
-  - o intervalo de 3 s por pessoa é o mínimo;
-  - o dono pode desligar a mesa no servidor (um sexto interruptor, `sounds_enabled`, ligado por
-    padrão);
-  - cada pessoa pode desligar a mesa para si.
-- **Conteúdo ofensivo:** a validação garante só que o arquivo é áudio seguro, não o que ele diz.
-  Quem envia é sempre o dono ou um moderador escolhido, e o registro de moderação guarda quem
-  enviou e quem apagou.
-- **Dependências novas no servidor:** `symphonia` (só os recursos acima) e `rubato`. São crates
-  grandes, mas em Rust puro. Escrever decodificador de MP3 e Vorbis à mão seria pior em todos os
-  sentidos. Conferir as versões no `cargo audit` e no Dependabot.
-- **Memória no envio:** decodificar 5,2 s em estéreo float a 96 kHz dá uns 4 MB por envio, com
-  no máximo dois ao mesmo tempo. Isso cabe no plano gratuito do Render.
+- **Barulho demais** é a queixa conhecida no Discord, onde há pedidos de intervalo entre os sons [3].
+  Aqui há os 3 s por pessoa, o nome de quem tocou e o volume. Se não bastar, o próximo passo é um
+  intervalo por canal.
+- **Uma pessoa enchendo o quadro:** as 24 vagas são de todos, sem cota por pessoa. O dono apaga o que
+  sobrar; se virar problema, entra uma cota.
+- **Banco e backup:** um servidor cheio ocupa 5,8 MB, e o `pg_dump` diário leva isso junto. Cinquenta
+  servidores cheios dariam ~290 MB, o ponto em que o ADR 0002 manda rever o formato.
+- **Agudos:** 24 kHz guarda até 12 kHz. Basta para efeito e fala; um prato de bateria perde brilho. Se
+  incomodar no teste, 48 kHz dobra o tamanho.
+- **Direito autoral:** trechos de música e de filmes são de quem os fez. O app não vem com sons
+  prontos.
 
-## Plano de testes (obrigatório, sobretudo a segurança)
+## Fora do escopo
 
-**Testes de integração do servidor (`server/tests/sounds.rs`), um por arquivo malicioso.** Cada
-caso recebe `4xx` com o código certo, e a tabela continua vazia:
+- Chamada privada, que não pertence a servidor nenhum.
+- Android: entra com a voz do app (etapa 2 da spec dele), pelos mesmos eventos.
+- Cortar o áudio dentro do app. É a melhoria que mais ajudaria depois.
+- Atalho de teclado por som, favoritos, volume por som e sons usados em outros servidores.
+- Navegador.
 
-- arquivos que não são áudio, mesmo com nome terminado em `.mp3`:
-  - um executável (`MZ`);
-  - um ZIP;
-  - um HTML com `<script>`;
-  - um SVG;
-- formatos de áudio fora da lista: OGG com Opus, FLAC e M4A;
-- um OGG com uma faixa de vídeo (Theora);
-- um MP3 de 8 kbps com 8 minutos, que cabe em 512 KB, mas passa de 5 s;
-- um WAV com o cabeçalho dizendo 1 s e os dados com 60 s;
-- um WAV com o cabeçalho dizendo 4 GB de dados e o arquivo com 1 KB;
-- um WAV truncado no meio do cabeçalho;
-- um WAV com 8 canais;
-- um WAV a 192 kHz;
-- um WAV float com `NaN`;
-- um arquivo vazio;
-- um arquivo só de silêncio;
-- 513 KB de corpo (`413`);
-- um poliglota MP3 + HTML: é **aceito**, e o áudio guardado não contém o trecho HTML;
-- um MP3 com uma imagem de 400 KB no ID3: é aceito, e o áudio guardado não tem a imagem.
+## Referências
 
-**Regras de acesso:**
+Do Discord: 8 sons por servidor de graça e até 48 com impulsos, volume próprio nas configurações, e
+quem está sem som não ouve [2]; arquivo de até 512 KB e 5,2 s, e quem toca precisa estar no canal,
+sem mudo e sem ensurdecer [1].
 
-- membro comum não envia nem apaga; moderador só com o interruptor ligado; o dono sempre;
-- o nono som é recusado, inclusive com dois envios ao mesmo tempo;
-- quem não é membro recebe `404` no `GET /sounds/{id}`;
-- os cabeçalhos de segurança estão presentes em toda resposta.
+1. <https://docs.discord.com/developers/resources/soundboard>
+2. <https://support.discord.com/hc/articles/12612888127767>
+3. <https://support.discord.com/hc/es/community/posts/13765567889943-Allow-admins-to-limit-soundboard-usage-using-a-cooldown>
 
-**Tocar:**
+## Plano de testes
 
-- fora da voz, recusado;
-- em timeout, recusado;
-- dois toques em menos de 3 s: o segundo é recusado;
-- o `SOUND_PLAY` chega aos membros do servidor (teste de WS).
+**Servidor (`server/tests/guild_sounds.rs`):**
 
-**Unidade:**
+- membro comum envia, renomeia e apaga os seus, e não mexe nos dos outros; em timeout, nada disso;
+- moderador mexe nos dos outros só com o interruptor; o dono, sempre;
+- o 25º som é recusado, também com dois envios ao mesmo tempo;
+- PCM acima de 5 s, com byte sobrando, curto demais ou em silêncio é recusado, e nada é gravado;
+- corpo acima do limite dá `413`; nome vazio, longo ou com caractere de controle é recusado;
+- quem não é membro recebe `404` em todas as rotas; som de outro servidor também dá `404`;
+- tocar fora da voz, na voz de outro servidor, em timeout ou sem som é recusado; mudo toca;
+- dois toques em menos de 3 s: o segundo dá `429`;
+- o `SOUND_PLAY` sai com o canal de quem tocou, e apagar o servidor apaga os sons.
 
-- o pipeline gera um WAV válido, mono, a 48 kHz, com o pico abaixo de -1 dBFS;
-- o leitor estrito do client recusa cada variação de cabeçalho.
+**App, em testes de unidade:**
 
-**Fuzzing:**
+- só toca o aviso do canal em que este aparelho está;
+- a mistura soma o som, aplica o volume, termina sozinha e, no quarto som, larga o mais antigo;
+- o som do quadro aparece na referência do eco;
+- o corte em 5 s, e a limpeza das cópias que saíram da lista;
+- um servidor antigo, sem `manage_sounds`, é lido como desligado.
 
-- um alvo do `cargo fuzz` para a função de validação do servidor e outro para o leitor do client;
-- rodar ao menos 30 minutos antes de liberar, sem pânico, travamento ou estouro de memória;
-- o corpus guarda os arquivos de teste acima.
+**À mão, com dois PCs:**
 
-**Script `scripts/teste-desktop-sons.ps1`:**
+- os dois ouvem o som, e quem está em outro canal não ouve;
+- com caixa de som, o outro lado não ouve o som voltar;
+- tocar durante um jogo compartilhado não picota a voz nem repete o som.
 
-- o dono envia um MP3 e um WAV;
-- duas contas na mesma chamada: um clique toca o som para as duas;
-- a conta com a mesa desligada não ouve;
-- o nono envio dá a mensagem de limite;
-- um arquivo renomeado (`.exe` como `.mp3`) dá a mensagem de formato.
+## Etapas
 
-## Issues (a quebrar depois da triagem)
+1. **Servidor:** `proto`, migração, rotas, regras, eventos e testes. Pode ir ao ar sozinha.
+2. **App, tocar:** o painel, a cópia local, a mistura, o volume e o nome de quem tocou.
+3. **App, gerenciar:** a seção em Configurações > Servidor e o interruptor dos moderadores.
 
-1. **Investigação curta:** mixar um WAV fixo na saída pelo `NeedMorePlayData` e ver onde fica a
-   referência do cancelamento de eco. O resultado decide como a mixagem entra.
-2. **Servidor, o pipeline de validação:** o módulo isolado com os testes de arquivos maliciosos e
-   os alvos de fuzzing, ainda sem rotas. É a parte que precisa de mais cuidado, por isso vem
-   sozinha.
-3. **Servidor, rotas e eventos:** a migração, as rotas, os limites, os interruptores, o tocar com
-   o intervalo e os eventos.
-4. **Desktop, gerenciar:** a aba "Sons" nas configurações do servidor.
-5. **Desktop, tocar:** a mesa na chamada, o cache, a mixagem e as opções na aba Áudio.
+A 2 e a 3 saem na mesma versão: sem a 3, não há som para tocar.
+
+## Decisões
+
+- **Quem adiciona sons:** qualquer membro. Escolha do Nilton em 24/12/2026.
+
+A confirmar, com o texto acima já na recomendação:
+
+1. **Quem adicionou também renomeia e apaga o próprio som?** Sim.
+2. **5 segundos e 24 sons bastam?** São constantes num lugar só, fáceis de mudar até sair a primeira
+   versão.
+3. **Quem está mudo pode tocar?** Sim, ao contrário do Discord.
