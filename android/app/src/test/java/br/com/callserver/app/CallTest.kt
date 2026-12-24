@@ -32,8 +32,10 @@ import uniffi.call_mobile.Call
 import uniffi.call_mobile.CallPerson
 import uniffi.call_mobile.CallPhase
 
-private fun inCall(name: String, me: Boolean = false, speaking: Boolean = false) =
-    CallPerson(name.lowercase(), name, name.take(2).uppercase(), me, speaking, false, false, 100u)
+fun inCall(name: String, me: Boolean = false, speaking: Boolean = false) = CallPerson(
+    name.lowercase(), name, name.take(2).uppercase(), me, speaking, false, false, 100u,
+    screen = false, camera = false,
+)
 
 /** Há pouco mais de um minuto, seja quando for que o teste rode. */
 private val room get() = Call(
