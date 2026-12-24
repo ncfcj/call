@@ -67,7 +67,7 @@ Compare por **bits por pixel**: `taxa ÷ (largura × altura × quadros)`.
 
 | Referência | Taxa | Bits por pixel |
 |---|---|---|
-| Call, teto da tela [nosso] | 6,2 Mbps em 1080p60; 25 em 4K60 | 0,05 |
+| Call, teto da tela [nosso] | 10 Mbps em 1080p60; 25 em 4K60 | 0,08 e 0,05 |
 | Parsec, padrão do host [produto] | 10 Mbps | 0,08 em 1080p60 |
 | Discord, teste em placas AMD [produto] | 8 Mbps | 0,064, se em 1080p60 |
 | GeForce NOW, **rede pedida** [produto] | 25 Mbps em 1080p60; 45 em 4K120 | 0,20 e 0,045, com folga incluída |

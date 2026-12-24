@@ -1,6 +1,6 @@
 # 13. O Call comparado com os outros
 
-Retrato de 24/12/2026, tirado do código e da documentação do Call (versão 0.29.0). **Confira antes de usar.**
+Retrato de 24/12/2026, tirado do código e da documentação do Call (versão 0.29.1). **Confira antes de usar.**
 Repositório público: nada de segredo, IP ou detalhe interno do Nexus aqui.
 
 A rede está no capítulo 14 da `fundamentos-de-rede`; medições de atraso e o laboratório, na `udp-tela-em-tempo-real`.
@@ -12,10 +12,10 @@ A rede está no capítulo 14 da `fundamentos-de-rede`; medições de atraso e o 
 | Topologia | SFU próprio (Nexus), sem conexão direta | `docs/architecture/09-voz.md` |
 | Voz | Opus CELT, 48 kHz, 20 ms, 128 kbps, mais cópia do quadro anterior a 64: ~192 kbps | `desktop/src/nexus_voice.rs` |
 | Eco e ruído | AEC3, depois supressão clássica ou RNNoise; referência é a mistura tocada | `desktop/src/mic_cleaner.rs` |
-| Fila de voz | fixa: 60 ms para começar, teto de 300 ms | `nexus_voice.rs`, `PREFILL` e `MAX_QUEUE` |
+| Fila de voz | de 40 a 160 ms, conforme a rede de cada um; teto de 300 ms | `nexus_voice.rs`, `Arrivals` e `MAX_QUEUE` |
 | Perda de voz | cópia, depois até 5 quadros inventados | `nexus_voice.rs` |
 | Tela | captura por evento, NV12 na GPU, H.264 da placa, OpenH264 como volta | `capture.rs`, `screen.rs` |
-| Taxa da tela | teto de 0,05 bit por pixel; desce com a banda | `screen.rs`, `bitrate` |
+| Taxa da tela | teto de 10 Mbps em 1080p60 e 25 em 4K60; desce com a banda | `screen.rs`, `bitrate` |
 | Espectador lento | perde quadros, só ele | novidades da 0.28.0 |
 | Som da tela | do processo da janela, Opus estéreo a 128 kbps | `loopback.rs`, `nexus_screen.rs` |
 | Quem assiste | decodifica e mostra só o quadro mais novo | `nexus_screen.rs` |
@@ -30,25 +30,32 @@ A rede está no capítulo 14 da `fundamentos-de-rede`; medições de atraso e o 
 - Cópia do quadro anterior em CELT, com a combinação escolhida por medição.
 - Corte do controle remoto que funciona com o app travado.
 
-## O que vale testar
+## O que foi testado
 
-São **hipóteses**, tiradas da leitura do código contra a prática dos outros. Nenhuma foi medida. Cada uma vira tarefa
-só depois da prova.
+As nove hipóteses da primeira versão deste capítulo, com a resposta de 24/12/2026:
 
-| # | O que se vê no código | Por que pode importar | Prova que decide |
-|---|---|---|---|
-| 1 | A fila de som não encurta depois de um pico: só há o teto de 300 ms. A voz se recompõe quando a pessoa cala. O **som da tela** é contínuo e pode ficar atrasado até o fim | a imagem mostra o quadro mais novo; som 300 ms atrás passa do limite de 185 ms da ITU | pausar a rede por 300 ms com vídeo tocando e ver a fila 1 minuto depois; bipe com clarão |
-| 2 | Fila de voz fixa em 60 ms | atraso à toa no cabo, pouco em Wi-Fi ruim; o NetEq adapta | variação de chegada e falhas por minuto, nos dois casos |
-| 3 | A mistura corta em ±1, sem limitador | duas vozes altas distorcem | gravar a mistura com três pessoas falando alto |
-| 4 | 0,05 bit por pixel em qualquer resolução | 1080p60 fica em 6,2 Mbps; o Parsec parte de 10. Resolução menor pede **mais** bits por pixel | VMAF com jogo em 6, 8, 10 e 12 Mbps |
-| 5 | Só 4:2:0, e taxa igual para texto e jogo | texto colorido borra; tela parada poderia refinar | recorte de código em 100% de zoom |
-| 6 | Só H.264 | AV1 pode render mais, com placas RTX 40 ou mais novas nos dois lados | VMAF e atraso com o AV1 da placa, no conteúdo real |
-| 7 | As medições de voz usaram PESQ, retirado pela ITU em 2024 e surdo acima de 8 kHz | a escolha segue plausível, mas falta a parte aguda | repetir a tabela com ViSQOL em 48 kHz |
-| 8 | Não há registro de "som inventado" e "congelamento" com a definição do W3C | sem isso, não se compara versão com versão | dois contadores no log |
-| 9 | Sem TURN | rede que barra UDP fica sem voz | já anotado na `fundamentos-de-rede` |
+| # | Hipótese | Resultado |
+|---|---|---|
+| 1 | O som da tela ficava até 300 ms atrás da imagem depois de um engasgo | confirmado; corrigido na 0.29.0: volta ao normal em 10 s |
+| 2 | Fila de voz fixa em 60 ms | confirmado em rede simulada: 21 falhas por minuto num 4G ruim e 20 ms à toa no cabo. Na 0.29.1 a fila vai de 40 a 160 ms: 1,4 falha no 4G, com 56 ms a mais; 30 ms no cabo |
+| 3 | A mistura cortava em ±1 | confirmado; na 0.29.0 há um limitador |
+| 4 | 0,05 bit por pixel em qualquer tamanho | confirmado por VMAF; 1080p60 foi de 6 para 10 Mbps na 0.29.0 |
+| 5 | Só 4:2:0 borra texto colorido | confirmado: com x264 e código na tela, o erro de cor para em 35,6 dB **com qualquer taxa**; em 4:4:4 chega a 54 a 56 dB com taxa parecida. **Falta fazer** |
+| 6 | AV1 no lugar do H.264 | em código na tela, depois de parada, empata com o H.264 (AV1 por software) e tem o mesmo limite de cor. Jogo e codificador da placa: **não testado** |
+| 7 | A escolha da voz usou PESQ | refeita com ViSQOL em 48 kHz: 128 + 64 kbps segue a melhor, empatada com 144 + 48 |
+| 8 | Sem registro de som inventado e congelamento | confirmado; os dois estão no log desde a 0.29.0 |
+| 9 | Rede que barra UDP | confirmado: a sala abre, a mídia nunca conecta e, em 15 s, a conexão cai e o app fica tentando. **Falta fazer** |
 
-**Ordem sugerida:** 8, porque sem ele não se prova nada; 1 e 3, baratos e audíveis; 4 e 5, que decidem a nitidez; 6,
-quando os dois lados tiverem placa.
+As redes do item 2 são simuladas, e nada disto foi conferido ainda entre dois PCs reais.
+
+**O que sobra, na ordem:** 5, porque a pessoa vê em toda tela com código; 9, só se alguém aparecer numa rede assim; 6,
+com duas placas que tenham AV1.
+
+- **Para o 5:** o codificador do Windows usado hoje recebe NV12, que é 4:2:0. Os caminhos são falar direto com o NVENC
+  em 4:4:4, ou mandar a cor que falta num segundo quadro 4:2:0, como o modo AVC444 do RDP. Os dois lados precisam
+  decodificar.
+- **Para o 9:** levar a mídia por TCP ou TLS na 443, por um TURN ou pelo próprio WebSocket da sala. Com perda, atrasa
+  mais que UDP: serve de último degrau da escada.
 
 ## Arquivos no chat
 
