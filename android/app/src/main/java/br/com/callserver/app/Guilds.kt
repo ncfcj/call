@@ -75,6 +75,8 @@ fun GuildScreen(
     home: Home,
     onVoice: (channel: String) -> Unit,
 ) {
+    // Os canais de voz mostram quem está neles pelo nome.
+    LaunchedEffect(id) { store.app.visitGuild(id) }
     val snapshot by store.watch(id) { guild(id) }
     var leaving by remember { mutableStateOf(false) }
     val guild = snapshot
@@ -146,7 +148,6 @@ private fun VoiceLine(channel: VoiceChannel, onClick: () -> Unit) = Line(
 
 @Composable
 fun MembersScreen(store: Store, nav: Nav, id: String) {
-    // A lista só interessa aqui, então só daqui se pede.
     LaunchedEffect(id) { store.app.visitGuild(id) }
     val snapshot by store.watch(id) { guild(id) }
     val guild = snapshot

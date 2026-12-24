@@ -350,7 +350,6 @@ impl Core {
         let (client, news) = match entered {
             Ok(entered) => entered,
             Err(why) => {
-                log::warn!("não entrou na sala: {why}");
                 return self.on_room(&session, attempt, RoomEvent::Failed(why));
             }
         };
@@ -365,6 +364,9 @@ impl Core {
     }
 
     fn on_room(self: &Arc<Self>, session: &Arc<Session>, attempt: u64, event: RoomEvent) {
+        if let RoomEvent::Failed(why) = &event {
+            log::warn!("não entrou na sala: {why}");
+        }
         if event == RoomEvent::Joined {
             let state = lock(&session.state);
             if state.wants(attempt) {
@@ -901,7 +903,7 @@ impl CallApp {
 
     // --- Servidores -------------------------------------------------------------------------
 
-    /// A tela do servidor abriu: traz os membros, que só ela mostra.
+    /// A tela do servidor abriu: traz os membros, que só ela e a de membros mostram.
     pub fn visit_guild(&self, guild: &str) {
         if let Some(guild) = id(guild) {
             self.change(|_| vec![Effect::Members(guild)]);

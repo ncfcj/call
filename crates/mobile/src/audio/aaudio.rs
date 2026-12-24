@@ -95,10 +95,20 @@ fn microphone(capture: &mut Capture, clean: bool, stop: &AtomicBool) -> Result<(
     while !stop.load(Relaxed) {
         // SAFETY: `block` tem `BLOCK` quadros mono em f32, o formato conferido em `checked`.
         let read =
-            unsafe { stream.read(block.as_mut_ptr().cast::<c_void>(), BLOCK as i32, READ_WITHIN) }?;
-        capture.push(&block[..usize::try_from(read).unwrap_or(0).min(BLOCK)]);
+            unsafe { stream.read(block.as_mut_ptr().cast::<c_void>(), BLOCK as i32, READ_WITHIN) };
+        capture.push(&block[..frames(read)?.min(BLOCK)]);
     }
     Ok(())
+}
+
+/// Quantos quadros vieram. O `ndk` 0.9 devolve a contagem de uma leitura boa como se fosse um erro;
+/// os erros de verdade são negativos.
+fn frames(read: Result<u32, AudioError>) -> Result<usize, AudioError> {
+    let err = match read {
+        Ok(_) => return Ok(0),
+        Err(err) => err,
+    };
+    usize::try_from(i32::from(err)).map_err(|_| err)
 }
 
 fn speaker(line: &Line, stop: &AtomicBool) -> Result<(), AudioError> {
