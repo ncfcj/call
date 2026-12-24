@@ -132,8 +132,6 @@ pub struct Call {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum CallPhase {
-    /// Alguém liga para você.
-    Incoming,
     /// Você liga, e do outro lado ainda toca.
     Outgoing,
     /// Entrando na sala.

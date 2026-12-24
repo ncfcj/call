@@ -27,7 +27,7 @@ use crate::{
     room::{self, Phone},
     saved,
     state::{Effect, Outgoing, Page, State},
-    view::{Call, Chat, Connection, GuildPage, Home, Stage},
+    view::{Call, Chat, Connection, GuildPage, Home, Person, Stage},
 };
 
 /// Uma só para o processo: o app nasce e morre com ele.
@@ -699,9 +699,14 @@ impl CallApp {
 
     // --- Chamada ----------------------------------------------------------------------------
 
-    /// A chamada em que você está, ou que toca; [`Watcher::call_changed`] diz quando reler.
+    /// A chamada em que você está; [`Watcher::call_changed`] diz quando reler, também a de baixo.
     pub fn call(&self) -> Option<Call> {
         self.with_state(|s| s.call_view(Utc::now()))
+    }
+
+    /// Quem liga para você agora, mesmo com você em outra chamada.
+    pub fn ringing(&self) -> Option<Person> {
+        self.with_state(|s| s.ringing_view())
     }
 
     /// Se a pessoa deixou usar o microfone. Sem ele, a chamada só ouve.

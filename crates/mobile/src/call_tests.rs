@@ -214,16 +214,18 @@ fn on_a_network_switch_the_old_room_stays_until_the_new_one_opens() {
 fn a_call_rings_is_answered_and_ends() {
     let mut s = live();
     assert_eq!(ring(&mut s), [Effect::RingOut { ring: 2 }]);
-    let shown = call(&s);
-    assert_eq!((shown.phase, shown.title.as_str()), (Phase::Incoming, "Ana"));
-    assert_eq!(shown.person.unwrap().name, "Ana");
-    assert_eq!((shown.since_ms, shown.people.len()), (None, 0));
+    assert_eq!(s.ringing_view().unwrap().name, "Ana");
+    assert_eq!(call(&s).title, "canal-11", "tocar não tira você da sala");
 
     let effects = s.accept_call();
+    assert_eq!(s.ringing_view(), None);
     let answer = Effect::AcceptCall(cid(DM));
     assert_eq!(effects, [Effect::CloseRoom, tell(None, false, false), answer], "sai do canal");
     assert_eq!(s.accept_call(), [], "um toque duplo atende uma vez só");
-    assert_eq!(phase(&s), Some(Phase::Joining));
+    let shown = call(&s);
+    assert_eq!((shown.phase, shown.title.as_str()), (Phase::Joining, "Ana"));
+    assert_eq!(shown.person.unwrap().name, "Ana");
+    assert_eq!((shown.since_ms, shown.people.len()), (None, 0));
     assert_eq!(accepted(&mut s), [join(DM, 3, 0)]);
     assert_eq!(phase(&s), Some(Phase::Joining));
     assert_eq!(s.on_room(3, RoomEvent::Joined, at(4)), [Effect::Tune], "só o canal tem estado");
@@ -296,6 +298,7 @@ fn answered_on_another_device_it_stops_ringing_here() {
     let mut s = live();
     ring(&mut s);
     assert_eq!(accepted(&mut s), []);
+    assert_eq!(s.ringing_view(), None);
     assert_eq!(call(&s).title, "canal-11", "e o canal de voz continua");
 }
 
@@ -329,7 +332,7 @@ fn coming_back_online_repeats_what_the_server_may_have_forgotten() {
     let mut s = live();
     ring(&mut s);
     assert!(s.connected().contains(&tell(Some(ROOM), false, false)));
-    assert_eq!(phase(&s), Some(Phase::Live), "o toque que ainda vale chega de novo");
+    assert_eq!(s.ringing_view(), None, "o toque que ainda vale chega de novo");
     let mut s = state();
     s.place_call(cid(DM), at(0));
     s.connected();

@@ -35,6 +35,10 @@ impl Device {
         self.until(what, |a| a.call().is_some_and(|c| f(&c))).await;
     }
 
+    async fn rings(&self, name: &str) {
+        self.until("tocar", |a| a.ringing().is_some_and(|p| p.name == name)).await;
+    }
+
     async fn talks_with(&self, name: &str) {
         self.in_call(name, |c| {
             c.phase == CallPhase::Live && c.people.get(1).is_some_and(|p| p.name == name)
@@ -56,7 +60,7 @@ async fn two_friends_call_each_other(db: PgPool) {
 
     ana.app.place_call(&channel);
     assert_eq!(ana.app.call().unwrap().phase, CallPhase::Outgoing);
-    bia.in_call("tocar", |c| c.phase == CallPhase::Incoming && c.title == "ANA").await;
+    bia.rings("ANA").await;
     // Atende com o app fora da tela: a conexão com o servidor fica de pé até desligar.
     bia.app.back();
     bia.app.accept_call();
@@ -79,7 +83,7 @@ async fn two_friends_call_each_other(db: PgPool) {
     bia.app.front();
     bia.online().await;
     ana.app.place_call(&channel);
-    bia.in_call("tocar de novo", |c| c.phase == CallPhase::Incoming).await;
+    bia.rings("ANA").await;
     bia.app.decline_call();
     ana.out_of_call().await;
     assert_eq!(ana.notices(), ["BIA recusou a chamada."]);
@@ -133,7 +137,7 @@ async fn a_call_the_server_refuses_ends_with_the_reason(db: PgPool) {
     let channel = ana.befriend(&bia).await;
     // Sem o Nexus, a sala não abre.
     ana.app.place_call(&channel);
-    bia.in_call("tocar", |c| c.phase == CallPhase::Incoming).await;
+    bia.rings("ANA").await;
     bia.app.accept_call();
     ana.out_of_call().await;
     bia.out_of_call().await;

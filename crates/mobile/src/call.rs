@@ -443,24 +443,26 @@ impl State {
         });
     }
 
+    /// Quem liga para você agora.
+    pub fn ringing_view(&self) -> Option<view::Person> {
+        self.private.as_ref().filter(|p| p.waits_answer()).map(|p| person(&p.peer, true))
+    }
+
     pub fn call_view(&self, now: DateTime<Utc>) -> Option<view::Call> {
         let me = self.me.as_ref()?;
-        let private = self.private.as_ref();
-        // Tocando, o que importa é a ligação, mesmo com você num canal de voz.
-        let ringing = private.filter(|p| p.state.phase == CallPhase::Ringing);
-        let room = self.call.as_ref().filter(|_| ringing.is_none());
-        let channel = room.map(|c| c.channel).or(private.map(|p| p.channel))?;
+        // A que toca para você é outro retrato: ela não tira da tela a sala em que você está.
+        let peer = self.private.as_ref().filter(|p| !p.waits_answer());
+        let room = self.call.as_ref();
+        let channel = room.map(|c| c.channel).or(peer.map(|p| p.channel))?;
         let guild = room.and_then(|c| c.guild);
-        let peer = private.filter(|p| p.channel == channel);
-        let phase = match (ringing, room.map(|c| c.link)) {
-            (Some(p), _) if p.mine && p.i_called() => view::CallPhase::Outgoing,
-            (Some(p), _) if p.mine => view::CallPhase::Joining,
-            (Some(_), _) => view::CallPhase::Incoming,
-            (None, Some(Link::Live)) if self.held => view::CallPhase::Held,
-            (None, Some(Link::Live)) => view::CallPhase::Live,
-            (None, Some(Link::Lost { .. })) if self.offline => view::CallPhase::Offline,
-            (None, Some(Link::Lost { .. })) => view::CallPhase::Reconnecting,
-            (None, Some(Link::Joining) | None) => view::CallPhase::Joining,
+        let calling = peer.is_some_and(|p| p.i_called() && p.state.phase == CallPhase::Ringing);
+        let phase = match room.map(|c| c.link) {
+            Some(Link::Live) if self.held => view::CallPhase::Held,
+            Some(Link::Live) => view::CallPhase::Live,
+            Some(Link::Lost { .. }) if self.offline => view::CallPhase::Offline,
+            Some(Link::Lost { .. }) => view::CallPhase::Reconnecting,
+            None if calling => view::CallPhase::Outgoing,
+            Some(Link::Joining) | None => view::CallPhase::Joining,
         };
         let now = now.timestamp_millis();
         let since_ms = match (guild, peer) {
@@ -468,7 +470,9 @@ impl State {
                 .clocks
                 .elapsed_ms(channel, now)
                 .map(|elapsed| now.saturating_sub_unsigned(elapsed)),
-            (None, Some(p)) if ringing.is_none() => i64::try_from(p.state.since_ms).ok(),
+            (None, Some(p)) if p.state.phase == CallPhase::Active => {
+                i64::try_from(p.state.since_ms).ok()
+            }
             _ => None,
         };
         let title = match (peer, self.channel(channel)) {
