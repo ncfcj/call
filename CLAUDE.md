@@ -21,6 +21,11 @@ Single-context: um `GLOSSARY.md` e `docs/adr/` na raiz. See `docs/agents/domain.
 Vai criar, mudar, corrigir ou remover código? Siga os seis passos da skill
 `roteiro-de-desenvolvimento` (`.claude/skills/roteiro-de-desenvolvimento/SKILL.md`), na ordem.
 
+## Antes de mudar uma tela
+
+Vai mexer em tela, cor, fonte, ícone, animação ou texto de interface? Consulte a skill
+`visual-e-usabilidade` (`.claude/skills/visual-e-usabilidade/SKILL.md`) antes de desenhar.
+
 ## Antes de dar uma tarefa por terminada
 
 Mudou código? Revise o próprio diff com a skill `refatoracao-e-qualidade`
