@@ -106,11 +106,13 @@ pub struct Cleaner {
     scratch: [f32; STEP],
 }
 
-impl Cleaner {
-    pub fn new() -> Self {
+impl Default for Cleaner {
+    fn default() -> Self {
         Self::following(Noise::load)
     }
+}
 
+impl Cleaner {
     fn following(source: fn() -> Noise) -> Self {
         let noise = source();
         let stream = sonora::StreamConfig::new(48_000, 1);

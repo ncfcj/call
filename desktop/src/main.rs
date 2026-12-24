@@ -16,7 +16,6 @@ mod i420;
 mod latency;
 mod loopback;
 mod memory;
-mod mic_cleaner;
 mod mic_test;
 mod moderation;
 mod nexus_screen;

@@ -889,8 +889,8 @@ name = "call-desktop"
 version = "0.30.1"
 dependencies = [
  "api-client",
- "audioadapter-buffers",
  "call-core",
+ "call-voice",
  "cargo-packager-updater",
  "chrono",
  "cpal",
@@ -902,14 +902,11 @@ dependencies = [
  "nexus-cliente",
  "nexus-proto",
  "nexus-video",
- "nnnoiseless",
  "proto",
  "resvg 0.50.0",
  "rfd",
- "rubato",
  "ruopus",
  "rustls",
- "sonora",
  "symphonia",
  "tokio",
  "uuid",
@@ -972,6 +969,20 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+]
+
+[[package]]
+name = "call-voice"
+version = "0.30.1"
+dependencies = [
+ "audioadapter-buffers",
+ "call-core",
+ "log",
+ "nexus-cliente",
+ "nnnoiseless",
+ "rubato",
+ "ruopus",
+ "sonora",
 ]
 
 [[package]]
