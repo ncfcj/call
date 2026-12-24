@@ -1,9 +1,12 @@
 //! A captura da tela e das janelas pelo Windows Graphics Capture.
 //!
 //! O quadro fica na GPU até o fim: a textura BGRA do Windows vira NV12 no processador de vídeo do
-//! D3D11, já no tamanho de envio (a redução também é da GPU), e só esse NV12 (1,5 byte por ponto,
-//! no lugar dos 4 do BGRA) desce para a memória, onde vira o [`I420`] que o codificador lê. A cor
-//! é a BT.601 em faixa limitada, a mesma do libyuv que o app usava e do shader de quem assiste.
+//! D3D11, já no tamanho de envio (a redução também é da GPU), e o codificador da placa lê esse NV12
+//! de lá mesmo ([`Capturer::texture`]). Ele só desce para a memória, como [`I420`], para a prévia, as
+//! miniaturas e o codificador por software. A cor é a BT.601 em faixa limitada, a mesma do libyuv
+//! que o app usava e do shader de quem assiste.
+//!
+//! O Windows avisa quando a tela muda ([`Capturer::wait`]): ninguém fica perguntando.
 //!
 //! O id de uma tela é o `HMONITOR` e o de uma janela, o `HWND` (o mesmo que o `loopback` usa).
 
@@ -15,16 +18,16 @@ use crate::i420::I420;
 pub type Target = (u64, String);
 
 #[cfg(windows)]
-pub use wgc::{Capturer, list};
+pub use wgc::{Capturer, hurry, list};
 
 #[cfg(not(windows))]
-pub use other::{Capturer, list};
+pub use other::{Capturer, hurry, list};
 
 /// O que o [`Capturer::grab`] fez.
 #[cfg_attr(not(windows), allow(dead_code, reason = "fora do Windows nada é capturado"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grab {
-    /// Escreveu um quadro novo, que apareceu na tela neste momento.
+    /// Há um quadro novo, que apareceu na tela neste momento.
     New(Instant),
     /// Nada mudou na tela desde o último: o quadro de antes continua valendo.
     Same,
@@ -34,7 +37,14 @@ pub enum Grab {
 
 #[cfg(not(windows))]
 mod other {
+    use std::time::Duration;
+
+    use nexus_video::Textura;
+
     use super::{Grab, I420, Target};
+
+    /// Só o Windows precisa de cuidado.
+    pub fn hurry() {}
 
     /// Fora do Windows não há o que capturar.
     pub fn list(_window: bool) -> Vec<Target> {
@@ -52,7 +62,31 @@ mod other {
             None
         }
 
-        pub fn grab(&mut self, _out: (u32, u32), _dest: &mut I420) -> Result<Grab, String> {
+        pub fn wait(&self, _limit: Duration) -> bool {
+            false
+        }
+
+        pub fn grab(&mut self, _out: (u32, u32)) -> Result<Grab, String> {
+            Err("a captura de tela só funciona no Windows".into())
+        }
+
+        pub fn texture(&self) -> Option<&Textura> {
+            None
+        }
+
+        pub fn read(&mut self, _dest: &mut I420) -> Result<(), String> {
+            Err("a captura de tela só funciona no Windows".into())
+        }
+
+        pub fn closed(&self) -> bool {
+            true
+        }
+
+        pub fn start_small(&mut self, _size: (u32, u32)) -> Result<(), String> {
+            Err("a captura de tela só funciona no Windows".into())
+        }
+
+        pub fn take_small(&mut self, _dest: &mut I420) -> Result<bool, String> {
             Err("a captura de tela só funciona no Windows".into())
         }
     }
@@ -66,14 +100,15 @@ mod wgc {
     use std::{
         mem::ManuallyDrop,
         sync::{
-            Arc,
+            Arc, Condvar, Mutex, PoisonError,
             atomic::{AtomicBool, Ordering},
         },
         time::{Duration, Instant},
     };
 
+    use nexus_video::Textura;
     use windows::{
-        Foundation::TypedEventHandler,
+        Foundation::{TimeSpan, TypedEventHandler},
         Graphics::{
             Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession},
             DirectX::{Direct3D11::IDirect3DDevice, DirectXPixelFormat},
@@ -92,13 +127,20 @@ mod wgc {
                         DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_RATIONAL,
                         DXGI_SAMPLE_DESC,
                     },
-                    IDXGIDevice,
+                    DXGI_ERROR_WAS_STILL_DRAWING, IDXGIDevice,
                 },
                 Gdi::{EnumDisplayMonitors, HDC, HMONITOR},
             },
             System::{
                 Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
-                Threading::GetCurrentProcessId,
+                Threading::{
+                    GetCurrentProcess, GetCurrentProcessId, GetCurrentThread,
+                    PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+                    PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                    PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+                    PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
+                    SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+                },
                 WinRT::{
                     Direct3D11::{
                         CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
@@ -185,6 +227,42 @@ mod wgc {
         }
     }
 
+    /// Põe a thread de agora na frente das comuns, e pede ao Windows para não economizar com o app
+    /// minimizado: o Windows 11 o passa para os núcleos lentos e deixa o relógio dele grosseiro, e é
+    /// minimizado que ele fica enquanto a pessoa transmite um jogo. O que ele recusar fica como está.
+    pub fn hurry() {
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            // Cuidar destes dois, e deixar os dois desligados.
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+                | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+            StateMask: 0,
+        };
+        unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+            let _ = SetProcessInformation(
+                GetCurrentProcess(),
+                ProcessPowerThrottling,
+                std::ptr::from_ref(&state).cast(),
+                size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            );
+        }
+    }
+
+    /// O aviso do Windows de que chegou um quadro, ou de que a captura acabou.
+    #[derive(Default)]
+    struct Bell {
+        rang: Mutex<bool>,
+        waiting: Condvar,
+    }
+
+    impl Bell {
+        fn ring(&self) {
+            *self.rang.lock().unwrap_or_else(PoisonError::into_inner) = true;
+            self.waiting.notify_all();
+        }
+    }
+
     /// Uma captura aberta: o item do Windows, o pool de quadros e o caminho na GPU até o NV12.
     pub struct Capturer {
         device: ID3D11Device,
@@ -194,16 +272,23 @@ mod wgc {
         pool: Direct3D11CaptureFramePool,
         session: GraphicsCaptureSession,
         closed: Arc<AtomicBool>,
+        bell: Arc<Bell>,
         pool_size: SizeInt32,
         /// A cópia do último quadro (do tamanho da fonte).
         bgra: Option<(ID3D11Texture2D, (u32, u32))>,
         /// O conversor para o tamanho de envio, refeito quando a fonte ou o envio mudam.
         convert: Option<Convert>,
+        /// O conversor da prévia.
+        small: Option<Convert>,
+        /// Um quadro da prévia está descendo para a memória.
+        small_coming: bool,
         /// O último quadro já foi convertido para o envio de agora.
         fresh: bool,
     }
 
-    /// O processador de vídeo de um tamanho de fonte para um de envio.
+    /// O processador de vídeo de um tamanho de fonte para um de envio. Clonar é barato: são
+    /// referências às mesmas peças do Windows.
+    #[derive(Clone)]
     struct Convert {
         from: (u32, u32),
         to: (u32, u32),
@@ -211,7 +296,9 @@ mod wgc {
         processor: ID3D11VideoProcessor,
         input: ID3D11VideoProcessorInputView,
         output: ID3D11VideoProcessorOutputView,
-        nv12: ID3D11Texture2D,
+        nv12: Textura,
+        /// A mesma textura, para copiar para a memória.
+        texture: ID3D11Texture2D,
         staging: ID3D11Texture2D,
     }
 
@@ -256,17 +343,30 @@ mod wgc {
             .map_err(|e| error("a captura não abriu", &e))?;
             let session =
                 pool.CreateCaptureSession(&item).map_err(|e| error("a captura não abriu", &e))?;
+            // O Windows 11 24H2 segura os quadros em 60 por segundo se ninguém pede mais (1 ms, em
+            // unidades de 100 ns). Os de antes não têm a opção nem o limite.
+            let _ = session.SetMinUpdateInterval(TimeSpan { Duration: 10_000 });
             let _ = session.SetIsCursorCaptureEnabled(cursor);
             // Sem a borda amarela, quando o Windows deixa (o `loopback::borderless` pediu).
             let _ = session.SetIsBorderRequired(false);
             let closed = Arc::new(AtomicBool::new(false));
-            let flag = closed.clone();
+            let bell = Arc::<Bell>::default();
+            let (flag, end) = (closed.clone(), bell.clone());
             let _ = item.Closed(&TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(
                 move |_, _| {
                     flag.store(true, Ordering::Relaxed);
+                    end.ring();
                     Ok(())
                 },
             ));
+            let arrived = bell.clone();
+            pool.FrameArrived(&TypedEventHandler::<Direct3D11CaptureFramePool, IInspectable>::new(
+                move |_, _| {
+                    arrived.ring();
+                    Ok(())
+                },
+            ))
+            .map_err(|e| error("a captura não avisa os quadros", &e))?;
             session.StartCapture().map_err(|e| error("a captura não começou", &e))?;
             Ok(Self {
                 device,
@@ -276,9 +376,12 @@ mod wgc {
                 pool,
                 session,
                 closed,
+                bell,
                 pool_size,
                 bgra: None,
                 convert: None,
+                small: None,
+                small_coming: false,
                 fresh: false,
             })
         }
@@ -289,10 +392,26 @@ mod wgc {
             (size.Width > 0 && size.Height > 0).then_some((size.Width as u32, size.Height as u32))
         }
 
-        /// Pega o quadro mais novo e, se mudou algo, escreve em `dest` no tamanho `out` (par).
+        /// A janela fechou ou a tela sumiu: não adianta abrir de novo.
+        pub fn closed(&self) -> bool {
+            self.closed.load(Ordering::Relaxed)
+        }
+
+        /// Espera até `limit` por um quadro novo. `false`: nada mudou na tela.
+        pub fn wait(&self, limit: Duration) -> bool {
+            let rang = self.bell.rang.lock().unwrap_or_else(PoisonError::into_inner);
+            let (mut rang, _) = self
+                .bell
+                .waiting
+                .wait_timeout_while(rang, limit, |rang| !*rang)
+                .unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut *rang)
+        }
+
+        /// Pega o quadro mais novo e, se mudou algo, o converte na placa para o tamanho `out` (par).
         /// Erra quando a captura acabou (a janela fechou, a tela sumiu).
-        pub fn grab(&mut self, out: (u32, u32), dest: &mut I420) -> Result<Grab, String> {
-            if self.closed.load(Ordering::Relaxed) {
+        pub fn grab(&mut self, out: (u32, u32)) -> Result<Grab, String> {
+            if self.closed() {
                 return Err("a tela ou a janela fechou".into());
             }
             let mut latest = None;
@@ -310,22 +429,67 @@ mod wgc {
                 self.fresh = false;
             }
             let Some((_, from)) = &self.bgra else { return Ok(Grab::Nothing) };
-            let from = *from;
-            let same_convert = self.convert.as_ref().is_some_and(|c| c.from == from && c.to == out);
-            if self.fresh && same_convert {
+            if self.fresh && self.convert.as_ref().is_some_and(|c| c.from == *from && c.to == out) {
                 return Ok(Grab::Same);
             }
-            if !same_convert {
-                self.convert = None;
-                let bgra = &self.bgra.as_ref().map(|(t, _)| t.clone()).ok_or("sem quadro")?;
-                let convert = Convert::new(&self.device, &self.context, bgra, from, out)
-                    .map_err(|e| error("o conversor de cor não abriu", &e))?;
-                self.convert = Some(convert);
-            }
-            let convert = self.convert.as_ref().ok_or("sem conversor")?;
-            convert.run(&self.context, dest).map_err(|e| error("a conversão falhou", &e))?;
+            let convert = self.converter(self.convert.as_ref(), out)?;
+            let ran = convert.run();
+            self.convert = Some(convert);
+            ran.map_err(|e| error("a conversão falhou", &e))?;
             self.fresh = true;
             Ok(Grab::New(captured))
+        }
+
+        /// O último quadro do [`Self::grab`], na placa. Vale até o próximo.
+        pub fn texture(&self) -> Option<&Textura> {
+            self.convert.as_ref().map(|c| &c.nv12)
+        }
+
+        /// Traz o último quadro do [`Self::grab`] para a memória.
+        pub fn read(&mut self, dest: &mut I420) -> Result<(), String> {
+            let convert = self.convert.as_ref().ok_or("sem quadro")?;
+            convert.download(&self.context);
+            convert
+                .read(&self.context, 0, dest)
+                .map_err(|e| error("a leitura do quadro falhou", &e))
+        }
+
+        /// Começa a trazer o último quadro para a memória em outro tamanho (par), reduzido na placa.
+        /// Não espera por ela: o [`Self::take_small`] pega o quadro quando ele chegar.
+        pub fn start_small(&mut self, size: (u32, u32)) -> Result<(), String> {
+            let small = self.converter(self.small.as_ref(), size)?;
+            let ran = small.run();
+            small.download(&self.context);
+            // Sem isto os comandos podem ficar parados na fila do driver, e o quadro nunca chega.
+            unsafe { self.context.Flush() };
+            self.small = Some(small);
+            self.small_coming = ran.is_ok();
+            ran.map_err(|e| error("a redução da prévia falhou", &e))
+        }
+
+        /// O quadro do último [`Self::start_small`], se já chegou (`true`: está em `dest`).
+        pub fn take_small(&mut self, dest: &mut I420) -> Result<bool, String> {
+            let Some(small) = self.small.as_ref().filter(|_| self.small_coming) else {
+                return Ok(false);
+            };
+            let flags = D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32;
+            match small.read(&self.context, flags, dest) {
+                Err(e) if e.code() == DXGI_ERROR_WAS_STILL_DRAWING => Ok(false),
+                read => {
+                    self.small_coming = false;
+                    read.map(|()| true).map_err(|e| error("a leitura da prévia falhou", &e))
+                }
+            }
+        }
+
+        /// O conversor `now`, se ainda serve para o quadro de agora no tamanho `to`, ou um novo.
+        fn converter(&self, now: Option<&Convert>, to: (u32, u32)) -> Result<Convert, String> {
+            let (bgra, from) = self.bgra.as_ref().ok_or("sem quadro")?;
+            if let Some(now) = now.filter(|c| c.from == *from && c.to == to) {
+                return Ok(now.clone());
+            }
+            Convert::new(&self.device, &self.context, bgra, *from, to)
+                .map_err(|e| error("o conversor de cor não abriu", &e))
         }
 
         /// Copia o quadro do Windows para a nossa textura (do tamanho do conteúdo) e devolve o
@@ -365,6 +529,8 @@ mod wgc {
                 let tex = texture_of(&self.device, size, DXGI_FORMAT_B8G8R8A8_UNORM, bind)?;
                 self.bgra = Some((tex, size));
                 self.convert = None;
+                self.small = None;
+                self.small_coming = false;
             }
             let Some((bgra, _)) = &self.bgra else { return Ok(()) };
             let region =
@@ -476,13 +642,15 @@ mod wgc {
                 processor,
                 input: input.ok_or_else(|| windows_core::Error::from_hresult(E_FAIL))?,
                 output: output.ok_or_else(|| windows_core::Error::from_hresult(E_FAIL))?,
-                nv12,
+                nv12: Textura::nova(nv12.clone())
+                    .map_err(|e| windows_core::Error::new(E_FAIL, e.to_string()))?,
+                texture: nv12,
                 staging,
             })
         }
 
-        /// Converte e reduz na GPU, traz o NV12 para a memória e escreve em `dest`.
-        fn run(&self, context: &ID3D11DeviceContext, dest: &mut I420) -> windows_core::Result<()> {
+        /// Converte e reduz na GPU.
+        fn run(&self) -> windows_core::Result<()> {
             let stream = D3D11_VIDEO_PROCESSOR_STREAM {
                 Enable: TRUE,
                 pInputSurface: ManuallyDrop::new(Some(self.input.clone())),
@@ -497,10 +665,24 @@ mod wgc {
                 )
             };
             drop(ManuallyDrop::into_inner(stream.pInputSurface));
-            blt?;
-            unsafe { context.CopyResource(&self.staging, &self.nv12) };
+            blt
+        }
+
+        /// Pede à placa a cópia do NV12 para a memória.
+        fn download(&self, context: &ID3D11DeviceContext) {
+            unsafe { context.CopyResource(&self.staging, &self.texture) };
+        }
+
+        /// Escreve em `dest` a cópia pedida no [`Self::download`]. Espera por ela, a não ser que
+        /// `flags` diga o contrário.
+        fn read(
+            &self,
+            context: &ID3D11DeviceContext,
+            flags: u32,
+            dest: &mut I420,
+        ) -> windows_core::Result<()> {
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            unsafe { context.Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))? };
+            unsafe { context.Map(&self.staging, 0, D3D11_MAP_READ, flags, Some(&mut mapped))? };
             let (w, h) = self.to;
             let pitch = mapped.RowPitch as usize;
             // No NV12 mapeado, o UV vem logo depois das `h` linhas do Y, com o mesmo passo.

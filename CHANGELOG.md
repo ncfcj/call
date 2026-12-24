@@ -5,10 +5,19 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.29.0
+
+- As mensagens não lidas valem para todos os seus aparelhos: o que você lê num PC ou no celular deixa de aparecer como novo nos outros. Os canais de servidor também mostram o que chegou com o app fechado.
+- A tela que você transmite sai no instante em que muda e vai direto da placa de vídeo para o codificador, sem passar pelo processador: menos atraso para quem assiste e menos peso no seu PC. A imagem ficou mais nítida, principalmente jogos em 1080p e 720p, e o som da tela não fica mais atrasado depois de um engasgo da internet nem racha quando está alto.
+- Quando o servidor do Call reinicia para atualizar, a chamada continua: a voz, a tela e a câmera não param mais.
+- Transmitir a tela pesa menos: sem ninguém assistindo, o app não gasta a placa de vídeo nem a internet, e uma janela minimizada não ocupa mais um núcleo inteiro do processador.
+- Trocar de tela ou de janela no meio da transmissão não a derruba se a nova não abrir, e desistir logo no começo não deixa mais uma tela carregando para sempre nos outros.
+
 ## 0.28.1
 
 - A tela dos outros abre logo, em vez de ficar carregando para sempre, também quando a pessoa para e volta a transmitir.
 - Perder alguns pacotes no caminho não derruba mais a nitidez nem trava a imagem: o que se perde é reenviado na hora.
+- Se a conexão com o servidor de voz cair, o app tenta voltar para a chamada por até 10 minutos, em vez de 2.
 
 ## 0.28.0
 

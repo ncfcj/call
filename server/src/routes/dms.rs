@@ -77,7 +77,7 @@ pub async fn open(
     if !are_friends(&state.db, me, them).await? {
         return Err(AppError::Forbidden("Só amigos conversam em particular"));
     }
-    let (low, high) = if me.0 < them.0 { (me.0, them.0) } else { (them.0, me.0) };
+    let (low, high) = (me.0.min(them.0), me.0.max(them.0));
     let mut tx = state.db.begin().await?;
     let channel = Uuid::now_v7();
     sqlx::query(

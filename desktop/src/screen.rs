@@ -1,5 +1,5 @@
 //! Compartilhamento de tela (`.scratch/compartilhamento-de-tela`). A captura é a do Windows
-//! Graphics Capture ([`crate::capture`]), numa thread que pede um quadro a cada 1/fps s, já
+//! Graphics Capture ([`crate::capture`]), numa thread que acorda quando a tela muda, com o quadro já
 //! reduzido na GPU para o tamanho de envio, e o entrega ao [`crate::nexus_screen`], que o
 //! codifica em H.264 na mesma thread (sem fila no meio) e manda pelo Nexus. O som de uma janela
 //! vem do `loopback`. Quem assiste recebe sempre o que o host envia e desenha os quadros com o
@@ -16,12 +16,15 @@ use std::{
 };
 
 use iced::{futures::Stream, widget::image};
+use nexus_cliente::Projetor;
 
 use crate::{
     capture::{Capturer, Grab},
     i420::I420,
     latency::Shots,
     loopback, nexus_screen,
+    pace::Pace,
+    turn::Turn,
     video::{Frame, Tap},
 };
 
@@ -105,9 +108,24 @@ impl Quality {
     }
 }
 
-/// Uns 0,05 bit por pixel por quadro: 1080p 60 fps dá uns 6 Mbps.
+/// O teto da taxa da tela: 25 Mbps em 4K 60 fps, 15 em 1440p, 10 em 1080p e 6 em 720p. Um quadro
+/// menor precisa de mais bits por pixel, porque os vizinhos se parecem menos: por isso a taxa cresce
+/// com os pixels elevados a 2/3, e não com eles.
+///
+/// Medido em 24/12 com o VMAF (de 0 a 100; 6 pontos já se notam), três filmagens de muito movimento e
+/// o x264 no modo de baixa latência, 60 fps. Antes eram 0,05 bit por pixel em qualquer tamanho:
+///
+/// | tamanho | antes                 | agora                |
+/// |---------|-----------------------|----------------------|
+/// | 720p    | 2,8 Mbps: 80 e 90     | 6 Mbps: 91 e 95      |
+/// | 1080p   | 6,2 Mbps: 68, 81 e 89 | 10 Mbps: 82, 88 e 92 |
+/// | 1440p   | 11 Mbps: 82 e 89      | 15 Mbps: 87 e 90     |
 pub(crate) fn bitrate((w, h): (u32, u32), fps: u32) -> u64 {
-    u64::from(w) * u64::from(h) * u64::from(fps) / 20
+    const FULL: f64 = 3840.0 * 2160.0;
+    let pixels = f64::from(w) * f64::from(h);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // positiva, até 25 Mbps
+    let rate = (0.05 * f64::from(fps) * FULL.cbrt() * pixels.cbrt().powi(2)) as u64;
+    rate
 }
 
 /// As telas (numeradas) e as janelas abertas com título.
@@ -151,11 +169,12 @@ fn snapshot(source: &Source) -> Option<image::Handle> {
     let mut i420 = I420::default();
     // O primeiro quadro demora um pouco; uma janela minimizada não manda nenhum.
     for _ in 0..20 {
-        if matches!(capturer.grab(size, &mut i420).ok()?, Grab::New(_)) {
+        if matches!(capturer.grab(size).ok()?, Grab::New(_)) {
+            capturer.read(&mut i420).ok()?;
             let rgba = i420.to_rgba();
             return Some(image::Handle::from_rgba(i420.width(), i420.height(), rgba));
         }
-        std::thread::sleep(Duration::from_millis(25));
+        capturer.wait(Duration::from_millis(25));
     }
     None
 }
@@ -217,8 +236,25 @@ impl Share {
     }
 }
 
-/// O que a thread da captura entrega ao começar: o tamanho medido da tela ou janela.
-type Ready = Result<Option<(u32, u32)>, String>;
+/// O que a thread da captura entrega ao começar: o tamanho medido da tela ou janela e por onde mandar
+/// o som.
+type Ready = Result<(Option<(u32, u32)>, Projetor), String>;
+
+/// Por quanto tempo, no máximo, tentar de novo uma captura que quebrou (o driver de vídeo reiniciou, a
+/// tela mudou de modo), e de quanto em quanto.
+const REOPEN_FOR: Duration = Duration::from_secs(5);
+const REOPEN_EVERY: Duration = Duration::from_millis(250);
+
+/// Abre de novo a captura de `source`, que quebrou, até `until`.
+fn reopen(source: &Source, stop: &AtomicBool, until: Instant) -> Option<Capturer> {
+    while !stop.load(Ordering::Relaxed) && Instant::now() < until {
+        std::thread::sleep(REOPEN_EVERY);
+        if let Ok(capturer) = Capturer::open(source.id, source.window, true) {
+            return Some(capturer);
+        }
+    }
+    None
+}
 
 /// Para onde vão os quadros capturados: o codificador, na própria thread da captura, e a prévia,
 /// direto à `Slot`.
@@ -226,39 +262,66 @@ struct Sink {
     sender: Box<nexus_screen::Sender>,
     preview: Tap,
     last_preview: Option<Instant>,
+    /// O quadro da prévia: os buffers do que já foi mostrado voltam para cá.
+    small: I420,
+    /// A vez desta tela na sala. Largar o `Sink` a tira do ar.
+    turn: Turn,
+    /// Lê o quadro direto da placa (`CALL_CODIFICADOR=memoria` desliga, para comparar).
+    direct: bool,
+    /// O quadro na memória, quando o codificador não o lê da placa.
+    frame: I420,
 }
 
 impl Sink {
-    /// Codifica e manda o quadro que apareceu na tela em `captured`.
-    fn push(&mut self, i420: &I420, captured: Instant) {
-        match i420.quadro() {
-            Some(quadro) => {
-                self.sender.send(&quadro, captured);
+    /// Codifica e manda o último quadro do `capturer`, que estava na tela em `captured`.
+    fn push(&mut self, capturer: &mut Capturer, size: (u32, u32), captured: Instant) {
+        let texture = capturer.texture().filter(|_| self.direct).cloned();
+        let frame = &mut self.frame;
+        self.sender.send_texture(texture.as_ref(), captured, || match capturer.read(frame) {
+            Ok(()) => frame.quadro(),
+            Err(err) => {
+                log::debug!("tela: quadro recusado ({err})");
+                None
             }
-            None => log::debug!("tela: quadro recusado"),
+        });
+        if !self.preview.wanted() {
+            self.last_preview = None;
+        } else if let Err(err) = self.preview(capturer, size) {
+            log::debug!("tela: sem a prévia ({err})");
         }
-        // A prévia, no ritmo dela e só com alguém olhando.
+    }
+
+    /// Mostra o quadro da prévia que já desceu da placa e, no ritmo dela, pede o próximo. Nunca
+    /// espera a placa: com um jogo a ocupando, a espera atrasaria o próximo quadro de quem assiste.
+    fn preview(&mut self, capturer: &mut Capturer, size: (u32, u32)) -> Result<(), String> {
+        // Sem uma prévia recente, o que desceu é de quando ela foi fechada: uma imagem velha.
+        if self.last_preview.is_some() && capturer.take_small(&mut self.small)? {
+            let shown = Frame::Own(std::mem::take(&mut self.small));
+            if let Some(Frame::Own(old)) = self.preview.put(shown) {
+                self.small = old;
+            }
+        }
         let now = Instant::now();
-        if self.preview.wanted()
-            && self.last_preview.is_none_or(|t| now.duration_since(t) >= PREVIEW_GAP)
-        {
+        if self.last_preview.is_none_or(|t| now.duration_since(t) >= PREVIEW_GAP) {
             self.last_preview = Some(now);
-            let (w, h) = fit(i420.width(), i420.height(), PREVIEW);
-            let _ = self.preview.put(Frame::Own(i420.scaled(w, h)));
+            capturer.start_small(fit(size.0, size.1, PREVIEW))?;
         }
+        Ok(())
     }
 }
 
-/// A thread da captura: mede a fonte, cria o destino (`sink`) do tamanho que cabe nela e pede um
-/// quadro a cada 1/fps s até mandarem parar ou a fonte sumir (janela fechada). Uma janela que muda
-/// de tamanho continua cabendo no mesmo envio.
+/// A thread da captura: mede a fonte, cria o destino (`sink`) do tamanho que cabe nela e manda cada
+/// quadro assim que a tela muda, no máximo 1 a cada 1/fps s ([`Pace`]), até mandarem parar, outra tela
+/// tomar a vez ou a fonte sumir (janela fechada). Uma janela que muda de tamanho continua cabendo no
+/// mesmo envio.
 fn capture(
     source: &Source,
     quality: Quality,
     stop: &Arc<AtomicBool>,
     ready: &mpsc::Sender<Ready>,
-    sink: impl FnOnce((u32, u32)) -> Result<Sink, String>,
+    sink: impl FnOnce((u32, u32)) -> Result<(Sink, Projetor), String>,
 ) {
+    crate::capture::hurry();
     let mut capturer = match Capturer::open(source.id, source.window, true) {
         Ok(capturer) => capturer,
         Err(err) => {
@@ -268,70 +331,90 @@ fn capture(
     };
     let source_size = capturer.source_size();
     let max = source_size.map_or(quality.max(), |s| quality.size(s));
-    let mut sink = match sink(max) {
+    let (mut sink, projetor) = match sink(max) {
         Ok(sink) => sink,
         Err(err) => {
             let _ = ready.send(Err(err));
             return;
         }
     };
-    let _ = ready.send(Ok(source_size));
-    let step = Duration::from_secs(1) / quality.fps;
-    let mut next = Instant::now();
-    let mut tick = 0;
-    let mut frame = I420::default();
-    let mut has_frame = false;
-    while !stop.load(Ordering::Relaxed) {
-        // A fonte muda de tamanho (janela redimensionada): o envio acompanha, sem passar do
-        // máximo da qualidade.
-        let out = capturer.source_size().map_or(max, |s| fit_source(s, max));
-        match capturer.grab(out, &mut frame) {
-            Ok(Grab::New(captured)) => {
-                has_frame = true;
-                sink.push(&frame, captured);
-            }
-            // Tela parada: o quadro de antes vai de novo, no ritmo do fps (quem entra no meio e o
-            // pedido de quadro-chave precisam de quadro chegando). Ele ainda é o que está na
-            // tela: a hora é a de agora.
-            Ok(Grab::Same) if has_frame => sink.push(&frame, Instant::now()),
-            Ok(_) => {}
-            Err(err) => {
-                log::info!("tela: a captura acabou ({err})");
+    let _ = ready.send(Ok((source_size, projetor)));
+    let mut pace = Pace::new(quality.fps, Instant::now());
+    let mut checked = Instant::now();
+    // Desde quando a captura está quebrada.
+    let mut broken: Option<Instant> = None;
+    while !stop.load(Ordering::Relaxed) && sink.turn.mine() {
+        // Confere uma vez por segundo se a janela ainda existe.
+        if source.window && checked.elapsed() >= Duration::from_secs(1) {
+            checked = Instant::now();
+            if !loopback::window_alive(source.id) {
+                log::info!("tela: a janela fechou");
                 stop.store(true, Ordering::Relaxed);
                 break;
             }
         }
-        // No ritmo do fps, descontando o tempo da captura (a 60 fps ele pesa).
-        next += step;
-        let now = Instant::now();
-        if next > now {
-            std::thread::sleep(next - now);
-        } else {
-            next = now;
+        // Acorda quando a tela muda ou na hora de repetir a imagem, e a cada passo para ver se
+        // alguém pediu um quadro-chave ou mandou parar.
+        let changed = capturer.wait(pace.wait(Instant::now()));
+        if changed {
+            // Mudou antes da vez (um monitor mais rápido que o fps): sai na hora dela, com o mais
+            // novo que houver até lá.
+            std::thread::sleep(pace.open_at().saturating_duration_since(Instant::now()));
+        } else if pace.repeat_at().is_none_or(|at| Instant::now() < at) && !sink.sender.key_wanted()
+        {
+            continue;
         }
-        // Confere uma vez por segundo se a janela ainda existe.
-        tick += 1;
-        if source.window && tick % quality.fps == 0 && !loopback::window_alive(source.id) {
-            log::info!("tela: a janela fechou");
-            stop.store(true, Ordering::Relaxed);
+        // A fonte muda de tamanho (janela redimensionada): o envio acompanha, sem passar do
+        // máximo da qualidade.
+        let out = capturer.source_size().map_or(max, |s| fit_source(s, max));
+        let now = Instant::now();
+        match capturer.grab(out) {
+            Ok(Grab::New(captured)) => {
+                broken = None;
+                pace.sent(now, true);
+                sink.push(&mut capturer, out, captured);
+            }
+            // O aviso era de um quadro que já foi junto com o de antes.
+            Ok(Grab::Same) if changed => {}
+            // Tela parada: o quadro de antes vai de novo (quem entra no meio e o pedido de
+            // quadro-chave precisam de quadro chegando). Ele ainda é o que está na tela: a hora é a
+            // de agora.
+            Ok(Grab::Same) => {
+                pace.sent(now, false);
+                sink.push(&mut capturer, out, now);
+            }
+            Ok(Grab::Nothing) => {}
+            Err(err) => {
+                let until = *broken.get_or_insert(now) + REOPEN_FOR;
+                let reopened = if capturer.closed() { None } else { reopen(source, stop, until) };
+                if let Some(again) = reopened {
+                    log::warn!("tela: a captura quebrou ({err}) e abriu de novo");
+                    capturer = again;
+                    // Nada saiu desta ainda: não há o que repetir.
+                    pace = Pace::new(quality.fps, Instant::now());
+                } else {
+                    log::info!("tela: a captura acabou ({err})");
+                    stop.store(true, Ordering::Relaxed);
+                }
+            }
         }
     }
 }
 
-/// A tela publicada no Nexus, do jeito que a captura precisa: por onde mandar, quando o próximo
-/// quadro deve ser chave e o que fazer ao parar (tirar a tela da sala). A sala é do
-/// `nexus_voice`; aqui não se sabe dela.
+/// O que a captura precisa do Nexus: como pôr a tela no ar e quando o próximo quadro deve ser chave.
+/// A sala é do `nexus_voice`.
 pub struct NexusLink {
-    pub projetor: nexus_cliente::Projetor,
+    /// Põe a tela na sala. Só depois de a captura abrir: a janela escolhida pode ter fechado, e a
+    /// tela que já está no ar não pode cair por isso. `None`: a sala fechou.
+    pub publish: Box<dyn FnOnce() -> Option<(Projetor, Turn)> + Send>,
     /// A hora comum da sala, para marcar a captura de cada quadro.
     pub clock: nexus_cliente::Relogio,
     /// Quanto vídeo cabe na rede: a taxa segue ela.
     pub budget: nexus_cliente::Banda,
     pub keyframe: Arc<AtomicBool>,
-    pub on_end: Box<dyn FnOnce() + Send>,
 }
 
-/// Começa a capturar `source` em `quality` e a mandar pelo Nexus (`link`, publicada com o som se
+/// Começa a capturar `source` em `quality` e a mandar pelo Nexus (`link`, que publica o som também se
 /// `audio`); com `audio` e uma janela, o som dela vai numa faixa à parte (o volume de quem
 /// assiste é separado do da voz).
 pub async fn start_nexus(
@@ -341,30 +424,38 @@ pub async fn start_nexus(
     quality: Quality,
 ) -> Result<Share, String> {
     let with_audio = audio && source.window;
-    let NexusLink { projetor, clock, budget, keyframe, on_end } = link;
+    let NexusLink { publish, clock, budget, keyframe } = link;
     let stop = Arc::new(AtomicBool::new(false));
     let preview = Tap::default();
     let (ready_tx, ready_rx) = mpsc::channel();
     {
         let (stop, source, preview) = (stop.clone(), source.clone(), preview.clone());
-        let projetor = projetor.clone();
         std::thread::spawn(move || {
             let sink = |max: (u32, u32)| {
+                let (projetor, turn) = publish().ok_or("a chamada caiu")?;
                 let sender = nexus_screen::Sender::new(
-                    nexus_screen::Out::Screen(projetor, Shots::new(clock)),
+                    nexus_screen::Out::Screen(projetor.clone(), Shots::new(clock)),
                     budget,
                     keyframe,
                     bitrate(max, quality.fps),
                     quality.fps,
                 )?;
-                Ok(Sink { sender: Box::new(sender), preview, last_preview: None })
+                let sink = Sink {
+                    sender: Box::new(sender),
+                    preview,
+                    last_preview: None,
+                    small: I420::default(),
+                    turn,
+                    direct: std::env::var("CALL_CODIFICADOR").as_deref() != Ok("memoria"),
+                    frame: I420::default(),
+                };
+                Ok((sink, projetor))
             };
             capture(&source, quality, &stop, &ready_tx, sink);
-            on_end();
             log::info!("tela: parou");
         });
     }
-    let source_size = tokio::task::spawn_blocking(move || ready_rx.recv())
+    let (source_size, projetor) = tokio::task::spawn_blocking(move || ready_rx.recv())
         .await
         .map_err(|err| err.to_string())?
         .map_err(|_| "a captura não começou".to_owned())??;
@@ -442,8 +533,8 @@ mod tests {
         assert_eq!(QUALITIES[3].to_string(), "2K 30fps");
         assert_eq!(QUALITIES[4].to_string(), "1080p 60fps");
         assert!(QUALITIES.windows(2).all(|w| w[0].height >= w[1].height));
-        let full_hd = bitrate((1920, 1080), 60);
-        assert!((5_000_000..8_000_000).contains(&full_hd), "{full_hd}");
+        let mbps = |q: Quality| bitrate(q.max(), q.fps) / 1_000_000;
+        assert_eq!([0, 2, 4, 6].map(|n| mbps(QUALITIES[n])), [24, 14, 9, 5]);
     }
 
     #[test]

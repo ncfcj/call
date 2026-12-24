@@ -1,5 +1,6 @@
 //! Chamadas privadas em andamento, em memória (como o [`crate::voice_state::VoiceStates`]): uma
-//! por conversa, e cada pessoa em uma só. Um restart do servidor perde as chamadas.
+//! por conversa, e cada pessoa em uma só. Depois de um restart do servidor, as atendidas voltam da
+//! lista de quem está nas salas do Nexus; as que ainda tocavam se perdem.
 //!
 //! As transições vêm do `call_core::CallState`; aqui ficam o mapa, o tempo limite e os avisos
 //! pelo WebSocket aos dois participantes.
@@ -89,6 +90,21 @@ impl Calls {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         calls.insert(channel, Entry { id, state: CallState::ring(me, other, now) });
         Ok(Placed::Ringing { id })
+    }
+
+    /// Repõe a chamada atendida entre `a` e `b`, que o restart do servidor esqueceu. Não mexe em
+    /// quem já está numa chamada. Quem ligou se perdeu: vale `a`.
+    pub fn restore(&self, channel: ChannelId, a: UserId, b: UserId) {
+        let now = self.now_ms();
+        let mut calls = self.inner.lock().unwrap();
+        if calls.contains_key(&channel) || calls.values().any(|e| e.state.has(a) || e.state.has(b))
+        {
+            return;
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut state = CallState::ring(a, b, now);
+        state.phase = CallPhase::Active;
+        calls.insert(channel, Entry { id, state });
     }
 
     pub fn accept(&self, channel: ChannelId, me: UserId) -> AppResult<()> {
@@ -257,6 +273,23 @@ mod tests {
         assert!(calls.remove_between(teo, bia).is_none(), "só a bia está nela");
         assert_eq!(calls.remove_between(bia, ana).map(|(c, _)| c), Some(dm));
         assert!(calls.ringing_for(bia).is_empty());
+    }
+
+    #[test]
+    fn restore_never_takes_who_is_already_in_a_call() {
+        let (dm, other_dm, ana, bia, teo) = ids();
+        let calls = Calls::default();
+        calls.restore(dm, ana, bia);
+        assert!(calls.is_active_for(dm, ana) && calls.is_active_for(dm, bia));
+        // Um dos dois já está em outra, seja quem for.
+        calls.restore(other_dm, ana, teo);
+        calls.restore(other_dm, teo, bia);
+        assert!(!calls.is_active(other_dm));
+        // A chamada que já existe fica como está.
+        let calls = Calls::default();
+        calls.place(dm, ana, bia).unwrap();
+        calls.restore(dm, ana, bia);
+        assert_eq!(calls.ringing_for(bia), vec![(dm, ana)]);
     }
 
     #[test]

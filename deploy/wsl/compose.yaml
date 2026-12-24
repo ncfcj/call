@@ -7,6 +7,10 @@
 #   nexus.env — o segredo do Nexus, só com ele ligado (nexus.sh).
 # CALL_PORTA troca a porta do /health no 127.0.0.1 do WSL (3000 por padrão).
 # CALL_IMAGEM troca o nome da imagem (o teste usa outro, para não mexer na de produção).
+#
+# Memória: cada serviço tem um teto (mem_limit). Passou dele, o Linux mata só aquele contêiner, e o
+# Docker o religa; sem teto, faltaria memória na VM toda e a vítima podia ser o banco. A soma cabe na
+# memória da VM (o .wslconfig, seção 2.4 do LEIA.md): serviço novo entra na conta.
 name: call
 
 x-logs: &logs
@@ -35,6 +39,7 @@ services:
       start_period: 30s
     # Tempo para o Postgres terminar o checkpoint no docker stop.
     stop_grace_period: 60s
+    mem_limit: 1g
     restart: unless-stopped
     <<: *logs
 
@@ -57,6 +62,7 @@ services:
       db:
         condition: service_healthy
     stop_grace_period: 30s
+    mem_limit: 256m
     restart: unless-stopped
     <<: *logs
 
@@ -78,6 +84,7 @@ services:
       timeout: 5s
       retries: 4
       start_period: 20s
+    mem_limit: 128m
     restart: unless-stopped
     <<: *logs
 
@@ -92,7 +99,7 @@ services:
       # A sinalização (7890) não sai daqui: o túnel a alcança como nexus:7890.
       NEXUS_HTTP: 0.0.0.0:7890
       NEXUS_UDP: 0.0.0.0:7892
-      # Descobre o IP de casa pelo STUN ao subir e de novo a cada 5 minutos.
+      # Descobre o IP de casa pelo STUN ao subir e de novo a cada 10 segundos.
       NEXUS_IP_PUBLICO: stun
       NEXUS_PORTA_ANUNCIADA: ${CALL_NEXUS_UDP:-7892}
       # Candidatos a mais: o roteador de casa não devolve para dentro o que vai ao IP público, então
@@ -111,6 +118,7 @@ services:
       retries: 6
       start_period: 10s
     stop_grace_period: 10s
+    mem_limit: 512m
     restart: unless-stopped
     <<: *logs
 
@@ -129,6 +137,38 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=30d
+    mem_limit: 384m
+    restart: unless-stopped
+    <<: *logs
+
+  # Os logs dos contêineres (LEIA.md, seção 7.7): o Alloy lê pelo Docker, o Loki guarda 24 horas e o
+  # Grafana mostra. Nenhum dos dois publica porta.
+  loki:
+    image: grafana/loki:3.7.11
+    profiles: [nexus]
+    volumes:
+      - ./painel/loki.yaml:/etc/loki/local-config.yaml:ro
+      - loki:/loki
+    mem_limit: 512m
+    restart: unless-stopped
+    <<: *logs
+
+  # Atenção: o socket do Docker, mesmo ":ro", dá o controle do Docker a quem tomar este contêiner.
+  # Por isso, a imagem oficial com a versão fixada e nenhuma porta.
+  alloy:
+    image: grafana/alloy:v1.23.0
+    profiles: [nexus]
+    environment:
+      PROJETO: ${COMPOSE_PROJECT_NAME:-call}
+    volumes:
+      - ./painel/alloy.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Até onde já leu, para não repetir nem pular linhas num reinício.
+      - alloy:/var/lib/alloy/data
+    command: run --disable-reporting --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    depends_on:
+      - loki
+    mem_limit: 256m
     restart: unless-stopped
     <<: *logs
 
@@ -144,6 +184,8 @@ services:
       GF_AUTH_BASIC_ENABLED: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      # Sem uma linha por requisição: cada olhada no painel de logs encheria os próprios logs.
+      GF_LOG_LEVEL: warn
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards/nexus.json
     volumes:
       - ./painel/grafana:/etc/grafana/provisioning:ro
@@ -152,6 +194,7 @@ services:
       - ${CALL_GRAFANA_PORTA:-3001}:3000
     depends_on:
       - prometheus
+    mem_limit: 512m
     restart: unless-stopped
     <<: *logs
 
@@ -168,6 +211,7 @@ services:
     # HTTPS com certificado próprio do Portainer; o navegador avisa na primeira vez.
     ports:
       - ${CALL_PORTAINER_PORTA:-9443}:9443
+    mem_limit: 256m
     restart: unless-stopped
     <<: *logs
 
@@ -176,6 +220,8 @@ volumes:
   portainer:
   prometheus:
   grafana:
+  loki:
+  alloy:
 
 secrets:
   # Só leitura do ncfcj/nexus; veja a seção 7.1 do LEIA.md.

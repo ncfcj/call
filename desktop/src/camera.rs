@@ -19,7 +19,7 @@ use nexus_cliente::Filmadora;
 use crate::{
     i420::I420,
     nexus_screen,
-    screen::{self, Preview},
+    screen::Preview,
     video::{Frame, Tap},
 };
 
@@ -101,6 +101,11 @@ pub struct NexusLink {
     pub budget: nexus_cliente::Banda,
     pub keyframe: Arc<AtomicBool>,
     pub on_end: Box<dyn FnOnce() + Send>,
+}
+
+/// A taxa da câmera: 0,05 bit por pixel por quadro, uns 6 Mbps em 1080p 60 fps.
+fn bitrate((w, h): (u32, u32), fps: u32) -> u64 {
+    u64::from(w) * u64::from(h) * u64::from(fps) / 20
 }
 
 /// De quanto em quanto tempo o log ganha a linha do [`Meter`].
@@ -236,7 +241,7 @@ pub async fn start_nexus(link: NexusLink, device: Option<String>) -> Result<Came
                     nexus_screen::Out::Camera(filmadora),
                     budget,
                     keyframe,
-                    screen::bitrate((format.width, format.height), fps),
+                    bitrate((format.width, format.height), fps),
                     fps,
                 )?;
                 // Um quadro esperando: o mais novo chega ao codificador assim que ele termina.

@@ -10,7 +10,7 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, RecvTimeoutError, SyncSender, TrySendError},
     },
@@ -19,8 +19,8 @@ use std::{
 
 use nexus_cliente::{Banda, Espectador, Filmadora, ParticipanteId, Projetor, Relogio};
 use nexus_video::{
-    Ajustes, Codificador, CodificadorAutomatico, Decodificador, DecodificadorAutomatico, Erro,
-    Imagem, Quadro, Uso, e_dispensavel, e_quadro_chave,
+    Ajustes, Codificado, Codificador, CodificadorAutomatico, Decodificador,
+    DecodificadorAutomatico, Erro, Imagem, Quadro, Textura, Uso, e_dispensavel, e_quadro_chave,
 };
 
 use crate::{
@@ -245,12 +245,14 @@ fn decode(
                 Ok(false) => {
                     stall.get_or_insert_with(Stall::new);
                 }
-                Err(Erro::Corrompido) => {
+                Err(err) => {
+                    if !matches!(err, Erro::Corrompido) {
+                        log::warn!("vídeo novo: o decodificador recusou um quadro ({err})");
+                    }
                     waiting_key = true;
                     stall.get_or_insert_with(Stall::new).asked = Instant::now();
                     ask_key();
                 }
-                Err(err) => log::warn!("tela nova: {err}"),
             }
         }
     }
@@ -270,6 +272,13 @@ impl Out {
             Self::Camera(filmadora) => filmadora.filmar(frame, tempo),
         }
     }
+}
+
+/// O relógio do vídeo (90 kHz) agora. É um só para o app todo: trocar de tela no meio da transmissão
+/// não pode voltar no tempo, porque ela segue na mesma faixa.
+fn video_clock() -> u64 {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    u64::try_from(START.elapsed().as_micros() * 9 / 100).unwrap_or(u64::MAX)
 }
 
 /// A taxa do codificador: a escolhida, ou a que cabe na rede, se for menor.
@@ -326,7 +335,6 @@ pub struct Sender {
     encoder: CodificadorAutomatico,
     keyframe: Arc<AtomicBool>,
     out: Vec<u8>,
-    started: Instant,
 }
 
 impl Sender {
@@ -358,16 +366,55 @@ impl Sender {
             encoder,
             keyframe,
             out: Vec::new(),
-            started: Instant::now(),
         })
     }
 
     /// Codifica e manda um quadro I420 (largura e altura pares) capturado em `captured`. `false` se
-    /// o quadro não saiu: a rede está cheia, ou o codificador o pulou para não passar da taxa ou o
+    /// o quadro não saiu: a rede está cheia, ninguém o vê, ou o codificador o pulou para não passar da taxa ou o
     /// recusou.
     pub fn send(&mut self, frame: &Quadro<'_>, captured: Instant) -> bool {
-        // Mais um quadro na fila só chegaria atrasado. O próximo sai com a imagem mais nova.
-        if self.budget.cheia() {
+        self.send_with(captured, |encoder, out| encoder.codificar(frame, out))
+    }
+
+    /// O mesmo que o [`Self::send`], com um quadro que está na placa de vídeo (`texture`). `read` o
+    /// traz para a memória, e só é chamado se o codificador não lê da placa.
+    pub fn send_texture<'a>(
+        &mut self,
+        texture: Option<&Textura>,
+        captured: Instant,
+        read: impl FnOnce() -> Option<Quadro<'a>>,
+    ) -> bool {
+        self.send_with(captured, |encoder, out| {
+            let direct = texture.map_or(Err(Erro::SemPlaca), |t| encoder.codificar_textura(t, out));
+            if !matches!(direct, Err(Erro::SemPlaca)) {
+                return direct;
+            }
+            let frame = read().ok_or(Erro::QuadroInvalido("sem o quadro na memória"))?;
+            encoder.codificar(&frame, out)
+        })
+    }
+
+    /// Alguém espera um quadro-chave.
+    pub fn key_wanted(&self) -> bool {
+        self.keyframe.load(Ordering::Relaxed) && !self.unseen()
+    }
+
+    /// Ninguém recebe este vídeo agora.
+    fn unseen(&self) -> bool {
+        match self.out_to {
+            Out::Screen(..) => self.budget.tela_sem_publico(),
+            Out::Camera(_) => self.budget.camera_sem_publico(),
+        }
+    }
+
+    fn send_with(
+        &mut self,
+        captured: Instant,
+        encode: impl FnOnce(&mut CodificadorAutomatico, &mut Vec<u8>) -> Result<Codificado, Erro>,
+    ) -> bool {
+        // Mais um quadro na fila só chegaria atrasado: o próximo sai com a imagem mais nova. Sem
+        // ninguém vendo, a placa e a internet ficam livres; quem chega pede um quadro-chave.
+        if self.budget.cheia() || self.unseen() {
             return false;
         }
         let fits = match self.out_to {
@@ -383,25 +430,25 @@ impl Sender {
             self.encoder.pedir_quadro_chave();
         }
         let began = Instant::now();
-        let result = self.encoder.codificar(frame, &mut self.out);
+        let result = encode(&mut self.encoder, &mut self.out);
         let mut packet = Vec::with_capacity(self.out.len() + 64);
         if let (Out::Screen(_, shots), Ok(coded)) = (&mut self.out_to, &result) {
             shots.stamp(captured, began, *coded, self.out.is_empty(), &mut packet);
         }
         if let Some(err) = self.encoder.falha_do_hardware() {
-            log::warn!(
-                "vídeo novo: o codificador por hardware falhou ({err}); seguindo no OpenH264"
-            );
+            let on = if self.encoder.usando_hardware() {
+                "nele mesmo, com o quadro vindo da memória"
+            } else {
+                "no OpenH264"
+            };
+            log::warn!("vídeo novo: o codificador por hardware falhou ({err}); seguindo {on}");
         }
         match result {
             // Vazio: o codificador pulou o quadro para não passar da taxa.
             Ok(_) if self.out.is_empty() => false,
             Ok(_) => {
-                // O relógio do vídeo (90 kHz) pela hora da captura.
-                let tempo =
-                    u64::try_from(self.started.elapsed().as_micros() * 9 / 100).unwrap_or(u64::MAX);
                 packet.extend_from_slice(&self.out);
-                self.out_to.send(packet, tempo);
+                self.out_to.send(packet, video_clock());
                 true
             }
             Err(err) => {
@@ -508,10 +555,11 @@ mod tests {
 
     #[tokio::test]
     async fn frames_arrive_in_the_slot_one_by_one() {
+        let frames = encoded(20, &[]);
         let (watcher, asked) = watcher();
         let mut sizes = Box::pin(watcher.tap().attach(Slot::new()));
         assert_eq!(asked.load(Ordering::Relaxed), 1, "quem começa a assistir pede um quadro-chave");
-        for frame in encoded(20, &[]) {
+        for frame in frames {
             watcher.push(frame, Instant::now());
             let size = tokio::time::timeout(Duration::from_secs(2), sizes.next()).await;
             assert_eq!(size.unwrap(), Some((W, H)));
@@ -522,9 +570,11 @@ mod tests {
     /// A rede segurou e soltou vários de uma vez: a imagem alcança o último, sem recomeçar.
     #[tokio::test]
     async fn a_burst_catches_up_without_a_key() {
+        // Antes de assistir: codificar demora numa máquina ocupada, e a espera pediria a chave de novo.
+        let frames = encoded(48, &[]);
         let (watcher, asked) = watcher();
         let mut sizes = Box::pin(watcher.tap().attach(Slot::new()));
-        for burst in encoded(48, &[]).chunks(12) {
+        for burst in frames.chunks(12) {
             for frame in burst {
                 watcher.push(frame.clone(), Instant::now());
             }

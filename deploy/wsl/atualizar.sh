@@ -5,7 +5,7 @@
 #   --ref <sha>   um commit que já esteja na main (o deploy-github.sh usa este);
 #   --sem-pull    o que já está na pasta (para testar uma mudança local).
 # Atenção: as migrations da versão nova já rodaram quando ela falha e não voltam; por isso só
-# mudanças compatíveis no banco.
+# mudanças compatíveis no banco. A anterior sobe mesmo com elas (server/src/migrations.rs).
 set -euo pipefail
 
 # Tudo numa função: o git troca este arquivo no meio, e o bash já leu a função inteira.
@@ -58,6 +58,7 @@ main() {
     if espera_saude 60; then
         echo "Atualizado: o /health responde com o banco ligado ($(saude))."
         aposenta_livekit
+        sobe_painel
         exit 0
     fi
 
@@ -85,6 +86,14 @@ aposenta_livekit() {
     echo "Tirando o LiveKit antigo (a voz agora é só pelo Nexus)."
     # shellcheck disable=SC2086 # um id por palavra
     docker rm -f $antigos >/dev/null
+}
+
+# O painel da voz e dos logs (LEIA.md, seções 7.5 e 7.7), se o Nexus estiver ligado. Recria sempre:
+# a configuração vem do git, e o contêiner só a lê ao subir. Uma falha aqui não desfaz o deploy.
+sobe_painel() {
+    [[ -f $CALL_ENV_DIR/nexus.env ]] || return 0
+    docker compose up -d --force-recreate prometheus loki alloy grafana ||
+        echo "O painel (Grafana, Prometheus, Loki, Alloy) não subiu; o Call segue no ar." >&2
 }
 
 main "$@"

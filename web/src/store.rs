@@ -481,6 +481,7 @@ impl Store {
             // Nem amigos (ADR 0001).
             | ServerEvent::FriendUpdate(_)
             | ServerEvent::FriendPresence { .. }
+            | ServerEvent::ReadUpdate { .. }
             | ServerEvent::DmTyping { .. } => {}
             ServerEvent::Subscribed { guild_id, online, voice } => {
                 self.online.update(|o| {

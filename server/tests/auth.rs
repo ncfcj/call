@@ -5,8 +5,8 @@
 
 mod common;
 
-use axum::http::StatusCode;
-use common::{app, call, register};
+use axum::{Router, http::StatusCode};
+use common::{Reply, app, call, register};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -101,34 +101,104 @@ async fn refresh_rotates_the_token(db: PgPool) {
     let me = call(&app, "GET", "/users/@me", None, r.body["access_token"].as_str(), None).await;
     assert_eq!(me.status, StatusCode::OK);
 
-    // Dentro da janela de tolerância, o token velho dá 401 mas não derruba a sessão.
-    let stale = call(&app, "POST", "/auth/refresh", None, None, Some(&first)).await;
+    // Depois que o novo foi usado, o velho dá 401, mas na janela não derruba a sessão.
+    let third = refresh(&app, &second).await.refresh_cookie.unwrap();
+    let stale = refresh(&app, &first).await;
     assert_eq!(stale.status, StatusCode::UNAUTHORIZED);
     assert!(stale.set_cookie.is_none(), "não pode apagar o cookie novo da outra aba");
-    let r = call(&app, "POST", "/auth/refresh", None, None, Some(&second)).await;
+    assert_eq!(refresh(&app, &third).await.status, StatusCode::OK);
+}
+
+async fn refresh(app: &Router, cookie: &str) -> Reply {
+    call(app, "POST", "/auth/refresh", None, None, Some(cookie)).await
+}
+
+/// Envelhece os usos: a janela de tolerância passou, na mesma ordem.
+async fn an_hour_later(db: &PgPool) {
+    sqlx::query("UPDATE refresh_tokens SET used_at = used_at - interval '1 hour'")
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn repeating_a_refresh_gives_the_same_answer(db: PgPool) {
+    let app = app(db);
+    let first = register(&app, "fulano").await.refresh_cookie.unwrap();
+
+    // Duas abas ao mesmo tempo, e mais um pedido repetido logo depois.
+    let (a, b) = tokio::join!(refresh(&app, &first), refresh(&app, &first));
+    let next = a.refresh_cookie.unwrap();
+    assert_eq!(b.refresh_cookie.as_deref(), Some(next.as_str()));
+    let again = refresh(&app, &first).await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.refresh_cookie.as_deref(), Some(next.as_str()));
+
+    assert_eq!(refresh(&app, &next).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn a_lost_answer_does_not_end_the_session(db: PgPool) {
+    let app = app(db.clone());
+    let first = register(&app, "fulano").await.refresh_cookie.unwrap();
+
+    // Duas respostas seguidas se perdem, com uma hora sem rede depois de cada uma.
+    refresh(&app, &first).await;
+    an_hour_later(&db).await;
+    refresh(&app, &first).await;
+    an_hour_later(&db).await;
+
+    let r = refresh(&app, &first).await;
     assert_eq!(r.status, StatusCode::OK);
+    // A resposta de agora também pode ser repetida, e a sessão segue dela.
+    let next = r.refresh_cookie.unwrap();
+    assert_eq!(refresh(&app, &first).await.refresh_cookie.as_deref(), Some(next.as_str()));
+    assert_eq!(refresh(&app, &next).await.status, StatusCode::OK);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn a_thief_with_the_old_token_loses_the_session_when_the_owner_returns(db: PgPool) {
+    let app = app(db.clone());
+    let first = register(&app, "fulano").await.refresh_cookie.unwrap();
+    let owner = refresh(&app, &first).await.refresh_cookie.unwrap();
+    an_hour_later(&db).await;
+    let thief = refresh(&app, &first).await.refresh_cookie.unwrap();
+    assert_ne!(owner, thief);
+
+    // O dono volta com o token que o ladrão fez ser trocado: a família inteira cai.
+    assert_eq!(refresh(&app, &owner).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(refresh(&app, &thief).await.status, StatusCode::UNAUTHORIZED);
+}
+
+/// Um sucessor emitido pela versão anterior do servidor não se calcula de novo.
+#[sqlx::test(migrations = "../migrations")]
+async fn an_answer_from_the_previous_version_is_replaced_after_the_window(db: PgPool) {
+    let app = app(db.clone());
+    let first = register(&app, "fulano").await.refresh_cookie.unwrap();
+    refresh(&app, &first).await;
+    sqlx::query("UPDATE refresh_tokens SET token_hash = 'sorteado' WHERE used_at IS NULL")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    assert_eq!(refresh(&app, &first).await.status, StatusCode::UNAUTHORIZED);
+    an_hour_later(&db).await;
+    assert_eq!(refresh(&app, &first).await.status, StatusCode::OK);
 }
 
 #[sqlx::test(migrations = "../migrations")]
 async fn reusing_an_old_token_revokes_the_whole_family(db: PgPool) {
     let app = app(db.clone());
     let first = register(&app, "fulano").await.refresh_cookie.unwrap();
-    let second =
-        call(&app, "POST", "/auth/refresh", None, None, Some(&first)).await.refresh_cookie.unwrap();
+    let second = refresh(&app, &first).await.refresh_cookie.unwrap();
+    let third = refresh(&app, &second).await.refresh_cookie.unwrap();
 
-    // Simula o token velho voltando bem depois da janela de tolerância (roubo).
-    sqlx::query(
-        "UPDATE refresh_tokens SET used_at = now() - interval '1 minute' WHERE used_at IS NOT NULL",
-    )
-    .execute(&db)
-    .await
-    .unwrap();
-    let reuse = call(&app, "POST", "/auth/refresh", None, None, Some(&first)).await;
-    assert_eq!(reuse.status, StatusCode::UNAUTHORIZED);
+    // O token velho volta bem depois da janela, com o sucessor já usado (roubo).
+    an_hour_later(&db).await;
+    assert_eq!(refresh(&app, &first).await.status, StatusCode::UNAUTHORIZED);
 
     // O token mais novo, que era válido, também morreu.
-    let r = call(&app, "POST", "/auth/refresh", None, None, Some(&second)).await;
-    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(refresh(&app, &third).await.status, StatusCode::UNAUTHORIZED);
 }
 
 #[sqlx::test(migrations = "../migrations")]

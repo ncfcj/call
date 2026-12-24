@@ -217,6 +217,27 @@ fn presence_diff(theirs: &[Presente], ours: &[(ChannelId, UserId, u64)]) -> Vec<
     notices
 }
 
+/// Repõe as chamadas privadas que já estavam em andamento no Nexus quando o servidor subiu: sem
+/// isso, quem está nelas não consegue desligar para os dois nem entrar de novo.
+///
+/// Só ao subir. Depois, alguém na sala sem chamada é quem acabou de desligar e ainda está saindo.
+pub async fn restore_calls(state: &AppState) -> anyhow::Result<()> {
+    let Some(nexus) = state.nexus.clone() else { return Ok(()) };
+    for p in nexus.presenca().await? {
+        let (Ok(channel), Ok(user)) = (Uuid::parse_str(&p.sala), Uuid::parse_str(&p.identidade))
+        else {
+            continue;
+        };
+        let (channel, user) = (ChannelId(channel), UserId(user));
+        match message_place(&state.db, channel, user).await {
+            Ok(MessagePlace::Dm { other }) => state.calls.restore(channel, user, other),
+            Ok(MessagePlace::Guild(_)) | Err(AppError::NotFound) => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
+}
+
 /// Confere a lista de voz com a do Nexus ao subir e a cada [`PRESENCE_CHECK`].
 pub fn spawn_presence_sync(state: AppState) {
     if state.nexus.is_none() {
@@ -225,8 +246,15 @@ pub fn spawn_presence_sync(state: AppState) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(PRESENCE_CHECK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut restored = false;
         loop {
             tick.tick().await;
+            if !restored {
+                match restore_calls(&state).await {
+                    Ok(()) => restored = true,
+                    Err(err) => tracing::warn!("não repôs as chamadas privadas: {err:#}"),
+                }
+            }
             if let Err(err) = sync_presence(&state).await {
                 tracing::warn!("não conferiu a lista de voz com o Nexus: {err:#}");
             }

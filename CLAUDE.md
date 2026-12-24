@@ -16,6 +16,21 @@ Os cinco rótulos padrão (`needs-triage`, `needs-info`, `ready-for-agent`, `rea
 
 Single-context: um `GLOSSARY.md` e `docs/adr/` na raiz. See `docs/agents/domain.md`.
 
+## Antes de mudar código
+
+Vai criar, mudar, corrigir ou remover código? Siga os seis passos da skill
+`roteiro-de-desenvolvimento` (`.claude/skills/roteiro-de-desenvolvimento/SKILL.md`), na ordem.
+
+## Antes de mudar uma tela
+
+Vai mexer em tela, cor, fonte, ícone, animação ou texto de interface? Consulte a skill
+`visual-e-usabilidade` (`.claude/skills/visual-e-usabilidade/SKILL.md`) antes de desenhar.
+
+## Antes de dar uma tarefa por terminada
+
+Mudou código? Revise o próprio diff com a skill `refatoracao-e-qualidade`
+(`.claude/skills/refatoracao-e-qualidade/SKILL.md`) antes de dizer que terminou.
+
 ## Busca no código: CodeGraph
 
 Use sempre o CodeGraph para qualquer busca nos arquivos do repositório (símbolos, definições,

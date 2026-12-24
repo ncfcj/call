@@ -461,6 +461,44 @@ async fn client_declared_channel_and_validation(db: PgPool) {
     ws_ana.assert_silent().await;
 }
 
+/// Depois de um restart, o servidor não lembra os sons de ninguém: quem volta a aparecer pelo
+/// próprio client ainda entra com o som que escolheu.
+#[sqlx::test(migrations = "../migrations")]
+async fn client_declared_channel_carries_the_join_sound(db: PgPool) {
+    use axum::{body::Body, http::Request};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let server = serve(db.clone()).await;
+    let ana = user(&server, "ana").await;
+    let bia = user(&server, "bia").await;
+    let (g, _) = guild_with_two_members(&server, &ana, &bia).await;
+    let voice = voice_channel(&server, &ana, &g).await;
+
+    // 0,2 s de som alto em PCM de 16 bits.
+    let pcm: Vec<u8> =
+        [20_000_i16, -20_000].repeat(2_400).iter().flat_map(|s| s.to_le_bytes()).collect();
+    let req = Request::put("/users/@me/sounds/join")
+        .header("authorization", format!("Bearer {}", bia.token))
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(pcm))
+        .unwrap();
+    let res = server.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let sound = serde_json::from_slice::<Value>(&body).unwrap()["join"]["id"].clone();
+    assert!(sound.is_string());
+
+    // O restart: a mesma base, a memória vazia.
+    let server = serve(db).await;
+    let mut ws_ana = Client::connect(&server, &ana).await;
+    let mut ws_bia = Client::connect(&server, &bia).await;
+    ws_ana.subscribe(&g).await;
+    ws_bia.send(json!({"t": "VOICE_STATE_UPDATE", "d": {"channel_id": voice, "muted": false, "deafened": false}})).await;
+    let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
+    assert_eq!(update["d"]["join_sound"], sound);
+}
+
 #[sqlx::test(migrations = "../migrations")]
 async fn leaving_the_guild_leaves_its_voice(db: PgPool) {
     let server = serve(db).await;
@@ -716,6 +754,31 @@ async fn dm_messages_and_typing_reach_only_the_two(db: PgPool) {
     a.next_of("FRIEND_UPDATE").await;
     b.send(json!({"t": "TYPING_START", "d": {"channel_id": channel}})).await;
     a.assert_silent().await;
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn reading_reaches_only_your_other_devices_and_only_when_it_advances(db: PgPool) {
+    let server = serve(db).await;
+    let (ana, bia) = (user(&server, "ana").await, user(&server, "bia").await);
+    rest(&server, &ana, "POST", "/friends/requests", Some(json!({"username": "bia"}))).await;
+    rest(&server, &bia, "POST", &format!("/friends/requests/{}/accept", ana.id), None).await;
+    let dm = rest(&server, &ana, "POST", "/dms", Some(json!({"user_id": bia.id}))).await;
+    let channel = dm["channel_id"].as_str().unwrap().to_owned();
+    let uri = format!("/channels/{channel}/messages");
+    let message = rest(&server, &bia, "POST", &uri, Some(json!({"content": "oi"}))).await;
+    let mut pc = Client::connect(&server, &ana).await;
+    let mut phone = Client::connect(&server, &ana).await;
+    let mut other = Client::connect(&server, &bia).await;
+
+    let read = format!("/channels/{channel}/read");
+    let body = json!({"message_id": message["id"]});
+    rest(&server, &ana, "PUT", &read, Some(body.clone())).await;
+    let expected = json!({"channel_id": channel, "message_id": message["id"]});
+    assert_eq!(pc.next_of("READ_UPDATE").await["d"], expected);
+    assert_eq!(phone.next_of("READ_UPDATE").await["d"], expected);
+    rest(&server, &ana, "PUT", &read, Some(body)).await;
+    phone.assert_silent().await;
+    other.assert_silent().await;
 }
 
 #[sqlx::test(migrations = "../migrations")]

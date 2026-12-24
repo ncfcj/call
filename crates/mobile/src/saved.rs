@@ -3,12 +3,12 @@
 //! conta e não vai para o backup do Google.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     fs, io,
     path::Path,
 };
 
-use call_core::MessageLog;
+use call_core::{MessageLog, ReadMarks};
 use proto::{
     Channel, ChannelId, Dm, Guild, GuildId, Member, Message, MessageId, Relationship, User,
 };
@@ -35,8 +35,10 @@ struct Saved {
     dms: Vec<Dm>,
     /// As últimas mensagens e se havia mais antigas.
     logs: HashMap<ChannelId, (Vec<Message>, bool)>,
-    read: HashMap<ChannelId, MessageId>,
-    unread: HashSet<ChannelId>,
+    read: BTreeMap<ChannelId, MessageId>,
+    /// Ausente num arquivo da primeira versão de teste.
+    #[serde(default)]
+    newest: BTreeMap<ChannelId, MessageId>,
     drafts: HashMap<ChannelId, String>,
     outbox: Vec<Outgoing>,
     synced: bool,
@@ -58,8 +60,8 @@ pub fn encode(state: &State) -> Option<String> {
         friends: state.friends.clone(),
         dms: state.dms.clone(),
         logs: logs.collect(),
-        read: state.read.clone(),
-        unread: state.unread.clone(),
+        read: state.marks.read().clone(),
+        newest: state.marks.newest().clone(),
         drafts: state.drafts.clone(),
         outbox: state.outbox.clone(),
         synced: state.synced,
@@ -100,8 +102,7 @@ pub fn read(dir: &Path) -> Option<State> {
             .into_iter()
             .map(|(channel, (page, older))| (channel, MessageLog::from_latest(page, older)))
             .collect(),
-        read: saved.read,
-        unread: saved.unread,
+        marks: ReadMarks::restore(saved.read, saved.newest),
         drafts: saved.drafts,
         outbox,
         synced: saved.synced,
@@ -122,8 +123,8 @@ mod tests {
         state.relate(friend(ANA, true));
         state.set_dms(vec![dm(20, ANA, Some(5))]);
         state.page(cid(20), crate::state::Page::Latest, vec![msg(5, 20, ANA)]);
-        state.unread.insert(cid(10));
-        state.read.insert(cid(20), mid(4));
+        state.marks.arrived(cid(10), mid(9));
+        state.marks.saw(cid(20), Some(mid(4)));
         state.synced = true;
         state.enqueue(cid(20), "indo".into(), at(1));
         state.drafts.insert(cid(20), "quase".into());
