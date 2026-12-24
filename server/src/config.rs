@@ -27,8 +27,8 @@ pub struct Config {
     pub client_ip_header: Option<HeaderName>,
     /// Código exigido para criar conta. Sem ele, o cadastro é aberto.
     pub signup_code: Option<String>,
-    /// O login do administrador do Call, já normalizado. Sem ele, ninguém é administrador.
-    pub admin_login: Option<String>,
+    /// Os logins dos administradores do Call, já normalizados. Vazia, ninguém é.
+    pub admin_logins: Vec<String>,
 }
 
 impl Config {
@@ -122,9 +122,12 @@ impl Config {
             _ => {}
         }
 
-        let admin_login = var("ADMIN_LOGIN")
-            .map(|login| proto::auth::normalize_username(&login))
-            .filter(|login| !login.is_empty());
+        let admin_logins = var("ADMIN_LOGIN")
+            .unwrap_or_default()
+            .split(',')
+            .map(proto::auth::normalize_username)
+            .filter(|login| !login.is_empty())
+            .collect();
 
         Ok(Self {
             database_url,
@@ -137,7 +140,7 @@ impl Config {
             web_dir: var("WEB_DIR"),
             client_ip_header,
             signup_code: signup_code.map(|code| code.trim().to_owned()),
-            admin_login,
+            admin_logins,
         })
     }
 
@@ -272,13 +275,16 @@ mod tests {
     }
 
     #[test]
-    fn admin_is_nobody_by_default_and_the_login_is_normalized() {
-        let mut v = base();
-        assert_eq!(load(&v).unwrap().admin_login, None);
-        v.insert("ADMIN_LOGIN", "  ".into());
-        assert_eq!(load(&v).unwrap().admin_login, None, "vazio é ninguém");
-        v.insert("ADMIN_LOGIN", " Ana.Login ".into());
-        assert_eq!(load(&v).unwrap().admin_login.as_deref(), Some("ana.login"));
+    fn admins_are_nobody_by_default_and_the_logins_are_normalized() {
+        let admins = |value: &str| {
+            let mut v = base();
+            v.insert("ADMIN_LOGIN", value.into());
+            load(&v).unwrap().admin_logins
+        };
+        assert!(load(&base()).unwrap().admin_logins.is_empty());
+        assert!(admins(" , ").is_empty(), "vazio é ninguém");
+        assert_eq!(admins(" Ana.Login "), ["ana.login"]);
+        assert_eq!(admins("ana, Bia ,,caio"), ["ana", "bia", "caio"]);
     }
 
     #[test]

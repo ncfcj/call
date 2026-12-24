@@ -1,4 +1,4 @@
-//! A flashbang (`proto::flash`): só o administrador do Call (`ADMIN_LOGIN`) manda, e só quem a
+//! A flashbang (`proto::flash`): só um administrador do Call (`ADMIN_LOGIN`) manda, e só quem a
 //! recebeu baixa a imagem.
 
 use std::{
@@ -15,6 +15,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use proto::{FlashId, ServerEvent, UserId, flash::check_image};
+use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
@@ -54,13 +55,31 @@ impl Flashbangs {
     }
 }
 
-/// `user` é o administrador do Call? Sem o `ADMIN_LOGIN`, ninguém é.
+/// Dos logins do `ADMIN_LOGIN`, só os que são de alguma conta. Os outros saem com um aviso no log:
+/// senão, quem se cadastrasse com um deles viraria administrador.
+pub async fn known_admins(db: &PgPool, logins: &[String]) -> sqlx::Result<Vec<String>> {
+    let accounts: Vec<String> = sqlx::query_scalar("SELECT login FROM users WHERE login = ANY($1)")
+        .bind(logins)
+        .fetch_all(db)
+        .await?;
+    let (known, unknown): (Vec<_>, Vec<_>) =
+        logins.iter().cloned().partition(|login| accounts.contains(login));
+    // O login é privado: o log não diz qual.
+    for _ in unknown {
+        tracing::warn!("ADMIN_LOGIN: um login não é de nenhuma conta e foi ignorado; confira");
+    }
+    Ok(known)
+}
+
+/// `user` é um administrador do Call? Sem o `ADMIN_LOGIN`, ninguém é.
 pub async fn is_admin(state: &AppState, user: UserId) -> AppResult<bool> {
-    let Some(login) = &state.admin_login else { return Ok(false) };
+    if state.admin_logins.is_empty() {
+        return Ok(false);
+    }
     let admin =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND login = $2)")
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND login = ANY($2))")
             .bind(user.0)
-            .bind(login)
+            .bind(&state.admin_logins)
             .fetch_one(&state.db)
             .await?;
     Ok(admin)
@@ -74,7 +93,7 @@ pub async fn throw(
     image: Bytes,
 ) -> AppResult<(StatusCode, Json<FlashId>)> {
     if !is_admin(&state, user).await? {
-        return Err(AppError::Forbidden("só o administrador do Call pode fazer isso"));
+        return Err(AppError::Forbidden("só um administrador do Call pode fazer isso"));
     }
     check_image(&image).map_err(AppError::Validation)?;
     if !state.hub.is_online(target) {

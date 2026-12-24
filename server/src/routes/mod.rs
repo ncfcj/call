@@ -13,7 +13,7 @@ pub(crate) mod users;
 pub(crate) mod voice;
 mod web;
 
-pub use flashbangs::Flashbangs;
+pub use flashbangs::{Flashbangs, known_admins};
 pub use voice::{restore_calls, spawn_presence_sync, sync_presence};
 
 use std::sync::Arc;

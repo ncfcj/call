@@ -468,19 +468,21 @@ Outro PC novo: repita o passo 1 nele e acrescente a linha `.pub` dele no `author
 um PC: apague a linha dele. Desligar tudo: `sudo systemctl disable --now ssh.service` e
 `Remove-NetFirewallRule -DisplayName "Call SSH"; Remove-NetFirewallHyperVRule -Name CallSSH`.
 
-### 3.11 O administrador do Call
+### 3.11 Os administradores do Call
 
-Uma conta só tem as funções de administrador do Call, em todos os servidores. Quem ela é fica no
-`call.env`, pelo login (o nome de entrar, não o `@`). Só quem mexe neste PC muda isso. No Ubuntu do
-servidor, troque `SEU_LOGIN`:
+Só as contas do `ADMIN_LOGIN` têm as funções de administrador do Call, em todos os servidores. Elas
+ficam no `call.env`, pelo login (o nome de entrar, não o `@`), separadas por vírgula. Só quem mexe
+neste PC muda isso. No Ubuntu do servidor, troque os logins; a linha antiga sai, e a nova vale por
+inteiro:
 
 ```bash
-echo 'ADMIN_LOGIN=SEU_LOGIN' >> ~/call-env/call.env
+sed -i '/^ADMIN_LOGIN=/d' ~/call-env/call.env
+echo 'ADMIN_LOGIN=SEU_LOGIN,OUTRO_LOGIN' >> ~/call-env/call.env
 ~/call/deploy/wsl/atualizar.sh
 ```
 
-Para tirar, apague a linha e rode o `atualizar.sh` de novo. Se o login não existir, o log do server
-avisa e ninguém é administrador.
+Para tirar todos, rode só a primeira linha e o `atualizar.sh`. Um login que não é de nenhuma conta é
+ignorado, com um aviso no log do server.
 
 ## 4. O backup do banco (issue 06)
 
