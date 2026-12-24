@@ -19,6 +19,8 @@ import uniffi.call_mobile.Kind
 import uniffi.call_mobile.Person
 import uniffi.call_mobile.Stage
 import uniffi.call_mobile.TextChannel
+import uniffi.call_mobile.Video
+import uniffi.call_mobile.VideoKind
 import uniffi.call_mobile.VoiceChannel
 
 fun person(name: String, online: Boolean = false) =
@@ -73,6 +75,7 @@ class FakeApp : CallAppInterface {
     var callNow: Call? = null
     var ringingNow: Person? = null
     var cleaning = false
+    var mobileVideo = false
 
     private fun note(text: String) {
         did += text
@@ -93,6 +96,9 @@ class FakeApp : CallAppInterface {
     override fun microphone(allowed: Boolean) = note("microfone: $allowed")
     override fun ownCleaning() = cleaning
     override fun setOwnCleaning(own: Boolean) = note("limpar: $own").also { cleaning = own }
+    override fun videoOnMobile() = mobileVideo
+    override fun setVideoOnMobile(always: Boolean) = note("vídeo: $always").also { mobileVideo = always }
+    override fun openVideo(user: String, kind: VideoKind): Video? = null
     override fun joinVoice(channel: String) = note("entrar em $channel")
     override fun placeCall(channel: String) = note("ligar em $channel")
     override fun acceptCall() = note("atender")

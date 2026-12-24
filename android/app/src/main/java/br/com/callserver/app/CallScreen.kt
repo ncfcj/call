@@ -9,10 +9,12 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -21,8 +23,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -35,16 +39,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -62,6 +69,7 @@ import uniffi.call_mobile.CallAppInterface
 import uniffi.call_mobile.CallPerson
 import uniffi.call_mobile.CallPhase
 import uniffi.call_mobile.Person
+import uniffi.call_mobile.VideoKind
 
 /**
  * Entra numa chamada com o microfone já resolvido: pede a permissão na primeira vez, e entra só
@@ -103,9 +111,24 @@ fun CallScreen(store: Store, line: PhoneLine, nav: Nav) {
     val snapshot by store.call.collectAsStateWithLifecycle()
     val call = snapshot ?: return
     var adjusting by remember { mutableStateOf<String?>(null) }
+    var full by rememberSaveable { mutableStateOf(false) }
+    val floating by store.floating.collectAsStateWithLifecycle()
+    val stage = rememberStage(store, call)
+    if (stage == null) full = false
+    if (stage != null && (full || floating)) {
+        FullVideo(store, stage.shown, stage.title, floating) { full = false }
+        return
+    }
+    val videos = rememberVideos(store) { shown, whole ->
+        store.watching.value = shown
+        full = whole
+    }
     Screen({ Title(call.title) }, nav::back) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             CallStatus(call, line)
+            if (stage != null) {
+                StageVideo(store, stage, { full = true }) { store.watching.value = null }
+            }
             if (call.phase == CallPhase.OUTGOING || call.people.isEmpty()) {
                 Column(
                     Modifier.weight(1f).fillMaxWidth(),
@@ -113,17 +136,148 @@ fun CallScreen(store: Store, line: PhoneLine, nav: Nav) {
                     Alignment.CenterHorizontally,
                 ) { call.person?.let { Avatar(it.initials, size = 112.dp) } }
             } else {
-                LazyColumn(Modifier.weight(1f)) {
-                    items(call.people, { it.id }) { person ->
-                        CallPersonLine(person) { adjusting = person.id }
-                    }
-                }
+                CallPeople(store, call, stage?.shown, videos, Modifier.weight(1f)) { adjusting = it }
             }
             CallControls(store, line, call)
         }
     }
     call.people.find { it.id == adjusting }?.let { person ->
         VolumeDialog(person, { adjusting = null }) { store.app.setVolume(person.id, it) }
+    }
+}
+
+/** O vídeo em destaque, com o nome para mostrar. */
+private class Stage(val shown: Shown, val title: String)
+
+/** O destaque só vale enquanto a pessoa ainda mostra aquilo. */
+@Composable
+private fun rememberStage(store: Store, call: Call): Stage? {
+    val shown by store.watching.collectAsStateWithLifecycle()
+    val person = call.people.find { it.id == shown?.user }
+    val on = when (shown?.kind) {
+        VideoKind.SCREEN -> person?.screen
+        VideoKind.CAMERA -> person?.camera
+        null -> null
+    } == true
+    // Numa queda a lista some por um instante, e a imagem volta com ela.
+    val over = !on && call.phase == CallPhase.LIVE
+    LaunchedEffect(over) { if (over) store.watching.value = null }
+    DisposableEffect(on) {
+        store.looking.value = on
+        onDispose { store.looking.value = false }
+    }
+    val now = shown?.takeIf { on } ?: return null
+    val what = if (now.kind == VideoKind.SCREEN) "Tela" else "Câmera"
+    return Stage(now, "$what de ${person?.name}")
+}
+
+/** Se os vídeos podem abrir já, e como abrir um: nos dados móveis, pergunta antes. */
+private class Videos(val allowed: Boolean, val open: (Shown, whole: Boolean) -> Unit)
+
+@Composable
+private fun rememberVideos(store: Store, open: (Shown, Boolean) -> Unit): Videos {
+    val metered by meteredNetwork()
+    val always by store.watch { videoOnMobile() }
+    val once by store.mobileVideo.collectAsStateWithLifecycle()
+    val allowed = !metered || always || once
+    var asking by remember { mutableStateOf<Pair<Shown, Boolean>?>(null) }
+    asking?.let { (shown, whole) ->
+        MobileDataDialog({ asking = null }) { forever ->
+            asking = null
+            store.mobileVideo.value = true
+            if (forever) store.app.setVideoOnMobile(true)
+            // As câmeras já abrem no lugar delas; a tela é uma escolha à parte.
+            if (shown.kind == VideoKind.SCREEN) open(shown, whole)
+        }
+    }
+    return Videos(allowed) { shown, whole ->
+        if (allowed) open(shown, whole) else asking = shown to whole
+    }
+}
+
+/** A imagem em destaque, no alto. Um toque a leva para a tela inteira. */
+@Composable
+private fun StageVideo(store: Store, stage: Stage, onFull: () -> Unit, onClose: () -> Unit) = Column {
+    val most = (LocalConfiguration.current.screenHeightDp * 0.45f).dp
+    VideoBox(
+        store, stage.shown,
+        Modifier.fillMaxWidth().heightIn(max = most).aspectRatio(16f / 9f)
+            .clickable(onClickLabel = "ver na tela inteira", onClick = onFull)
+            .semantics { contentDescription = stage.title },
+    )
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stage.title, Modifier.weight(1f), Colors.muted, maxLines = 1)
+        GlyphButton(R.drawable.ic_full, "Ver na tela inteira", onClick = onFull)
+        GlyphButton(R.drawable.ic_close, "Parar de ver", onClick = onClose)
+    }
+}
+
+/** As telas para assistir, as câmeras, e depois quem só fala. */
+@Composable
+private fun CallPeople(
+    store: Store,
+    call: Call,
+    stage: Shown?,
+    videos: Videos,
+    modifier: Modifier,
+    onVolume: (String) -> Unit,
+) {
+    val screens = call.people.filter { it.screen && Shown(it.id, VideoKind.SCREEN) != stage }
+    // A que está em destaque não se decodifica duas vezes.
+    val (cameras, others) = call.people.partition {
+        it.camera && Shown(it.id, VideoKind.CAMERA) != stage
+    }
+    // Uma câmera sozinha usa a largura toda. Só as linhas à vista recebem vídeo.
+    LazyVerticalGrid(GridCells.Fixed(if (cameras.size > 1) 2 else 1), modifier) {
+        items(screens, { "tela/${it.id}" }, { GridItemSpan(maxLineSpan) }) { person ->
+            Line(
+                "${person.name} está mostrando a tela",
+                leading = { Glyph(R.drawable.ic_screen, null, Colors.call) },
+                onClickLabel = "assistir",
+                onClick = { videos.open(Shown(person.id, VideoKind.SCREEN), false) },
+            ) { Text("Assistir", color = Colors.primaryText) }
+        }
+        items(cameras, { "camera/${it.id}" }) { person ->
+            CameraTile(store, person, videos) { onVolume(person.id) }
+        }
+        items(others, { it.id }, { GridItemSpan(maxLineSpan) }) { person ->
+            CallPersonLine(person) { onVolume(person.id) }
+        }
+    }
+}
+
+/** A câmera de alguém. Um toque a põe na tela inteira; segurar ajusta o volume. */
+@Composable
+private fun CameraTile(store: Store, person: CallPerson, videos: Videos, onVolume: () -> Unit) {
+    val shown = Shown(person.id, VideoKind.CAMERA)
+    val ring = if (person.speaking) Colors.call else Color.Transparent
+    Box(
+        Modifier.padding(4.dp).border(3.dp, ring).padding(3.dp).fillMaxWidth()
+            .aspectRatio(16f / 9f).background(Color.Black)
+            .combinedClickable(
+                onClickLabel = if (videos.allowed) "ver na tela inteira" else "ver a câmera",
+                onLongClickLabel = "ajustar o volume",
+                onLongClick = onVolume,
+            ) { videos.open(shown, true) }
+            .semantics { contentDescription = "Câmera de ${person.name}, ${person.state()}".tidy() },
+        Alignment.Center,
+    ) {
+        if (videos.allowed) VideoBox(store, shown, Modifier.fillMaxSize()) else Avatar(person.initials)
+        Row(
+            Modifier.align(Alignment.BottomStart).background(Color.Black.copy(alpha = 0.6f))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            Arrangement.spacedBy(4.dp),
+            Alignment.CenterVertically,
+        ) {
+            Text(
+                person.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium,
+            )
+            StateGlyph(person)
+        }
     }
 }
 
@@ -166,14 +320,9 @@ fun callTime(ms: Long): String {
 
 @Composable
 private fun CallPersonLine(person: CallPerson, onVolume: () -> Unit) {
-    val state = listOfNotNull(
-        "falando".takeIf { person.speaking },
-        "sem ouvir".takeIf { person.deafened },
-        "microfone desligado".takeIf { person.muted && !person.deafened },
-    ).joinToString()
     Line(
         if (person.me) "${person.name} (você)" else person.name,
-        Modifier.semantics { contentDescription = "${person.name}, $state".trimEnd(',', ' ') },
+        Modifier.semantics { contentDescription = "${person.name}, ${person.state()}".tidy() },
         subtitle = "Volume ${person.volume}%".takeIf { person.volume != 100u && !person.me },
         leading = {
             // O anel verde de quem fala é o sinal mais importante daqui.
@@ -182,12 +331,23 @@ private fun CallPersonLine(person: CallPerson, onVolume: () -> Unit) {
         },
         onClickLabel = "ajustar o volume",
         onClick = onVolume.takeUnless { person.me },
-    ) {
-        when {
-            person.deafened -> Glyph(R.drawable.ic_speaker_off, null, Colors.dangerText)
-            person.muted -> Glyph(R.drawable.ic_mic_off, null, Colors.dangerText)
-        }
-    }
+    ) { StateGlyph(person) }
+}
+
+/** O que o anel e os ícones dizem, para quem ouve a tela. */
+private fun CallPerson.state() = listOfNotNull(
+    "falando".takeIf { speaking },
+    "sem ouvir".takeIf { deafened },
+    "microfone desligado".takeIf { muted && !deafened },
+).joinToString()
+
+private fun String.tidy() = trimEnd(',', ' ')
+
+@Composable
+private fun StateGlyph(person: CallPerson) = when {
+    person.deafened -> Glyph(R.drawable.ic_speaker_off, null, Colors.dangerText)
+    person.muted -> Glyph(R.drawable.ic_mic_off, null, Colors.dangerText)
+    else -> {}
 }
 
 @Composable

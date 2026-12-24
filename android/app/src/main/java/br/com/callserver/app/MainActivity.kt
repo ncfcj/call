@@ -1,14 +1,23 @@
 package br.com.callserver.app
 
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE
+import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val store get() = (application as CallApplication).store
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -17,7 +26,31 @@ class MainActivity : ComponentActivity() {
         // Só o toque novo no aviso: girar a tela recria a activity com o mesmo pedido.
         if (savedInstanceState == null) follow(intent)
         setContent { CallUi(call.store, call.line) }
+        lifecycleScope.launch { call.store.looking.collect(::offerFloating) }
     }
+
+    /** Assistindo, sair do app encolhe a imagem numa janela por cima dos outros. */
+    private fun offerFloating(looking: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !canFloat()) return
+        setPictureInPictureParams(floatingParams().setAutoEnterEnabled(looking).build())
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Do Android 12 em diante, o próprio sistema encolhe.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || !canFloat()) return
+        if (store.looking.value) enterPictureInPictureMode(floatingParams().build())
+    }
+
+    override fun onPictureInPictureModeChanged(floating: Boolean, config: Configuration) {
+        super.onPictureInPictureModeChanged(floating, config)
+        store.floating.value = floating
+    }
+
+    private fun canFloat() = packageManager.hasSystemFeature(FEATURE_PICTURE_IN_PICTURE)
+
+    private fun floatingParams() =
+        PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -27,6 +60,6 @@ class MainActivity : ComponentActivity() {
     /** O que a pessoa tocou no aviso da chamada. */
     private fun follow(intent: Intent) {
         val ask = CallAsk.entries.find { it.name == intent.action } ?: return
-        (application as CallApplication).store.asked.value = ask
+        store.asked.value = ask
     }
 }

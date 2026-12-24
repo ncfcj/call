@@ -50,6 +50,18 @@ class Store(
     /** O que a pessoa tocou no aviso da chamada, para a tela fazer. */
     val asked = MutableStateFlow<CallAsk?>(null)
 
+    /** A tela ou a câmera que a pessoa escolheu ver em destaque. */
+    val watching = MutableStateFlow<Shown?>(null)
+
+    /** O destaque está mesmo na tela: ao sair do app, ele segue numa janela flutuante. */
+    val looking = MutableStateFlow(false)
+
+    /** O app está encolhido na janela flutuante. */
+    val floating = MutableStateFlow(false)
+
+    /** Vídeo nos dados móveis, só até o fim desta chamada. */
+    val mobileVideo = MutableStateFlow(false)
+
     /** `null` até o miolo abrir: com uma conta guardada, ele já avisa de mudanças enquanto abre. */
     @Volatile private var opened: CallAppInterface? = null
 
@@ -68,6 +80,10 @@ class Store(
         synchronized(current) {
             current.value = app.call()
             caller.value = app.ringing()
+            if (current.value == null) {
+                watching.value = null
+                mobileVideo.value = false
+            }
         }
     }
 
