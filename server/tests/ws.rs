@@ -469,9 +469,7 @@ async fn a_second_device_does_not_erase_the_one_in_the_call(db: PgPool) {
     let bia = user(&server, "bia").await;
     let (g, _) = guild_with_two_members(&server, &ana, &bia).await;
     let voice = voice_channel(&server, &ana, &g).await;
-    let state = |channel: Option<&str>, muted: bool| {
-        json!({"t": "VOICE_STATE_UPDATE", "d": {"channel_id": channel, "muted": muted, "deafened": false}})
-    };
+    let state = |channel: Option<&str>, muted: bool| json!({"t": "VOICE_STATE_UPDATE", "d": {"channel_id": channel, "muted": muted, "deafened": false}});
     let mut ws_ana = Client::connect(&server, &ana).await;
     ws_ana.subscribe(&g).await;
     let mut phone = Client::connect(&server, &bia).await;
