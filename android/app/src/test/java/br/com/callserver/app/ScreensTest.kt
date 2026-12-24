@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,7 +37,7 @@ class ScreensTest {
     val ui = createAndroidComposeRule<ComponentActivity>()
     private val app = FakeApp()
     private var updater: Updater? = null
-    private val store by lazy { Store(testVault(), updater) { _, _ -> app } }
+    private val store by lazy { Store(testVault(), updater, Dispatchers.Unconfined) { _, _ -> app } }
 
     private fun start() = ui.setContent { CallUi(store, PhoneLine(ui.activity, app)) }
 

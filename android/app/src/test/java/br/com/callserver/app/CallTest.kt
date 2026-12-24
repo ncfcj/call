@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -47,7 +48,7 @@ class CallTest {
     @get:Rule
     val ui = createAndroidComposeRule<ComponentActivity>()
     private val app = FakeApp()
-    private val store by lazy { Store(testVault()) { _, _ -> app } }
+    private val store by lazy { Store(testVault(), reading = Dispatchers.Unconfined) { _, _ -> app } }
 
     @Before
     fun allow() = shadowOf(RuntimeEnvironment.getApplication())
