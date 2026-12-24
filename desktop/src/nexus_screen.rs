@@ -431,7 +431,8 @@ impl Sender {
             // Vazio: o codificador pulou o quadro para não passar da taxa.
             Ok(_) if self.out.is_empty() => false,
             Ok(_) => {
-                // O relógio do vídeo (90 kHz) pela hora da captura.
+                // O relógio do vídeo (90 kHz) só pode crescer: é a hora da saída, porque uma imagem
+                // repetida pode ter saído depois da captura da próxima.
                 let tempo =
                     u64::try_from(self.started.elapsed().as_micros() * 9 / 100).unwrap_or(u64::MAX);
                 packet.extend_from_slice(&self.out);

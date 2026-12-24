@@ -291,7 +291,6 @@ fn capture(
     let _ = ready.send(Ok(source_size));
     let mut pace = Pace::new(quality.fps, Instant::now());
     let mut checked = Instant::now();
-    let mut has_frame = false;
     while !stop.load(Ordering::Relaxed) {
         // Confere uma vez por segundo se a janela ainda existe.
         if source.window && checked.elapsed() >= Duration::from_secs(1) {
@@ -304,13 +303,13 @@ fn capture(
         }
         // Acorda quando a tela muda ou na hora de repetir a imagem, e a cada passo para ver se
         // alguém pediu um quadro-chave ou mandou parar.
-        let left = pace.repeat_at().saturating_duration_since(Instant::now());
-        let changed = capturer.wait(left.min(pace.step()));
+        let changed = capturer.wait(pace.wait(Instant::now()));
         if changed {
             // Mudou antes da vez (um monitor mais rápido que o fps): sai na hora dela, com o mais
             // novo que houver até lá.
             std::thread::sleep(pace.open_at().saturating_duration_since(Instant::now()));
-        } else if Instant::now() < pace.repeat_at() && !sink.sender.key_wanted() {
+        } else if pace.repeat_at().is_none_or(|at| Instant::now() < at) && !sink.sender.key_wanted()
+        {
             continue;
         }
         // A fonte muda de tamanho (janela redimensionada): o envio acompanha, sem passar do
@@ -319,7 +318,6 @@ fn capture(
         let now = Instant::now();
         match capturer.grab(out) {
             Ok(Grab::New(captured)) => {
-                has_frame = true;
                 pace.sent(now, true);
                 sink.push(&mut capturer, out, captured);
             }
@@ -328,11 +326,11 @@ fn capture(
             // Tela parada: o quadro de antes vai de novo (quem entra no meio e o pedido de
             // quadro-chave precisam de quadro chegando). Ele ainda é o que está na tela: a hora é a
             // de agora.
-            Ok(Grab::Same) if has_frame => {
+            Ok(Grab::Same) => {
                 pace.sent(now, false);
                 sink.push(&mut capturer, out, now);
             }
-            Ok(Grab::Same | Grab::Nothing) => {}
+            Ok(Grab::Nothing) => {}
             Err(err) => {
                 log::info!("tela: a captura acabou ({err})");
                 stop.store(true, Ordering::Relaxed);
