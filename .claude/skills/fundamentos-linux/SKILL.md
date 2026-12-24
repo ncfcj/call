@@ -49,7 +49,7 @@ mídia, na `udp-tela-em-tempo-real`. No Call, o servidor real está descrito em 
 - **`free` baixo não é falta de memória**, load não é uso de CPU, e contêiner "a 95%" pode ser só cache. Olhe
   `available`, PSI e o log do núcleo.
 - **Contador de rede é por contêiner.** O hospedeiro mostra zero enquanto o contêiner perde pacotes.
-- **Contêiner parado à mão com `unless-stopped` não volta sozinho.** Depois de `stop`, sempre `up -d`.
+- **Contêiner parado à mão com `unless-stopped` não volta sozinho.** Depois de `stop`, sempre `start` ou `up -d`.
 - **Quem fala com o socket do Docker é root.** Inclui o grupo `docker` e o socket montado com `:ro`.
 - **O Docker publica portas por cima do `ufw`.**
 - **No WSL, serviço do systemd não mantém a distro ligada**, há dois firewalls do lado do Windows, e o relógio pode

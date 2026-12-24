@@ -9,6 +9,7 @@ existir.
 
 - A tela dos outros abre logo, em vez de ficar carregando para sempre, também quando a pessoa para e volta a transmitir.
 - Perder alguns pacotes no caminho não derruba mais a nitidez nem trava a imagem: o que se perde é reenviado na hora.
+- Se a conexão com o servidor de voz cair, o app tenta voltar para a chamada por até 10 minutos, em vez de 2.
 
 ## 0.28.0
 

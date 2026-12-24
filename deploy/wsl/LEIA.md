@@ -117,7 +117,8 @@ instanceIdleTimeout=-1
 São duas esperas diferentes. Quem segura o Ubuntu ligado é a tarefa da seção 2.5; estas opções são a
 segunda proteção. Um WSL antigo ignora a opção que não conhece: veja a sua versão com `wsl --version`.
 
-Não acrescente `networkingMode=mirrored` agora: ele só entra com a voz no PC (seção 6). No
+Numa instalação nova, não acrescente `networkingMode=mirrored` agora: ele só entra com a voz no PC
+(seção 6). **Se a voz já roda no PC, mantenha essa linha**: sem ela, a voz para. No
 modo padrão, o que escuta no `127.0.0.1` do WSL não aparece na rede de casa. Aplique com
 `wsl --shutdown`.
 
@@ -264,8 +265,9 @@ Quando sair uma versão nova na `main`:
 
 Ele baixa a `main`, compila, troca o `server` e espera o `/health` por 60 s. Se a versão nova não
 subir, ele volta sozinho para a anterior e mostra o fim do log. O banco não volta: as migrations da
-versão nova já rodaram. Por isso as versões só mudam o banco de forma compatível. Com
-`--ref <commit>`, ele publica um commit da `main` (o deploy pelo GitHub, seção 3.8, usa este).
+versão nova já rodaram. Por isso as versões só mudam o banco de forma compatível, e o `server` aceita
+subir num banco com migrations mais novas que ele. Com `--ref <commit>`, ele publica um commit da
+`main` (o deploy pelo GitHub, seção 3.8, usa este).
 
 ### 3.6 Comandos do dia a dia
 
@@ -276,8 +278,11 @@ Na pasta `~/call/deploy/wsl`:
 | Ver o estado | `docker compose ps` |
 | Ver o log da API | `docker compose logs --tail 100 -f server` |
 | Reiniciar a API | `docker compose restart server` |
-| Parar tudo (com o túnel) | `COMPOSE_PROFILES=tunel docker compose stop` |
-| Subir tudo (com o túnel) | `COMPOSE_PROFILES=tunel docker compose up -d` |
+| Parar tudo | `. ./comum.sh && docker compose stop` |
+| Subir tudo | `. ./comum.sh && docker compose up -d` |
+
+O `comum.sh` liga o que estiver configurado (túnel, Nexus, painel, Portainer) e escolhe a imagem do Nexus
+que está no ar. O que foi parado à mão **não volta sozinho**, nem ao reiniciar: suba de novo.
 
 **Nunca rode `docker compose down -v`** nem `docker volume rm call_pgdata`: o `-v` apaga o volume do
 banco. O `down` sem `-v` não apaga dados.
@@ -746,7 +751,7 @@ sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
 - Além do IP público, o Nexus anuncia o IP do PC na rede de casa e o do próprio contêiner
   (`CALL_NEXUS_IPS_LOCAIS`, calculado pelo `comum.sh`). O roteador da Vivo não devolve para dentro
   o que vai ao IP público, então quem está em casa (e os bots do teste) entra por eles.
-- O IP público vem do STUN ao subir e de novo a cada 5 minutos: se o IP de casa mudar, quem entra
+- O IP público vem do STUN ao subir e de novo a cada 10 segundos: se o IP de casa mudar, quem entra
   depois já recebe o novo, sem reiniciar.
 - A sinalização passa pelo server: reiniciar o server (deploy, `atualizar.sh`) derruba a
   sinalização de quem estiver na voz, e o app entra de novo sozinho.
@@ -873,4 +878,4 @@ Só os erros do server: `query={servico="server"} | detected_level="error"`. Se 
 Os jobs da `main` do Call e do Nexus podem rodar aqui em vez de nos runners do GitHub: um runner
 no Ubuntu do WSL e outro no Windows, para cada repositório. O passo a passo está em
 [`deploy/runner/LEIA.md`](../runner/LEIA.md). Antes, suba a memória do WSL (seção 2.4): compilar o
-Call pede mais que 4 GB.
+Call pede mais que os 6 GB da seção 2.4.

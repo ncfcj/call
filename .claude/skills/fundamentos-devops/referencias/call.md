@@ -24,7 +24,7 @@ Retrato de 23/12/2026, lido no repositório e na aba Actions. **Confira antes de
 
 - Deploy **puxado**: nenhuma porta de entrada e nenhuma credencial do servidor no GitHub.
 - Deploy só do que passou na CI, sem dois ao mesmo tempo e sem cancelamento no meio.
-- Volta automática por imagem quando a versão nova não traz migração (com migração, veja o item 1 abaixo).
+- Volta automática por imagem, também quando a versão nova trouxe migração (item 1 abaixo).
 - Instalador assinado, com a chave pública dentro do aplicativo.
 - Entrada do botão de deploy passada por `env`, sem injeção.
 - `permissions` declaradas em todos os workflows, e PRs sempre nos runners do GitHub.
@@ -32,11 +32,12 @@ Retrato de 23/12/2026, lido no repositório e na aba Actions. **Confira antes de
 
 ## O que já se sabe que falta
 
-Achados desta pesquisa, por ordem de valor. Os numerados **não foram aplicados:** são candidatos à backlog. Os corrigidos estão no fim da seção.
+Achados desta pesquisa, por ordem de valor. Os sem nota de correção são candidatos à backlog; os outros
+corrigidos estão no fim da seção.
 
-**1. A volta automática falha se a versão nova trouxe migração.** Ao subir, a versão anterior encontra no banco uma migração que não conhece, e o
-`sqlx` recusa (`VersionMissing`). Reproduzido em 23/12, na pesquisa da skill de arquitetura. [medido] Conserto: aceitar migração desconhecida
-(`set_ignore_missing(true)`) e testar a volta com migração. A regra de só fazer mudança compatível continua valendo.
+**1. A volta automática falhava se a versão nova trouxesse migração. Corrigido em 23/12/2026:** o `server` aceita subir num banco com
+migrações que não conhece (`server/src/migrations.rs`). A volta depende de a versão **anterior** já ter a correção, e a regra de só fazer
+mudança compatível continua valendo.
 
 **2. Sete dos treze jobs não têm `timeout-minutes`.** Um job travado segura a vez por 6 horas; num runner próprio, por até 5 dias.
 

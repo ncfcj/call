@@ -101,7 +101,8 @@ systemd=true
 appendWindowsPath=false
 ```
 
-- Erro de escrita costuma ser **ignorado sem parar nada**: a opção fica no padrão. Confira o efeito
+- Arquivo mal escrito **não para nada**: o WSL sobe sem as configurações, e um erro numa linha pode levar
+  junto as outras, como o modo de rede. Confira o efeito
   (`free -m`, `nproc`, `ip a`), não o arquivo. Salvar o `.wslconfig` como `.wslconfig.txt` é um
   clássico.
 - `kernelCommandLine` e `kernel` próprios funcionam, mas você passa a ser o dono da manutenção.
@@ -141,12 +142,15 @@ ser mais risco do que utilidade: capítulo 7.6.
 **Reinício limpo do WSL.** O `--shutdown` não espera o seu banco terminar. O PostgreSQL se recupera de uma
 queda, mas parar antes evita testar isso toda semana:
 
-1. No Linux: `docker compose stop`, com os mesmos perfis e variáveis com que o serviço subiu.
-2. No Windows: `wsl --shutdown`, e depois religar o que segura a distro
+1. Faça e confira um backup, copie o `.wslconfig` e anote o estado (`free -m`, modo de rede). Pause o que mexe
+   no Docker sozinho: timers de deploy e runners de CI. Fique no Windows, porque o SSH cai.
+2. No Linux: `docker compose stop`, com os mesmos perfis e variáveis com que o serviço subiu.
+3. No Windows: `wsl --shutdown`, esperar `wsl --list --running` ficar vazio, e depois religar o que segura a distro
    (`Start-ScheduledTask -TaskName 'NOME DA TAREFA'`).
-3. No Linux: `docker compose up -d`. **Não pule:** com `unless-stopped`, o que foi parado à mão não volta
+4. No Linux: `docker compose start` (religa os mesmos contêineres) ou `up -d` (recria o que mudou). **Não pule:** com `unless-stopped`, o que foi parado à mão não volta
    sozinho.
-4. Testar o serviço de outro aparelho.
+5. Conferir se a configuração valeu, se timers e runners voltaram, e testar o serviço de outro aparelho.
+   Deu errado: volte a cópia do `.wslconfig` e repita.
 
 O **Windows Update reinicia** a máquina. Ajuste o horário ativo, e garanta que o servidor volta sozinho.
 

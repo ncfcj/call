@@ -80,7 +80,7 @@ O release padrão: `opt-level = 3`, `lto = false`, `codegen-units = 16`, sem inf
 - O perfil só vale no `Cargo.toml` da raiz do workspace. [oficial]
 - No servidor, que roda numa máquina conhecida, `target-cpu` pode subir para o que ela tem. No aplicativo distribuído, não.
 - O ripgrep usa um perfil só para publicar, com `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` e símbolos removidos. [código: ripgrep 16.0]
-- O Call usa hoje o release padrão. Testar `codegen-units = 1` com `lto = "thin"` é um experimento barato: compare CPU na chamada, tamanho do executável e tempo do CI antes de adotar. Não troque o `panic` ali: o servidor conta com uma tarefa que falha não derrubar as outras.
+- O Call e o Nexus usam `lto = "fat"` e `codegen-units = 1`. Medido em 23/12/2026, em Linux com 4 núcleos, contra o release padrão: o `nexus-sfu` com 24 bots de voz gastou 14% menos CPU (13% com "thin"), o `call-desktop` ficou 29% menor (19% com "thin") e o build do Call foi de 415 para 599 s. O codec de vídeo por software não mudou, porque é código em C, e no `call-server` a diferença ficou dentro da variação entre as rodadas. Não troque o `panic` ali: o servidor conta com uma tarefa que falha não derrubar as outras. [nosso]
 
 ### Compilar mais rápido
 
