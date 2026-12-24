@@ -427,6 +427,7 @@ pub async fn connect(
         recebe_camera: true,
         // Só a tela que você assiste desce: o [`Room::watch`] avisa o Nexus de qual é.
         escolhe_telas: true,
+        escolhe_cameras: false,
         controle: true,
     };
     let (client, avisos) = tokio::time::timeout(Duration::from_secs(20), Cliente::entrar(options))
