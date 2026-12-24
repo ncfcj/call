@@ -163,6 +163,31 @@ async fn entering_on_another_device_removes_this_one() {
     assert!(desktop.phone.line.sound.can_speak.load(Relaxed));
 }
 
+/// Um celular que não decodifica tudo a tempo: a voz velha se pula, e a queda que vem atrás dela
+/// aparece logo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn old_voice_does_not_hide_that_the_room_is_gone() {
+    let url = nexus().await;
+    let mut ana = Person::new("ana");
+    let (client, _) = enter(url, token("ana")).await.unwrap();
+    let (tx, news) = unbounded_channel();
+    tx.send(Aviso::PodeFalar).unwrap();
+    // Meia hora de voz esperando: decodificar tudo levaria vários segundos.
+    let packet: Arc<[u8]> = Arc::from([0xf8, 0xff, 0xfe]);
+    for n in 0..90_000 {
+        let (de, dados) = (nexus_cliente::ParticipanteId(9), packet.clone());
+        tx.send(Aviso::Voz { de, tempo: n * FRAME as u64, dados }).unwrap();
+    }
+    tx.send(Aviso::Caiu("caiu".into())).unwrap();
+    let events = ana.tx.clone();
+    ana.phone.enter("ana".into(), client, news, move |event| {
+        let _ = events.send(event);
+    });
+    let started = Instant::now();
+    ana.until(|e| *e == RoomEvent::Lost).await;
+    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+}
+
 #[tokio::test]
 async fn without_a_server_it_says_so() {
     assert!(enter("ws://127.0.0.1:1/rtc".into(), token("ana")).await.is_err());
