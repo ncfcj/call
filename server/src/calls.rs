@@ -1,5 +1,6 @@
 //! Chamadas privadas em andamento, em memória (como o [`crate::voice_state::VoiceStates`]): uma
-//! por conversa, e cada pessoa em uma só. Um restart do servidor perde as chamadas.
+//! por conversa, e cada pessoa em uma só. Depois de um restart do servidor, as atendidas voltam da
+//! lista de quem está nas salas do Nexus; as que ainda tocavam se perdem.
 //!
 //! As transições vêm do `call_core::CallState`; aqui ficam o mapa, o tempo limite e os avisos
 //! pelo WebSocket aos dois participantes.
@@ -89,6 +90,21 @@ impl Calls {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         calls.insert(channel, Entry { id, state: CallState::ring(me, other, now) });
         Ok(Placed::Ringing { id })
+    }
+
+    /// Repõe a chamada atendida entre `a` e `b`, que o restart do servidor esqueceu. Não mexe em
+    /// quem já está numa chamada. Quem ligou se perdeu: vale `a`.
+    pub fn restore(&self, channel: ChannelId, a: UserId, b: UserId) {
+        let now = self.now_ms();
+        let mut calls = self.inner.lock().unwrap();
+        if calls.contains_key(&channel) || calls.values().any(|e| e.state.has(a) || e.state.has(b))
+        {
+            return;
+        }
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut state = CallState::ring(a, b, now);
+        state.phase = CallPhase::Active;
+        calls.insert(channel, Entry { id, state });
     }
 
     pub fn accept(&self, channel: ChannelId, me: UserId) -> AppResult<()> {
