@@ -213,7 +213,7 @@ impl Codificacao {
     fn nova(dividido: Arc<Dividido>, eco: Eco) -> (mpsc::Sender<Vec<f32>>, Self) {
         let (envia, recebe) = mpsc::channel::<Vec<f32>>();
         std::thread::spawn(move || {
-            let mut limpeza = (eco == Eco::Call).then(Cleaner::new);
+            let mut limpeza = (eco == Eco::Call).then(Cleaner::default);
             let mut codificador = Codificador::default();
             let mut quadro = Vec::with_capacity(FRAME * 2);
             for amostras in recebe {

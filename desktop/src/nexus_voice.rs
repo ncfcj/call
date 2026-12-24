@@ -653,7 +653,9 @@ fn start_audio(
         match open(input.as_deref(), output.as_deref(), sound, frames_tx) {
             Ok(streams) => {
                 let _ = ready.send(Ok(()));
-                let encoder = std::thread::spawn(move || call_voice::encode(&frames, &falante));
+                let encoder = std::thread::spawn(move || {
+                    call_voice::encode(&frames, |packet, len| falante.falar_trecho(packet, len));
+                });
                 let _ = stopped.recv();
                 drop(streams);
                 let _ = encoder.join();
@@ -718,7 +720,7 @@ fn open(
     let mic_config = config_48k(&mic, true)?;
     let out_config = config_48k(&out, false)?;
     let channels = usize::from(mic_config.channels());
-    let capture = Capture::new(channels, mic_config.sample_rate(), sound.clone(), frames)?;
+    let capture = Capture::new(channels, mic_config.sample_rate(), true, sound.clone(), frames)?;
     let input = match mic_config.sample_format() {
         SampleFormat::F32 => input_stream::<f32>(&mic, &mic_config.config(), capture),
         SampleFormat::I16 => input_stream::<i16>(&mic, &mic_config.config(), capture),

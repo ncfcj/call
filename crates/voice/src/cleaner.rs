@@ -79,7 +79,7 @@ impl FarEnd {
     }
 
     /// Tira um quadro de 10 ms, se houver.
-    fn pop(&self, into: &mut [f32; STEP]) -> bool {
+    pub(crate) fn pop(&self, into: &mut [f32; STEP]) -> bool {
         let Ok(mut far) = self.0.lock() else { return false };
         if far.len() < STEP {
             return false;

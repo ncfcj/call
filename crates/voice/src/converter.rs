@@ -83,6 +83,20 @@ mod tests {
     }
 
     #[test]
+    fn a_block_goes_through_as_soon_as_it_is_whole() {
+        let mut down = Converter::with_channels(48_000, 24_000, 2).unwrap();
+        let mut push = |samples| {
+            let mut out = Vec::new();
+            down.push(&vec![0.1; samples], &mut out);
+            out.len()
+        };
+        assert_eq!(push(958), 0);
+        assert_eq!(push(2), 480);
+        assert_eq!(push(960 * 4), 480 * 4, "vários de uma vez, cada um só uma vez");
+        assert_eq!(push(958), 0);
+    }
+
+    #[test]
     fn the_stereo_converter_keeps_the_sides_apart() {
         let mut down = Converter::with_channels(48_000, 44_100, 2).unwrap();
         let input: Vec<f32> = (0..48_000).flat_map(|_| [0.5, 0.0]).collect();
