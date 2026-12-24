@@ -195,7 +195,7 @@ impl Incoming {
         }
         let (expected, missed, invented) = (self.expected, self.missed, self.invented);
         (self.expected, self.missed, self.invented) = (0, 0, 0);
-        (missed > 0).then(|| {
+        (missed != 0).then(|| {
             format!(
                 "de {expected} quadros, {missed} não chegaram, {invented} deles sem recuperação"
             )
@@ -219,6 +219,11 @@ mod tests {
         assert!(previous.is_empty(), "o primeiro não tem anterior");
         assert_eq!(current[0] & 0x04, 0);
         assert!(split_red(current).is_none());
+        assert_eq!(MAX_PACKET, 4 + 320 + 160);
+        // Uma cópia que ocupa tudo não deixa quadro para tocar.
+        let cut = |len| [&RED_MAGIC[..], &[len, 0, 7, 7, 7]].concat();
+        assert_eq!(split_red(&cut(2)), Some((&[7, 7][..], &[7][..])));
+        assert_eq!(split_red(&cut(3)), None);
     }
 
     /// Codifica `frames`, entrega só os pacotes que `arrives` deixa e devolve o que tocou.
