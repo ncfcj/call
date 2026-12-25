@@ -229,6 +229,56 @@ async fn only_what_is_on_the_screen_arrives() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_people_and_what_they_show() {
+    let url = nexus().await;
+    let (mut ana, mut bia) = (Person::new("ana"), Person::new("bia"));
+    ana.enter(&url).await;
+    bia.enter(&url).await;
+    let options = Opcoes { url, token: token("caio"), publicar: true, ..Opcoes::default() };
+    let (caio, _news) = Cliente::entrar(options).await.unwrap();
+    ana.sees(&["bia", "caio"]).await;
+
+    let shows = |screen: bool, camera: bool| {
+        move |event: &RoomEvent| {
+            let RoomEvent::People(people) = event else { return false };
+            let has = |who: &str, kind| {
+                people.iter().any(|p| p.nome == who && p.publicacoes.iter().any(|x| x.tipo == kind))
+            };
+            has("caio", TipoDePublicacao::Tela) == screen
+                && has("caio", TipoDePublicacao::Camera) == camera
+                && !has("bia", TipoDePublicacao::Tela)
+                && !has("bia", TipoDePublicacao::Camera)
+        }
+    };
+    caio.publicar_tela(false);
+    ana.until(shows(true, false)).await;
+    caio.publicar_camera();
+    ana.until(shows(true, true)).await;
+    caio.parar_tela();
+    ana.until(shows(false, true)).await;
+    caio.parar_camera();
+    ana.until(shows(false, false)).await;
+}
+
+/// A tela e a câmera de alguém só descem para quem pede: sem isso, gastariam os dados à toa.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_video_nobody_asked_for_does_not_come() {
+    let url = nexus().await;
+    let (_ana, mut news) = enter(url.clone(), token("ana")).await.unwrap();
+    let options = Opcoes { url, token: token("bia"), publicar: true, ..Opcoes::default() };
+    let (bia, _news) = Cliente::entrar(options).await.unwrap();
+    let (screen, camera) = (bia.publicar_tela(false), bia.publicar_camera());
+    for n in 0..90 {
+        screen.mostrar(frame(1, true), n * 3000);
+        camera.filmar(frame(2, true), n * 3000);
+        tokio::time::sleep(Duration::from_millis(33)).await;
+    }
+    while let Ok(event) = news.try_recv() {
+        assert!(!matches!(event, Aviso::Tela { .. } | Aviso::Camera { .. }));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn entering_on_another_device_removes_this_one() {
     let url = nexus().await;
     let (mut phone, mut desktop) = (Person::new("ana"), Person::new("ana"));
@@ -237,6 +287,19 @@ async fn entering_on_another_device_removes_this_one() {
     phone.until(|e| matches!(e, RoomEvent::Removed(_))).await;
     assert!(!phone.phone.line.sound.can_speak.load(Relaxed));
     assert!(desktop.phone.line.sound.can_speak.load(Relaxed));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn who_enters_takes_nobody_off_the_list() {
+    let url = nexus().await;
+    let (mut ana, mut bia, mut caio) =
+        (Person::new("ana"), Person::new("bia"), Person::new("caio"));
+    ana.enter(&url).await;
+    bia.enter(&url).await;
+    caio.enter(&url).await;
+    ana.sees(&["bia", "caio"]).await;
+    bia.phone.close();
+    ana.sees(&["caio"]).await;
 }
 
 /// Um celular que não decodifica tudo a tempo: a voz velha se pula, e a queda que vem atrás dela

@@ -14,11 +14,16 @@ mod quiet {
 
     use crate::room::Line;
 
-    pub struct Audio;
+    /// Só lembra como foi aberto, para os testes.
+    #[cfg_attr(not(test), expect(dead_code, reason = "quem lê são os testes"))]
+    pub struct Audio {
+        pub mic: bool,
+        pub clean: bool,
+    }
 
     impl Audio {
-        pub fn open(_line: &Arc<Line>, _mic: bool, _clean: bool) -> Self {
-            Self
+        pub fn open(_line: &Arc<Line>, mic: bool, clean: bool) -> Self {
+            Self { mic, clean }
         }
 
         pub fn close(self) {}

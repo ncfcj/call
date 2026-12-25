@@ -399,10 +399,10 @@ impl State {
         live.then(|| Effect::Tell(self.voice_state()))
     }
 
+    /// Quem chama já sabe que a chamada, se há uma, é num canal e está de pé.
     fn voice_state(&self) -> ClientEvent {
-        let live = self.call.as_ref().filter(|c| c.link == Link::Live && c.guild.is_some());
         ClientEvent::VoiceStateUpdate {
-            channel_id: live.map(|c| c.channel),
+            channel_id: self.call.as_ref().map(|c| c.channel),
             muted: self.controls.muted,
             deafened: self.controls.deafened,
             screen: false,
