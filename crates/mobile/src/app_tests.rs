@@ -145,3 +145,9 @@ fn what_is_left_for_later_happens() {
     std::thread::sleep(Duration::from_secs(1));
     assert!(o.app.call().is_none());
 }
+
+#[test]
+fn a_video_opens_with_the_account() {
+    let o = open();
+    assert!(o.app.open_video("bia".into(), VideoKind::Camera).is_some());
+}

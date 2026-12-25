@@ -451,6 +451,22 @@ fn the_people_come_with_who_speaks_and_who_is_muted() {
     assert_eq!(call(&s).since_ms, None, "essa acabou");
 }
 
+#[test]
+fn each_one_shows_only_what_they_publish() {
+    use nexus_cliente::Publicacao;
+    use nexus_proto::PublicacaoId;
+    let mut s = live();
+    let showing = |id, n, tipo| Participante {
+        publicacoes: vec![Publicacao { id: PublicacaoId(id), tipo }],
+        ..in_room(id, n)
+    };
+    let people =
+        vec![showing(5, ANA, TipoDePublicacao::Tela), showing(6, BIA, TipoDePublicacao::Camera)];
+    s.on_room(1, RoomEvent::People(people), at(0));
+    let shown: Vec<_> = call(&s).people.iter().map(|p| (p.screen, p.camera)).collect();
+    assert_eq!(shown, [(false, false), (true, false), (false, true)]);
+}
+
 /// Quem entra depois vê há quanto tempo a chamada anda, não desde quando entrou.
 #[test]
 fn the_time_of_a_call_you_are_not_in_is_kept() {
