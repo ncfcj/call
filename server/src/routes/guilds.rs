@@ -92,6 +92,7 @@ pub async fn create(
     Json(req): Json<CreateGuildRequest>,
 ) -> AppResult<(StatusCode, Json<Guild>)> {
     let name = clean_name(&req.name)?;
+    state.limits.guild_create.check(user)?;
     let id = GuildId(Uuid::now_v7());
 
     let mut tx = state.db.begin().await?;

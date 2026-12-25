@@ -164,6 +164,7 @@ pub async fn create(
 ) -> AppResult<(StatusCode, Json<Channel>)> {
     guild_member(&state.db, guild, user).await?.require_owner()?;
     let name = clean_name(&req.name)?;
+    state.limits.channel_create.check(user)?;
     let row: ChannelRow = sqlx::query_as(
         "INSERT INTO channels (id, guild_id, name, kind, position)
          SELECT $1, $2, $3, $4, COALESCE(MAX(position) + 1, 0) FROM channels WHERE guild_id = $2
