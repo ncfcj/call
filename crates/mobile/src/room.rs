@@ -127,7 +127,7 @@ pub async fn enter(
     url: String,
     token: String,
 ) -> Result<(Cliente, UnboundedReceiver<Aviso>), String> {
-    let options = Opcoes { url, token, publicar: true, escolhe_telas: true, ..Opcoes::default() };
+    let options = Opcoes { url, token, publicar: true, ..Opcoes::default() };
     tokio::time::timeout(ENTER_WITHIN, Cliente::entrar(options))
         .await
         .map_err(|_| "o servidor de voz não respondeu".to_owned())?
@@ -176,18 +176,6 @@ async fn follow(
             Aviso::Saiu(id) => {
                 people.retain(|p| p.id != id);
                 listener.left(sound, id);
-            }
-            Aviso::Publicou { de, publicacao } => {
-                if let Some(person) = people.iter_mut().find(|p| p.id == de) {
-                    person.publicacoes.retain(|p| p.id != publicacao.id);
-                    person.publicacoes.push(publicacao);
-                }
-            }
-            Aviso::DeixouDePublicar { de, publicacao } => {
-                if let Some(person) = people.iter_mut().find(|p| p.id == de) {
-                    person.publicacoes.retain(|p| p.id != publicacao);
-                }
-                listener.screen_ended(de);
             }
             Aviso::PodeFalar => {
                 speak_by = None;
