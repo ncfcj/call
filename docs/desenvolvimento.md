@@ -263,6 +263,8 @@ ouvido: as duas janelas usam o mesmo microfone.
 | `GET /users/@me/guilds` | Bearer | Servidores do usuário |
 | `GET /users/@me/sounds`, `PUT/DELETE /users/@me/sounds/{join\|leave}` | Bearer | Os seus sons de entrada e saída: lê, troca (corpo: PCM de 16 bits, mono, 24 kHz, até 3 s) e volta ao padrão. 10 trocas por hora |
 | `GET /user-sounds/{id}` | Bearer | O PCM de um som, só para quem tem um servidor em comum com o dono |
+| `GET/POST /guilds/{id}/sounds`, `GET/PATCH/DELETE /guilds/{id}/sounds/{som}` | Bearer | O quadro de áudios: lista, adiciona (`?name=`; corpo: PCM de 16 bits, mono, 24 kHz, até 5 s; 24 por servidor, 10 por hora), baixa, renomeia e apaga. Qualquer membro adiciona; mudam o som quem o adicionou, o dono e os moderadores autorizados |
+| `POST /guilds/{id}/sounds/{som}/play` | Bearer | Toca o som para todos no canal de voz em que você está (`SOUND_PLAY` no WebSocket). Um a cada 3 s; 403 fora da voz, sem som ou de timeout |
 | `POST /guilds`, `GET/PATCH/DELETE /guilds/{id}` | Bearer | Cria, vê, renomeia e apaga um servidor (mudanças só para o dono) |
 | `GET /guilds/{id}/members`, `DELETE /guilds/{id}/members/@me` | Bearer | Lista os membros e sai do servidor |
 | `POST /invites/{code}` | Bearer | Entra no servidor pelo código de convite |
@@ -274,7 +276,7 @@ ouvido: as duas janelas usam o mesmo microfone.
 | `GET/POST /guilds/{id}/channels`, `PATCH/DELETE /channels/{id}` | Bearer | Canais de texto e voz (mudanças só para o dono) |
 | `GET/POST /channels/{id}/messages` | Bearer | Histórico paginado (`before`, `after`, `limit`) e envio de mensagem |
 | `POST /ws/ticket` | Bearer | Ticket de uso único (30 s) para abrir o WebSocket |
-| `GET /ws?ticket=...` | ticket | WebSocket do chat: `SUBSCRIBE`, `MESSAGE_CREATE`, `TYPING_START`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`, `FRIEND_UPDATE`, `FRIEND_PRESENCE`, `DM_TYPING`, `CALL_RING`, `CALL_ACCEPTED`, `CALL_ENDED` e heartbeat |
+| `GET /ws?ticket=...` | ticket | WebSocket do chat: `SUBSCRIBE`, `MESSAGE_CREATE`, `TYPING_START`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`, `FRIEND_UPDATE`, `FRIEND_PRESENCE`, `DM_TYPING`, `CALL_RING`, `CALL_ACCEPTED`, `CALL_ENDED`, `SOUND_PLAY`, `GUILD_SOUNDS_UPDATE` e heartbeat |
 | `POST /channels/{id}/voice/nexus-token` | Bearer | Token do Nexus para entrar no canal de voz (membros, 5 min, até 10 na sala; 409 cheia) ou na sala da conversa privada (os dois, só com a chamada atendida). 404 sem o Nexus configurado |
 | `GET /nexus/rtc` | token do Nexus | A sinalização da sala: o server repassa o WebSocket ao Nexus, com ping a cada 20 s |
 | `POST /nexus/avisos` | assinatura do Nexus | Entrou e saiu das salas; vira `VOICE_STATE_UPDATE` no WebSocket e encerra a chamada privada que ficou vazia por 20 s |

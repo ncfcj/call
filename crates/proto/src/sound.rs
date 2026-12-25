@@ -103,10 +103,10 @@ pub fn samples(pcm: &[u8]) -> impl Iterator<Item = i16> + '_ {
     pcm.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b))
 }
 
-/// Um som aceito: de 50 ms a [`MAX_SECS`], um número par de bytes e não todo em silêncio.
-pub fn check_pcm(pcm: &[u8]) -> Result<(), &'static str> {
-    if pcm.len() > MAX_BYTES {
-        return Err("o som passa de 3 segundos");
+/// Um som aceito: de 50 ms a `max_bytes`, um número par de bytes e não todo em silêncio.
+pub fn check_pcm(pcm: &[u8], max_bytes: usize) -> Result<(), &'static str> {
+    if pcm.len() > max_bytes {
+        return Err("o som é longo demais");
     }
     if pcm.len() < MIN_BYTES || !pcm.len().is_multiple_of(2) {
         return Err("o som é curto demais ou está estragado");
@@ -140,6 +140,7 @@ mod tests {
     #[test]
     fn only_short_audible_pcm_passes() {
         assert_eq!(MAX_BYTES, 144_000);
+        let check_pcm = |pcm: &[u8]| super::check_pcm(pcm, MAX_BYTES);
         assert!(check_pcm(&tone(MAX_BYTES / 2, 5000)).is_ok(), "3 s");
         assert!(check_pcm(&tone(MAX_BYTES / 2 + 1, 5000)).is_err(), "passa de 3 s");
         assert!(check_pcm(&tone(100, 5000)).is_err(), "curto demais");

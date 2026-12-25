@@ -45,11 +45,12 @@ pub struct GuildRow {
     pub mods_can_timeout: bool,
     pub mods_can_remove_from_voice: bool,
     pub mods_can_restrict_channels: bool,
+    pub mods_can_manage_sounds: bool,
 }
 
 /// As colunas de [`GuildRow`], para os `SELECT` e `RETURNING`.
 const GUILD_COLUMNS: &str = "id, name, owner_id, mods_can_kick, mods_can_timeout, \
-     mods_can_remove_from_voice, mods_can_restrict_channels";
+     mods_can_remove_from_voice, mods_can_restrict_channels, mods_can_manage_sounds";
 
 impl From<GuildRow> for Guild {
     fn from(row: GuildRow) -> Self {
@@ -63,6 +64,7 @@ impl From<GuildRow> for Guild {
                 timeout: row.mods_can_timeout,
                 remove_from_voice: row.mods_can_remove_from_voice,
                 restrict_channels: row.mods_can_restrict_channels,
+                manage_sounds: row.mods_can_manage_sounds,
             },
         }
     }
@@ -299,7 +301,8 @@ pub async fn update_moderation(
            mods_can_kick = COALESCE($2, mods_can_kick),
            mods_can_timeout = COALESCE($3, mods_can_timeout),
            mods_can_remove_from_voice = COALESCE($4, mods_can_remove_from_voice),
-           mods_can_restrict_channels = COALESCE($5, mods_can_restrict_channels)
+           mods_can_restrict_channels = COALESCE($5, mods_can_restrict_channels),
+           mods_can_manage_sounds = COALESCE($6, mods_can_manage_sounds)
          WHERE id = $1
          RETURNING {GUILD_COLUMNS}"
     ))
@@ -308,6 +311,7 @@ pub async fn update_moderation(
     .bind(req.timeout)
     .bind(req.remove_from_voice)
     .bind(req.restrict_channels)
+    .bind(req.manage_sounds)
     .fetch_one(&state.db)
     .await?;
     Ok(Json(guild_updated(&state, row)))
@@ -696,6 +700,7 @@ mod tests {
             mods_can_timeout: false,
             mods_can_remove_from_voice: false,
             mods_can_restrict_channels: true,
+            mods_can_manage_sounds: false,
         };
         let guild = Guild::from(row);
         assert_eq!(guild.id, GuildId(Uuid::from_u128(1)));

@@ -8,6 +8,7 @@ mod guilds;
 mod health;
 pub(crate) mod messages;
 mod reads;
+mod soundboard;
 pub(crate) mod sounds;
 pub(crate) mod users;
 pub(crate) mod voice;
@@ -85,6 +86,17 @@ pub fn router(state: AppState) -> Router {
             put(guilds::set_timeout).delete(guilds::clear_timeout),
         )
         .route("/guilds/{id}/moderation", patch(guilds::update_moderation))
+        .route(
+            "/guilds/{id}/sounds",
+            post(soundboard::add)
+                .layer(DefaultBodyLimit::max(proto::soundboard::MAX_BYTES))
+                .get(soundboard::list),
+        )
+        .route(
+            "/guilds/{id}/sounds/{sound}",
+            get(soundboard::get).patch(soundboard::rename).delete(soundboard::remove),
+        )
+        .route("/guilds/{id}/sounds/{sound}/play", post(soundboard::play))
         .route("/guilds/{id}/owner", put(guilds::transfer))
         .route("/guilds/{id}/invites", get(guilds::list_invites).post(guilds::create_invite))
         .route("/guilds/{id}/invites/{code}", delete(guilds::revoke_invite))

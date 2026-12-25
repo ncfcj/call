@@ -1,6 +1,6 @@
 # Quadro de áudios: sons do servidor tocados para todos na chamada
 
-Status: needs-triage
+Status: ready-for-agent
 Prioridade: média (20) [palpite] — pedido do Nilton em 24/12/2026; antes era baixa
 Depende de: nada. A governança, os sons de entrada e saída e o Nexus, que ela usa, já estão no ar.
 
@@ -243,7 +243,8 @@ sem mudo e sem ensurdecer [1].
 
 ## Etapas
 
-1. **Servidor:** `proto`, migração, rotas, regras, eventos e testes. Pode ir ao ar sozinha.
+1. **Servidor (feita em 24/12/2026):** `proto`, migração, rotas, regras, eventos e testes. Pode ir ao
+   ar sozinha.
 2. **App, tocar:** o painel, a cópia local, a mistura, o volume e o nome de quem tocou.
 3. **App, gerenciar:** a seção em Configurações > Servidor e o interruptor dos moderadores.
 

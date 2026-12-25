@@ -327,7 +327,7 @@ async fn new_members_are_plain_members_and_switches_start_off(db: PgPool) {
     let (guild, [ana, ..], [ana_id, bia_id, _]) = guild_with_members(&app).await;
     assert_eq!(
         guild["moderation"],
-        json!({"kick": false, "timeout": false, "remove_from_voice": false, "restrict_channels": false})
+        json!({"kick": false, "timeout": false, "remove_from_voice": false, "restrict_channels": false, "manage_sounds": false})
     );
     assert_eq!(role_of(&app, &ana, &guild, &bia_id).await, "member");
     assert_eq!(role_of(&app, &ana, &guild, &ana_id).await, "member", "o dono é o owner_id");
@@ -405,7 +405,7 @@ async fn only_the_owner_changes_the_moderator_switches(db: PgPool) {
     let r = send(&app, &ana, "PATCH", &uri, Some(json!({"kick": true, "restrict_channels": true})))
         .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.body);
-    let on = json!({"kick": true, "timeout": false, "remove_from_voice": false, "restrict_channels": true});
+    let on = json!({"kick": true, "timeout": false, "remove_from_voice": false, "restrict_channels": true, "manage_sounds": false});
     assert_eq!(r.body["moderation"], on);
     // Só o que veio no corpo muda.
     let r = send(&app, &ana, "PATCH", &uri, Some(json!({"timeout": true}))).await;

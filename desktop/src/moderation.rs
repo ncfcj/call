@@ -169,8 +169,13 @@ mod tests {
         assert!(!name_matches("Ana Clara", "bia"));
     }
 
-    const ALL: Moderation =
-        Moderation { kick: true, timeout: true, remove_from_voice: true, restrict_channels: true };
+    const ALL: Moderation = Moderation {
+        kick: true,
+        timeout: true,
+        remove_from_voice: true,
+        restrict_channels: true,
+        manage_sounds: true,
+    };
 
     fn now() -> DateTime<Utc> {
         DateTime::from_timestamp(1_780_000_000, 0).unwrap()

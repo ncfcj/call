@@ -214,6 +214,11 @@ impl VoiceStates {
         Some(inner.state(user, seat.guild, Some(seat.channel)))
     }
 
+    /// `user` está sem som (deaf)?
+    pub fn deafened(&self, user: UserId) -> bool {
+        self.inner.lock().unwrap().flags.get(&user).is_some_and(|flags| flags.deafened)
+    }
+
     /// Todos que estão na voz em `guild`.
     pub fn guild(&self, guild: GuildId) -> Vec<VoiceState> {
         let inner = self.inner.lock().unwrap();

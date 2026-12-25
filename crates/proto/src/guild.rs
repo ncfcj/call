@@ -28,6 +28,9 @@ pub struct Moderation {
     pub timeout: bool,
     pub remove_from_voice: bool,
     pub restrict_channels: bool,
+    /// Renomear e apagar os sons dos outros no quadro de áudios. Ausente num servidor antigo: não.
+    #[serde(default)]
+    pub manage_sounds: bool,
 }
 
 /// `PATCH /guilds/{id}/moderation`: só os interruptores enviados mudam.
@@ -41,6 +44,8 @@ pub struct UpdateModerationRequest {
     pub remove_from_voice: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restrict_channels: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manage_sounds: Option<bool>,
 }
 
 /// Cargo de um membro. O dono não é um cargo: é o `owner_id` do servidor.
@@ -480,5 +485,13 @@ mod tests {
         assert!(validate_guild_name(&"a".repeat(101)).is_err());
         assert!(validate_channel_name("geral").is_ok());
         assert!(validate_channel_name("").is_err());
+    }
+
+    #[test]
+    fn a_server_without_the_soundboard_switch_reads_as_off() {
+        let old =
+            r#"{"kick":true,"timeout":false,"remove_from_voice":false,"restrict_channels":false}"#;
+        let read: Moderation = serde_json::from_str(old).unwrap();
+        assert!(read.kick && !read.manage_sounds);
     }
 }

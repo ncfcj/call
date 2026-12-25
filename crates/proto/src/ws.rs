@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 
 use crate::{
     CallEndReason, ChannelId, ErrorCode, FlashId, Guild, GuildId, Member, Message, MessageId,
-    Relationship, Role, User, UserId, VoiceState,
+    Relationship, Role, SoundId, User, UserId, VoiceState,
 };
 
 /// Resposta de `POST /ws/ticket`.
@@ -153,6 +153,18 @@ pub enum ServerEvent {
     /// o clarão. Clients antigos ignoram.
     Flashbang {
         id: FlashId,
+    },
+    /// Alguém tocou um som do quadro de áudios: quem está em `channel_id` toca a sua cópia. Clients
+    /// antigos ignoram.
+    SoundPlay {
+        guild_id: GuildId,
+        channel_id: ChannelId,
+        sound_id: SoundId,
+        user_id: UserId,
+    },
+    /// O quadro de áudios do servidor mudou: peça a lista de novo. Clients antigos ignoram.
+    GuildSoundsUpdate {
+        guild_id: GuildId,
     },
     /// Um evento do client foi recusado. A conexão continua aberta.
     Error {
