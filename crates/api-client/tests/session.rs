@@ -1,7 +1,6 @@
 //! A sessão do `ApiClient` contra uma API falsa local: o access token fica guardado depois do
 //! login, um 401 faz um refresh e repete a chamada uma vez, e um refresh recusado encerra a
-//! sessão. Só no alvo nativo (a API falsa usa axum e tokio).
-#![cfg(not(target_arch = "wasm32"))]
+//! sessão.
 
 use std::{
     net::SocketAddr,

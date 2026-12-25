@@ -21,8 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Rust sem build (build-mode none); actions analisa os próprios workflows. O JS saiu com o
-        # SDK do LiveKit (web/vendor), e o CodeQL falha quando não acha nenhum arquivo da linguagem.
+        # Rust sem build (build-mode none); actions analisa os próprios workflows.
         language: [rust, actions]
     steps:
       - uses: actions/checkout@v7
@@ -31,9 +30,6 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-and-quality
-          config: |
-            paths-ignore:
-              - web/dist
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}

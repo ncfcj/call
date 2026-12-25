@@ -4,7 +4,10 @@ Nov 20, 2026 · @Nilton
 
 > **Atualização (12/2026):** a voz saiu do LiveKit. Voz, tela e câmera passam pelo Nexus, o nosso
 > SFU (`ncfcj/nexus`), só no app desktop; o navegador ficou sem voz. O que segue sobre o LiveKit é
-> o plano original, guardado como histórico. O estado atual está em `docs/architecture/09-voz.md`.
+> o plano original, guardado como histórico.
+> **25/12/2026:** a versão web (Leptos, no navegador) saiu do projeto. Ficam os apps do Windows e do
+> Android. Se ela voltar um dia, será refeita do zero.
+> O estado atual está em `docs/architecture/09-voz.md`.
 
 ## Resumo e premissas
 

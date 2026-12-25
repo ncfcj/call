@@ -105,6 +105,15 @@ class UpdaterTest {
         withTimeout(10_000) { updater.state.first { it is T } as T }
     }
 
+    /** A tarefa anterior ainda pode estar terminando, e aí o `Updater` ignora o pedido. */
+    private fun install() {
+        val found = until<Update.Available>()
+        while (updater.state.value === found) {
+            updater.install(found.release)
+            Thread.sleep(5)
+        }
+    }
+
     @Test
     fun `ao abrir procura, e de novo so depois de seis horas`() {
         releases.publish(5)
@@ -148,14 +157,14 @@ class UpdaterTest {
     fun `atualizar baixa o APK e o entrega ao Android`() {
         releases.publish(6, apk = "a versão nova")
         updater.check()
-        updater.install(until<Update.Available>().release)
+        install()
         until<Update.Installing>()
         while (installer.installed.isEmpty()) Thread.sleep(5)
         assertEquals(listOf("a versão nova"), installer.installed)
 
         installer.done(Outcome.Cancelled)
         assertNull(until<Update.Available>().problem)
-        updater.install(until<Update.Available>().release)
+        install()
         until<Update.Installing>()
         while (installer.installed.size < 2) Thread.sleep(5)
         installer.done(Outcome.Failed("sem espaço"))
@@ -166,7 +175,7 @@ class UpdaterTest {
     fun `um APK diferente do publicado nao chega ao Android`() {
         releases.publish(6, sha256 = "00")
         updater.check()
-        updater.install(until<Update.Available>().release)
+        install()
         runBlocking {
             withTimeout(10_000) {
                 updater.state.first { (it as? Update.Available)?.problem != null }
@@ -181,18 +190,20 @@ class UpdaterTest {
         installer.allowed = false
         releases.publish(6)
         updater.check()
-        updater.install(until<Update.Available>().release)
+        install()
         until<Update.NeedsPermission>()
         updater.askPermission()
         assertEquals(1, installer.asked)
         updater.front()
         until<Update.NeedsPermission>()
         updater.dismiss()
-        updater.install(until<Update.Available>().release)
+        install()
 
         installer.allowed = true
         updater.front()
         until<Update.Installing>()
+        // A pasta some com o fim do teste, e o APK ainda pode estar sendo lido.
+        while (installer.installed.isEmpty()) Thread.sleep(5)
     }
 
     @Test

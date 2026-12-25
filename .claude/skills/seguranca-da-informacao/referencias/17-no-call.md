@@ -38,7 +38,7 @@ Mexeu num destes arquivos? A linha é o que o seu teste tem que continuar provan
 | `server/src/limit.rs` | Ritmo por IP (IPv6 por /64) e por usuário; IP do proxy só quando configurado |
 | `server/src/trace.rs` | O log leva o **padrão** da rota, nunca a URL com ids |
 | `server/src/config.rs` | Recusa subir mal configurado: segredo curto, valor inválido |
-| `server/src/routes/web.rs` | CSP por hash, `nosniff`, `no-referrer` |
+| `server/src/routes/mod.rs` | `refuse_browsers`: pedido com `Origin` (de um site, pelo navegador) recebe 403 |
 | `server/src/routes/sounds.rs` | Arquivo de usuário sai com `attachment`, `nosniff` e `sandbox` |
 | avisos entre serviços | HMAC sobre o corpo |
 | `desktop/src/update.rs` | Assinatura minisign conferida **antes** de instalar |

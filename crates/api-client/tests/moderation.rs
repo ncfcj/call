@@ -1,6 +1,5 @@
 //! As rotas de moderação do `ApiClient` contra uma API falsa local: cada método vai no verbo, no
-//! caminho e com o corpo que o servidor espera. Só no alvo nativo (a API falsa usa axum e tokio).
-#![cfg(not(target_arch = "wasm32"))]
+//! caminho e com o corpo que o servidor espera.
 
 use std::sync::{Arc, Mutex};
 

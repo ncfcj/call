@@ -5,12 +5,6 @@
 !crates
 !migrations
 !server
-!web/Cargo.toml
-!web/src
-!web/Trunk.toml
-!web/index.html
-!web/style.css
-!web/vendor
 # O desktop é membro do workspace: sem o manifesto (e um alvo), o cargo nem carrega o workspace.
 !desktop/Cargo.toml
 !desktop/build.rs

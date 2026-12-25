@@ -1,10 +1,10 @@
-﻿# Parceiro de conversa para testar o client no navegador.
+﻿# Parceiro de conversa para testar o chat do app.
 #
 # Cria um usuário "robo", entra no seu servidor pelo código de convite e conversa pelo
 # WebSocket: aparece online, digita, manda uma mensagem e responde cada mensagem sua com um eco.
-# Assim dá para testar o chat em tempo real com um navegador só.
+# Assim dá para testar o chat em tempo real com um app só.
 #
-# Uso (com a API e o client rodando, e você logado no navegador):
+# Uso (com a API e o app rodando, e você logado):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-client.ps1 -Convite <código>
 #
 # O código aparece na barra de canais, abaixo do nome do servidor. O robô fica 3 minutos

@@ -1,5 +1,5 @@
 //! Loop do WebSocket como uma `Subscription` do iced: conecta, mantém o heartbeat e reconecta
-//! com backoff exponencial, como o `web/src/gateway.rs`.
+//! com backoff exponencial.
 //!
 //! Tudo roda numa tarefa só: quando a subscription sai da tela (logout), o iced a derruba e o
 //! socket fecha junto.

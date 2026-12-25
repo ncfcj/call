@@ -1,12 +1,11 @@
 # WebSocket do chat
 
-Implementado no servidor na Fase 1. O client ainda não usa. O código está em `server/src/ws/`, e
+Implementado no servidor na Fase 1. O código está em `server/src/ws/`, e
 o contrato, em `crates/proto/src/ws.rs`.
 
 ## Conexão
 
-O navegador não manda `Authorization` no upgrade do WebSocket, e um JWT na URL vazaria para os
-logs. Por isso o client troca o access token por um **ticket de uso único, válido por 30 s**.
+Um JWT na URL do WebSocket vazaria para os logs. Por isso o client troca o access token por um **ticket de uso único, válido por 30 s**.
 
 ```mermaid
 sequenceDiagram
@@ -31,8 +30,8 @@ sequenceDiagram
 ```
 
 - **Ticket:** `GET /ws` sem ticket válido responde 401, e um ticket já usado também.
-- **Origin:** um `Origin` fora de `WEB_ORIGIN` responde 403, porque CORS não protege
-  WebSocket. Um client fora do navegador não manda `Origin` e passa só pelo ticket.
+- **Origin:** um pedido com `Origin` responde 403, em toda a API. Só o navegador manda esse header, em
+  nome de um site; os apps não mandam e passam só pelo ticket.
 - **Tamanho:** uma mensagem acima de 64 KB derruba a conexão.
 - **Heartbeat:** sem nenhuma mensagem do client por 60 s (duas vezes o intervalo), o servidor
   fecha a conexão.
@@ -102,7 +101,6 @@ classDiagram
     class AppState {
         +Arc~Tickets~ tickets
         +Arc~Hub~ hub
-        +Arc~Vec~HeaderValue~~ web_origins
     }
     class routes_messages {
         <<handlers>>

@@ -1,13 +1,13 @@
-﻿# Teste da origem das chamadas: a API só atende o app web (as origens do WEB_ORIGIN) e clients
-# fora do navegador, como o app desktop, que não mandam o header Origin.
+﻿# Teste da origem das chamadas: a API só atende os apps, que não mandam o header Origin. Um site aberto
+# no navegador manda, e é recusado.
 #
 # Cada passo imprime OK ou FALHOU.
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-origem.ps1
-#   powershell -ExecutionPolicy Bypass -File scripts\teste-origem.ps1 -Api http://127.0.0.1:3000 -Web http://localhost:8080
+#   powershell -ExecutionPolicy Bypass -File scripts\teste-origem.ps1 -Api http://127.0.0.1:3000
 
-param([string]$Api = "http://127.0.0.1:3000", [string]$Web = "http://localhost:8080")
+param([string]$Api = "http://127.0.0.1:3000")
 
 $ErrorActionPreference = "Stop"
 . "$PSScriptRoot\comum.ps1"
@@ -27,16 +27,14 @@ function Get-Status([string]$Origin) {
     return $status
 }
 
-Write-Host "API: $Api   (app web: $Web)`n"
+Write-Host "API: $Api`n"
 
 Write-Host "Quem passa"
 $s = Get-Status $null
-Test-Step "sem Origin, como o app desktop ($s)" ($s -lt 400)
-$s = Get-Status $Web
-Test-Step "com a origem do app web ($s)" ($s -lt 400)
+Test-Step "sem Origin, como os apps ($s)" ($s -lt 400)
 
 Write-Host "`nQuem não passa"
-foreach ($o in @("https://site-malicioso.example", "null", "http://localhost:9999")) {
+foreach ($o in @("https://site-malicioso.example", "null", "http://localhost:8080")) {
     $s = Get-Status $o
     Test-Step "Origin $o recebe 403 ($s)" ($s -eq 403)
 }

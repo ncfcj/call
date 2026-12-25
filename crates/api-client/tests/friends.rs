@@ -1,5 +1,4 @@
 //! As rotas de amizade do `ApiClient` contra uma API falsa local: verbo, caminho e corpo.
-#![cfg(not(target_arch = "wasm32"))]
 
 use std::sync::{Arc, Mutex};
 

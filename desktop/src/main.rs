@@ -1,4 +1,4 @@
-//! App desktop do Call: a mesma API da web, com UI nativa em iced.
+//! App desktop do Call: a UI nativa em iced sobre a API do call-server.
 
 // Sem a janela do console no build de release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
