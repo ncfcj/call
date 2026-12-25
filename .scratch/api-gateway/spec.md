@@ -23,15 +23,15 @@ O gateway só compensa pelo que acrescentar a isto:
   configurável por nós. Na VM (`deploy/`), o Caddy faz o TLS e o proxy reverso, sem limites.
 - **Limites no servidor** (`server/src/limit.rs`):
   - por IP, no login, no cadastro e no refresh;
-  - por usuário, no ticket do WebSocket, nas mensagens, no token de voz, nos eventos do WebSocket
-    e nos pedidos de amizade.
+  - por usuário, no ticket do WebSocket, nas mensagens, no token de voz, nos eventos do WebSocket,
+    nos pedidos de amizade e na criação de servidores, canais e convites.
   - Ficam em memória: valem por instância e somem num restart (é o `shortcut` anotado no arquivo).
 - **Origem:** CORS só para o `WEB_ORIGIN`, e 403 para um `Origin` de fora, também no WebSocket.
   Isso barra outro site no navegador, mas não um script, que manda o `Origin` que quiser.
 - **Contas:**
   - Argon2 nas senhas;
   - access token curto e refresh em cookie;
-  - código de convite para criar conta (`SIGNUP_CODE`);
+  - cadastro aberto, sem código de convite desde 25/12/2026;
   - login com tempo igual para nome existente e inexistente.
 - **Corpo das requisições:** validação por rota, mais o limite padrão do axum para JSON.
 - **Voz:** vai direto ao LiveKit Cloud, fora do caminho da API. Um gateway não a protegeria.
@@ -90,7 +90,7 @@ A e B não se excluem: o reforço no servidor vale com ou sem um proxy na frente
 4. **Se B ficar na frente**, um teste com o domínio próprio, para medir a latência e o WebSocket
    pelo proxy.
 5. **Escrever o ADR** com a decisão, as medidas e o gatilho para rever. Exemplos de gatilho:
-   - abrir o cadastro sem convite;
+   - abrir o cadastro sem convite (aconteceu em 25/12/2026);
    - passar de N usuários;
    - a segunda instância do servidor;
    - um incidente.

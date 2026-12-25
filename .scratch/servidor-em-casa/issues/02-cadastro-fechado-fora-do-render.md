@@ -26,6 +26,12 @@ existe: esquecer o `SIGNUP_CODE` no `call.env` abre o cadastro para qualquer um 
 
 ## Comments
 
+### Desfeito em 25/12/2026
+
+- O Nilton pediu o cadastro aberto: o `SIGNUP_CODE` saiu do servidor, dos apps e do deploy, e o
+  script de teste desta issue saiu junto. O que segura o abuso é o limite de cadastros por IP
+  (`server/src/limit.rs`).
+
 ### Feito
 
 - `Config::from_vars` exige o `SIGNUP_CODE` quando alguma origem do `WEB_ORIGIN` é `https://`. O

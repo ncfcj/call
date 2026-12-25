@@ -88,6 +88,39 @@ async fn logged_in_routes_are_limited_per_user(db: PgPool) {
 }
 
 #[sqlx::test(migrations = "../migrations")]
+async fn creating_guilds_channels_and_invites_is_limited_per_user(db: PgPool) {
+    let app = app(db);
+    let ana = token(&app, "ana").await;
+    let bia = token(&app, "bia").await;
+    let create = async |uri: &str, body: &Value, who: &str| {
+        call(&app, "POST", uri, Some(body.clone()), Some(who), None).await
+    };
+
+    let guild = json!({"name": "Amigos"});
+    let mut last = String::new();
+    for _ in 0..10 {
+        let r = create("/guilds", &guild, &ana).await;
+        assert_eq!(r.status, StatusCode::CREATED);
+        last = r.body["id"].as_str().unwrap().to_owned();
+    }
+    assert_eq!(create("/guilds", &guild, &ana).await.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(create("/guilds", &guild, &bia).await.status, StatusCode::CREATED, "outra pessoa");
+
+    let cases = [
+        ("channels", 30, json!({"name": "geral", "kind": "text"})),
+        ("invites", 10, json!({"expires_in": "1h"})),
+    ];
+    for (what, burst, body) in cases {
+        let uri = format!("/guilds/{last}/{what}");
+        for _ in 0..burst {
+            assert_eq!(create(&uri, &body, &ana).await.status, StatusCode::CREATED, "{what}");
+        }
+        let refused = create(&uri, &body, &ana).await;
+        assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS, "{what}");
+    }
+}
+
+#[sqlx::test(migrations = "../migrations")]
 async fn framework_errors_use_the_api_format(db: PgPool) {
     let app = app(db);
     let token = token(&app, "ana").await;

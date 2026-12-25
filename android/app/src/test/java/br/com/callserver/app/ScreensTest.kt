@@ -124,7 +124,7 @@ class ScreensTest {
     }
 
     @Test
-    fun `cadastrar pede os cinco campos`() {
+    fun `cadastrar pede os quatro campos`() {
         app.stageNow = Stage.ENTRANCE
         start()
         tap("Criar conta")
@@ -132,10 +132,9 @@ class ScreensTest {
         field("Nome de usuário").performTextInput("nilo.x")
         field("Nome de exibição").performTextInput("Nilo")
         field("Senha").performTextInput("segredo123")
-        field("Código de convite").performTextInput("abc")
         ui.onAllNodesWithText("Criar conta")[1].performClick()
         ui.waitForIdle()
-        assertEquals(listOf("cadastrar nilo nilo.x Nilo segredo123 abc"), app.did)
+        assertEquals(listOf("cadastrar nilo nilo.x Nilo segredo123"), app.did)
     }
 
     @Test

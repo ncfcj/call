@@ -92,6 +92,7 @@ pub async fn create(
     Json(req): Json<CreateGuildRequest>,
 ) -> AppResult<(StatusCode, Json<Guild>)> {
     let name = clean_name(&req.name)?;
+    state.limits.guild_create.check(user)?;
     let id = GuildId(Uuid::now_v7());
 
     let mut tx = state.db.begin().await?;
@@ -542,6 +543,7 @@ pub async fn create_invite(
     guild_member(&state.db, id, user).await?.require_inviter()?;
     validate_max_uses(req.max_uses).map_err(AppError::Validation)?;
     let note = clean_invite_note(req.note.as_deref()).map_err(AppError::Validation)?;
+    state.limits.invite_create.check(user)?;
     // Já validado: no máximo 100.
     let max_uses = req.max_uses.map(|n| i32::try_from(n).unwrap_or(i32::MAX));
     for _ in 0..3 {

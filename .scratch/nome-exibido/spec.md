@@ -18,7 +18,7 @@ Cada conta tem três nomes, com papéis separados:
 
 O que muda com esta spec:
 
-- **Cadastro:** pede só o login, o `@`, a senha e o convite. O campo "Nome de exibição" sai.
+- **Cadastro:** pede só o login, o `@` e a senha. O campo "Nome de exibição" sai.
 - **Primeiro acesso:** a conta nova nasce com o nome exibido igual ao `@`.
 - **Configurações → Conta:** um campo "Nome exibido" que a pessoa troca quando quiser.
 

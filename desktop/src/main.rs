@@ -161,7 +161,6 @@ struct Form {
     username: String,
     display_name: String,
     password: String,
-    invite_code: String,
 }
 
 struct Auth {
@@ -196,7 +195,6 @@ enum Message {
     Username(String),
     DisplayName(String),
     Password(String),
-    InviteCode(String),
     Submit,
     /// Tab (`false`) ou Shift+Tab (`true`) na tela de entrada: o iced não move o foco sozinho.
     Tab(bool),
@@ -626,7 +624,6 @@ fn edit_auth(api: &ApiClient, auth: &mut Auth, message: Message) -> Task<Message
         Message::Username(v) => form.username = v,
         Message::DisplayName(v) => form.display_name = v,
         Message::Password(v) => form.password = v,
-        Message::InviteCode(v) => form.invite_code = v,
         Message::Submit if !auth.busy => {
             auth.busy = true;
             auth.error = None;
@@ -637,13 +634,11 @@ fn edit_auth(api: &ApiClient, auth: &mut Auth, message: Message) -> Task<Message
                 let req = LoginRequest { login, password };
                 return Task::perform(async move { api.login(&req).await }, authed);
             }
-            let invite = form.invite_code.trim();
             let req = RegisterRequest {
                 login,
                 username: form.username.trim().to_owned(),
                 display_name: form.display_name.trim().to_owned(),
                 password,
-                invite_code: (!invite.is_empty()).then(|| invite.to_owned()),
             };
             return Task::perform(async move { api.register(&req).await }, authed);
         }
@@ -916,10 +911,6 @@ fn auth_view(auth: &Auth) -> Element<'_, Message> {
             .push(field("Nome de exibição", &form.display_name, Message::DisplayName));
     }
     fields = fields.push(field("Senha", &form.password, Message::Password).secure(true));
-    if register {
-        let label = "Código de convite (se o Call pedir)";
-        fields = fields.push(field(label, &form.invite_code, Message::InviteCode));
-    }
     let submit = match (auth.busy, register) {
         (true, _) => "Aguarde...",
         (false, false) => "Entrar",

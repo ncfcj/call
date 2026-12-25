@@ -133,8 +133,7 @@ class FakeApp : CallAppInterface {
         username: String,
         displayName: String,
         password: String,
-        invite: String,
-    ) = note("cadastrar $login $username $displayName $password $invite")
+    ) = note("cadastrar $login $username $displayName $password")
 }
 
 fun testVault(file: File = File.createTempFile("sessao", "")) =

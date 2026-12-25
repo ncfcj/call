@@ -21,8 +21,6 @@ pub struct Config {
     pub message_ttl_days: u32,
     /// Header em que o proxy da hospedagem escreve o IP do client.
     pub client_ip_header: Option<HeaderName>,
-    /// Código exigido para criar conta. Sem ele, o cadastro é aberto.
-    pub signup_code: Option<String>,
     /// Os logins dos administradores do Call, já normalizados. Vazia, ninguém é.
     pub admin_logins: Vec<String>,
 }
@@ -89,21 +87,6 @@ impl Config {
             })
             .transpose()?;
 
-        // O endereço público do servidor. O Render define o dele.
-        let public_url = var("WEB_ORIGIN").or_else(|| var("RENDER_EXTERNAL_URL"));
-        let signup_code = var("SIGNUP_CODE");
-        match &signup_code {
-            Some(code) if code.trim().len() < 16 => {
-                bail!("SIGNUP_CODE precisa ter pelo menos 16 caracteres")
-            }
-            // Na internet (endereço https, no Render ou fora dele), esquecer a variável não pode
-            // abrir o cadastro.
-            None if public_url.is_some_and(|url| url.contains("https://")) => {
-                bail!("defina SIGNUP_CODE")
-            }
-            _ => {}
-        }
-
         let admin_logins = var("ADMIN_LOGIN")
             .unwrap_or_default()
             .split(',')
@@ -119,7 +102,6 @@ impl Config {
             nexus,
             message_ttl_days,
             client_ip_header,
-            signup_code: signup_code.map(|code| code.trim().to_owned()),
             admin_logins,
         })
     }
@@ -172,15 +154,6 @@ mod tests {
             ("BIND_ADDR", "localhost", "BIND_ADDR inválido"),
             ("BIND_ADDR", " , ", "pelo menos um endereço"),
             ("CLIENT_IP_HEADER", "com espaço", "CLIENT_IP_HEADER inválido"),
-            ("SIGNUP_CODE", "", "16 caracteres"),
-            ("SIGNUP_CODE", "quinze-letras-1", "16 caracteres"),
-            ("RENDER_EXTERNAL_URL", "https://x.onrender.com", "defina SIGNUP_CODE"),
-            // Fora do Render (o PC de casa, uma VM), o endereço https também exige o código.
-            (
-                "WEB_ORIGIN",
-                "http://localhost:8080, https://call.exemplo.com.br",
-                "defina SIGNUP_CODE",
-            ),
             ("JWT_SECRET", "curto", "32 caracteres"),
             ("COOKIE_SECURE", "sim", "true ou false"),
             ("MESSAGE_TTL_DAYS", "0", "entre 1 e 36500"),
@@ -254,19 +227,13 @@ mod tests {
     }
 
     #[test]
-    fn a_published_server_starts_with_the_signup_code() {
+    fn client_ip_header_is_off_by_default_and_normalized() {
         let mut v = base();
         let c = load(&v).unwrap();
-        assert_eq!((c.client_ip_header, c.signup_code), (None, None));
-        v.insert("SIGNUP_CODE", " codigo-com-16-ab\n".into());
-        v.insert("RENDER_EXTERNAL_URL", "https://x.onrender.com".into());
+        assert!(c.client_ip_header.is_none());
         v.insert("CLIENT_IP_HEADER", "CF-Connecting-IP".into());
         let c = load(&v).unwrap();
         assert_eq!(c.client_ip_header.unwrap(), "cf-connecting-ip");
-        assert_eq!(c.signup_code.as_deref(), Some("codigo-com-16-ab"));
-        v.remove("SIGNUP_CODE");
-        v.insert("WEB_ORIGIN", "http://localhost:3000".into());
-        assert!(load(&v).is_ok(), "WEB_ORIGIN ganha, e sem https o cadastro pode ser aberto");
     }
 
     #[test]

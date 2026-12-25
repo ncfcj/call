@@ -135,11 +135,7 @@ impl Device {
         let device = Self::new(server);
         let login = format!("login_{name}");
         let shown = name.to_uppercase();
-        device
-            .app
-            .register(login, name.into(), shown, PASSWORD.clone(), String::new())
-            .await
-            .unwrap();
+        device.app.register(login, name.into(), shown, PASSWORD.clone()).await.unwrap();
         device.online().await;
         device
     }
@@ -230,23 +226,6 @@ async fn an_account_opens_survives_closing_the_app_and_ends_on_logout(db: PgPool
     assert!(ana.notices().is_empty(), "sair não é a sessão acabar");
     ana.app.login("login_ana".into(), PASSWORD.clone()).await.unwrap();
     ana.online().await;
-}
-
-#[sqlx::test(migrator = "MIGRATIONS")]
-async fn the_signup_code_reaches_the_server(db: PgPool) {
-    let server = Server::with(db, "127.0.0.1:0".parse().unwrap(), |s| {
-        s.signup_code = Some("entra".into());
-    })
-    .await;
-    let ana = Device::new(&server);
-    let register = |code: &str| {
-        let (login, name) = ("login_ana".into(), "Ana".into());
-        ana.app.register(login, "ana".into(), name, PASSWORD.clone(), code.into())
-    };
-    let err = register("").await.unwrap_err();
-    assert_eq!(text(&err), "código de convite inválido");
-    register(" entra ").await.unwrap();
-    assert_eq!(ana.app.stage(), Stage::Home);
 }
 
 /// O servidor recusa a sessão no meio do uso, e não só ao conectar.
