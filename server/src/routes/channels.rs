@@ -207,12 +207,12 @@ pub async fn delete(
 ) -> AppResult<StatusCode> {
     channel_member(&state.db, channel, user).await?.guild.require_owner()?;
     sqlx::query("DELETE FROM channels WHERE id = $1").bind(channel.0).execute(&state.db).await?;
-    // Quem estava na voz do canal apagado sai da lista e da sala do Nexus.
-    let left = state.voice_states.clear_channel(channel);
-    for user in left.iter().map(|v| v.user_id) {
+    // Quem estava na voz do canal apagado sai da lista e da sala do Nexus. A sala do Nexus é a
+    // fonte de quem tirar: a lista visível pode ter perdido o lugar de alguém que ainda ouve lá.
+    for user in state.rooms_presence.users_in(channel) {
         super::voice::remove_from_room(&state, channel, user);
     }
-    super::voice::publish_voice(&state, left);
+    super::voice::publish_voice(&state, state.voice_states.clear_channel(channel));
     Ok(StatusCode::NO_CONTENT)
 }
 

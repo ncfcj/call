@@ -222,6 +222,9 @@ async fn handle(state: &AppState, conn: ConnId, user: UserId, text: &str) -> Opt
                             return Err(AppError::Validation("só canais de voz têm chamada"));
                         }
                         if voice.channel_of(access.guild.guild_id, user) != Some(channel_id) {
+                            // Entrar ou mudar de canal: quem está de timeout não entra na voz (quem
+                            // já está só ajustando o mudo, passa). Senão, o castigo não tira da voz.
+                            access.guild.require_not_timed_out()?;
                             let sounds = crate::routes::sounds::load(&state.db, user).await?;
                             voice.set_sounds(user, sounds);
                         }
