@@ -145,3 +145,11 @@ fn what_is_left_for_later_happens() {
     std::thread::sleep(Duration::from_secs(1));
     assert!(o.app.call().is_none());
 }
+
+#[test]
+fn the_videos_go_through_the_open_call() {
+    let o = open();
+    let camera = o.app.open_video("bia".into(), VideoKind::Camera);
+    assert!(camera.is_some());
+    assert!(Arc::ptr_eq(&o.app.film().unwrap(), &o.session.phone.film));
+}

@@ -266,6 +266,13 @@ async fn my_camera_goes_out_only_while_someone_sees_it() {
     assert!(sent > 20 && keys >= 1, "{sent} quadros, {keys} chave");
     assert!(got.len() > 10 && got.iter().all(|n| *n == 7), "{got:?}");
 
+    // Quem começa a ver no meio precisa de um quadro inteiro.
+    drop(seen_by_bia);
+    shoot(&film, second / 2).await;
+    let seen_by_bia = bia.phone.videos.open("ana".into(), VideoKind::Camera);
+    let (_, keys) = shoot(&film, second * 2).await;
+    assert!(keys >= 1, "ninguém pediu o quadro-chave");
+
     // Uma troca de rede: a câmera volta sozinha na conexão nova.
     ana.enter(&url).await;
     let ((_, keys), got) = tokio::join!(shoot(&film, second * 2), seen(&seen_by_bia, second * 2));

@@ -6,7 +6,7 @@ use std::{
         Mutex, Weak,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use nexus_cliente::{Banda, Cliente, Filmadora};
@@ -63,9 +63,7 @@ impl Film {
     pub fn send(&self, frame: Vec<u8>) {
         let room = lock(&self.room);
         if let Some((out, _)) = room.out.as_ref().filter(|_| room.ready) {
-            // 90 kHz.
-            let time = self.began.elapsed().as_micros() * 9 / 100;
-            out.filmar(frame, u64::try_from(time).unwrap_or(u64::MAX));
+            out.filmar(frame, ticks(self.began.elapsed()));
         }
     }
 
@@ -109,8 +107,23 @@ impl Film {
     }
 }
 
+/// O tempo no relógio do vídeo, de 90 kHz.
+fn ticks(elapsed: Duration) -> u64 {
+    u64::try_from(elapsed.as_micros() * 9 / 100).unwrap_or(u64::MAX)
+}
+
 impl Room {
     fn publish(&mut self) {
         self.out = self.client.upgrade().map(|c| (c.publicar_camera(), c.banda()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_video_clock_runs_at_90_khz() {
+        assert_eq!(ticks(Duration::from_secs(2)), 180_000);
     }
 }
