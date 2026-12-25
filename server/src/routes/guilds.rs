@@ -5,8 +5,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use proto::{
-    ChannelId, ChannelKind, CreateGuildRequest, CreateInviteRequest, Guild, GuildId, Invite, Member,
-    Moderation, Role, ServerEvent, SetRoleRequest, TimeoutDuration, TimeoutRequest,
+    ChannelId, ChannelKind, CreateGuildRequest, CreateInviteRequest, Guild, GuildId, Invite,
+    Member, Moderation, Role, ServerEvent, SetRoleRequest, TimeoutDuration, TimeoutRequest,
     TransferOwnershipRequest, UpdateGuildRequest, UpdateModerationRequest, User, UserId,
     guild::{clean_invite_note, validate_guild_name, validate_max_uses},
 };

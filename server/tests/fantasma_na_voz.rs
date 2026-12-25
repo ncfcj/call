@@ -6,7 +6,10 @@ mod common;
 
 use axum::{Router, http::StatusCode};
 use call_server::{routes, state::AppState};
-use common::{FakeRooms, NEXUS_SEGREDO, NEXUS_URL, WEB_ORIGIN, call, invite_path, notice, register, send_notice};
+use common::{
+    FakeRooms, NEXUS_SEGREDO, NEXUS_URL, WEB_ORIGIN, call, invite_path, notice, register,
+    send_notice,
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -64,13 +67,15 @@ struct Cena {
 async fn ana_bia_na_voz(h: &Harness) -> Cena {
     let (ana_t, _ana) = ids(&register(&h.app, "ana").await);
     let (bia_t, bia) = ids(&register(&h.app, "bia").await);
-    let guild =
-        call(&h.app, "POST", "/guilds", Some(json!({"name": "Clube"})), Some(&ana_t), None)
-            .await
-            .body;
+    let guild = call(&h.app, "POST", "/guilds", Some(json!({"name": "Clube"})), Some(&ana_t), None)
+        .await
+        .body;
     let voice = voice_channel(&h.app, &ana_t, &guild).await;
     let invite = invite_path(&h.app, &ana_t, &guild).await;
-    assert_eq!(call(&h.app, "POST", &invite, None, Some(&bia_t), None).await.status, StatusCode::OK);
+    assert_eq!(
+        call(&h.app, "POST", &invite, None, Some(&bia_t), None).await.status,
+        StatusCode::OK
+    );
     assert_eq!(send_notice(&h.app, &notice("entrou", &voice, &bia, 55)).await, StatusCode::OK);
     Cena { ana_t, bia_t, guild_id: guild["id"].as_str().unwrap().to_owned(), voice, bia }
 }

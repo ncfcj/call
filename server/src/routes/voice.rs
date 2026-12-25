@@ -317,18 +317,19 @@ pub async fn remove_from_guild_rooms(state: &AppState, guild: GuildId, user: Use
     if channels.is_empty() {
         return;
     }
-    let voice: Vec<Uuid> =
-        match sqlx::query_scalar("SELECT id FROM channels WHERE guild_id = $1 AND kind = 'voice'")
-            .bind(guild.0)
-            .fetch_all(&state.db)
-            .await
-        {
-            Ok(ids) => ids,
-            Err(err) => {
-                tracing::warn!(%err, %guild, %user, "não listou os canais de voz para tirar da sala");
-                return;
-            }
-        };
+    let voice: Vec<Uuid> = match sqlx::query_scalar(
+        "SELECT id FROM channels WHERE guild_id = $1 AND kind = 'voice'",
+    )
+    .bind(guild.0)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(ids) => ids,
+        Err(err) => {
+            tracing::warn!(%err, %guild, %user, "não listou os canais de voz para tirar da sala");
+            return;
+        }
+    };
     for channel in channels.into_iter().filter(|c| voice.contains(&c.0)) {
         if let Err(err) = state.rooms.remove(channel, user).await {
             tracing::warn!(error = %err, %channel, %user, "não tirou da sala do Nexus");
