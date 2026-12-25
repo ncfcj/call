@@ -24,7 +24,7 @@ O gateway só compensa pelo que acrescentar a isto:
 - **Limites no servidor** (`server/src/limit.rs`):
   - por IP, no login, no cadastro e no refresh;
   - por usuário, no ticket do WebSocket, nas mensagens, no token de voz, nos eventos do WebSocket,
-    nos pedidos de amizade e na criação de servidores e canais.
+    nos pedidos de amizade e na criação de servidores, canais e convites.
   - Ficam em memória: valem por instância e somem num restart (é o `shortcut` anotado no arquivo).
 - **Origem:** CORS só para o `WEB_ORIGIN`, e 403 para um `Origin` de fora, também no WebSocket.
   Isso barra outro site no navegador, mas não um script, que manda o `Origin` que quiser.
