@@ -224,7 +224,12 @@ async fn only_what_is_on_the_screen_arrives() {
     assert!(seen(&screen, second * 2).await.len() > 10, "depois da troca de rede");
 
     drop((full, screen));
-    assert!(videos.nothing_asked(), "nada à vista, nada a receber");
+    // Um quadro a caminho ainda segura a imagem por um instante.
+    let closed = Instant::now();
+    while !videos.nothing_asked() {
+        assert!(closed.elapsed() < second, "nada à vista, nada a receber");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     films.abort();
 }
 
