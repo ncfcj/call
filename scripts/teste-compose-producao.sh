@@ -28,11 +28,10 @@ limpa() {
 }
 trap limpa EXIT
 
-echo "1. instalar.sh sem os valores preenchidos recusa seguir"
-# </dev/null: fora de um terminal, o instalar.sh não pergunta nada (o teste-instalar.sh testa as perguntas).
-"$wsl/instalar.sh" teste.exemplo.com.br </dev/null >/dev/null 2>&1
+echo "1. instalar.sh --sem-subir cria os arquivos de configuração"
+"$wsl/instalar.sh" teste.exemplo.com.br --sem-subir </dev/null >/dev/null 2>&1
 rc=$?
-confere "sai com código 2" '[[ $rc -eq 2 ]]'
+confere "termina bem" '[[ $rc -eq 0 ]]'
 confere "criou call.env e db.env com permissão 600" \
     '[[ $(stat -c %a "$CALL_ENV_DIR/call.env" "$CALL_ENV_DIR/db.env" | sort -u) == 600 ]]'
 confere "a pasta dos segredos tem permissão 700" '[[ $(stat -c %a "$CALL_ENV_DIR") == 700 ]]'
@@ -40,8 +39,7 @@ confere "o JWT_SECRET foi gerado" 'grep -Eq "^JWT_SECRET=[0-9a-f]{96}$" "$CALL_E
 confere "a senha do papel call foi para a DATABASE_URL" \
     'grep -q "^DATABASE_URL=postgres://call:$(sed -n "s/^CALL_DB_PASSWORD=//p" "$CALL_ENV_DIR/db.env")@db:5432/call$" "$CALL_ENV_DIR/call.env"'
 
-echo "2. com valores de teste, instalar.sh sobe tudo"
-sed -i -e 's|^SIGNUP_CODE=PREENCHA|SIGNUP_CODE=codigo-de-teste-123456|' "$CALL_ENV_DIR/call.env"
+echo "2. instalar.sh sobe tudo"
 "$wsl/instalar.sh" </dev/null
 rc=$?
 confere "instalar.sh termina bem" '[[ $rc -eq 0 ]]'

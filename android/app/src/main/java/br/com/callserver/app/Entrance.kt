@@ -53,7 +53,6 @@ fun EntranceScreen(store: Store) {
     var login by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf("") }
-    var invite by rememberSaveable { mutableStateOf("") }
     // Fora do estado salvo: o Android o grava em disco.
     var password by remember { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -71,7 +70,7 @@ fun EntranceScreen(store: Store) {
         scope.launch {
             try {
                 if (register) {
-                    store.app.register(login, username, name, password, invite)
+                    store.app.register(login, username, name, password)
                 } else {
                     store.app.login(login, password)
                 }
@@ -125,12 +124,6 @@ fun EntranceScreen(store: Store) {
                 )
             }
             Password(password, { password = it }, !busy, register, ::submit)
-            if (register) {
-                Field(
-                    "Código de convite", invite, { invite = it }, !busy,
-                    hint = "Peça a quem já usa o Call.", last = true, onDone = ::submit,
-                )
-            }
             error?.let {
                 Text(
                     it,
@@ -161,8 +154,6 @@ private fun Field(
     type: ContentType? = null,
     hint: String? = null,
     capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
-    last: Boolean = false,
-    onDone: () -> Unit = {},
 ) = OutlinedTextField(
     value,
     onChange,
@@ -174,9 +165,8 @@ private fun Field(
     keyboardOptions = KeyboardOptions(
         capitalization = capitalization,
         autoCorrectEnabled = false,
-        imeAction = if (last) ImeAction.Done else ImeAction.Next,
+        imeAction = ImeAction.Next,
     ),
-    keyboardActions = KeyboardActions(onDone = { onDone() }),
 )
 
 @Composable
@@ -205,7 +195,7 @@ private fun Password(
         },
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Password,
-            imeAction = if (new) ImeAction.Next else ImeAction.Done,
+            imeAction = ImeAction.Done,
         ),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
     )

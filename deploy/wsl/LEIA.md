@@ -200,11 +200,6 @@ Na primeira vez, ele cria a pasta `~/call-env`, só sua, com dois arquivos:
 - `call.env`: a configuração do Call, com o `JWT_SECRET` gerado e a senha do banco já na
   `DATABASE_URL`.
 
-Depois ele pergunta o que falta. Os valores secretos não aparecem enquanto você digita:
-
-- o `SIGNUP_CODE`, o código para criar conta: digite o do Render, ou só aperte `Enter` para gerar
-  um novo, que aparece uma vez na tela.
-
 Então ele compila a imagem (a primeira vez leva de 10 a 30 minutos), sobe os dois contêineres e
 espera o `/health`. No fim precisa aparecer "No ar".
 

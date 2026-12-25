@@ -19,9 +19,9 @@ $bia = "bia$sufixo"
 Write-Host "Cadastro"
 $tokenAna = New-User $ana
 $tokenBia = New-User $bia
-$r = Invoke-Api POST "/auth/register" @{ login = "igual$sufixo"; username = "igual$sufixo"; display_name = "X"; password = "senha-forte-1"; invite_code = $env:CALL_INVITE_CODE }
+$r = Invoke-Api POST "/auth/register" @{ login = "igual$sufixo"; username = "igual$sufixo"; display_name = "X"; password = "senha-forte-1" }
 Test-Step "o login igual ao nome público é recusado (422)" ($r.Status -eq 422) "(status $($r.Status))"
-$r = Invoke-Api POST "/auth/register" @{ login = (Get-LoginName $ana); username = "outro$sufixo"; display_name = "X"; password = "senha-forte-1"; invite_code = $env:CALL_INVITE_CODE }
+$r = Invoke-Api POST "/auth/register" @{ login = (Get-LoginName $ana); username = "outro$sufixo"; display_name = "X"; password = "senha-forte-1" }
 Test-Step "um login repetido é recusado (409)" ($r.Status -eq 409) "(status $($r.Status))"
 
 Write-Host "`nEntrada"

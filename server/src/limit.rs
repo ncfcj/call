@@ -72,6 +72,12 @@ pub struct Limits {
     pub ws_event: RateLimit<UserId>,
     /// Pedidos de amizade, para ninguém varrer os nomes de usuário nem insistir com alguém.
     pub friend_request: RateLimit<UserId>,
+    /// Criar servidores: 10 por hora.
+    pub guild_create: RateLimit<UserId>,
+    /// Criar canais, somando todos os servidores da pessoa: 30 por hora.
+    pub channel_create: RateLimit<UserId>,
+    /// Gerar convites, somando todos os servidores da pessoa.
+    pub invite_create: RateLimit<UserId>,
     /// Trocar o som de entrada ou de saída: 10 por hora.
     pub user_sound: RateLimit<UserId>,
     /// Adicionar um som ao quadro de áudios: 10 por hora.
@@ -97,6 +103,9 @@ impl Default for Limits {
             // Folga para o app, que manda um SUBSCRIBE por servidor ao conectar.
             ws_event: RateLimit::new(60, Duration::from_millis(250)),
             friend_request: RateLimit::new(10, secs(30)),
+            guild_create: RateLimit::new(10, secs(360)),
+            channel_create: RateLimit::new(30, secs(120)),
+            invite_create: RateLimit::new(10, secs(30)),
             user_sound: RateLimit::new(10, secs(360)),
             guild_sound: RateLimit::new(10, secs(360)),
             sound_play: RateLimit::new(1, secs(3)),

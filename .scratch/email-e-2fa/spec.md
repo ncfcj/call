@@ -190,8 +190,8 @@ pode estar em outro aparelho). O mesmo código serve para tudo.
 
 ### Fluxo
 
-1. A pessoa preenche **Login**, **Nome de usuário (o `@`)**, **E-mail**, **Senha** e o **código de
-   convite** (o nome exibido sai do cadastro pela spec `nome-exibido`; se aquela spec sair depois,
+1. A pessoa preenche **Login**, **Nome de usuário (o `@`)**, **E-mail** e **Senha**
+   (o nome exibido sai do cadastro pela spec `nome-exibido`; se aquela spec sair depois,
    o campo continua lá até ela).
 2. `POST /auth/register` confere tudo, como hoje, e **não cria a conta ainda**: grava um
    **cadastro pendente** (`pending_signups`: login, `@`, nome exibido, e-mail, hash da senha,
@@ -221,8 +221,8 @@ código, a conta não existe.
 ### Compatibilidade
 
 - O app v0.23 manda o cadastro sem e-mail e espera um 201 com a sessão. O servidor novo responde
-  **422 "atualize o Call para criar conta"**. Como a atualização é silenciosa e o cadastro é
-  fechado por convite, isso afeta pouca gente.
+  **422 "atualize o Call para criar conta"**. Como a atualização é silenciosa,
+  isso afeta pouca gente.
 - **Web (congelada):** o mínimo para não quebrar (campo de e-mail e a tela do código) ou o cadastro
   pela web desligado. [a decidir: recomendo desligar o cadastro na web e manter a entrada]
 - **Scripts de teste:** o `New-User` de `scripts/comum.ps1` cadastra robôs. Com
