@@ -163,6 +163,19 @@ async fn entering_on_another_device_removes_this_one() {
     assert!(desktop.phone.line.sound.can_speak.load(Relaxed));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn who_enters_takes_nobody_off_the_list() {
+    let url = nexus().await;
+    let (mut ana, mut bia, mut caio) =
+        (Person::new("ana"), Person::new("bia"), Person::new("caio"));
+    ana.enter(&url).await;
+    bia.enter(&url).await;
+    caio.enter(&url).await;
+    ana.sees(&["bia", "caio"]).await;
+    bia.phone.close();
+    ana.sees(&["caio"]).await;
+}
+
 /// Um celular que não decodifica tudo a tempo: a voz velha se pula, e a queda que vem atrás dela
 /// aparece logo.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

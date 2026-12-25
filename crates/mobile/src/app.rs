@@ -962,3 +962,7 @@ impl Core {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "app_tests.rs"]
+mod tests;

@@ -10,4 +10,6 @@ exclude_globs = [
     "server/src/main.rs",
     # Só chama o gerador do UniFFI; o Gradle não compila sem o que ele gera.
     "crates/mobile/bindgen.rs",
+    # Só compila para o Android: os testes no PC não o alcançam. Confere-se num celular.
+    "crates/mobile/src/audio/aaudio.rs",
 ]
