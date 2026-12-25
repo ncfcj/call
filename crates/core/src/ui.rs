@@ -1,4 +1,4 @@
-//! Regras de tela sem navegador: o que o crate `web` mostra, testável no alvo nativo.
+//! Regras de tela sem a tela: o que os apps mostram, em funções puras.
 
 use proto::Message;
 
@@ -33,7 +33,7 @@ pub fn typing_label(names: &[String]) -> Option<String> {
 }
 
 /// Opções de um seletor de dispositivos: sem o `default` (o "Padrão do sistema" já é a primeira
-/// opção da lista) e com nome genérico quando o navegador ainda não deu permissão.
+/// opção da lista) e com nome genérico quando o sistema não diz o nome.
 pub fn device_options<'a>(
     devices: impl IntoIterator<Item = (&'a str, &'a str)>,
     noun: &str,

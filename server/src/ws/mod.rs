@@ -62,8 +62,8 @@ async fn session_active(state: &AppState, access: Access) -> AppResult<bool> {
 
 /// `GET /ws?ticket=...`: faz o upgrade.
 ///
-/// O `Origin` é conferido antes, para toda a API (`known_origin` em `routes`). Um client fora do
-/// navegador não manda `Origin` e passa só pelo ticket.
+/// O `Origin` é conferido antes, para toda a API (`refuse_browsers` em `routes`): os apps não
+/// mandam `Origin` e passam só pelo ticket.
 pub async fn upgrade(
     State(state): State<AppState>,
     Query(q): Query<WsQuery>,

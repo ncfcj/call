@@ -7,15 +7,15 @@ cada push na `main`; o check **`ci-ok`** só fica verde se todos os portões pas
 
 | Job | Garante | Ferramenta | Falha quando |
 | --- | --- | --- | --- |
-| `lint` | Formatação e análise estática (alvo nativo; o app do navegador saiu do CI em 12/12/2026) | `rustfmt`, `clippy` com `[workspace.lints]` | Código fora do formato ou qualquer aviso do clippy |
+| `lint` | Formatação e análise estática | `rustfmt`, `clippy` com `[workspace.lints]` | Código fora do formato ou qualquer aviso do clippy |
 | `test` | 100% dos testes passando, unitários e de integração com Postgres; mede a cobertura | `cargo test` via `cargo-llvm-cov` | Qualquer teste falhar |
 | `supply-chain` | Dependências sem vulnerabilidade conhecida, com licença compatível, só do crates.io | `cargo-deny` (`deny.toml`) | Vulnerabilidade, crate sem manutenção, licença fora da lista, origem desconhecida |
 | `mutation` | Os testes pegam mudanças no código: nenhuma mutação sobrevive | `cargo-mutants` (`.cargo/mutants.toml`) | Alguma mutação não for pega por nenhum teste |
 | `ci-ok` | Resumo para a proteção de branch | Actions | Qualquer job acima não passar |
 
 Fora do `ci-ok`, o workflow **CodeQL** (`.github/workflows/codeql.yml`) faz análise semântica de
-segurança em Rust, no JavaScript da ponte de voz e nos próprios workflows, a cada PR, push na
-`main` e toda quarta. Usa a suíte `security-and-quality` e ignora o `web/dist` (o build).
+segurança em Rust e nos próprios workflows, a cada PR, push na
+`main` e toda quarta. Usa a suíte `security-and-quality`.
 Os alertas aparecem em **Security > Code scanning** e como comentários no PR. O SonarQube Cloud
 não foi usado porque não analisa Rust.
 
@@ -47,9 +47,7 @@ O workspace inteiro roda toda segunda, dividido em quatro fatias, no workflow **
 `ci-ok`: um sobrevivente aparece no Summary da fatia e não barra PR nem deploy. Se uma fatia chegar
 perto dos 90 minutos do job, aumente o número delas.
 
-Ficam de fora (em `.cargo/mutants.toml`) o código que só compila para o navegador
-(`crates/voice/src/room.rs`, `crates/api-client/src/ws.rs` e `web/`) e o `main.rs` do servidor.
-Eles são cobertos pelos testes no navegador de cada etapa.
+Os arquivos que ficam de fora estão em `.cargo/mutants.toml`, cada um com o motivo.
 
 ### Dependências
 
@@ -69,7 +67,6 @@ das Actions, e eles passam pelos mesmos portões.
 ```powershell
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy -p proto -p api-client -p call-core -p voice -p web --all-targets --target wasm32-unknown-unknown -- -D warnings
 cargo test --workspace                      # precisa do docker compose up -d
 cargo llvm-cov --workspace --summary-only   # cobertura (cargo install cargo-llvm-cov)
 cargo deny check                            # cargo install cargo-deny

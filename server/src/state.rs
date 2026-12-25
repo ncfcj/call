@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use axum::http::{HeaderName, HeaderValue};
+use axum::http::HeaderName;
 use sqlx::PgPool;
 
 use crate::{
@@ -26,8 +26,6 @@ pub struct AppState {
     /// Calcula o próximo refresh token, para repetir a resposta que se perdeu.
     pub refresh_key: Arc<SuccessorKey>,
     pub cookie_secure: bool,
-    /// Origens aceitas no upgrade do WebSocket (as mesmas do CORS).
-    pub web_origins: Arc<Vec<HeaderValue>>,
     pub tickets: Arc<Tickets>,
     pub hub: Arc<Hub>,
     /// O Nexus (voz, tela e câmera). Sem ele, não há chamada.
@@ -59,7 +57,6 @@ impl AppState {
         db: PgPool,
         jwt_secret: &str,
         cookie_secure: bool,
-        web_origins: Vec<HeaderValue>,
         nexus: Option<Nexus>,
         message_ttl_days: u32,
     ) -> Self {
@@ -68,7 +65,6 @@ impl AppState {
             jwt: Arc::new(JwtKeys::new(jwt_secret.as_bytes())),
             refresh_key: Arc::new(SuccessorKey::new(jwt_secret.as_bytes())),
             cookie_secure,
-            web_origins: Arc::new(web_origins),
             tickets: Arc::new(Tickets::new()),
             hub: Arc::new(Hub::new()),
             rooms: match &nexus {

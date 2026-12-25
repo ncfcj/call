@@ -4,7 +4,7 @@
 # Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-ruido.ps1
 #
-# Precisa de alguém ouvindo no mesmo canal de voz (a web no celular, ou outra pessoa), de fone.
+# Precisa de alguém ouvindo no mesmo canal de voz (o app do celular, ou outra pessoa), de fone.
 # Você fala com o microfone em "Sempre aberto", para o limiar não esconder o ruído.
 
 param([string]$Api = "https://callserver.com.br")

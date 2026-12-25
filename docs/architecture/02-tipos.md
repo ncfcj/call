@@ -66,9 +66,7 @@ classDiagram
     class Config {
         +String database_url
         +SocketAddr bind_addr
-        +Vec~HeaderValue~ web_origins
         +from_env() Result~Config~
-        +cors_layer() CorsLayer
     }
     class AppState {
         +PgPool db
@@ -98,7 +96,7 @@ classDiagram
         +me()
     }
 
-    main ..> Config : from_env e cors_layer
+    main ..> Config : from_env
     main ..> AppState : cria com o PgPool
     main ..> routes : router(state)
     routes ..> health : GET /health
@@ -115,6 +113,6 @@ Os módulos de autenticação estão detalhados em [05-auth.md](05-auth.md), e o
 canais e mensagens em [06-servidores.md](06-servidores.md). O `Config` também lê
 `JWT_SECRET` e `COOKIE_SECURE`, e o `AppState` guarda as chaves JWT e essa flag.
 
-## Client (`api-client`, `call-core`, `web`)
+## Client (`api-client`, `call-core`)
 
 Os tipos e o fluxo do client estão em [08-client.md](08-client.md).

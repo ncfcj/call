@@ -4,7 +4,7 @@
 # Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-som-dos-outros-apps.ps1
 #
-# Precisa de alguém no mesmo canal de voz (a web no celular, ou outra pessoa).
+# Precisa de alguém no mesmo canal de voz (o app do celular, ou outra pessoa).
 
 param([string]$Api = "https://callserver.com.br")
 

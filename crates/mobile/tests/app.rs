@@ -12,7 +12,7 @@ use std::{
 use api_client::ApiClient;
 use axum::{
     extract::Request,
-    http::{HeaderValue, StatusCode},
+    http::StatusCode,
     middleware::{self, Next},
     response::IntoResponse,
 };
@@ -50,9 +50,8 @@ impl Server {
 
     /// `adjust` muda o servidor antes de ele subir, sabendo o endereço dele.
     async fn with(db: PgPool, addr: SocketAddr, adjust: impl FnOnce(&mut AppState)) -> Self {
-        let origin = vec![HeaderValue::from_static("http://localhost:8080")];
         let secret = "segredo-de-teste-com-mais-de-32-bytes";
-        let mut state = AppState::new(db.clone(), secret, false, origin, None, 30);
+        let mut state = AppState::new(db.clone(), secret, false, None, 30);
         adjust(&mut state);
         let refuse = Arc::<AtomicBool>::default();
         let flag = refuse.clone();

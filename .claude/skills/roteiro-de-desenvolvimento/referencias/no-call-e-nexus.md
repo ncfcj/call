@@ -64,7 +64,7 @@ Servidor e app **não** são atualizados juntos. O servidor sai por deploy. O ap
 | Evento novo do WebSocket | Apps antigos ignoram o que não conhecem. Confira o que a pessoa com app antigo vê |
 | `migrations/` | Rodam sozinhas quando o servidor sobe. Nunca edite uma já publicada. Pense na volta: a versão anterior do servidor funciona com o banco novo? |
 | Configuração local do app | Sem a linha, vale o padrão de sempre. Foi assim com os sons de mensagem |
-| `crates/core` | Desktop, Android (`crates/mobile`) e web usam. Mudou uma função, mudou nos três. A web está congelada: recebe só correção |
+| `crates/core` | Desktop e Android (`crates/mobile`) usam. Mudou uma função, mudou nos dois |
 | Nexus | O Call aponta para um commit fixo em `desktop/Cargo.toml`, e o `str0m` do `Cargo.toml` da raiz usa o mesmo. Os dois mudam juntos |
 | Nexus, `nexus-proto` | Cliente e servidor de mídia também se atualizam em momentos diferentes |
 | Deploy | Se o app novo depende de campo novo do servidor, o servidor sai primeiro |
@@ -95,12 +95,11 @@ cargo test -p call-core -p proto             # a área
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace                       # precisa do Postgres e de DATABASE_URL
-cargo clippy -p web --target wasm32-unknown-unknown -- -D warnings   # se mexeu na web ou no core
 cargo deny check                             # se mexeu em dependência
 git diff origin/main...HEAD > pr.diff && cargo mutants --workspace --in-diff pr.diff
 ```
 
-O último é o que mais pega: o CI troca operadores e valores nas linhas do PR, e falha se nenhum teste perceber. Ele não cobre `desktop/` nem `web/`, e por isso a regra vai para uma função pura no `core`. Não deixe o `pr.diff` entrar no commit.
+O último é o que mais pega: o CI troca operadores e valores nas linhas do PR, e falha se nenhum teste perceber. Ele não cobre `desktop/`, e por isso a regra vai para uma função pura no `core`. Não deixe o `pr.diff` entrar no commit.
 
 O que é de tela, som ou dois computadores tem roteiro em `scripts/teste-*.ps1`, no Windows. Funcionalidade nova de interface ganha o seu. Para um ajuste pequeno, bastam duas linhas no relato dizendo o que abrir e o que esperar. Quem roda é o usuário: diga que ainda falta.
 
@@ -133,7 +132,7 @@ Pedido: "Quando muita gente digita ao mesmo tempo, o aviso fica enorme. Mostra s
 
 **1. Contexto.** O aviso é "Ana, Bia estão digitando...". Falta saber o que aparece no lugar dos outros nomes: some, "e mais 2" ou "várias pessoas". É fácil de trocar depois, então não trava: escolho "e mais 2" e aviso.
 
-**2. Busca.** `codegraph query typing` mostra a `typing_label`, em `crates/core/src/ui.rs`. Ela já monta o texto para o desktop, o Android e a web. Nada a criar: a mudança cabe nela.
+**2. Busca.** `codegraph query typing` mostra a `typing_label`, em `crates/core/src/ui.rs`. Ela já monta o texto para o desktop e o Android. Nada a criar: a mudança cabe nela.
 
 **3. Plano.** "Mudo só a `typing_label`: com quatro ou mais, três nomes e a contagem do resto. Um, dois e três continuam iguais, e ninguém digitando continua sem aviso. Vale para os três apps de uma vez. Nenhum dado nem contrato muda." Nada quebra, então não há o que perguntar.
 
@@ -149,4 +148,4 @@ Pedido: "Quando muita gente digita ao mesmo tempo, o aviso fica enorme. Mostra s
 
 **6. Revisão.** O pedido foi atendido, e o diff tem uma regra e seus testes. O `cargo fmt --check` reclamou de uma linha longa no teste, que foi corrigida. O comentário da função também precisa citar o caso novo.
 
-**Relato.** "Com quatro ou mais pessoas digitando, o aviso mostra três nomes e 'e mais N'. Vale para desktop, Android e web, porque a regra é uma só. Testado com um, dois, três, quatro e cinco nomes. Não conferi na tela. Escolhi 'e mais N' no lugar dos nomes que sobram: se preferir 'várias pessoas', é uma linha."
+**Relato.** "Com quatro ou mais pessoas digitando, o aviso mostra três nomes e 'e mais N'. Vale para desktop e Android, porque a regra é uma só. Testado com um, dois, três, quatro e cinco nomes. Não conferi na tela. Escolhi 'e mais N' no lugar dos nomes que sobram: se preferir 'várias pessoas', é uma linha."

@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-limiar.ps1
 #
 # A primeira parte é sozinho, com fone. A segunda precisa de alguém ouvindo no mesmo canal de voz
-# (a web no celular, ou outra pessoa), também com fone.
+# (o app do celular, ou outra pessoa), também com fone.
 
 param([string]$Api = "https://callserver.com.br")
 

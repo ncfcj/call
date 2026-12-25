@@ -1,13 +1,9 @@
-//! Cliente REST e WebSocket do call-server. Usa `reqwest`, que em wasm32 roda sobre o `fetch`
-//! do navegador.
+//! Cliente REST e WebSocket do call-server, usado pelos apps do Windows e do Android.
 //!
-//! O access token fica só na memória. O refresh token fica no cookie `HttpOnly` que o servidor
-//! define, e o JavaScript nunca o lê: por isso toda chamada vai com `credentials: include`.
-//! Quando a API responde 401, o cliente tenta um refresh e repete a chamada uma vez.
-//!
-//! Fora do navegador (o app desktop), o próprio cliente guarda os cookies, e
-//! [`ApiClient::refresh_cookie`] e [`ApiClient::restore_refresh_cookie`] levam o de refresh
-//! para fora e de volta, para a sessão sobreviver a fechar o app.
+//! O access token fica só na memória. O refresh token fica no cookie que o servidor define, e o
+//! cliente o guarda: [`ApiClient::refresh_cookie`] e [`ApiClient::restore_refresh_cookie`] o levam
+//! para fora e de volta, para a sessão sobreviver a fechar o app. Quando a API responde 401, o
+//! cliente tenta um refresh e repete a chamada uma vez.
 
 pub mod ws;
 
@@ -45,14 +41,11 @@ impl ApiError {
 pub type ApiResult<T> = Result<T, ApiError>;
 
 /// Avisado a cada troca do cookie de refresh (ver [`ApiClient::on_session_change`]).
-#[cfg(not(target_arch = "wasm32"))]
 type SessionWatcher = Arc<dyn Fn(Option<String>) + Send + Sync>;
 
 /// Quanto esperar para conectar, e por mais um pedaço da resposta. Sem isto, uma rede que some no
 /// meio de um pedido o deixa esperando para sempre.
-#[cfg(not(target_arch = "wasm32"))]
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-#[cfg(not(target_arch = "wasm32"))]
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Clone)]
@@ -63,9 +56,7 @@ pub struct ApiClient {
     /// Um refresh por vez: dois com o mesmo cookie fazem o servidor recusar o segundo, e a sessão
     /// cairia sem motivo quando o access token vence com vários pedidos no ar.
     refreshing: Arc<futures::lock::Mutex<()>>,
-    #[cfg(not(target_arch = "wasm32"))]
     cookies: Arc<reqwest::cookie::Jar>,
-    #[cfg(not(target_arch = "wasm32"))]
     session_watcher: Arc<Mutex<Option<SessionWatcher>>>,
 }
 
@@ -77,18 +68,6 @@ impl std::fmt::Debug for ApiClient {
 }
 
 impl ApiClient {
-    #[cfg(target_arch = "wasm32")]
-    pub fn new(base_url: impl Into<String>) -> Self {
-        let base_url = base_url.into().trim_end_matches('/').to_owned();
-        Self {
-            base_url,
-            http: reqwest::Client::new(),
-            token: Arc::default(),
-            refreshing: Arc::default(),
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn new(base_url: impl Into<String>) -> Self {
         let base_url = base_url.into().trim_end_matches('/').to_owned();
         let cookies = Arc::new(reqwest::cookie::Jar::default());
@@ -112,14 +91,12 @@ impl ApiClient {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn auth_url(&self) -> Option<reqwest::Url> {
         format!("{}/auth/refresh", self.base_url).parse().ok()
     }
 
     /// O cookie de refresh atual (`refresh_token=...`), para guardar fora do app. `None` sem
     /// sessão: o logout e um refresh recusado o apagam.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn refresh_cookie(&self) -> Option<String> {
         use reqwest::cookie::CookieStore;
         let value = self.cookies.cookies(&self.auth_url()?)?;
@@ -128,7 +105,6 @@ impl ApiClient {
 
     /// Devolve ao cliente um cookie lido de [`Self::refresh_cookie`]; depois, chame
     /// [`Self::refresh`].
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn restore_refresh_cookie(&self, cookie: &str) {
         if let Some(url) = self.auth_url() {
             self.cookies.add_cookie_str(&format!("{cookie}; Path=/auth"), &url);
@@ -138,19 +114,15 @@ impl ApiClient {
     /// `watcher` recebe o cookie de refresh logo depois de cada troca (entrar, renovar e sair, com
     /// `None`), antes de a chamada que o trocou devolver. O servidor derruba a sessão se um cookie
     /// já usado reaparecer, então quem o guarda precisa guardar o novo na hora.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn on_session_change(&self, watcher: impl Fn(Option<String>) + Send + Sync + 'static) {
         *self.session_watcher.lock().unwrap() = Some(Arc::new(watcher));
     }
 
     /// O cookie pode ter mudado: avisa quem o guarda.
     fn session_changed(&self) {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let watcher = self.session_watcher.lock().unwrap().clone();
-            if let Some(watcher) = watcher {
-                watcher(self.refresh_cookie());
-            }
+        let watcher = self.session_watcher.lock().unwrap().clone();
+        if let Some(watcher) = watcher {
+            watcher(self.refresh_cookie());
         }
     }
 
@@ -173,10 +145,7 @@ impl ApiClient {
     }
 
     fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
-        let req = self.http.request(method, format!("{}{path}", self.base_url));
-        #[cfg(target_arch = "wasm32")]
-        let req = req.fetch_credentials_include();
-        req
+        self.http.request(method, format!("{}{path}", self.base_url))
     }
 
     /// Envia e devolve a resposta bruta. Erros HTTP viram `ApiError::Api`.

@@ -13,11 +13,11 @@ sequenceDiagram
 
     M->>M: dotenvy::dotenv() e tracing
     M->>C: Config::from_env()
-    C-->>M: database_url, bind_addr, web_origins
+    C-->>M: database_url, bind_addr
     M->>PG: PgPoolOptions::connect (até 5 conexões, timeout de 10 s)
     M->>PG: sqlx::migrate!("../migrations").run()
     M->>R: router(AppState { db })
-    R-->>M: Router com cors_layer() e TraceLayer
+    R-->>M: Router
     M->>L: bind(bind_addr)
     M->>M: axum::serve(...) até o Ctrl+C (shutdown_signal)
 ```

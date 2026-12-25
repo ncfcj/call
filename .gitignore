@@ -1,5 +1,4 @@
 /target
-/web/dist
 .env
 *.log
 /mutants.out*

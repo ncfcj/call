@@ -1,6 +1,6 @@
 [package]
 name = "api-client"
-description = "Cliente REST e WebSocket da API do call-server (funciona em wasm32)."
+description = "Cliente REST e WebSocket da API do call-server."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,15 +9,12 @@ publish.workspace = true
 
 [dependencies]
 proto.workspace = true
-reqwest.workspace = true
+# TLS próprio e o cookie de refresh guardado pelo cliente.
+reqwest = { workspace = true, features = ["cookies", "rustls"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 futures = "0.3"
-
-# No app desktop: TLS próprio e o cookie de refresh guardado pelo cliente (no navegador, é o fetch).
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-reqwest = { workspace = true, features = ["cookies", "rustls"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 
 # No Android, as raízes de sempre: as do sistema exigiriam iniciar uma ponte Java antes de tudo. O
@@ -25,16 +22,10 @@ tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 [target.'cfg(target_os = "android")'.dependencies]
 webpki-root-certs = "1"
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-gloo-net = { version = "0.8", default-features = false, features = ["websocket"] }
-
 [dev-dependencies]
 uuid.workspace = true
-
-# A API falsa dos testes de sessão (tests/session.rs) só roda no alvo nativo.
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# A API falsa dos testes.
 axum = { version = "0.8", features = ["ws"] }
-serde_json.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 
 [lints]

@@ -7,7 +7,6 @@ members = [
     "crates/mobile",
     "crates/voice",
     "server",
-    "web",
     "desktop",
 ]
 
@@ -66,9 +65,6 @@ serde_json = "1"
 thiserror = "2"
 uuid = { version = "1", features = ["serde"] }
 
-# Client (wasm32)
-console_error_panic_hook = "0.1"
-leptos = { version = "0.8", features = ["csr"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 
 [patch.crates-io]
@@ -103,11 +99,3 @@ opt-level = 3
 [profile.release]
 lto = "fat"
 codegen-units = 1
-
-# O client usa o perfil `wasm-release` (tamanho), selecionado em web/index.html.
-[profile.wasm-release]
-inherits = "release"
-opt-level = "z"
-lto = true
-codegen-units = 1
-panic = "abort"

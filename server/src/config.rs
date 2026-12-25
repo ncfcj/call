@@ -1,8 +1,7 @@
 use std::net::SocketAddr;
 
 use anyhow::{Context, bail};
-use axum::http::{HeaderName, HeaderValue, Method, header};
-use tower_http::cors::{AllowOrigin, CorsLayer};
+use axum::http::HeaderName;
 
 /// Configuração lida das variáveis de ambiente (ou do `.env` em desenvolvimento).
 #[derive(Debug, Clone)]
@@ -11,7 +10,6 @@ pub struct Config {
     /// Endereços em que o servidor escuta. Em desenvolvimento, IPv4 e IPv6 do loopback: o
     /// `localhost` resolve primeiro para `::1`, e o Firefox não tenta o `127.0.0.1` depois.
     pub bind_addrs: Vec<SocketAddr>,
-    pub web_origins: Vec<HeaderValue>,
     /// Segredo HS256 dos access tokens. Pelo menos 32 bytes.
     pub jwt_secret: String,
     /// `Secure` no cookie de refresh. Só desligue em desenvolvimento sem HTTPS.
@@ -21,8 +19,6 @@ pub struct Config {
     pub nexus: Option<crate::nexus::Nexus>,
     /// Dias até uma mensagem ser apagada de vez.
     pub message_ttl_days: u32,
-    /// Pasta do client compilado, para servir na mesma origem da API.
-    pub web_dir: Option<String>,
     /// Header em que o proxy da hospedagem escreve o IP do client.
     pub client_ip_header: Option<HeaderName>,
     /// Código exigido para criar conta. Sem ele, o cadastro é aberto.
@@ -51,22 +47,6 @@ impl Config {
             .collect::<anyhow::Result<Vec<SocketAddr>>>()?;
         if bind_addrs.is_empty() {
             bail!("BIND_ADDR precisa de pelo menos um endereço");
-        }
-
-        let web_origins = var("WEB_ORIGIN")
-            // O Render define a URL pública do serviço, que é também a do client.
-            .or_else(|| var("RENDER_EXTERNAL_URL"))
-            // O `trunk serve --open` pode abrir a página por qualquer um destes.
-            .unwrap_or_else(|| {
-                "http://localhost:8080,http://127.0.0.1:8080,http://[::1]:8080".to_owned()
-            })
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| HeaderValue::from_str(s).with_context(|| format!("origem inválida: {s}")))
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        if web_origins.is_empty() {
-            bail!("WEB_ORIGIN precisa de pelo menos uma origem");
         }
 
         let jwt_secret = var("JWT_SECRET").context("defina JWT_SECRET")?;
@@ -109,14 +89,16 @@ impl Config {
             })
             .transpose()?;
 
+        // O endereço público do servidor. O Render define o dele.
+        let public_url = var("WEB_ORIGIN").or_else(|| var("RENDER_EXTERNAL_URL"));
         let signup_code = var("SIGNUP_CODE");
         match &signup_code {
             Some(code) if code.trim().len() < 16 => {
                 bail!("SIGNUP_CODE precisa ter pelo menos 16 caracteres")
             }
-            // Na internet (origem https, no Render ou fora dele), esquecer a variável não pode
+            // Na internet (endereço https, no Render ou fora dele), esquecer a variável não pode
             // abrir o cadastro.
-            None if web_origins.iter().any(|o| o.as_bytes().starts_with(b"https://")) => {
+            None if public_url.is_some_and(|url| url.contains("https://")) => {
                 bail!("defina SIGNUP_CODE")
             }
             _ => {}
@@ -132,26 +114,14 @@ impl Config {
         Ok(Self {
             database_url,
             bind_addrs,
-            web_origins,
             jwt_secret,
             cookie_secure,
             nexus,
             message_ttl_days,
-            web_dir: var("WEB_DIR"),
             client_ip_header,
             signup_code: signup_code.map(|code| code.trim().to_owned()),
             admin_logins,
         })
-    }
-
-    /// CORS restrito às origens do client. Lembrete: CORS não protege WebSocket;
-    /// o handler de WS valida o header `Origin` por conta própria.
-    pub fn cors_layer(&self) -> CorsLayer {
-        CorsLayer::new()
-            .allow_origin(AllowOrigin::list(self.web_origins.clone()))
-            .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
-            .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
-            .allow_credentials(true)
     }
 }
 
@@ -179,15 +149,10 @@ mod tests {
     }
 
     #[test]
-    fn defaults_listen_on_both_loopbacks_and_accept_the_dev_origins() {
+    fn defaults_listen_on_both_loopbacks() {
         let c = load(&base()).unwrap();
         let addrs: Vec<String> = c.bind_addrs.iter().map(ToString::to_string).collect();
         assert_eq!(addrs, ["127.0.0.1:3000", "[::1]:3000"]);
-        let origins: Vec<&str> = c.web_origins.iter().map(|o| o.to_str().unwrap()).collect();
-        assert_eq!(
-            origins,
-            ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"]
-        );
         assert!(c.cookie_secure, "Secure por padrão");
         assert!(c.nexus.is_none(), "sem o Nexus, sem chamada");
         assert_eq!(c.database_url, "postgres://x");
@@ -198,12 +163,7 @@ mod tests {
     fn lists_are_split_on_commas_and_trimmed() {
         let mut v = base();
         v.insert("BIND_ADDR", " 0.0.0.0:80 , ,[::]:80 ".into());
-        v.insert("WEB_ORIGIN", "https://a.dev, https://b.dev".into());
-        v.insert("SIGNUP_CODE", "codigo-com-16-ab".into());
-        let c = load(&v).unwrap();
-        assert_eq!(c.bind_addrs.len(), 2);
-        let origins: Vec<&str> = c.web_origins.iter().map(|o| o.to_str().unwrap()).collect();
-        assert_eq!(origins, ["https://a.dev", "https://b.dev"]);
+        assert_eq!(load(&v).unwrap().bind_addrs.len(), 2);
     }
 
     #[test]
@@ -211,13 +171,11 @@ mod tests {
         let cases = [
             ("BIND_ADDR", "localhost", "BIND_ADDR inválido"),
             ("BIND_ADDR", " , ", "pelo menos um endereço"),
-            ("WEB_ORIGIN", "http://a\nb", "origem inválida"),
-            ("WEB_ORIGIN", ",", "pelo menos uma origem"),
             ("CLIENT_IP_HEADER", "com espaço", "CLIENT_IP_HEADER inválido"),
             ("SIGNUP_CODE", "", "16 caracteres"),
             ("SIGNUP_CODE", "quinze-letras-1", "16 caracteres"),
             ("RENDER_EXTERNAL_URL", "https://x.onrender.com", "defina SIGNUP_CODE"),
-            // Fora do Render (o PC de casa, uma VM), a origem https também exige o código.
+            // Fora do Render (o PC de casa, uma VM), o endereço https também exige o código.
             (
                 "WEB_ORIGIN",
                 "http://localhost:8080, https://call.exemplo.com.br",
@@ -296,21 +254,19 @@ mod tests {
     }
 
     #[test]
-    fn render_serves_the_client_on_its_own_public_url() {
+    fn a_published_server_starts_with_the_signup_code() {
         let mut v = base();
         let c = load(&v).unwrap();
-        assert_eq!((c.web_dir, c.client_ip_header, c.signup_code), (None, None, None));
+        assert_eq!((c.client_ip_header, c.signup_code), (None, None));
         v.insert("SIGNUP_CODE", " codigo-com-16-ab\n".into());
         v.insert("RENDER_EXTERNAL_URL", "https://x.onrender.com".into());
-        v.insert("WEB_DIR", "/web".into());
         v.insert("CLIENT_IP_HEADER", "CF-Connecting-IP".into());
         let c = load(&v).unwrap();
-        assert_eq!(c.web_origins, ["https://x.onrender.com"]);
-        assert_eq!(c.web_dir.as_deref(), Some("/web"));
         assert_eq!(c.client_ip_header.unwrap(), "cf-connecting-ip");
         assert_eq!(c.signup_code.as_deref(), Some("codigo-com-16-ab"));
-        v.insert("WEB_ORIGIN", "https://a.dev".into());
-        assert_eq!(load(&v).unwrap().web_origins, ["https://a.dev"], "WEB_ORIGIN ganha");
+        v.remove("SIGNUP_CODE");
+        v.insert("WEB_ORIGIN", "http://localhost:3000".into());
+        assert!(load(&v).is_ok(), "WEB_ORIGIN ganha, e sem https o cadastro pode ser aberto");
     }
 
     #[test]
@@ -320,35 +276,5 @@ mod tests {
         assert!(load(&v).is_ok());
         v.insert("JWT_SECRET", "a".repeat(31));
         assert!(load(&v).is_err());
-    }
-
-    async fn preflight(c: &Config, origin: &str) -> Option<String> {
-        use axum::{Router, body::Body, http::Request, routing::post};
-        use tower::ServiceExt;
-        let app = Router::new().route("/auth/login", post(|| async {})).layer(c.cors_layer());
-        let req = Request::builder()
-            .method("OPTIONS")
-            .uri("/auth/login")
-            .header("Origin", origin)
-            .header("Access-Control-Request-Method", "POST")
-            .header("Access-Control-Request-Headers", "content-type,authorization")
-            .body(Body::empty())
-            .unwrap();
-        let res = app.oneshot(req).await.unwrap();
-        let get = |name| res.headers().get(name).map(|v| v.to_str().unwrap().to_owned());
-        assert!(
-            get("access-control-allow-origin").is_none()
-                || get("access-control-allow-credentials").as_deref() == Some("true")
-        );
-        get("access-control-allow-origin")
-    }
-
-    #[tokio::test]
-    async fn cors_accepts_only_the_configured_origins_with_credentials() {
-        let c = load(&base()).unwrap();
-        for origin in ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"] {
-            assert_eq!(preflight(&c, origin).await.as_deref(), Some(origin));
-        }
-        assert_eq!(preflight(&c, "https://site-malicioso.example").await, None);
     }
 }

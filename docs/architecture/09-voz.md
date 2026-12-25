@@ -2,8 +2,7 @@
 
 A mídia não passa pelo call-server. O app desktop pede um token, abre a sinalização pelo server
 (que só a repassa) e manda e recebe a mídia direto do **Nexus**, o nosso SFU (repositório
-`ncfcj/nexus`). O LiveKit saiu do projeto em 12/2026. O navegador não entra na voz: ele só mostra
-quem está em cada canal.
+`ncfcj/nexus`). O LiveKit saiu do projeto em 12/2026.
 
 ```mermaid
 sequenceDiagram

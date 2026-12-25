@@ -14,7 +14,7 @@ use axum::{
     Router,
     body::Body,
     extract::connect_info::MockConnectInfo,
-    http::{HeaderValue, Request, StatusCode, header},
+    http::{Request, StatusCode, header},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use call_server::{nexus::Nexus, routes, state::AppState, voice::RoomAdmin};
@@ -25,9 +25,6 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::PgPool;
 use tower::ServiceExt;
-
-/// Origem aceita no upgrade do WebSocket nos testes.
-pub const WEB_ORIGIN: &str = "http://localhost:8080";
 
 /// O Nexus dos testes: os tokens e os avisos usam este segredo; nada chama a rede.
 pub const NEXUS_URL: &str = "wss://nexus.exemplo/rtc";
@@ -81,8 +78,7 @@ pub fn state_with_rooms(db: PgPool) -> (AppState, Arc<FakeRooms>) {
 
 /// O estado com este Nexus (ou sem nenhum). A chamada privada acaba assim que a sala esvazia.
 pub fn state_with_nexus(db: PgPool, nexus: Option<Nexus>) -> AppState {
-    let mut state =
-        AppState::new(db, SECRET, true, vec![HeaderValue::from_static(WEB_ORIGIN)], nexus, 30);
+    let mut state = AppState::new(db, SECRET, true, nexus, 30);
     state.empty_room_grace = Duration::ZERO;
     state
 }

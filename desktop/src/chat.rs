@@ -1,5 +1,4 @@
-//! Servidores, canais e chat: o mesmo estado e as mesmas ações do `web/src/store.rs`, com a
-//! mesma disposição da `web/src/views/chat.rs`. A voz fica no `voice.rs`.
+//! Servidores, canais e chat: o estado, as ações e as telas. A voz fica no `voice.rs`.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -6686,7 +6685,7 @@ fn labeled<'a>(
     .into()
 }
 
-/// Uma pessoa no canal de voz, como na web (`.voice-members`): a bolinha no lugar da foto, com o
+/// Uma pessoa no canal de voz: a bolinha no lugar da foto, com o
 /// anel verde enquanto fala, e o nome, em cinza quando mudo ou sem som.
 fn voice_member<'a>(row: &VoiceRow) -> Element<'a, Msg> {
     let speaking = row.speaking;

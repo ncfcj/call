@@ -5,7 +5,7 @@ mod common;
 use std::{net::SocketAddr, time::Duration};
 
 use axum::{Router, http::StatusCode};
-use common::{WEB_ORIGIN, app, call, invite_path, notice, register, router, send_notice, state};
+use common::{app, call, invite_path, notice, register, router, send_notice, state};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -64,9 +64,15 @@ async fn ticket(server: &Server, u: &User) -> String {
     body["ticket"].as_str().unwrap().to_owned()
 }
 
-async fn open(server: &Server, ticket: &str, origin: &str) -> Result<Socket, tungstenite::Error> {
+async fn open(server: &Server, ticket: &str) -> Result<Socket, tungstenite::Error> {
+    let url = format!("ws://{}/ws?ticket={ticket}", server.addr);
+    connect_async(url).await.map(|(socket, _)| socket)
+}
+
+/// Como o [`open`], pelo navegador de quem visita um site.
+async fn open_from_a_site(server: &Server, ticket: &str) -> Result<Socket, tungstenite::Error> {
     let mut req = format!("ws://{}/ws?ticket={ticket}", server.addr).into_client_request().unwrap();
-    req.headers_mut().insert("Origin", HeaderValue::from_str(origin).unwrap());
+    req.headers_mut().insert("Origin", HeaderValue::from_static("http://site-malicioso.example"));
     connect_async(req).await.map(|(socket, _)| socket)
 }
 
@@ -86,7 +92,7 @@ struct Client {
 impl Client {
     /// Conecta e confere o `HELLO`.
     async fn connect(server: &Server, u: &User) -> Self {
-        let socket = open(server, &ticket(server, u).await, WEB_ORIGIN).await.unwrap();
+        let socket = open(server, &ticket(server, u).await).await.unwrap();
         let mut client = Self { socket };
         let hello = client.next().await;
         assert_eq!(hello["t"], "HELLO");
@@ -170,14 +176,14 @@ async fn ticket_is_required_single_use_and_origin_checked(db: PgPool) {
     let server = serve(db).await;
     let ana = user(&server, "ana").await;
 
-    assert_eq!(rejected_status(open(&server, "inventado", WEB_ORIGIN).await), 401);
+    assert_eq!(rejected_status(open(&server, "inventado").await), 401);
 
     let t = ticket(&server, &ana).await;
-    assert_eq!(rejected_status(open(&server, &t, "http://site-malicioso.example").await), 403);
+    assert_eq!(rejected_status(open_from_a_site(&server, &t).await), 403);
 
     let t = ticket(&server, &ana).await;
-    assert!(open(&server, &t, WEB_ORIGIN).await.is_ok());
-    assert_eq!(rejected_status(open(&server, &t, WEB_ORIGIN).await), 401, "ticket já usado");
+    assert!(open(&server, &t).await.is_ok());
+    assert_eq!(rejected_status(open(&server, &t).await), 401, "ticket já usado");
 
     let r = call(&server.app, "POST", "/ws/ticket", None, None, None).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "ticket exige Bearer");
@@ -825,7 +831,7 @@ async fn hello_tells_only_the_admin_that_it_is_the_admin(db: PgPool) {
     for (name, admin) in [("ana", Value::from(true)), ("bia", Value::Null)] {
         let u = user(&server, name).await;
         let ticket = ticket(&server, &u).await;
-        let mut socket = open(&server, &ticket, WEB_ORIGIN).await.unwrap();
+        let mut socket = open(&server, &ticket).await.unwrap();
         let text = socket.next().await.unwrap().unwrap().into_text().unwrap();
         let hello: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(hello["t"], "HELLO");
@@ -861,7 +867,7 @@ async fn logout_closes_that_session_and_not_the_other_devices(db: PgPool) {
     // Nem um ticket novo, nem o que já estava na mão, abrem a conexão de novo.
     let r = call(&server.app, "POST", "/ws/ticket", None, Some(&pc.token), None).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
-    let socket = open(&server, &unused, WEB_ORIGIN).await.unwrap();
+    let socket = open(&server, &unused).await.unwrap();
     Client { socket }.assert_closed().await;
 
     phone_ws.send(json!({"t": "HEARTBEAT"})).await;

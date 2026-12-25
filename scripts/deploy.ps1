@@ -1,5 +1,5 @@
 ﻿# Compila e publica o Call numa VM com Ubuntu 24.04 (x86), por SSH com chave.
-# Precisa do Docker ligado (compila o servidor para Linux) e do trunk (compila o client).
+# Precisa do Docker ligado (compila o servidor para Linux).
 #
 # Uso:
 #   powershell -ExecutionPolicy Bypass -File scripts\deploy.ps1 -Vm ubuntu@IP -Dominio nome.duckdns.org
@@ -28,18 +28,6 @@ Write-Host "Compilando o servidor (Linux)"
 docker build --platform linux/amd64 --target binario -f "$raiz\deploy\Dockerfile" --output "type=local,dest=$pacote" $raiz
 Assert-Ok "docker build"
 
-Write-Host "Compilando o client"
-$antes = $env:CALL_API_URL
-$env:CALL_API_URL = "https://api.$Dominio"
-Push-Location "$raiz\web"
-try {
-    trunk build --release --dist "$pacote\web"
-    Assert-Ok "trunk build"
-} finally {
-    Pop-Location
-    $env:CALL_API_URL = $antes
-}
-
 Copy-Item "$raiz\deploy\Caddyfile", "$raiz\deploy\call-server.service", "$raiz\deploy\call.env.example", "$raiz\deploy\instalar.sh" $pacote
 if ($SoPacote) { Write-Host "Pacote em $pacote"; return }
 
@@ -53,4 +41,4 @@ Assert-Ok "instalar.sh"
 
 $saude = Invoke-RestMethod "https://api.$Dominio/health" -TimeoutSec 60
 if (-not $saude.database) { throw "a API respondeu, mas sem banco" }
-Write-Host "Tudo certo: https://$Dominio" -ForegroundColor Green
+Write-Host "Tudo certo: https://api.$Dominio" -ForegroundColor Green

@@ -1,5 +1,4 @@
-# Blueprint do Render: um serviço grátis com a API e o client na mesma origem (no onrender.com, dois
-# serviços seriam sites diferentes e o cookie de login não passaria).
+# Blueprint do Render: um serviço grátis com a API.
 # Sem healthCheckPath de propósito: o /health consulta o banco e manteria o Neon acordado.
 services:
   - type: web

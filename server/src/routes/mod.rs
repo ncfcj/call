@@ -12,23 +12,18 @@ mod soundboard;
 pub(crate) mod sounds;
 pub(crate) mod users;
 pub(crate) mod voice;
-mod web;
 
 pub use flashbangs::{Flashbangs, known_admins};
 pub use voice::{restore_calls, spawn_presence_sync, sync_presence};
 
-use std::sync::Arc;
-
 use axum::{
     Router,
-    extract::{DefaultBodyLimit, Request, State},
-    http::{HeaderValue, header},
-    middleware::{Next, from_fn_with_state, map_response},
+    extract::{DefaultBodyLimit, Request},
+    http::header,
+    middleware::{Next, from_fn, map_response},
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post, put},
 };
-
-pub use web::serve_web;
 
 use crate::{
     error::{AppError, json_errors},
@@ -40,7 +35,6 @@ use crate::{
 pub(crate) const MAX_BODY: usize = 64 * 1024;
 
 pub fn router(state: AppState) -> Router {
-    let origins = state.web_origins.clone();
     Router::new()
         .route("/health", get(health::health))
         .route("/auth/register", post(auth::register))
@@ -116,26 +110,19 @@ pub fn router(state: AppState) -> Router {
         .route("/ws/ticket", post(ws::ticket))
         .route("/ws", get(ws::upgrade))
         .layer(DefaultBodyLimit::max(MAX_BODY))
-        .layer(from_fn_with_state(origins, known_origin))
+        .layer(from_fn(refuse_browsers))
         .layer(map_response(json_errors))
         .with_state(state)
 }
 
-/// Só o app web (as origens do `WEB_ORIGIN`) e clients fora do navegador, como o app desktop,
-/// que não mandam `Origin`, chegam às rotas. O CORS só impede o navegador de **ler** a resposta:
-/// sem esta checagem, um site qualquer ainda dispararia um `POST` simples com o cookie (o logout,
-/// por exemplo). Vale também para o WebSocket, que o CORS não cobre.
-async fn known_origin(
-    State(origins): State<Arc<Vec<HeaderValue>>>,
-    req: Request,
-    next: Next,
-) -> Response {
-    match req.headers().get(header::ORIGIN) {
-        Some(origin) if !origins.contains(origin) => {
-            AppError::Forbidden("origem não permitida").into_response()
-        }
-        _ => next.run(req).await,
+/// Só os apps falam com a API, e eles não mandam `Origin`. Quem manda é o navegador, em nome de um
+/// site: sem esta checagem, um site qualquer dispararia pedidos à API pelo navegador de quem o
+/// visita. Vale também para o WebSocket.
+async fn refuse_browsers(req: Request, next: Next) -> Response {
+    if req.headers().contains_key(header::ORIGIN) {
+        return AppError::Forbidden("origem não permitida").into_response();
     }
+    next.run(req).await
 }
 
 #[cfg(test)]
@@ -146,10 +133,8 @@ mod tests {
     use super::*;
 
     async fn status(origin: Option<&str>) -> StatusCode {
-        let origins = Arc::new(vec![HeaderValue::from_static("http://localhost:8080")]);
-        let app = Router::new()
-            .route("/auth/logout", post(|| async {}))
-            .layer(from_fn_with_state(origins, known_origin));
+        let app =
+            Router::new().route("/auth/logout", post(|| async {})).layer(from_fn(refuse_browsers));
         let mut req = Request::builder().method("POST").uri("/auth/logout");
         if let Some(origin) = origin {
             req = req.header(header::ORIGIN, origin);
@@ -158,10 +143,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_the_web_app_and_clients_without_origin_reach_the_routes() {
-        assert_eq!(status(None).await, StatusCode::OK, "app desktop, sem Origin");
-        assert_eq!(status(Some("http://localhost:8080")).await, StatusCode::OK, "app web");
-        for origin in ["https://site-malicioso.example", "null", "http://localhost:8081"] {
+    async fn only_clients_without_origin_reach_the_routes() {
+        assert_eq!(status(None).await, StatusCode::OK, "os apps, sem Origin");
+        for origin in ["https://site-malicioso.example", "null", "http://localhost:8080"] {
             assert_eq!(status(Some(origin)).await, StatusCode::FORBIDDEN, "{origin}");
         }
     }
