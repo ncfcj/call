@@ -151,4 +151,11 @@ fn the_videos_go_through_the_open_account() {
     let o = open();
     assert!(o.app.open_video("bia".into(), VideoKind::Camera).is_some());
     assert!(Arc::ptr_eq(&o.app.film().unwrap(), &o.session.phone.film));
+    o.joining();
+    o.room(RoomEvent::Joined);
+    let mine = || o.app.call().unwrap().people[0].camera;
+    o.app.set_camera(true);
+    assert!(mine());
+    o.app.set_camera(false);
+    assert!(!mine());
 }
