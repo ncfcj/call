@@ -245,10 +245,13 @@ sem mudo e sem ensurdecer [1].
 
 1. **Servidor (feita em 24/12/2026):** `proto`, migração, rotas, regras, eventos e testes. Pode ir ao
    ar sozinha.
-2. **App, tocar:** o painel, a cópia local, a mistura, o volume e o nome de quem tocou.
-3. **App, gerenciar:** a seção em Configurações > Servidor e o interruptor dos moderadores.
+2. **App, tocar (feita em 25/12/2026):** o painel, a cópia local, a mistura, o volume e o nome de
+   quem tocou, que também aparece na barra lateral para quem está em outra tela.
+3. **App, gerenciar (feita em 25/12/2026):** a seção em Configurações > Servidor e o interruptor dos
+   moderadores.
 
-A 2 e a 3 saem na mesma versão: sem a 3, não há som para tocar.
+A 2 e a 3 saem na mesma versão, a 0.31.0: sem a 3, não há som para tocar. O servidor sobe antes.
+Falta o teste à mão com dois PCs, acima.
 
 ## Decisões
 

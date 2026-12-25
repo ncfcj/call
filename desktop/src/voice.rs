@@ -266,6 +266,13 @@ impl Call {
         }
     }
 
+    /// Toca um som do quadro de áudios, só aqui.
+    pub fn play_sound(&self, samples: Arc<[f32]>) {
+        if let Some(room) = self.nexus_room() {
+            room.play_sound(samples);
+        }
+    }
+
     /// Se dá para compartilhar a tela agora: conectado.
     pub fn can_share(&self) -> bool {
         self.handle.is_some()
@@ -409,8 +416,11 @@ pub fn stream_volume_key(identity: &str) -> String {
     format!("{identity}:tela")
 }
 
+/// O volume do quadro de áudios no mesmo mapa; só ele para em 100%.
+pub const BOARD_VOLUME_KEY: &str = "quadro";
+
 /// O ganho aplicado no áudio da pessoa: 1.0 é o original.
-fn gain(volumes: &Volumes, identity: &str) -> f64 {
+pub fn gain(volumes: &Volumes, identity: &str) -> f64 {
     f64::from(volumes.get(identity).copied().unwrap_or(100).min(VOLUME_MAX)) / 100.0
 }
 

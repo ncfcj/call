@@ -16,10 +16,11 @@ use std::sync::{Arc, Mutex};
 use proto::{
     AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
     CreateInviteRequest, CreateMessageRequest, Dm, ErrorResponse, FlashId, FriendRequest, Guild,
-    GuildId, HealthResponse, Invite, LoginRequest, MarkReadRequest, Member, Message, MessageId,
-    MessagesQuery, MySounds, OpenDmRequest, ReadState, RegisterRequest, Relationship, Role,
-    SetRoleRequest, SoundId, SoundKind, TimeoutDuration, TimeoutRequest, TransferOwnershipRequest,
-    UpdateModerationRequest, User, UserId, VoiceTokenResponse, WsTicketResponse,
+    GuildId, GuildSound, HealthResponse, Invite, LoginRequest, MarkReadRequest, Member, Message,
+    MessageId, MessagesQuery, MySounds, OpenDmRequest, ReadState, RegisterRequest, Relationship,
+    RenameSoundRequest, Role, SetRoleRequest, SoundId, SoundKind, TimeoutDuration, TimeoutRequest,
+    TransferOwnershipRequest, UpdateModerationRequest, User, UserId, VoiceTokenResponse,
+    WsTicketResponse,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
@@ -363,6 +364,56 @@ impl ApiClient {
         let resp = self.send(Method::GET, &format!("/user-sounds/{id}"), None::<&()>).await?;
         Ok(resp.bytes().await?.to_vec())
     }
+
+    // --- Quadro de áudios ---------------------------------------------------------------------
+
+    /// `GET /guilds/{id}/sounds`: os sons do quadro, em ordem alfabética.
+    pub async fn guild_sounds(&self, guild: GuildId) -> ApiResult<Vec<GuildSound>> {
+        self.get(&format!("/guilds/{guild}/sounds")).await
+    }
+
+    /// `POST /guilds/{id}/sounds?name=`: `pcm` no formato de `proto::sound`.
+    pub async fn add_guild_sound(
+        &self,
+        guild: GuildId,
+        name: &str,
+        pcm: Vec<u8>,
+    ) -> ApiResult<GuildSound> {
+        let path = format!("/guilds/{guild}/sounds?name={}", encode(name));
+        Ok(self.send_bytes(Method::POST, &path, pcm).await?.json().await?)
+    }
+
+    /// `PATCH /guilds/{id}/sounds/{som}`
+    pub async fn rename_guild_sound(
+        &self,
+        guild: GuildId,
+        sound: SoundId,
+        name: String,
+    ) -> ApiResult<GuildSound> {
+        let path = format!("/guilds/{guild}/sounds/{sound}");
+        self.json(Method::PATCH, &path, Some(&RenameSoundRequest { name })).await
+    }
+
+    /// `DELETE /guilds/{id}/sounds/{som}`
+    pub async fn delete_guild_sound(&self, guild: GuildId, sound: SoundId) -> ApiResult<()> {
+        let path = format!("/guilds/{guild}/sounds/{sound}");
+        self.send(Method::DELETE, &path, None::<&()>).await.map(drop)
+    }
+
+    /// `GET /guilds/{id}/sounds/{som}`: o PCM.
+    pub async fn guild_sound(&self, guild: GuildId, sound: SoundId) -> ApiResult<Vec<u8>> {
+        let path = format!("/guilds/{guild}/sounds/{sound}");
+        let resp = self.send(Method::GET, &path, None::<&()>).await?;
+        Ok(resp.bytes().await?.to_vec())
+    }
+
+    /// `POST /guilds/{id}/sounds/{som}/play`: toca para todos no canal de voz em que você está.
+    pub async fn play_guild_sound(&self, guild: GuildId, sound: SoundId) -> ApiResult<()> {
+        let path = format!("/guilds/{guild}/sounds/{sound}/play");
+        self.send(Method::POST, &path, None::<&()>).await.map(drop)
+    }
+
+    // --- Convites, membros e o servidor -------------------------------------------------------
 
     /// `GET /guilds/{id}/invites`: os convites que ainda valem (só o dono e os moderadores).
     pub async fn invites(&self, guild: GuildId) -> ApiResult<Vec<Invite>> {

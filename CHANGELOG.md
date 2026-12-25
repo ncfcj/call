@@ -5,6 +5,12 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.31.0
+
+- Quadro de áudios: na chamada de um servidor, o botão da nota musical abre sons curtos que tocam para todo mundo do canal, e aparece quem tocou.
+- Qualquer membro adiciona áudios de até 5 segundos em Configurações > Servidor. Quem adicionou, o dono e os moderadores autorizados renomeiam e apagam.
+- O volume do quadro é só seu: abaixe ou zere no próprio quadro ou em Configurações > Áudio.
+
 ## 0.30.1
 
 - Pequenos ajustes internos do app no Windows.

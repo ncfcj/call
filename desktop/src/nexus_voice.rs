@@ -33,7 +33,7 @@ use crate::{
     nexus_screen::Watcher,
     remote::{self, Grant, Guest, Host, News},
     turn::Turn,
-    voice::{Event, Prefs, stream_volume_key},
+    voice::{BOARD_VOLUME_KEY, Event, Prefs, stream_volume_key},
 };
 
 /// O que o áudio, a tela, a câmera e a tarefa da sala dividem.
@@ -93,7 +93,7 @@ impl Room {
     }
 
     /// Aplica o deaf e o volume (pela chave do volume, 1.0 = original) de cada um: o da voz pela
-    /// identidade e o do som da tela pela [`stream_volume_key`].
+    /// identidade, o do som da tela pela [`stream_volume_key`] e o do quadro de áudios.
     pub fn set_gains(&self, deafened: bool, gain: impl Fn(&str) -> f64) {
         self.shared.sound.deafened.store(deafened, Ordering::Relaxed);
         let people = self.people();
@@ -106,6 +106,17 @@ impl Room {
                 mixer.gains.insert(person.id, voice);
                 mixer.screen_gains.insert(person.id, screen);
             }
+            #[allow(clippy::cast_possible_truncation)]
+            let board = gain(BOARD_VOLUME_KEY) as f32;
+            mixer.board.gain = board;
+        }
+    }
+
+    /// Toca um som do quadro de áudios só aqui, na mistura: assim ele entra na referência do eco, e a
+    /// caixa de som não o devolve aos outros.
+    pub fn play_sound(&self, samples: Arc<[f32]>) {
+        if let Ok(mut mixer) = self.shared.sound.mixer.lock() {
+            mixer.board.play(samples);
         }
     }
 
