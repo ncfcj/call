@@ -1,5 +1,5 @@
 #!/bin/bash
-# Testa as perguntas do deploy/wsl/instalar.sh (o domínio e os valores do call.env), sem compilar
+# Testa as perguntas do deploy/wsl/instalar.sh (o domínio), sem compilar
 # nem subir nada (--sem-subir) e numa pasta de segredos falsa, apagada no fim.
 # Roda no Ubuntu (ou em qualquer Linux com bash e openssl): bash scripts/teste-instalar.sh
 set -uo pipefail
@@ -17,45 +17,32 @@ valor() { sed -n "s/^$1=//p" "$CALL_ENV_DIR/call.env"; }
 # Roda o instalar.sh como num terminal, com as respostas no stdin.
 responde() { CALL_PERGUNTAR=1 "$instalar" "$@" --sem-subir 2>&1; }
 
-echo "1. pergunta o domínio e cada valor, sem mostrar os segredos"
+echo "1. pergunta o domínio e cria os segredos"
 export CALL_ENV_DIR=$tmp/um
-segredo='c0d1g0|com&barra/e\contra'
-saida=$(printf '%s\n' 'não é domínio' 'Call.Exemplo.com.br' 'curto' "$segredo" | responde)
+saida=$(printf '%s\n' 'não é domínio' 'Call.Exemplo.com.br' | responde)
 rc=$?
 confere "termina bem" '[[ $rc -eq 0 ]]'
 confere "recusa um domínio inválido e aceita o próximo, em minúsculas" \
     '[[ $saida == *"Domínio inválido"* && $(valor WEB_ORIGIN) == https://call.exemplo.com.br ]]'
-confere "recusa um código curto e grava o próximo, com | & / \\ sem estragar" \
-    '[[ $saida == *"16 caracteres"* && $(valor SIGNUP_CODE) == "$segredo" ]]'
-confere "o código não aparece na saída" '[[ $saida != *"$segredo"* ]]'
-confere "não sobra PREENCHA" '! grep -q "=PREENCHA$" "$CALL_ENV_DIR/call.env"'
+confere "não sobra nada por preencher" '! grep -Eq "=PREENCHA$|__" "$CALL_ENV_DIR/call.env"'
 confere "call.env e db.env com permissão 600" \
     '[[ $(stat -c %a "$CALL_ENV_DIR/call.env" "$CALL_ENV_DIR/db.env" | sort -u) == 600 ]]'
 confere "a DATABASE_URL tem a senha do papel call" \
     '[[ $(valor DATABASE_URL) == "postgres://call:$(sed -n "s/^CALL_DB_PASSWORD=//p" "$CALL_ENV_DIR/db.env")@db:5432/call" ]]'
 
-echo "2. Enter no código gera um e o mostra uma vez"
-export CALL_ENV_DIR=$tmp/dois
-saida=$(printf '%s\n' '' | responde call.exemplo.com.br)
-rc=$?
-codigo=$(valor SIGNUP_CODE)
-confere "termina bem, sem perguntar o domínio dado no argumento" '[[ $rc -eq 0 && $saida != *"Endereço do Call"* ]]'
-confere "o código gerado tem 32 caracteres hexadecimais" '[[ $codigo =~ ^[0-9a-f]{32}$ ]]'
-confere "e aparece na saída, para anotar" '[[ $saida == *"$codigo"* ]]'
-
-echo "3. rodar de novo não pergunta nem muda nada"
+echo "2. rodar de novo não pergunta nem muda nada"
 antes=$(sha256sum "$CALL_ENV_DIR/call.env" "$CALL_ENV_DIR/db.env")
 saida=$(responde </dev/null)
 rc=$?
 confere "termina bem" '[[ $rc -eq 0 ]]'
 confere "os arquivos ficam iguais" '[[ $(sha256sum "$CALL_ENV_DIR/call.env" "$CALL_ENV_DIR/db.env") == "$antes" ]]'
 
-echo "4. fora de um terminal, não pergunta"
-export CALL_ENV_DIR=$tmp/tres
+echo "3. fora de um terminal, não pergunta"
+export CALL_ENV_DIR=$tmp/dois
 saida=$("$instalar" call.exemplo.com.br --sem-subir </dev/null 2>&1)
 rc=$?
-confere "para com o código 2 e manda preencher à mão" '[[ $rc -eq 2 && $saida == *"nano"* ]]'
-export CALL_ENV_DIR=$tmp/quatro
+confere "com o domínio no comando, termina bem" '[[ $rc -eq 0 && $(valor WEB_ORIGIN) == https://call.exemplo.com.br ]]'
+export CALL_ENV_DIR=$tmp/tres
 saida=$("$instalar" --sem-subir </dev/null 2>&1)
 rc=$?
 confere "sem o domínio, mostra o uso e não cria o call.env" \

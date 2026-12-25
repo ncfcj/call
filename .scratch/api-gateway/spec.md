@@ -31,7 +31,7 @@ O gateway só compensa pelo que acrescentar a isto:
 - **Contas:**
   - Argon2 nas senhas;
   - access token curto e refresh em cookie;
-  - código de convite para criar conta (`SIGNUP_CODE`);
+  - cadastro aberto, sem código de convite desde 25/12/2026;
   - login com tempo igual para nome existente e inexistente.
 - **Corpo das requisições:** validação por rota, mais o limite padrão do axum para JSON.
 - **Voz:** vai direto ao LiveKit Cloud, fora do caminho da API. Um gateway não a protegeria.
@@ -90,7 +90,7 @@ A e B não se excluem: o reforço no servidor vale com ou sem um proxy na frente
 4. **Se B ficar na frente**, um teste com o domínio próprio, para medir a latência e o WebSocket
    pelo proxy.
 5. **Escrever o ADR** com a decisão, as medidas e o gatilho para rever. Exemplos de gatilho:
-   - abrir o cadastro sem convite;
+   - abrir o cadastro sem convite (aconteceu em 25/12/2026);
    - passar de N usuários;
    - a segunda instância do servidor;
    - um incidente.

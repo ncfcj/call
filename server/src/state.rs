@@ -44,8 +44,6 @@ pub struct AppState {
     pub limits: Arc<Limits>,
     /// Header com o IP do client, escrito por um proxy na frente (ver `limit.rs`).
     pub client_ip_header: Option<HeaderName>,
-    /// Código exigido para criar conta. Sem ele, o cadastro é aberto.
-    pub signup_code: Option<String>,
     /// Os logins dos administradores do Call. Vazia, ninguém é.
     pub admin_logins: Vec<String>,
     /// As imagens das flashbangs esperando o download.
@@ -82,7 +80,6 @@ impl AppState {
             calls: Arc::default(),
             limits: Arc::default(),
             client_ip_header: None,
-            signup_code: None,
             admin_logins: Vec::new(),
             flashbangs: Arc::default(),
             message_ttl_days,

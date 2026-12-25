@@ -637,17 +637,14 @@ impl CallApp {
         self.enter(|api| async move { api.login(&LoginRequest { login, password }).await }).await
     }
 
-    /// `invite` é o código de convite do Call, se o servidor pedir um.
     pub async fn register(
         &self,
         login: String,
         username: String,
         display_name: String,
         password: String,
-        invite: String,
     ) -> AppResult<()> {
-        let invite_code = Some(invite.trim().to_owned()).filter(|c| !c.is_empty());
-        let form = RegisterRequest { login, username, display_name, password, invite_code };
+        let form = RegisterRequest { login, username, display_name, password };
         self.enter(|api| async move { api.register(&form).await }).await
     }
 

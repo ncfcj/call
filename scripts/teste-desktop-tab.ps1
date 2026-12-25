@@ -17,7 +17,7 @@ Write-Host ""
 Write-Host "O app vai abrir. Faça os passos abaixo e feche a janela para responder." -ForegroundColor Cyan
 Write-Host "  1. Clique no campo Usuário, digite o usuário, aperte Tab e digite a senha."
 Write-Host "  2. Aperte Shift+Tab: o foco volta para o Usuário. Tab de novo vai para a Senha."
-Write-Host "  3. Na aba Criar conta, Tab passa por Usuário, Nome de exibição, Senha e Código de convite."
+Write-Host "  3. Na aba Criar conta, Tab passa por Login, Nome de usuário, Nome de exibição e Senha."
 Write-Host "  4. Volte para Entrar, preencha, clique numa área vazia da janela (fora dos campos) e aperte Enter: entra."
 Write-Host "     Se já entrou, clique em Sair e repita apertando Enter dentro do campo Senha."
 $env:CALL_API_URL = $Api

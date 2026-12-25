@@ -1,9 +1,8 @@
 #!/bin/bash
 # Instala o Call no Ubuntu do PC servidor: cria os segredos em ~/call-env e sobe o banco e a API.
 # Uso: deploy/wsl/instalar.sh [domínio] [--sem-subir]   (ex.: call.exemplo.com.br)
-# No terminal, pergunta o que falta (o domínio e os valores do call.env); os segredos não aparecem
-# na tela. Fora de um terminal, para e pede para preencher o call.env à mão.
-# --sem-subir só cria e preenche os arquivos, sem compilar nem subir nada.
+# No terminal, pergunta o domínio se ele não veio no comando.
+# --sem-subir só cria os arquivos, sem compilar nem subir nada.
 # Pode rodar de novo: o que já existe fica como está. Guia: deploy/wsl/LEIA.md, seção 3.
 set -euo pipefail
 
@@ -61,41 +60,6 @@ if [[ ! -f $CALL_ENV_DIR/call.env ]]; then
     echo "Criei $CALL_ENV_DIR/call.env."
 fi
 chmod 600 "$CALL_ENV_DIR/db.env" "$CALL_ENV_DIR/call.env"
-
-# Troca o PREENCHA de $1 pelo valor de $2, sem passar o valor por um padrão do sed.
-grava() {
-    CHAVE=$1 VALOR=$2 awk 'BEGIN { c = ENVIRON["CHAVE"] "=" }
-        index($0, c) == 1 && substr($0, length(c) + 1) == "PREENCHA" { $0 = c ENVIRON["VALOR"] }
-        { print }' "$CALL_ENV_DIR/call.env" >"$CALL_ENV_DIR/call.env.novo"
-    mv -f "$CALL_ENV_DIR/call.env.novo" "$CALL_ENV_DIR/call.env"
-}
-falta() { grep -q "^$1=PREENCHA$" "$CALL_ENV_DIR/call.env"; }
-
-if [[ -n $perguntar ]] && grep -q '=PREENCHA$' "$CALL_ENV_DIR/call.env"; then
-    echo
-    echo "Os valores do call.env. Os marcados como secretos não aparecem enquanto digita. A voz (o"
-    echo "Nexus) entra depois, pelo nexus.sh (LEIA.md, seção 7)."
-    if falta SIGNUP_CODE; then
-        read -rsp "SIGNUP_CODE, o código para criar conta (secreto; Enter gera um): " codigo
-        echo
-        while [[ -n $codigo && ! $codigo =~ ^[^[:space:]]{16,}$ ]]; do
-            echo "  Precisa de 16 caracteres ou mais, sem espaço." >&2
-            read -rsp "SIGNUP_CODE (Enter gera um): " codigo
-            echo
-        done
-        if [[ -z $codigo ]]; then
-            codigo=$(openssl rand -hex 16)
-            echo "  Código gerado. Guarde no gerenciador de senhas; é o que você passa a quem vai"
-            echo "  criar conta: $codigo"
-        fi
-        grava SIGNUP_CODE "$codigo"
-    fi
-fi
-
-if grep -q '=PREENCHA$' "$CALL_ENV_DIR/call.env"; then
-    echo "Falta preencher: rode 'nano $CALL_ENV_DIR/call.env', troque cada PREENCHA e rode de novo." >&2
-    exit 2
-fi
 
 if [[ -z $subir ]]; then
     echo "Configuração pronta em $CALL_ENV_DIR (--sem-subir: nada foi compilado nem subiu)."
