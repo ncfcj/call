@@ -30,8 +30,7 @@ env:
 # and variables → Actions → Variables); sem ela, ou com outro valor, volta para o GitHub. Assim um
 # PR de fora nunca chega ao servidor. Veja deploy/runner/LEIA.md.
 jobs:
-  # Formatação e análise estática (clippy com as regras de [workspace.lints]). O app do navegador
-  # (web/, alvo wasm32) saiu do CI em 12/12/2026: o foco é o desktop.
+  # Formatação e análise estática (clippy com as regras de [workspace.lints]).
   lint:
     runs-on: ${{ vars.RUNNER_CASA == 'sim' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","casa"]') || 'ubuntu-latest' }}
     steps:

@@ -3,7 +3,7 @@
 # Uso (com a API rodando; por padrão a local):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-volume.ps1
 #
-# Precisa de mais duas pessoas no mesmo canal de voz (a web ou outro app desktop), falando, para
+# Precisa de mais duas pessoas no mesmo canal de voz (no app do PC ou do celular), falando, para
 # comparar uma com a outra. Use fone de ouvido.
 
 param([string]$Api = "http://127.0.0.1:3000")

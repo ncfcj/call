@@ -9,23 +9,22 @@ a voz, a tela e a câmera vão direto do app desktop para o Nexus, o nosso SFU (
 
 | Caminho | Conteúdo | Alvo |
 | --- | --- | --- |
-| `crates/proto` | Contrato REST e eventos WS, compartilhado entre servidor e client | Nativo e wasm32 |
-| `crates/api-client` | Chamadas REST (`reqwest`; no navegador, sobre o `fetch`) | Nativo e wasm32 |
-| `crates/core` | Estado do client sem dependência de UI | Nativo e wasm32 |
+| `crates/proto` | Contrato REST e eventos WS, compartilhado entre servidor e apps | Todos |
+| `crates/api-client` | Chamadas REST (`reqwest`) e o WebSocket, para os apps | Windows e Android |
+| `crates/core` | Estado do client sem dependência de UI | Todos |
 | `crates/mobile` | O miolo do app Android: sessão, conexão e estado, entregues ao Kotlin pelo UniFFI | Android (e nativo, nos testes) |
 | `server/` | Binário `call-server` (axum + tokio + sqlx) | Nativo |
 | `desktop/` | App desktop nativo (iced), o client principal | Windows |
 | `android/` | App Android (Kotlin e Compose): só as telas e o que é do sistema | Android 10 ou mais novo |
-| `web/` | UI Leptos (CSR) e build Trunk, congelada (só correções; sem voz) | wasm32 |
 | `migrations/` | Migrations SQL, aplicadas automaticamente na subida do servidor | |
 | `docker-compose.yml` | Postgres 17 | |
 
-O projeto é desktop first: o `desktop/` é o client principal (Fase 4), e a web fica congelada.
+O projeto é desktop first: o `desktop/` é o client principal (Fase 4). A versão web saiu
+do projeto em 25/12/2026.
 
 ## Rodando localmente
 
-Pré-requisitos: Rust estável (o `rust-toolchain.toml` instala o alvo `wasm32-unknown-unknown`),
-Docker Desktop e o Trunk (`cargo install trunk --locked`).
+Pré-requisitos: Rust estável e Docker Desktop.
 
 Servidor:
 
@@ -48,7 +47,7 @@ logado. O botão Sair apaga a entrada.
 
 Testes do app: `scripts\teste-desktop.ps1` (login e sessão), `scripts\teste-desktop-chat.ps1`
 (servidores e chat, com o robô do `teste-client.ps1` conversando com você) e
-`scripts\teste-desktop-voz.ps1` (chamada de voz com a web, em outra rede) e
+`scripts\teste-desktop-voz.ps1` (chamada de voz com o app do celular, em outra rede) e
 `scripts\teste-desktop-ptt.ps1` (Push-to-Talk: no diálogo Áudio, uma tecla global que abre o
 microfone só enquanto está apertada) , `scripts\teste-desktop-tab.ps1` (Tab e Shift+Tab trocam de
 campo no login e no cadastro, e Enter entra) , `scripts\teste-desktop-copiar.ps1` (selecionar e
@@ -64,12 +63,12 @@ no fim da coluna dos servidores, com as seções Áudio e Sobre), `scripts\teste
 outros, com duas janelas do app),
 `scripts\teste-desktop-cpu-tela.ps1` (a CPU e a memória de quem assiste a uma tela 4K 60fps, no bloco e na tela cheia),
 `cargo run --release -p call-desktop --example medir_tela -- 120 --janela` (com um Nexus local e o `NEXUS_SEGREDO` dele: transmite a Tela 1 e assiste a ela no mesmo processo, pelo código do app, e mostra a cada 2 s a memória e os quadros que chegam, com o resumo no fim; a medição de 1 h está no `deploy/wsl/LEIA.md`, seção 7.6),
-`scripts\teste-desktop-bolinhas.ps1` (quem está na voz com a bolinha de foto, como na web),
+`scripts\teste-desktop-bolinhas.ps1` (quem está na voz com a bolinha de foto),
 `scripts\teste-desktop-novidades.ps1` (as novidades da versão na primeira abertura depois de atualizar),
 `scripts\teste-cargos.ps1` (o dono nomeia e destitui moderadores e liga os interruptores de moderação),
 `scripts\teste-expulsar.ps1` (expulsar do servidor, pelo dono ou por um moderador liberado),
 `scripts\teste-desktop-expulsar.ps1` (no app, quem é expulso vê o aviso e perde o servidor e a chamada),
-`scripts\teste-origem.ps1` (a API só atende o app web e clients sem `Origin`, como o desktop),
+`scripts\teste-origem.ps1` (a API só atende os apps, que não mandam `Origin`),
 `scripts\teste-timeout.ps1` (timeout com prazo e remover da chamada, pelo dono ou por um moderador liberado),
 `scripts\teste-restricoes.ps1` (restringir quem escreve num canal, por cargo ou por pessoa),
 `scripts\teste-desktop-moderacao.ps1` (no app, o menu do botão direito, o selo de cargo, a aba Moderação e o próprio timeout),
@@ -124,18 +123,6 @@ novidades; depois, mostra um aviso
 com o botão de atualizar. Atualizar baixa o instalador, confere a assinatura com a chave pública
 de `desktop/src/update.rs` e o roda.
 
-Client web, em outro terminal:
-
-```powershell
-cd web
-trunk serve --open
-```
-
-A página abre em `http://localhost:8080`, na tela de entrada. O client chama a API no mesmo host
-da página, na porta 3000. Abra por `localhost` e não por `127.0.0.1`: se o host for diferente
-do da API, o navegador não manda o cookie da sessão.
-Para apontar para outra API no build: `$env:CALL_API_URL="https://api.exemplo.com"; trunk build --release`.
-
 ## App Android
 
 As regras ficam no `crates/mobile`, em Rust. O Kotlin (`android/app`) lê retratos prontos (`Home`,
@@ -178,13 +165,12 @@ Para testar a atualização num build local, `-PupdateUrl=https://…/android.js
 
 ## Perfis de build
 
-O `release` padrão otimiza o servidor para velocidade. O client usa o perfil `wasm-release`
-(`opt-level = "z"`, LTO), escolhido pelo `data-cargo-profile` em `web/index.html`.
+O servidor e o app desktop usam o `release` padrão, otimizado para velocidade.
 
 ## Qualidade
 
 O CI barra o PR se algum destes portões falhar: formatação, análise estática (clippy com as
-regras do workspace, nos dois alvos), 100% dos testes passando, build do client, dependências
+regras do workspace), 100% dos testes passando, dependências
 (vulnerabilidades e licenças) e testes de mutação. Detalhes, e como rodar cada um localmente, em
 [docs/qualidade.md](docs/qualidade.md).
 
@@ -211,7 +197,7 @@ powershell -ExecutionPolicy Bypass -File scripts\teste-servidores.ps1
 | --- | --- |
 | `teste-servidores.ps1` | Servidores, canais, convite, permissões de dono e histórico de mensagens |
 | `teste-websocket.ps1` | Ticket, heartbeat, inscrição, presença, digitação e mensagem em tempo real com três conexões |
-| `teste-client.ps1 -Convite <código>` | Um robô entra no seu servidor e conversa com você no navegador (veja abaixo) |
+| `teste-client.ps1 -Convite <código>` | Um robô entra no seu servidor e conversa com você no app (veja abaixo) |
 | `teste-chamada-servidor.ps1` | Chamada privada no servidor, com robôs: tocar ao conectar, atender e o token da sala no Nexus, recusar, cancelar, ligações cruzadas, ocupado, perdida (30 s) e a amizade desfeita |
 | `teste-rate-limit.ps1` | Limite de tentativas (429), tamanho do corpo (413) e formato dos erros |
 | `teste-nome-de-login.ps1` | Login separado do nome público: entra pelo login, pede amizade pelo nome público e o login não aparece para os outros |
@@ -222,24 +208,21 @@ Os dados criados ficam no banco local, e o script mostra no fim o login de um us
 O login de um robô é o nome público com `.l` no fim (`Get-LoginName` no `scripts/comum.ps1`).
 
 **Retenção de mensagens:** este comando põe uma mensagem de 40 dias atrás em cada canal de texto.
-Recarregue a página para vê-la; depois reinicie o servidor (ele expurga na subida) e recarregue de
+Reabra o app para vê-la; depois reinicie o servidor (ele expurga na subida) e reabra o app de
 novo: ela some, e o começo do histórico avisa do prazo.
 
 ```powershell
 docker compose exec postgres psql -U call -d call -c "INSERT INTO messages (id, channel_id, content) SELECT (lpad(to_hex((extract(epoch from now() - interval '40 days') * 1000)::bigint), 12, '0') || '7000' || '8' || substr(md5(id::text), 1, 15))::uuid, id, 'mensagem vencida' FROM channels WHERE kind = 'text'"
 ```
 
-**Client no navegador.** Com o servidor e o `trunk serve` rodando:
+**Chat com o robô.** Com o servidor e o app desktop rodando (`CALL_API_URL` acima):
 
-1. Crie uma conta, crie um servidor e copie o código de convite que aparece abaixo do nome dele.
+1. Crie uma conta, crie um servidor e gere um convite pelo botão Convite.
 2. Rode `powershell -ExecutionPolicy Bypass -File scripts\teste-client.ps1 -Convite <código>`.
    O robô aparece online, digita e manda uma mensagem. Ele responde cada mensagem sua.
-3. Pare o servidor (Ctrl+C), espere alguns segundos e suba de novo. O rodapé mostra
-   "Sem conexão. Tentando em N s" e volta para "Conectado" sozinho, e nenhuma mensagem some.
-4. Recarregue a página: a sessão continua. Clique em "Sair" e recarregue: volta para a entrada.
-
-Para conversar entre duas pessoas de verdade, use dois navegadores (ou uma janela anônima),
-porque a sessão fica num cookie por navegador.
+3. Pare o servidor (Ctrl+C), espere alguns segundos e suba de novo. O app volta a se
+   conectar sozinho, e nenhuma mensagem some.
+4. Feche e abra o app: a sessão continua. Clique em "Sair" e abra de novo: volta para a entrada.
 
 **Chamada de voz entre duas janelas do app.** Suba um Nexus local (no repositório `ncfcj/nexus`:
 `NEXUS_SEGREDO=... cargo run -p nexus-sfu`) e ponha no `.env` do Call o `NEXUS_URL`, o

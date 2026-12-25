@@ -54,7 +54,6 @@ async fn serve() -> anyhow::Result<()> {
         db,
         &config.jwt_secret,
         config.cookie_secure,
-        config.web_origins.clone(),
         config.nexus.clone(),
         config.message_ttl_days,
     );
@@ -64,11 +63,7 @@ async fn serve() -> anyhow::Result<()> {
         tracing::warn!("sem NEXUS_URL e NEXUS_SEGREDO: o servidor sobe sem chamada de voz");
     }
     routes::spawn_presence_sync(state.clone());
-    let mut app = routes::router(state);
-    if let Some(dir) = &config.web_dir {
-        app = routes::serve_web(app, dir)?;
-    }
-    let app = app.layer(config.cors_layer()).layer(trace::layer());
+    let app = routes::router(state).layer(trace::layer());
 
     // Um listener por endereço, todos com o mesmo app (o mesmo estado e o mesmo hub).
     let mut servers = tokio::task::JoinSet::new();

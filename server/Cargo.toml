@@ -32,7 +32,7 @@ thiserror.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 futures-util = "0.3"
 tokio-tungstenite = "0.30"
-tower-http = { version = "0.7", features = ["cors", "fs", "set-header", "trace"] }
+tower-http = { version = "0.7", features = ["trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 # Os pedidos ao Nexus, dentro do compose (HTTP, sem TLS).

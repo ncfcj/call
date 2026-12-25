@@ -1,4 +1,4 @@
-//! As mesmas cores da web (`web/style.css`). O visual muda depois do MVP.
+//! As cores e os estilos do app. O visual muda depois do MVP.
 
 use iced::{Color, Theme, color, theme::Palette, widget::button};
 

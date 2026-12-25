@@ -1,6 +1,5 @@
-//! O WebSocket nativo (app desktop) contra uma API falsa: pede o ticket, abre o socket com ele,
+//! O WebSocket contra uma API falsa: pede o ticket, abre o socket com ele,
 //! lê os eventos tipados e manda os do client.
-#![cfg(not(target_arch = "wasm32"))]
 
 use api_client::{ApiClient, ws};
 use axum::{

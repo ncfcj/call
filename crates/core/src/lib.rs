@@ -1,8 +1,7 @@
 //! Estado do client, independente da UI.
 //!
-//! Aqui fica a lógica que dá para testar sem navegador: o histórico de um canal sem duplicatas,
-//! o backoff da reconexão e quem está digitando. A UI (Leptos) guarda esses tipos em sinais e
-//! só reage a eles.
+//! Aqui fica a lógica que dá para testar sem tela: o histórico de um canal sem duplicatas, o
+//! backoff da reconexão e quem está digitando. Os apps guardam esses tipos e só reagem a eles.
 
 mod backoff;
 mod call;

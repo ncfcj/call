@@ -7,17 +7,12 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{Router, http::StatusCode};
 use call_server::calls::Calls;
-use common::{
-    FakeRooms, Reply, WEB_ORIGIN, call, notice, register, router, send_notice, state_with_rooms,
-};
+use common::{FakeRooms, Reply, call, notice, register, router, send_notice, state_with_rooms};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::net::TcpStream;
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async,
-    tungstenite::{Message, client::IntoClientRequest, http::HeaderValue},
-};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
 const WAIT: Duration = Duration::from_secs(3);
 const SILENCE: Duration = Duration::from_millis(300);
@@ -83,10 +78,8 @@ impl Client {
     async fn connect(server: &Server, u: &User) -> Self {
         let r = send(server, u, "/ws/ticket", None).await;
         let ticket = r.body["ticket"].as_str().unwrap();
-        let mut req =
-            format!("ws://{}/ws?ticket={ticket}", server.addr).into_client_request().unwrap();
-        req.headers_mut().insert("Origin", HeaderValue::from_static(WEB_ORIGIN));
-        let (socket, _) = connect_async(req).await.unwrap();
+        let url = format!("ws://{}/ws?ticket={ticket}", server.addr);
+        let (socket, _) = connect_async(url).await.unwrap();
         let mut client = Self { socket };
         assert_eq!(client.next().await["t"], "HELLO");
         client

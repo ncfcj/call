@@ -69,14 +69,8 @@ if ! saudavel; then
     exit 1
 fi
 
-# O client só troca depois da API no ar.
-rm -rf /opt/call/web.novo
-cp -r web /opt/call/web.novo
-chmod -R a+rX /opt/call/web.novo
-rm -rf /opt/call/web
-mv /opt/call/web.novo /opt/call/web
 sed "s|__DOMINIO__|$dominio|g" Caddyfile >/etc/caddy/Caddyfile
 caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile >/dev/null 2>&1
 systemctl enable -q caddy
 systemctl reload-or-restart caddy
-echo "No ar: https://$dominio"
+echo "No ar: https://api.$dominio"

@@ -1,9 +1,9 @@
-﻿# Teste da etapa 4c: voz no app desktop, numa chamada com a web em outra rede.
+﻿# Teste da etapa 4c: voz no app desktop, numa chamada com o app do celular em outra rede.
 #
 # Uso (por padrão contra a produção, que tem o Nexus):
 #   powershell -ExecutionPolicy Bypass -File scripts\teste-desktop-voz.ps1
 #
-# Precisa de uma segunda pessoa (ou de você mesmo) na web, de preferência no celular pelos
+# Precisa de uma segunda pessoa (ou de você mesmo) no app do celular, de preferência pelos
 # dados móveis, para a chamada passar por redes diferentes. No fim, o script pergunta o que
 # você viu e ouviu.
 
@@ -25,7 +25,7 @@ Write-Host "O app abriu na janela 'Call' (veja na barra de tarefas se ficou atr�
 
 Write-Host ""
 Write-Host "1. No app, entre e escolha um servidor com um canal de voz (o 'Geral' já vem criado)." -ForegroundColor Cyan
-Write-Host "2. Na web ($Api), de outra rede (celular nos dados móveis), entre com outra conta"
+Write-Host "2. No app do celular, de outra rede (os dados móveis), entre com outra conta"
 Write-Host "   no mesmo servidor e clique no canal de voz."
 Write-Host "3. No app, clique no canal de voz (o nome com '>' em Canais de voz)."
 Write-Host "   Embaixo, o painel deve mostrar 'Voz conectada'. Fale e escute dos dois lados."
@@ -34,10 +34,10 @@ Read-Host "Enter quando os dois estiverem na chamada"
 $itens = @(
     "os dois se ouvem, sem eco nem microfonia",
     "quem fala aparece em verde e negrito na lista do canal de voz, no app",
-    "'Microfone' no app vira 'Mudo', a web para de ouvir você e mostra o microfone fechado",
-    "'Som' no app vira 'Sem som' e você deixa de ouvir a web; clicando de novo, volta",
+    "'Microfone' no app vira 'Mudo', o celular para de ouvir você e mostra o microfone fechado",
+    "'Som' no app vira 'Sem som' e você deixa de ouvir o celular; clicando de novo, volta",
     "nas Configurações (engrenagem), trocar o microfone ou a saída vale na hora, durante a chamada",
-    "'Sair da voz' tira você da chamada e a web deixa de mostrar você no canal"
+    "'Sair da voz' tira você da chamada e o celular deixa de mostrar você no canal"
 )
 foreach ($item in $itens) {
     $resposta = Read-Host "Confere: $($item)? (s/n)"

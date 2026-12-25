@@ -13,7 +13,6 @@ o repositório vale. Repositório público: nada de captura com dados de pessoas
 | Ícones do desktop | `desktop/assets/*.svg` |
 | Cores e tema do Android | `android/app/src/main/java/br/com/callserver/app/Theme.kt` |
 | Peças do Android | `Parts.kt`: `Line`, `Avatar`, `GlyphButton`, `FillButton`, `Screen`, `Empty`, `Confirm` |
-| Web | congelada; `web/style.css` |
 | Direção visual | `.scratch/refatoracao-visual/spec.md` |
 | Revisão dos canais | `.scratch/visual-dos-canais/spec.md` |
 | Tema escolhido pela pessoa | `.scratch/aparencia/spec.md` |

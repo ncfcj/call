@@ -1,7 +1,7 @@
 //! Tickets de conexão do WebSocket: uso único e válidos por 30 s.
 //!
-//! O navegador não manda `Authorization` no upgrade do WebSocket, e um JWT na URL vazaria
-//! para os logs. Por isso o client troca o access token por um ticket curto e de uso único.
+//! Um JWT na URL do WebSocket vazaria para os logs. Por isso o client troca o access token por um
+//! ticket curto e de uso único.
 
 use std::{
     collections::HashMap,

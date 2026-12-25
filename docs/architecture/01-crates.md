@@ -1,6 +1,6 @@
 # Crates do workspace
 
-O `proto` é o contrato: é o único crate compilado para os dois alvos, então uma mudança nele
+O `proto` é o contrato entre o servidor e os apps, então uma mudança incompatível nele
 quebra a compilação do lado que ficou para trás. O áudio nunca passa pelo `call-server`.
 
 ```mermaid
@@ -10,16 +10,15 @@ flowchart LR
         desktop["call-desktop<br/><i>desktop/</i><br/>iced · nexus-cliente"]
     end
 
-    voice["call-voice<br/><i>crates/voice</i>"]
-
-    subgraph shared["Nativo e wasm32"]
-        proto["proto<br/><i>crates/proto</i><br/>serde · uuid · chrono"]
+    subgraph android["Android"]
+        mobile["call-mobile<br/><i>crates/mobile</i><br/>UniFFI, para o Kotlin"]
     end
 
-    subgraph wasm["Alvo wasm32 (navegador / Tauri)"]
-        web["web<br/><i>web/</i><br/>Leptos CSR · Trunk"]
-        api["api-client<br/><i>crates/api-client</i><br/>reqwest sobre fetch"]
+    subgraph shared["Crates comuns"]
+        proto["proto<br/><i>crates/proto</i><br/>serde · uuid · chrono"]
+        api["api-client<br/><i>crates/api-client</i><br/>reqwest · tokio-tungstenite"]
         core["call-core<br/><i>crates/core</i>"]
+        voice["call-voice<br/><i>crates/voice</i>"]
     end
 
     pg[("Postgres<br/>migrations/")]
@@ -28,16 +27,18 @@ flowchart LR
     server --> proto
     api --> proto
     core --> proto
-    web --> api
-    web --> core
     desktop --> api
     desktop --> core
     desktop --> voice
+    mobile --> api
+    mobile --> core
+    mobile --> voice
 
-    web == "HTTP REST e WebSocket" ==> server
     server == "sqlx" ==> pg
     desktop == "HTTP REST e WebSocket" ==> server
+    mobile == "HTTP REST e WebSocket" ==> server
     desktop == "mídia (WebRTC, UDP)" ==> nx
+    mobile == "mídia (WebRTC, UDP)" ==> nx
     server == "avisos e pedidos (HTTP)" ==> nx
 ```
 
@@ -47,8 +48,8 @@ execução. O Nexus é outro repositório (`ncfcj/nexus`), num contêiner à par
 | Crate | Depende de | O que tem hoje |
 | --- | --- | --- |
 | `proto` | `serde`, `uuid`, `chrono` | Health, auth, servidores, canais e mensagens (DTOs e validação), erros, IDs tipados e envelope WS |
-| `call-server` | `proto`, `axum`, `sqlx`, `tokio`, `argon2`, `jsonwebtoken` | `/health`, `/auth/*`, `/users/@me`, servidores, canais, convites e mensagens, WebSocket (`/ws`), CORS e migrations |
-| `api-client` | `proto`, `reqwest`, `gloo-net` | Todas as rotas REST, refresh automático e o WebSocket |
+| `call-server` | `proto`, `axum`, `sqlx`, `tokio`, `argon2`, `jsonwebtoken` | `/health`, `/auth/*`, `/users/@me`, servidores, canais, convites e mensagens, WebSocket (`/ws`) e migrations |
+| `api-client` | `proto`, `reqwest`, `tokio-tungstenite` | Todas as rotas REST, refresh automático e o WebSocket |
 | `call-core` | `proto` | `MessageLog`, `Typing`, `Backoff` e `ConnState` |
 | `call-voice` | `call-core`, `nexus-cliente`, `ruopus`, `sonora` | A voz entre o dispositivo de som e o Nexus: eco e ruído, Opus, filas e mistura. É do app do PC e do Android |
-| `web` | `api-client`, `call-core`, `leptos` | Login, servidores, canais, chat em tempo real e reconexão ([08-client.md](08-client.md)) |
+| `call-mobile` | `api-client`, `call-core`, `call-voice`, `uniffi` | O miolo do app Android: sessão, conexão, chamadas e estado, entregues ao Kotlin |
