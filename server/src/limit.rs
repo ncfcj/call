@@ -62,6 +62,8 @@ pub struct Limits {
     pub login: RateLimit<IpAddr>,
     pub register: RateLimit<IpAddr>,
     pub refresh: RateLimit<IpAddr>,
+    /// Sinalizações abertas com o Nexus, que só conferem o token na primeira mensagem.
+    pub nexus_rtc: RateLimit<IpAddr>,
     pub ws_ticket: RateLimit<UserId>,
     pub message: RateLimit<UserId>,
     pub voice_token: RateLimit<UserId>,
@@ -83,6 +85,8 @@ impl Default for Limits {
             login: RateLimit::new(10, secs(6)),
             register: RateLimit::new(10, secs(30)),
             refresh: RateLimit::new(30, secs(2)),
+            // Folga para uma casa inteira: com a sinalização caída, cada app tenta a cada 2 s.
+            nexus_rtc: RateLimit::new(60, Duration::from_millis(500)),
             ws_ticket: RateLimit::new(30, secs(2)),
             message: RateLimit::new(10, secs(1)),
             voice_token: RateLimit::new(10, secs(6)),

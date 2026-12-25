@@ -2,7 +2,7 @@
 
 Implementada no servidor na Fase 1. O client ainda não usa.
 
-- **Access token:** JWT HS256 válido por 15 min, com `sub` = id do usuário. Vai no corpo da
+- **Access token:** JWT HS256 válido por 15 min, com `sub` = id do usuário e `sid` = a sessão. Vai no corpo da
   resposta e volta como `Authorization: Bearer`.
 - **Refresh token:** 256 bits aleatórios, válido por 30 dias, num cookie `HttpOnly`, `SameSite=Lax`
   e `Path=/auth`. O banco guarda só o SHA-256 dele.
@@ -33,14 +33,15 @@ classDiagram
     }
     class JwtKeys {
         +new(secret) JwtKeys
-        +issue(UserId) String
-        +verify(token) Option~UserId~
+        +issue(UserId, session) String
+        +verify(token) Option~Access~
     }
     class refresh {
         <<module>>
-        +start_session(db, UserId) String
-        +rotate(db, token) (UserId, String)
-        +end_session(db, token)
+        +start_session(db, UserId) Issued
+        +rotate(db, key, token) Rotation
+        +end_session(db, token) Option~Uuid~
+        +is_active(db, session) bool
     }
     class cookie {
         <<module>>

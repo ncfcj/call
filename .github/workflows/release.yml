@@ -6,6 +6,9 @@
 # A versão da tag precisa ser a do `[workspace.package]` do Cargo.toml, e o commit dela precisa
 # estar na main com o ci-ok verde (scripts/confere-commit.sh). Se a CI da main ainda estiver
 # rodando, a release compila enquanto isso e espera o resultado antes de publicar.
+#
+# São dois jobs: o `windows` compila, e só o `publicar` tem a chave de assinatura e pode criar a
+# release. Assim o código das dependências, que roda na compilação, não alcança nenhuma das duas.
 # Segredos: UPDATER_PRIVATE_KEY e UPDATER_PRIVATE_KEY_PASSWORD (de `cargo packager signer generate`).
 name: Release
 
@@ -14,8 +17,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
-  checks: read
+  contents: read
 
 jobs:
   windows:
@@ -34,7 +36,6 @@ jobs:
       - uses: ./.github/actions/nexus
         with:
           chave: ${{ secrets.NEXUS_SSH }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: A tag bate com a versão do Cargo.toml
         shell: pwsh
         run: |
@@ -48,23 +49,48 @@ jobs:
             Set-Content notas.md -Encoding utf8NoBOM
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - run: cargo install cargo-packager --locked --version 0.11.8
-      - name: Instalador assinado
-        env:
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}
+      - name: Instalador, ainda sem assinatura
         run: cargo packager --release -p call-desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: instalador
+          path: |
+            target/release/*-setup.exe
+            notas.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publicar:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      checks: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: instalador
+          path: instalador
       - name: A CI do commit passou (espera, se ainda estiver rodando)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/confere-commit.sh ci "$GITHUB_SHA"
+      - run: cargo install cargo-packager --locked --version 0.11.8
+      - name: Assinar o instalador
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.UPDATER_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATER_PRIVATE_KEY_PASSWORD }}
+        run: cargo packager signer sign instalador/target/release/*-setup.exe
       - name: latest.json e release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
-          $setup = Get-ChildItem target/release -Filter "*-setup.exe" | Select-Object -First 1
+          $setup = Get-ChildItem instalador/target/release -Filter "*-setup.exe" | Select-Object -First 1
           New-Item -ItemType Directory -Force dist | Out-Null
           $sig = Get-Content "$($setup.FullName).sig" -Raw
           $nome = $setup.Name -replace ' ', '.'
@@ -76,9 +102,9 @@ jobs:
             signature = $sig.Trim()
             format   = "nsis"
             # O app mostra estas novidades na tela de atualização.
-            notes    = (Get-Content notas.md -Raw).Trim()
+            notes    = (Get-Content instalador/notas.md -Raw).Trim()
           } | ConvertTo-Json | Set-Content dist/latest.json -Encoding utf8NoBOM
           # As notas automáticas partem da release anterior do Windows, e não de uma do Android.
           $anterior = gh release list --limit 100 --json tagName --jq '[.[].tagName | select(startswith("v"))][0]'
           $desde = if ($anterior) { @("--notes-start-tag", $anterior) } else { @() }
-          gh release create $tag "dist/$nome" dist/latest.json --latest --title "Call $tag" --notes-file notas.md --generate-notes @desde
+          gh release create $tag "dist/$nome" dist/latest.json --latest --title "Call $tag" --notes-file instalador/notas.md --generate-notes @desde

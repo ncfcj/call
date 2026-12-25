@@ -17,6 +17,7 @@ use crate::{
     auth::AuthUser,
     calls::finish,
     error::{AppError, AppResult},
+    limit::ClientIp,
     nexus::{Aviso, CABECALHO_ASSINATURA, NEXUS_TOKEN_TTL, Presente},
     state::AppState,
     voice::VOICE_MAX_PARTICIPANTS,
@@ -75,6 +76,7 @@ pub async fn nexus_token(
 /// fora do ar, 503 antes do upgrade.
 pub async fn nexus_rtc(
     State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
     ws: Result<
         axum::extract::WebSocketUpgrade,
         axum::extract::ws::rejection::WebSocketUpgradeRejection,
@@ -88,6 +90,7 @@ pub async fn nexus_rtc(
         Ok(ws) => ws,
         Err(rejeicao) => return Ok(rejeicao.into_response()),
     };
+    state.limits.nexus_rtc.check(ip)?;
     let interno = match nexus.conectar().await {
         Ok(interno) => interno,
         Err(err) => {

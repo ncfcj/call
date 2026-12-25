@@ -10,8 +10,18 @@ pub const ACCESS_TTL_SECS: u64 = 15 * 60;
 #[derive(Debug, Serialize, Deserialize)]
 struct Claims {
     sub: Uuid,
+    /// A sessão (família do refresh token). Ausente nos tokens de servidores antigos.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sid: Option<Uuid>,
     iat: i64,
     exp: i64,
+}
+
+/// De quem é o access token, e de qual sessão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Access {
+    pub user: UserId,
+    pub session: Option<Uuid>,
 }
 
 pub struct JwtKeys {
@@ -34,18 +44,18 @@ impl JwtKeys {
         }
     }
 
-    pub fn issue(&self, user: UserId) -> anyhow::Result<String> {
+    pub fn issue(&self, user: UserId, session: Uuid) -> anyhow::Result<String> {
         let now = Utc::now().timestamp();
-        let claims =
-            Claims { sub: user.0, iat: now, exp: now.saturating_add_unsigned(ACCESS_TTL_SECS) };
+        let exp = now.saturating_add_unsigned(ACCESS_TTL_SECS);
+        let claims = Claims { sub: user.0, sid: Some(session), iat: now, exp };
         Ok(jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &self.encoding)?)
     }
 
     /// `None` para token inválido, adulterado ou expirado.
-    pub fn verify(&self, token: &str) -> Option<UserId> {
+    pub fn verify(&self, token: &str) -> Option<Access> {
         jsonwebtoken::decode::<Claims>(token, &self.decoding, &self.validation)
             .ok()
-            .map(|data| UserId(data.claims.sub))
+            .map(|data| Access { user: UserId(data.claims.sub), session: data.claims.sid })
     }
 }
 
@@ -59,13 +69,25 @@ mod tests {
     fn roundtrip() {
         let keys = JwtKeys::new(SECRET);
         let user = UserId(Uuid::now_v7());
-        let token = keys.issue(user).unwrap();
-        assert_eq!(keys.verify(&token), Some(user));
+        let session = Uuid::now_v7();
+        let token = keys.issue(user, session).unwrap();
+        assert_eq!(keys.verify(&token), Some(Access { user, session: Some(session) }));
+    }
+
+    #[test]
+    fn a_token_from_an_older_server_has_no_session() {
+        let keys = JwtKeys::new(SECRET);
+        let sub = Uuid::now_v7();
+        let claims =
+            serde_json::json!({ "sub": sub, "iat": 0, "exp": Utc::now().timestamp() + 60 });
+        let token =
+            jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &keys.encoding).unwrap();
+        assert_eq!(keys.verify(&token), Some(Access { user: UserId(sub), session: None }));
     }
 
     #[test]
     fn rejects_other_secret_and_garbage() {
-        let token = JwtKeys::new(SECRET).issue(UserId(Uuid::now_v7())).unwrap();
+        let token = JwtKeys::new(SECRET).issue(UserId(Uuid::now_v7()), Uuid::now_v7()).unwrap();
         assert_eq!(JwtKeys::new(b"outro-segredo-com-mais-de-32-bytes!!").verify(&token), None);
         assert_eq!(JwtKeys::new(SECRET).verify("nao.e.jwt"), None);
     }
@@ -74,7 +96,7 @@ mod tests {
     fn rejects_expired() {
         let keys = JwtKeys::new(SECRET);
         let past = Utc::now().timestamp() - 3600;
-        let claims = Claims { sub: Uuid::now_v7(), iat: past - 60, exp: past };
+        let claims = Claims { sub: Uuid::now_v7(), sid: None, iat: past - 60, exp: past };
         let token =
             jsonwebtoken::encode(&Header::new(Algorithm::HS256), &claims, &keys.encoding).unwrap();
         assert_eq!(keys.verify(&token), None);
@@ -83,7 +105,7 @@ mod tests {
     #[test]
     fn access_token_lasts_fifteen_minutes() {
         let keys = JwtKeys::new(SECRET);
-        let token = keys.issue(UserId(Uuid::now_v7())).unwrap();
+        let token = keys.issue(UserId(Uuid::now_v7()), Uuid::now_v7()).unwrap();
         let mut validation = Validation::new(Algorithm::HS256);
         validation.validate_exp = false;
         let claims =
