@@ -3,7 +3,7 @@
 
 #[cfg(target_os = "android")]
 mod audio;
-#[path = "../../../../desktop/src/mic_cleaner.rs"]
+#[path = "../../../../crates/voice/src/cleaner.rs"]
 #[allow(dead_code)]
 pub mod mic_cleaner;
 #[cfg(target_os = "android")]

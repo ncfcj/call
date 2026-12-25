@@ -10,10 +10,10 @@ A rede está no capítulo 14 da `fundamentos-de-rede`; medições de atraso e o 
 | Peça | No Call | Onde |
 |---|---|---|
 | Topologia | SFU próprio (Nexus), sem conexão direta | `docs/architecture/09-voz.md` |
-| Voz | Opus CELT, 48 kHz, 20 ms, 128 kbps, mais cópia do quadro anterior a 64: ~192 kbps | `desktop/src/nexus_voice.rs` |
-| Eco e ruído | AEC3, depois supressão clássica ou RNNoise; referência é a mistura tocada | `desktop/src/mic_cleaner.rs` |
-| Fila de voz | de 40 a 160 ms, conforme a rede de cada um; teto de 300 ms | `nexus_voice.rs`, `Arrivals` e `MAX_QUEUE` |
-| Perda de voz | cópia, depois até 5 quadros inventados | `nexus_voice.rs` |
+| Voz | Opus CELT, 48 kHz, 20 ms, 128 kbps, mais cópia do quadro anterior a 64: ~192 kbps | `crates/voice/src/codec.rs` |
+| Eco e ruído | AEC3, depois supressão clássica ou RNNoise; referência é a mistura tocada | `crates/voice/src/cleaner.rs` |
+| Fila de voz | de 40 a 160 ms, conforme a rede de cada um; teto de 300 ms | `crates/voice/src/mixer.rs`, `Arrivals` e `MAX_QUEUE` |
+| Perda de voz | cópia, depois até 5 quadros inventados | `crates/voice/src/codec.rs` |
 | Tela | captura por evento, NV12 na GPU, H.264 da placa, OpenH264 como volta | `capture.rs`, `screen.rs` |
 | Taxa da tela | teto de 10 Mbps em 1080p60 e 25 em 4K60; desce com a banda | `screen.rs`, `bitrate` |
 | Espectador lento | perde quadros, só ele | novidades da 0.28.0 |

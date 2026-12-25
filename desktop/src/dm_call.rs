@@ -1,8 +1,8 @@
 //! A chamada privada vista do app: com quem, em que conversa e em que fase (a máquina do
-//! `call_core`), e os textos da tela. O áudio é a mesma `voice::Call` dos canais de voz.
+//! `call_core`). O áudio é a mesma `voice::Call` dos canais de voz.
 
 use call_core::{CallPhase, CallState};
-use proto::{CallEndReason, ChannelId, User, UserId};
+use proto::{ChannelId, User, UserId};
 
 use crate::{ptt::Ptt, ringtone::Ringer};
 
@@ -52,20 +52,6 @@ impl DmCall {
     }
 }
 
-/// O aviso quando a chamada acaba. Quando é você quem acaba, o app já esqueceu a chamada e não
-/// avisa; os casos "Você ..." vêm de outra janela sua. A perdida e a finalizada não têm aviso:
-/// elas ficam na conversa, como mensagem.
-pub fn ended_notice(reason: CallEndReason, i_called: bool, peer: &str) -> Option<String> {
-    Some(match (reason, i_called) {
-        (CallEndReason::Declined, true) => format!("{peer} recusou a chamada."),
-        (CallEndReason::Declined, false) => "Você recusou a chamada.".to_owned(),
-        (CallEndReason::Missed, true) => format!("{peer} não atendeu."),
-        (CallEndReason::Missed | CallEndReason::Cancelled, false) => return None,
-        (CallEndReason::Cancelled, true) => "Você cancelou a chamada.".to_owned(),
-        (CallEndReason::HungUp, _) => return None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,19 +70,5 @@ mod tests {
         assert!(!inc.i_called() && inc.ringing_me() && !inc.mine);
         inc.state.accept(me, 0).unwrap();
         assert!(inc.active() && !inc.ringing_me());
-    }
-
-    #[test]
-    fn each_end_has_its_notice() {
-        use CallEndReason::*;
-        let notice = |r, i| ended_notice(r, i, "Bia");
-        assert_eq!(notice(Declined, true).unwrap(), "Bia recusou a chamada.");
-        assert_eq!(notice(Missed, true).unwrap(), "Bia não atendeu.");
-        assert_eq!(notice(Missed, false), None, "a perdida fica na conversa");
-        assert_eq!(notice(Cancelled, false), None, "a perdida fica na conversa");
-        assert_eq!(notice(HungUp, false), None, "a finalizada fica na conversa");
-        assert_eq!(notice(HungUp, true), None, "a finalizada fica na conversa");
-        assert_eq!(notice(Declined, false).unwrap(), "Você recusou a chamada.");
-        assert_eq!(notice(Cancelled, true).unwrap(), "Você cancelou a chamada.");
     }
 }

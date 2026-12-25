@@ -23,8 +23,11 @@ bindgen = ["uniffi/cli"]
 [dependencies]
 api-client.workspace = true
 call-core.workspace = true
+call-voice.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 futures = "0.3"
+log = "0.4"
+nexus-cliente.workspace = true
 proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -33,9 +36,17 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"
 uniffi = "0.33"
 uuid.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+# O que o Rust anota vai para o logcat.
+android_logger = { version = "0.15", default-features = false }
+ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-29"] }
+
 [dev-dependencies]
 axum = { version = "0.8", features = ["ws"] }
 call-server = { path = "../../server" }
+# Os testes da chamada sobem um Nexus de verdade em 127.0.0.1.
+nexus-proto.workspace = true
+nexus-sfu.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros", "migrate"] }
 tempfile = "3"
 uuid = { workspace = true, features = ["v7"] }

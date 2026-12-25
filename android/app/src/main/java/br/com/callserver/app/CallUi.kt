@@ -3,10 +3,13 @@ package br.com.callserver.app
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.NavigationBar
@@ -32,7 +35,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.collectLatest
+import uniffi.call_mobile.CallAppInterface
 import uniffi.call_mobile.Home
 import uniffi.call_mobile.Stage
 
@@ -62,6 +67,13 @@ class Nav(tab: Int = 0, screens: List<String> = emptyList()) {
     fun guild(guild: String) = push("$GUILD$guild")
     fun members(guild: String) = push("$MEMBERS$guild")
 
+    fun call() = push(CALL)
+
+    /** A chamada acabou: a tela dela sai, esteja onde estiver. */
+    fun endCall() {
+        screens.removeAll { it == CALL }
+    }
+
     fun addFriend() = push(ADD_FRIEND)
     fun join() = push(JOIN)
 
@@ -80,6 +92,7 @@ class Nav(tab: Int = 0, screens: List<String> = emptyList()) {
         const val MEMBERS = "membros/"
         const val ADD_FRIEND = "adicionar"
         const val JOIN = "convite"
+        const val CALL = "chamada"
 
         val Saver = listSaver<Nav, Any>(
             { listOf(it.index) + it.screens },
@@ -89,7 +102,7 @@ class Nav(tab: Int = 0, screens: List<String> = emptyList()) {
 }
 
 @Composable
-fun CallUi(store: Store) = CallTheme {
+fun CallUi(store: Store, line: PhoneLine) = CallTheme {
     val stage by store.watch { stage() }
     val notices = remember { SnackbarHostState() }
     LaunchedEffect(store) {
@@ -101,7 +114,7 @@ fun CallUi(store: Store) = CallTheme {
             when (stage) {
                 Stage.ENTRANCE -> Outside(store) { EntranceScreen(store) }
                 Stage.OPENING -> Outside(store) { OpeningScreen(store) }
-                Stage.HOME -> HomeScreens(store)
+                Stage.HOME -> HomeScreens(store, line)
             }
             // Acima das abas e da caixa de mensagem.
             SnackbarHost(
@@ -121,24 +134,74 @@ private fun Outside(store: Store, screen: @Composable () -> Unit) = Column {
 }
 
 @Composable
-private fun HomeScreens(store: Store) {
+private fun HomeScreens(store: Store, line: PhoneLine) {
     val nav = rememberSaveable(saver = Nav.Saver) { Nav() }
     val snapshot by store.watch { home() }
     // `null` só no instante em que a conta sai.
     val home = snapshot ?: return
+    val call by store.call.collectAsStateWithLifecycle()
+    val caller by store.ringing.collectAsStateWithLifecycle()
+    val join = rememberJoin(store)
+    fun answer() = join {
+        acceptCall()
+        nav.call()
+    }
+    LaunchedEffect(call == null) { if (call == null) nav.endCall() }
+    val asked by store.asked.collectAsStateWithLifecycle()
+    LaunchedEffect(asked) {
+        when (asked ?: return@LaunchedEffect) {
+            CallAsk.Show -> if (store.call.value != null) nav.call()
+            CallAsk.Answer -> if (store.ringing.value != null) answer()
+        }
+        store.asked.value = null
+    }
     BackHandler(nav.canBack) { nav.back() }
     // Cada tela guarda onde a lista estava, para o voltar cair no mesmo lugar.
     val screens = rememberSaveableStateHolder()
     val top = nav.top
-    screens.SaveableStateProvider(top ?: nav.tab.name) {
-        when {
-            top == null -> TabScreen(store, nav, home)
-            top == Nav.ADD_FRIEND -> AddFriendScreen(store, nav)
-            top == Nav.JOIN -> JoinScreen(store, nav)
-            top.startsWith(Nav.CHAT) -> ChatScreen(store, nav, top.removePrefix(Nav.CHAT), home)
-            top.startsWith(Nav.GUILD) -> GuildScreen(store, nav, top.removePrefix(Nav.GUILD), home)
-            else -> MembersScreen(store, nav, top.removePrefix(Nav.MEMBERS))
+    Column {
+        val going = call?.takeIf { top != Nav.CALL }
+        if (going != null) CallBar(store, going, nav::call)
+        // A faixa já cobre a barra de status.
+        val inset = if (going != null) WindowInsets.statusBars else WindowInsets(0)
+        Box(Modifier.weight(1f).consumeWindowInsets(inset)) {
+            screens.SaveableStateProvider(top ?: nav.tab.name) {
+                TopScreen(store, line, nav, home, join)
+            }
         }
+    }
+    caller?.let { RingingScreen(it, call, store.app::declineCall, ::answer) }
+}
+
+@Composable
+private fun TopScreen(
+    store: Store,
+    line: PhoneLine,
+    nav: Nav,
+    home: Home,
+    join: (CallAppInterface.() -> Unit) -> Unit,
+) {
+    val top = nav.top
+    when {
+        top == null -> TabScreen(store, nav, home)
+        top == Nav.ADD_FRIEND -> AddFriendScreen(store, nav)
+        top == Nav.JOIN -> JoinScreen(store, nav)
+        top == Nav.CALL -> CallScreen(store, line, nav)
+        top.startsWith(Nav.CHAT) -> ChatScreen(store, nav, top.removePrefix(Nav.CHAT), home) {
+            join {
+                placeCall(it)
+                nav.call()
+            }
+        }
+
+        top.startsWith(Nav.GUILD) -> GuildScreen(store, nav, top.removePrefix(Nav.GUILD), home) {
+            join {
+                joinVoice(it)
+                nav.call()
+            }
+        }
+
+        else -> MembersScreen(store, nav, top.removePrefix(Nav.MEMBERS))
     }
 }
 
@@ -151,7 +214,9 @@ private fun TabScreen(store: Store, nav: Nav, home: Home) = when (nav.tab) {
 
 @Composable
 fun TabBar(store: Store, nav: Nav, home: Home) = Column {
-    store.updater?.let { UpdateBar(it) }
+    // Atualizar fecha o app, e com ele a chamada.
+    val call by store.call.collectAsStateWithLifecycle()
+    if (call == null) store.updater?.let { UpdateBar(it) }
     Tabs(nav, home)
 }
 

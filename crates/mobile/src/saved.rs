@@ -10,7 +10,7 @@ use std::{
 
 use call_core::{MessageLog, ReadMarks};
 use proto::{
-    Channel, ChannelId, Dm, Guild, GuildId, Member, Message, MessageId, Relationship, User,
+    Channel, ChannelId, Dm, Guild, GuildId, Member, Message, MessageId, Relationship, User, UserId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,13 @@ struct Saved {
     drafts: HashMap<ChannelId, String>,
     outbox: Vec<Outgoing>,
     synced: bool,
+    /// Ausentes num arquivo da 0.1.0.
+    #[serde(default)]
+    volumes: HashMap<UserId, u32>,
+    #[serde(default)]
+    own_cleaning: bool,
+    #[serde(default)]
+    video_on_mobile: bool,
 }
 
 /// O texto a gravar, ou `None` sem ninguém na conta.
@@ -65,6 +72,9 @@ pub fn encode(state: &State) -> Option<String> {
         drafts: state.drafts.clone(),
         outbox: state.outbox.clone(),
         synced: state.synced,
+        volumes: state.volumes.clone(),
+        own_cleaning: state.own_cleaning,
+        video_on_mobile: state.video_on_mobile,
     };
     serde_json::to_string(&saved).ok()
 }
@@ -106,6 +116,9 @@ pub fn read(dir: &Path) -> Option<State> {
         drafts: saved.drafts,
         outbox,
         synced: saved.synced,
+        volumes: saved.volumes,
+        own_cleaning: saved.own_cleaning,
+        video_on_mobile: saved.video_on_mobile,
         ..State::default()
     })
 }

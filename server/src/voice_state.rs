@@ -9,7 +9,8 @@
 //!   a saída da antiga não a tira da lista.
 //! - **Client, pelo WebSocket** (`VOICE_STATE_UPDATE`): o mute e o deaf (o Nexus não sabe deles)
 //!   e o canal em que está. O canal declarado aparece antes do aviso do Nexus chegar. O client não
-//!   tira ninguém de um canal que veio do Nexus.
+//!   tira ninguém de um canal que veio do Nexus. Com a mesma conta em dois aparelhos, vale o que
+//!   está na chamada: o outro, que só abriu o app, não apaga o mute nem a câmera dele.
 //!
 //! Como o hub do WebSocket, só funciona com uma instância do servidor.
 
@@ -21,7 +22,7 @@ use std::{
 
 use proto::{ChannelId, GuildId, UserId, UserSounds, VoiceState};
 
-use crate::state::EMPTY_ROOM_GRACE;
+use crate::{state::EMPTY_ROOM_GRACE, ws::hub::ConnId};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VoiceFlags {
@@ -52,6 +53,8 @@ struct Inner {
     seats: HashMap<UserId, Seat>,
     /// Último mute e deaf de cada usuário, mesmo fora de uma chamada.
     flags: HashMap<UserId, VoiceFlags>,
+    /// A conexão do aparelho de cada um que está na chamada.
+    in_call: HashMap<UserId, ConnId>,
     /// Os sons de entrada e saída de quem já entrou na voz, lidos do banco na entrada.
     sounds: HashMap<UserId, UserSounds>,
     /// O tempo de chamada de cada canal, do primeiro que entrou ao último que saiu.
@@ -171,6 +174,29 @@ impl VoiceStates {
         }
         let seat = inner.unseat(user, Instant::now())?;
         Some(inner.left(user, &seat))
+    }
+
+    /// Se o que `conn` conta de `user` vale: ou é o aparelho da chamada (`in_call` diz se ele está
+    /// numa agora), ou nenhum outro está.
+    pub fn speaks_for(&self, user: UserId, conn: ConnId, in_call: bool) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if in_call {
+            inner.in_call.insert(user, conn);
+            return true;
+        }
+        if inner.in_call.get(&user).is_some_and(|other| *other != conn) {
+            return false;
+        }
+        inner.in_call.remove(&user);
+        true
+    }
+
+    /// A conexão `conn` de `user` fechou: o aparelho conta de novo onde está quando voltar.
+    pub fn disconnected(&self, user: UserId, conn: ConnId) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.in_call.get(&user) == Some(&conn) {
+            inner.in_call.remove(&user);
+        }
     }
 
     /// Guarda os sons de `user`, que vão nos eventos dele daqui em diante.
@@ -301,6 +327,27 @@ mod tests {
         assert!(v.join(g, c, u, None)[0].call_ms.is_some_and(|ms| ms < 60_000));
         assert!(v.guild(g)[0].call_ms.is_some());
         assert_eq!(v.leave_declared(u).unwrap().call_ms, None);
+    }
+
+    #[test]
+    fn only_the_device_in_the_call_speaks_for_you() {
+        let (_, _, _, u) = ids();
+        let (pc, phone) = (1, 2);
+        let v = VoiceStates::new();
+        assert!(v.speaks_for(u, pc, false), "ninguém na chamada: vale qualquer um");
+        assert!(v.speaks_for(u, phone, true));
+        assert!(!v.speaks_for(u, pc, false), "o PC só reconectou");
+        assert!(v.speaks_for(UserId(Uuid::from_u128(200)), pc, false), "outra pessoa");
+        assert!(v.speaks_for(u, pc, true), "passou a chamada para o PC");
+        assert!(!v.speaks_for(u, phone, false));
+        assert!(v.speaks_for(u, pc, false), "saiu");
+        assert!(v.speaks_for(u, phone, false));
+
+        v.speaks_for(u, phone, true);
+        v.disconnected(u, pc);
+        assert!(!v.speaks_for(u, pc, false), "quem caiu foi o PC");
+        v.disconnected(u, phone);
+        assert!(v.speaks_for(u, pc, false));
     }
 
     #[test]

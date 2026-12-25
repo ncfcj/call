@@ -38,6 +38,10 @@ android {
         // Só o que o miolo.sh compilou: a biblioteca do JNA traz todas, e o app instalaria num
         // aparelho de 32 bits para fechar na abertura.
         ndk { abiFilters += file("src/main/jniLibs").list().orEmpty() }
+        // Sem a chave definitiva, um app à parte: instala ao lado do da release, que tem outra
+        // assinatura, em vez de obrigar a apagá-lo.
+        if (chave == null) applicationIdSuffix = ".teste"
+        manifestPlaceholders["nome"] = if (chave == null) "Call teste" else "Call"
         buildConfigField("String", "CALL_URL", "\"$callUrl\"")
         buildConfigField("String", "UPDATE_URL", updateUrl?.let { "\"$it\"" } ?: "null")
     }
@@ -58,8 +62,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "regras.pro")
-            // Trocar de chave obriga a desinstalar o app antes: um APK de teste não vira o da
-            // release por cima.
             signingConfig = signingConfigs.getByName(if (chave != null) "definitiva" else "debug")
         }
     }
@@ -106,6 +108,12 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.12.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.12.4")
+    // A chamada como o sistema a conhece: fone, carro, relógio e a ligação da operadora.
+    implementation("androidx.core:core-telecom:1.1.0")
+    val camera = "1.6.2"
+    implementation("androidx.camera:camera-core:$camera")
+    implementation("androidx.camera:camera-camera2:$camera")
+    implementation("androidx.camera:camera-lifecycle:$camera")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")

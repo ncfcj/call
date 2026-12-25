@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,9 +37,9 @@ class ScreensTest {
     val ui = createAndroidComposeRule<ComponentActivity>()
     private val app = FakeApp()
     private var updater: Updater? = null
-    private val store by lazy { Store(testVault(), updater) { _, _ -> app } }
+    private val store by lazy { Store(testVault(), updater, Dispatchers.Unconfined) { _, _ -> app } }
 
-    private fun start() = ui.setContent { CallUi(store) }
+    private fun start() = ui.setContent { CallUi(store, PhoneLine(ui.activity, app)) }
 
     private fun change(f: FakeApp.() -> Unit) {
         app.f()
@@ -264,7 +265,7 @@ class ScreensTest {
         tapIcon("Entrar com um convite")
         field("Código do convite").performTextInput(" abc ")
         tap("Entrar")
-        assertEquals("convite abc", app.did.last())
+        assertTrue("convite abc" in app.did)
         ui.onNodeWithText("Canais de voz").assertIsDisplayed()
         back()
         ui.onNodeWithText("Turma").assertIsDisplayed()
@@ -331,7 +332,7 @@ class ScreensTest {
         val real = Store(testVault()) { session, watcher ->
             CallApp("http://127.0.0.1:1", dir.path, session, watcher)
         }
-        ui.setContent { CallUi(real) }
+        ui.setContent { CallUi(real, PhoneLine(ui.activity, real.app)) }
         field("Login").performTextInput("nilo")
         field("Senha").performTextInput("segredo123")
         ui.onAllNodesWithText("Entrar")[1].performClick()

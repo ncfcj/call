@@ -73,6 +73,20 @@ impl CallState {
     }
 }
 
+/// O aviso quando a chamada acaba. Quando é você quem acaba, o app já esqueceu a chamada e não
+/// avisa; os casos "Você ..." vêm de outra janela sua. A perdida e a finalizada não têm aviso:
+/// elas ficam na conversa, como mensagem.
+pub fn ended_notice(reason: CallEndReason, i_called: bool, peer: &str) -> Option<String> {
+    Some(match (reason, i_called) {
+        (CallEndReason::Declined, true) => format!("{peer} recusou a chamada."),
+        (CallEndReason::Declined, false) => "Você recusou a chamada.".to_owned(),
+        (CallEndReason::Missed, true) => format!("{peer} não atendeu."),
+        (CallEndReason::Missed | CallEndReason::Cancelled, false) => return None,
+        (CallEndReason::Cancelled, true) => "Você cancelou a chamada.".to_owned(),
+        (CallEndReason::HungUp, _) => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +146,19 @@ mod tests {
         assert!(!call.is_unanswered(0, t), "relógio para trás não estoura");
         call.accept(bia, 2_000).unwrap();
         assert!(!call.is_unanswered(1_000_000, t), "em chamada não expira");
+    }
+
+    #[test]
+    fn each_end_has_its_notice() {
+        use CallEndReason::*;
+        let notice = |r, i| ended_notice(r, i, "Bia");
+        assert_eq!(notice(Declined, true).unwrap(), "Bia recusou a chamada.");
+        assert_eq!(notice(Missed, true).unwrap(), "Bia não atendeu.");
+        assert_eq!(notice(Missed, false), None, "a perdida fica na conversa");
+        assert_eq!(notice(Cancelled, false), None, "a perdida fica na conversa");
+        assert_eq!(notice(HungUp, false), None, "a finalizada fica na conversa");
+        assert_eq!(notice(HungUp, true), None, "a finalizada fica na conversa");
+        assert_eq!(notice(Declined, false).unwrap(), "Você recusou a chamada.");
+        assert_eq!(notice(Cancelled, true).unwrap(), "Você cancelou a chamada.");
     }
 }

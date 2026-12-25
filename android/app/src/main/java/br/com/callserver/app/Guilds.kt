@@ -68,7 +68,15 @@ private fun NewDot() = Box(
 
 /** Os canais de um servidor. */
 @Composable
-fun GuildScreen(store: Store, nav: Nav, id: String, home: Home) {
+fun GuildScreen(
+    store: Store,
+    nav: Nav,
+    id: String,
+    home: Home,
+    onVoice: (channel: String) -> Unit,
+) {
+    // Os canais de voz mostram quem está neles pelo nome.
+    LaunchedEffect(id) { store.app.visitGuild(id) }
     val snapshot by store.watch(id) { guild(id) }
     var leaving by remember { mutableStateOf(false) }
     val guild = snapshot
@@ -96,11 +104,7 @@ fun GuildScreen(store: Store, nav: Nav, id: String, home: Home) {
                 if (guild.text.isNotEmpty()) item { Section("Canais de texto") }
                 items(guild.text, { it.id }) { TextLine(it) { nav.chat(it.id) } }
                 if (guild.voice.isNotEmpty()) item { Section("Canais de voz") }
-                items(guild.voice, { it.id }) {
-                    VoiceLine(it) {
-                        store.notice("As chamadas ainda não chegaram ao celular. Por enquanto, entre pelo PC.")
-                    }
-                }
+                items(guild.voice, { it.id }) { VoiceLine(it) { onVoice(it.id) } }
             }
         }
     }
@@ -138,12 +142,12 @@ private fun VoiceLine(channel: VoiceChannel, onClick: () -> Unit) = Line(
             if (channel.people.isEmpty()) Colors.muted else Colors.call,
         )
     },
+    onClickLabel = "entrar na chamada",
     onClick = onClick,
 )
 
 @Composable
 fun MembersScreen(store: Store, nav: Nav, id: String) {
-    // A lista só interessa aqui, então só daqui se pede.
     LaunchedEffect(id) { store.app.visitGuild(id) }
     val snapshot by store.watch(id) { guild(id) }
     val guild = snapshot
