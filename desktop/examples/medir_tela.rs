@@ -141,6 +141,7 @@ fn entrar(o: &Options, identity: &str, recebe_tela: bool) -> Opcoes {
         recebe_tela,
         recebe_camera: false,
         escolhe_telas: true,
+        escolhe_cameras: false,
         controle: false,
     }
 }
