@@ -86,6 +86,12 @@ impl Phone {
         }
     }
 
+    /// Como o som está aberto: com microfone, e com a limpeza do Call.
+    #[cfg(test)]
+    pub fn audio(&self) -> Option<(bool, bool)> {
+        lock(&self.audio).as_ref().map(|a| (a.mic, a.clean))
+    }
+
     pub fn tune(&self, tuning: &Tuning) {
         let sound = &self.line.sound;
         sound.mic_open.store(tuning.mic_open, Relaxed);
@@ -192,7 +198,6 @@ async fn follow(
             }
             Aviso::Publicou { de, publicacao } => {
                 if let Some(person) = people.iter_mut().find(|p| p.id == de) {
-                    person.publicacoes.retain(|p| p.id != publicacao.id);
                     person.publicacoes.push(publicacao);
                 }
             }
@@ -209,7 +214,7 @@ async fn follow(
                 continue;
             }
             Aviso::Voz { de, tempo, dados } => {
-                if news.len() < BEHIND {
+                if (..BEHIND).contains(&news.len()) {
                     listener.voice(sound, de, tempo, &dados);
                 }
                 continue;

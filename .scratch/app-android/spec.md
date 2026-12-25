@@ -220,7 +220,7 @@ passa a guardar a última mensagem lida por conversa (`PUT /channels/{id}/read` 
 
 ### Durante
 
-- **Serviço em primeiro plano** (`phoneCall` e `microphone`; `camera` só com ela ligada), com o
+- **Serviço em primeiro plano** (`phoneCall` e `microphone`; a câmera dispensa o tipo dela, porque só filma com o app na tela), com o
   aviso fixo: nome, tempo, mudo e desligar. É o que mantém a voz com a tela apagada.
 - **Canais de voz também usam o Core-Telecom.** Assim o botão do fone, o carro e o Bluetooth
   funcionam igual, e o Android sabe que há uma chamada.
@@ -434,6 +434,11 @@ janela flutuante.
 ### Etapa 4: a câmera do celular
 
 Aceite: o desktop vê a imagem sempre em pé, também ao girar o aparelho e trocar de câmera.
+
+Feita no código. A câmera desenha numa textura, que vai para a prévia e para o codificador, já em
+pé: girar o aparelho reabre o codificador no outro formato. Se o aparelho não codifica 1080p, o app
+desce um degrau. Só sai vídeo enquanto alguém vê. Falta conferir em aparelho real: a câmera frontal,
+o giro e a taxa de quadros.
 
 ### Etapa 5: a tela do celular
 

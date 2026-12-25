@@ -106,7 +106,9 @@ fn another_channel_takes_the_place_of_the_first() {
     let mut s = live();
     let effects = s.join_voice(cid(OTHER));
     assert_eq!(effects, [Effect::CloseRoom, tell(None, false, false), join(OTHER, 2, 0)]);
-    assert_eq!(s.on_room(1, RoomEvent::Lost, at(1)), [], "a sala antiga já não conta");
+    for late in [RoomEvent::Lost, RoomEvent::Joined] {
+        assert_eq!(s.on_room(1, late, at(1)), [], "a sala antiga já não conta");
+    }
     assert_eq!(phase(&s), Some(Phase::Joining));
 }
 
@@ -187,6 +189,12 @@ fn on_a_network_switch_the_old_room_stays_until_the_new_one_opens() {
     let ana = HashSet::from([uid(ANA).to_string()]);
     s.on_room(1, RoomEvent::Speaking(ana), at(0));
     assert!(call(&s).people[1].speaking);
+    s.on_room(9, RoomEvent::Speaking(HashSet::new()), at(0));
+    assert!(call(&s).people[1].speaking, "de uma sala que já não conta");
+    for (room, counts) in [(9, false), (1, true), (2, true)] {
+        let people = RoomEvent::People(vec![in_room(5, ANA)]);
+        assert_eq!(!s.on_room(room, people, at(0)).is_empty(), counts, "da sala {room}");
+    }
     // O Nexus tira a conexão antiga quando a nova entra: não é ninguém expulsando você.
     assert_eq!(s.on_room(1, RoomEvent::Removed("outra entrou".into()), at(0)), []);
     s.on_room(2, RoomEvent::Joined, at(1));
@@ -385,6 +393,13 @@ fn each_voice_has_its_volume() {
     assert!(s.volumes.is_empty(), "o normal não ocupa lugar");
 }
 
+#[test]
+fn the_waits_are_the_promised_ones() {
+    assert_eq!(GIVE_UP, Duration::from_mins(5));
+    // O servidor desiste antes, e a resposta dele tem 5 s para chegar.
+    assert_eq!(RING_OUT, Duration::from_millis(RING_TIMEOUT_MS) + Duration::from_secs(5));
+}
+
 // --- Retrato --------------------------------------------------------------------------------
 
 #[test]
@@ -470,4 +485,27 @@ fn without_a_call_there_is_no_camera() {
     assert!(s.set_camera(true).is_empty());
     assert!(!s.tuning().camera);
     assert!(s.set_away(true).is_empty(), "sem câmera, sair do app não muda a chamada");
+}
+
+/// Quem entra depois vê há quanto tempo a chamada anda, não desde quando entrou.
+#[test]
+fn the_time_of_a_call_you_are_not_in_is_kept() {
+    let mut s = state();
+    let state = |n, channel, call_ms| VoiceState {
+        user_id: uid(n),
+        guild_id: gid(GUILD),
+        channel_id: channel,
+        muted: false,
+        deafened: false,
+        screen: false,
+        camera: false,
+        join_sound: None,
+        leave_sound: None,
+        call_ms,
+    };
+    s.apply(ServerEvent::VoiceStateUpdate(state(ANA, Some(cid(ROOM)), Some(60_000))), at(0));
+    s.apply(ServerEvent::VoiceStateUpdate(state(BIA, None, None)), at(1));
+    s.join_voice(cid(ROOM));
+    s.on_room(1, RoomEvent::Joined, at(2));
+    assert_eq!(call(&s).since_ms, Some(at(-60).timestamp_millis()));
 }

@@ -38,6 +38,10 @@ android {
         // Só o que o miolo.sh compilou: a biblioteca do JNA traz todas, e o app instalaria num
         // aparelho de 32 bits para fechar na abertura.
         ndk { abiFilters += file("src/main/jniLibs").list().orEmpty() }
+        // Sem a chave definitiva, um app à parte: instala ao lado do da release, que tem outra
+        // assinatura, em vez de obrigar a apagá-lo.
+        if (chave == null) applicationIdSuffix = ".teste"
+        manifestPlaceholders["nome"] = if (chave == null) "Call teste" else "Call"
         buildConfigField("String", "CALL_URL", "\"$callUrl\"")
         buildConfigField("String", "UPDATE_URL", updateUrl?.let { "\"$it\"" } ?: "null")
     }
@@ -58,8 +62,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "regras.pro")
-            // Trocar de chave obriga a desinstalar o app antes: um APK de teste não vira o da
-            // release por cima.
             signingConfig = signingConfigs.getByName(if (chave != null) "definitiva" else "debug")
         }
     }

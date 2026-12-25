@@ -161,7 +161,7 @@ os testes, `ABIS="" ./android/miolo.sh` pula a parte do NDK.
 
 Todo PR que mexe no app ou nos crates monta um APK de teste (`.github/workflows/android.yml`), que
 sai como artefato do run. Ele aponta para o servidor de produção, usa uma chave de teste e não se
-atualiza.
+atualiza. Instala como "Call teste", ao lado do app da release.
 
 A release do Android é separada da do Windows. A versão é o `callVersao` de
 `android/gradle.properties`, e as novidades ficam em `android/CHANGELOG.md`. Para publicar, com as
