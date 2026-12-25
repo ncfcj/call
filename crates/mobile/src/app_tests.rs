@@ -147,9 +147,8 @@ fn what_is_left_for_later_happens() {
 }
 
 #[test]
-fn the_videos_go_through_the_open_call() {
+fn the_videos_go_through_the_open_account() {
     let o = open();
-    let camera = o.app.open_video("bia".into(), VideoKind::Camera);
-    assert!(camera.is_some());
+    assert!(o.app.open_video("bia".into(), VideoKind::Camera).is_some());
     assert!(Arc::ptr_eq(&o.app.film().unwrap(), &o.session.phone.film));
 }
