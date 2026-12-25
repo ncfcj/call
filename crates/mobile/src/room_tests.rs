@@ -279,6 +279,32 @@ async fn a_video_nobody_asked_for_does_not_come() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sound_of_the_screen_you_watch_plays() {
+    let url = nexus().await;
+    let mut ana = Person::new("ana");
+    ana.enter(&url).await;
+    let options = Opcoes { url, token: token("bia"), publicar: true, ..Opcoes::default() };
+    let (bia, _news) = Cliente::entrar(options).await.unwrap();
+    let screen = bia.publicar_tela(true);
+    let (pcm, frames) = std::sync::mpsc::channel();
+    std::thread::spawn(move || call_voice::encode(&frames, |opus, n| screen.tocar(opus, n)));
+    let _watching = ana.phone.videos.open("bia".into(), VideoKind::Screen);
+
+    let mut clock = tokio::time::interval(Duration::from_millis(20));
+    let mut loudest = f32::MIN;
+    for n in 0..150 {
+        clock.tick().await;
+        #[allow(clippy::cast_precision_loss)]
+        let tone = |i: usize| 0.5 * (i as f32 * 440.0 * std::f32::consts::TAU / RATE as f32).sin();
+        pcm.send((n * FRAME..(n + 1) * FRAME).map(tone).collect()).unwrap();
+        let mut played = vec![0.0; FRAME];
+        ana.speaker.fill(&mut played, |s| s);
+        loudest = loudest.max(level_db(&played));
+    }
+    assert!(loudest > -15.0, "{loudest} dB");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn entering_on_another_device_removes_this_one() {
     let url = nexus().await;
     let (mut phone, mut desktop) = (Person::new("ana"), Person::new("ana"));
