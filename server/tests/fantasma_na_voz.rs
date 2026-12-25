@@ -5,11 +5,7 @@
 mod common;
 
 use axum::{Router, http::StatusCode};
-use call_server::{routes, state::AppState};
-use common::{
-    FakeRooms, NEXUS_SEGREDO, NEXUS_URL, WEB_ORIGIN, call, invite_path, notice, register,
-    send_notice,
-};
+use common::{FakeRooms, call, invite_path, notice, register, send_notice};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -20,22 +16,9 @@ struct Harness {
 }
 
 fn harness(db: PgPool) -> Harness {
-    let nexus = call_server::nexus::Nexus::new(NEXUS_URL, NEXUS_SEGREDO.as_bytes());
-    let mut state = AppState::new(
-        db,
-        "segredo-de-teste-com-mais-de-32-bytes",
-        true,
-        vec![axum::http::HeaderValue::from_static(WEB_ORIGIN)],
-        Some(nexus),
-        30,
-    );
-    state.empty_room_grace = std::time::Duration::ZERO;
-    let rooms = Arc::new(FakeRooms::default());
-    state.rooms = rooms.clone();
-    let app = routes::router(state).layer(axum::extract::connect_info::MockConnectInfo(
-        std::net::SocketAddr::from(([127, 0, 0, 1], 9)),
-    ));
-    Harness { app, rooms }
+    // `state_with_rooms` já dá o Nexus de mentira (grava as remoções) e a sala sem tolerância.
+    let (state, rooms) = common::state_with_rooms(db);
+    Harness { app: common::router(state), rooms }
 }
 
 fn ids(reply: &common::Reply) -> (String, String) {
