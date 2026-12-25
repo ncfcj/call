@@ -26,7 +26,7 @@ pub use device::{
     Capture, Playback, Sound, encode, mic_level_db, reset_mic_level, set_threshold_db,
 };
 pub use listener::{Listener, SPEAKING_TICK};
-pub use mixer::Mixer;
+pub use mixer::{Board, Mixer};
 
 /// A taxa da voz e da mistura.
 pub const RATE: u32 = 48_000;

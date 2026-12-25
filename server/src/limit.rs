@@ -14,7 +14,7 @@ use axum::{
     extract::{ConnectInfo, FromRequestParts},
     http::{HeaderMap, HeaderName, request::Parts},
 };
-use proto::UserId;
+use proto::{UserId, soundboard::PLAY_EVERY_SECS};
 
 use crate::{
     error::{AppError, AppResult},
@@ -82,7 +82,7 @@ pub struct Limits {
     pub user_sound: RateLimit<UserId>,
     /// Adicionar um som ao quadro de áudios: 10 por hora.
     pub guild_sound: RateLimit<UserId>,
-    /// Tocar um som do quadro: um a cada 3 s.
+    /// Tocar um som do quadro: um a cada [`PLAY_EVERY_SECS`].
     pub sound_play: RateLimit<UserId>,
     /// Flashbangs em cada pessoa (a chave é quem recebe): uma a cada 20 s.
     pub flashbang: RateLimit<UserId>,
@@ -108,7 +108,7 @@ impl Default for Limits {
             invite_create: RateLimit::new(10, secs(30)),
             user_sound: RateLimit::new(10, secs(360)),
             guild_sound: RateLimit::new(10, secs(360)),
-            sound_play: RateLimit::new(1, secs(3)),
+            sound_play: RateLimit::new(1, secs(PLAY_EVERY_SECS)),
             flashbang: RateLimit::new(1, secs(20)),
         }
     }

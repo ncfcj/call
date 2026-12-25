@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -38,6 +39,8 @@ const SPARE_CHECK: usize = RATE as usize * 10;
 const SPLICE: usize = FRAME / 2;
 /// Quanto do corte do limitador resta de uma amostra para a outra: o volume volta em uns 0,2 s.
 const RELEASE: f32 = 0.9999;
+/// Quantos sons do quadro de áudios tocam ao mesmo tempo: o seguinte toma o lugar do mais antigo.
+const MOST_SOUNDS: usize = 3;
 
 /// As filas de cada um, somadas na saída.
 #[derive(Default)]
@@ -49,8 +52,45 @@ pub struct Mixer {
     /// O som da tela assistida (estéreo), com volume próprio.
     screen: HashMap<ParticipanteId, Queue<2>>,
     pub screen_gains: HashMap<ParticipanteId, f32>,
+    pub board: Board,
     /// Quanto o limitador tira do volume agora: 0 não mexe.
     cut: f32,
+}
+
+/// Os sons do quadro de áudios que estão tocando (mono, em [`RATE`]).
+pub struct Board {
+    /// Do mais antigo ao mais novo, cada um com a próxima amostra dele.
+    sounds: VecDeque<(Arc<[f32]>, usize)>,
+    pub gain: f32,
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Self { sounds: VecDeque::new(), gain: 1.0 }
+    }
+}
+
+impl Board {
+    /// Começa a tocar `samples`, por cima dos outros.
+    pub fn play(&mut self, samples: Arc<[f32]>) {
+        // O que acabou sai aqui, e não no `next`: a thread do áudio não devolve memória.
+        self.sounds.retain(|(samples, at)| *at < samples.len());
+        if self.sounds.len() == MOST_SOUNDS {
+            self.sounds.pop_front();
+        }
+        self.sounds.push_back((samples, 0));
+    }
+
+    fn next(&mut self) -> f32 {
+        let mut sum = 0.0;
+        for (samples, at) in &mut self.sounds {
+            if let Some(sample) = samples.get(*at) {
+                sum += sample;
+                *at += 1;
+            }
+        }
+        sum * self.gain
+    }
 }
 
 /// O quanto a voz de alguém chega fora de hora, para saber quanto juntar antes de tocar.
@@ -222,7 +262,8 @@ impl Mixer {
                 right += r * gain;
             }
         }
-        self.limit(left, right)
+        let board = self.board.next();
+        self.limit(left + board, right + board)
     }
 
     /// Abaixa tudo por um instante quando a soma passa do máximo (um jogo alto e alguém falando), em
@@ -373,6 +414,29 @@ mod tests {
         assert_eq!(push(0, 1), FRAME * 2);
         push(2, 2);
         assert_eq!(push(3, 1), FRAME * 3);
+    }
+
+    #[test]
+    fn the_board_joins_the_mix_with_its_volume_and_ends_alone() {
+        let mut mixer = Mixer::default();
+        mixer.board.play([0.4, 0.2].into());
+        assert_eq!(mixer.next_stereo(), (0.4, 0.4));
+        mixer.board.gain = 0.5;
+        assert_eq!(mixer.next_stereo(), (0.1, 0.1));
+        assert_eq!(mixer.next_stereo(), (0.0, 0.0), "acabou");
+    }
+
+    #[test]
+    fn the_fourth_sound_takes_the_place_of_the_oldest() {
+        let mut board = Board::default();
+        board.play([0.01; 4].into());
+        board.play([0.5].into());
+        board.next();
+        board.play([0.02; 3].into());
+        board.play([0.04; 3].into());
+        assert!((board.next() - 0.07).abs() < 1e-6, "o que acabou é que dá o lugar");
+        board.play([0.08; 2].into());
+        assert!((board.next() - 0.14).abs() < 1e-6, "saiu o de 0,01");
     }
 
     #[test]

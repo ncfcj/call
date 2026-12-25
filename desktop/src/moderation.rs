@@ -67,6 +67,19 @@ pub fn can_restrict(
     }
 }
 
+/// Quem vê pode renomear e apagar o som que `created_by` pôs no quadro de áudios? O seu, sempre; o
+/// dos outros, o dono e o moderador com o interruptor.
+pub fn can_manage_sound(
+    guild: &Guild,
+    me: UserId,
+    my_role: Role,
+    created_by: Option<UserId>,
+) -> bool {
+    me == guild.owner_id
+        || created_by == Some(me)
+        || (my_role == Role::Moderator && guild.moderation.manage_sounds)
+}
+
 /// Marca ou desmarca o que `target` não pode fazer no canal (`send`: escrever; senão,
 /// modificar), criando a linha dele se faltar.
 pub fn set_deny(
@@ -179,6 +192,20 @@ mod tests {
 
     fn now() -> DateTime<Utc> {
         DateTime::from_timestamp(1_780_000_000, 0).unwrap()
+    }
+
+    #[test]
+    fn sounds_are_managed_by_who_added_them_the_owner_and_the_allowed_moderators() {
+        let mut g = guild(Moderation::default());
+        let theirs = Some(id(OTHER_MEMBER));
+        assert!(can_manage_sound(&g, id(MEMBER), Role::Member, Some(id(MEMBER))), "o seu");
+        assert!(!can_manage_sound(&g, id(MEMBER), Role::Member, theirs));
+        assert!(!can_manage_sound(&g, id(MEMBER), Role::Member, None), "de conta apagada");
+        assert!(can_manage_sound(&g, id(OWNER), Role::Member, None));
+        assert!(!can_manage_sound(&g, id(MOD), Role::Moderator, theirs), "sem o interruptor");
+        g.moderation.manage_sounds = true;
+        assert!(can_manage_sound(&g, id(MOD), Role::Moderator, theirs));
+        assert!(!can_manage_sound(&g, id(MEMBER), Role::Member, theirs));
     }
 
     #[test]
