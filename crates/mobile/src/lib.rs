@@ -3,6 +3,8 @@
 //!
 //! - [`app`]: o que o Kotlin chama ([`app::CallApp`]).
 //! - [`state`]: as regras, sem rede nem relógio.
+//! - [`call`]: as regras da chamada; [`room`], a sala do Nexus e o som dela;
+//!   [`video`], as telas e as câmeras à vista.
 //! - [`gateway`]: a conexão com o servidor, que dorme e acorda com o app.
 //! - [`saved`]: o que fica no celular entre uma abertura e outra.
 
@@ -10,9 +12,18 @@
 #![allow(unsafe_code)]
 
 pub mod app;
+mod audio;
+pub mod call;
+pub mod film;
 pub mod gateway;
+pub mod room;
 pub mod saved;
 pub mod state;
+pub mod video;
 pub mod view;
 
 uniffi::setup_scaffolding!();
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}

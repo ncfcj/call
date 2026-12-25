@@ -111,6 +111,57 @@ pub enum Friendship {
     Stranger,
 }
 
+/// A chamada em que você está, entrando nela ou com ela tocando.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Call {
+    pub channel: String,
+    /// O nome da outra pessoa ou o do canal de voz.
+    pub title: String,
+    /// O servidor do canal de voz; vazio na chamada privada.
+    pub place: String,
+    /// A outra pessoa, na chamada privada.
+    pub person: Option<Person>,
+    pub phase: CallPhase,
+    /// Desde quando a chamada está em andamento, se já se sabe.
+    pub since_ms: Option<i64>,
+    /// Você antes, e os outros em ordem de nome.
+    pub people: Vec<CallPerson>,
+    pub muted: bool,
+    pub deafened: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CallPhase {
+    /// Você liga, e do outro lado ainda toca.
+    Outgoing,
+    /// Entrando na sala.
+    Joining,
+    Live,
+    /// Uma ligação da operadora tomou o lugar: ninguém se ouve até ela acabar.
+    Held,
+    /// A conexão caiu, e o app tenta voltar.
+    Reconnecting,
+    /// O celular está sem rede nenhuma.
+    Offline,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CallPerson {
+    pub id: String,
+    pub name: String,
+    pub initials: String,
+    pub me: bool,
+    pub speaking: bool,
+    pub muted: bool,
+    pub deafened: bool,
+    /// O volume da voz dela para você, de 0 a 200.
+    pub volume: u32,
+    /// Mostra a tela do computador.
+    pub screen: bool,
+    /// A sua fica ligada também enquanto pausa fora do app.
+    pub camera: bool,
+}
+
 /// Uma conversa aberta, privada ou de canal.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Chat {

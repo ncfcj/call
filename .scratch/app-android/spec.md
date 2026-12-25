@@ -15,6 +15,12 @@ celular (que decide a voz, não o chat). A primeira entrega é o app em `android
 com tudo da etapa 1 menos os avisos e a leitura sincronizada, que dependem do servidor. A leitura
 sincronizada veio em 23/12/2026, no servidor, no desktop e no Android.
 
+**Decidido em 24/12/2026:** com a 0.1.0 testada em dois celulares, vêm as chamadas: voz, assistir à
+tela e às câmeras, e a câmera do celular (etapas 2 a 4). **O celular não transmite a própria tela**, só
+assiste à dos outros: a etapa 5 sai do plano. Da etapa 2 ficam para depois o Push-to-Talk, os sons de
+entrada e saída, moderar pela chamada e, junto com os avisos, tocar com o app fechado e atender sem
+desbloquear.
+
 Escrita em 22/12/2026, sobre a v0.27.1 do Call e o Nexus em `6f731d3`. O que está como
 **[palpite]** é sugestão minha, sem medição nem confirmação sua. As regras do Android foram
 conferidas na documentação do Google em 21 e 22/12/2026 (links no fim).
@@ -114,7 +120,7 @@ começa nele e o modo de voz do áudio nativo (AAudio) começa no 9. Alvo: Andro
 | Assistir à tela de alguém, com som | Igual, com zoom de pinça e tela deitada | 3 |
 | Ver as câmeras | Igual | 3 |
 | Ligar a sua câmera | Frontal e traseira | 4 |
-| Transmitir a sua tela | A tela do celular, com o som dos apps que permitem | 5 |
+| Transmitir a sua tela | Não: o celular só assiste (decidido em 24/12) | — |
 | Moderação, criar servidor e canal, gerar convite | Expulsar, silenciar e tirar da chamada na 2; o resto depois | 2 e 6 |
 | Trocar os próprios sons, restrições de canal, transferir servidor | Pelo desktop até a etapa 6 | 6 |
 | Imagens e arquivos no chat, e-mail e código | Ainda não existem no servidor. Entram no Android junto com o desktop | quando existirem |
@@ -149,7 +155,8 @@ Três abas embaixo e uma tela de chamada por cima de tudo:
 - **Conversas:** as privadas, da mais recente para a mais antiga, e os amigos com os pedidos.
 - **Servidores:** a lista; tocar num abre os canais, com quem está em cada sala de voz.
 - **Você:** conta, voz, avisos, dados móveis, sobre e sair da conta.
-- **Barra da chamada:** com uma chamada em andamento, aparece acima das abas em qualquer tela.
+- **Barra da chamada:** com uma chamada em andamento, aparece no alto de qualquer tela, longe do
+  teclado.
   Tocar nela volta para a chamada.
 
 Regras de celular, valem em todas:
@@ -213,7 +220,7 @@ passa a guardar a última mensagem lida por conversa (`PUT /channels/{id}/read` 
 
 ### Durante
 
-- **Serviço em primeiro plano** (`phoneCall` e `microphone`; `camera` só com ela ligada), com o
+- **Serviço em primeiro plano** (`phoneCall` e `microphone`; a câmera dispensa o tipo dela, porque só filma com o app na tela), com o
   aviso fixo: nome, tempo, mudo e desligar. É o que mantém a voz com a tela apagada.
 - **Canais de voz também usam o Core-Telecom.** Assim o botão do fone, o carro e o Bluetooth
   funcionam igual, e o Android sabe que há uma chamada.
@@ -309,7 +316,7 @@ que já existe para telas. O celular pede só as que estão visíveis e nenhuma 
 - O Android não deixa a câmera ligada em segundo plano sem aviso: fora do app ela pausa, e volta ao
   abrir.
 
-### Transmitir a tela do celular
+### Transmitir a tela do celular (fora do plano desde 24/12)
 
 O Android pede autorização a cada transmissão. O som é o dos apps que permitem captura; muitos apps
 de vídeo e música não permitem, e o app avisa. Os avisos do sistema aparecem para quem assiste, e o
@@ -420,13 +427,22 @@ de rede e o estado por aparelho. Aceite: as metas de chamada da tabela, nos trê
 H.264 por hardware no `nexus-video`, tela com som, câmeras com `escolhe_cameras` e janela flutuante.
 Aceite: 30 min de 1080p60 e uma sala com quatro câmeras.
 
+Feito como está, com uma diferença: o celular decodifica com o `MediaCodec`, no Kotlin, direto na
+superfície da tela, e o `nexus-video` não entra no app. Sair do app assistindo encolhe a imagem numa
+janela flutuante.
+
 ### Etapa 4: a câmera do celular
 
 Aceite: o desktop vê a imagem sempre em pé, também ao girar o aparelho e trocar de câmera.
 
+Feita no código. A câmera desenha numa textura, que vai para a prévia e para o codificador, já em
+pé: girar o aparelho reabre o codificador no outro formato. Se o aparelho não codifica 1080p, o app
+desce um degrau. Só sai vídeo enquanto alguém vê. Falta conferir em aparelho real: a câmera frontal,
+o giro e a taxa de quadros.
+
 ### Etapa 5: a tela do celular
 
-Aceite: transmitir um jogo por 30 min com som, sem a voz falhar.
+Fora do plano desde 24/12/2026.
 
 ### Etapa 6: igualar o resto
 
@@ -479,7 +495,7 @@ Para criar em `issues/` depois da triagem:
 9. Chamadas no Android.
 10. Nexus: `escolhe_cameras` e H.264 do Android; assistir à tela e às câmeras.
 11. A câmera do celular.
-12. A tela do celular.
+12. ~~A tela do celular.~~ Fora do plano.
 13. APK assinado na release e a atualização pelo app.
 
 ## Fontes

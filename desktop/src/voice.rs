@@ -1,5 +1,5 @@
 //! A chamada de voz pelo Nexus ([`crate::nexus_voice`]): o microfone e a saída do sistema (pelo
-//! `cpal`), com o cancelamento de eco e de ruído do [`crate::mic_cleaner`], a tela e a câmera.
+//! `cpal`), com o cancelamento de eco e de ruído do `call-voice`, a tela e a câmera.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -429,7 +429,7 @@ impl Hash for Key {
 /// Aplica o limiar do modo na porta do microfone (spec `limiar-do-microfone`). Abaixo dele os
 /// quadros são descartados; sempre aberto e no Push-to-Talk, tudo passa.
 pub fn set_input_mode(mode: InputMode) {
-    nexus_voice::set_threshold_db(mode.gate_db());
+    call_voice::set_threshold_db(mode.gate_db());
 }
 
 /// O cancelamento de ruído do microfone (spec `cancelamento-de-ruido`), `noise=` no config.txt.
@@ -471,16 +471,16 @@ impl fmt::Display for NoiseMode {
 
 /// Liga o filtro do modo, com ou sem chamada. Barato quando nada mudou.
 pub fn set_noise_mode(mode: NoiseMode) {
-    crate::mic_cleaner::set_noise(match mode {
-        NoiseMode::Off => crate::mic_cleaner::Noise::Off,
-        NoiseMode::Standard => crate::mic_cleaner::Noise::Standard,
-        NoiseMode::Advanced => crate::mic_cleaner::Noise::Advanced,
+    call_voice::set_noise(match mode {
+        NoiseMode::Off => call_voice::Noise::Off,
+        NoiseMode::Standard => call_voice::Noise::Standard,
+        NoiseMode::Advanced => call_voice::Noise::Advanced,
     });
 }
 
 /// Quadros que passaram de 5 ms no RNNoise desde que o app abriu.
 pub fn denoise_slow_frames() -> u32 {
-    crate::mic_cleaner::slow_frames()
+    call_voice::slow_frames()
 }
 
 /// Decide a volta automática para o Padrão: o RNNoise atrasando a thread de áudio em
@@ -512,7 +512,7 @@ impl Overload {
 
 /// O nível do microfone na chamada, em dBFS, medido na porta (antes do mute e do limiar).
 pub fn mic_level_db() -> f32 {
-    nexus_voice::mic_level_db()
+    call_voice::mic_level_db()
 }
 
 /// Pede o token, abre o microfone e a saída e entra na sala do Nexus. Quem você é vai na lista

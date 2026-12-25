@@ -1,0 +1,606 @@
+package br.com.callserver.app
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import uniffi.call_mobile.Call
+import uniffi.call_mobile.CallAppInterface
+import uniffi.call_mobile.CallPerson
+import uniffi.call_mobile.CallPhase
+import uniffi.call_mobile.Person
+import uniffi.call_mobile.VideoKind
+
+/**
+ * Entra numa chamada com o microfone já resolvido: pede a permissão na primeira vez, e entra só
+ * ouvindo se a pessoa não deixar.
+ */
+@Composable
+fun rememberJoin(store: Store): (CallAppInterface.() -> Unit) -> Unit {
+    val context = LocalContext.current
+    var waiting by remember { mutableStateOf<(CallAppInterface.() -> Unit)?>(null) }
+    fun go(action: CallAppInterface.() -> Unit) {
+        store.app.microphone(context.hasMicrophone())
+        store.app.action()
+    }
+    val permissions = rememberLauncherForActivityResult(RequestMultiplePermissions()) {
+        if (!context.hasMicrophone()) {
+            store.notice("Sem a permissão do microfone, você ouve mas ninguém ouve você.")
+        }
+        waiting?.let(::go)
+        waiting = null
+    }
+    return { action ->
+        if (context.hasMicrophone()) {
+            go(action)
+        } else {
+            waiting = action
+            val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
+            // O aviso da chamada na barra do Android também precisa de um sim.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                wanted += Manifest.permission.POST_NOTIFICATIONS
+            }
+            permissions.launch(wanted.toTypedArray())
+        }
+    }
+}
+
+/** A tela da chamada: quem está nela e os botões, embaixo, ao alcance do polegar. */
+@Composable
+fun CallScreen(store: Store, line: PhoneLine, nav: Nav) {
+    val snapshot by store.call.collectAsStateWithLifecycle()
+    val call = snapshot ?: return
+    var adjusting by remember { mutableStateOf<String?>(null) }
+    var full by rememberSaveable { mutableStateOf(false) }
+    val floating by store.floating.collectAsStateWithLifecycle()
+    val stage = rememberStage(store, call)
+    if (stage == null) full = false
+    if (stage != null && (full || floating)) {
+        FullVideo(store, stage.shown, stage.title, floating) { full = false }
+        return
+    }
+    val videos = rememberVideos(store) { shown, whole ->
+        store.watching.value = shown
+        full = whole
+    }
+    Screen({ Title(call.title) }, nav::back) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            CallStatus(call, line)
+            if (stage != null) {
+                StageVideo(store, stage, { full = true }) { store.watching.value = null }
+            }
+            if (call.phase == CallPhase.OUTGOING || call.people.isEmpty()) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    Arrangement.Center,
+                    Alignment.CenterHorizontally,
+                ) { call.person?.let { Avatar(it.initials, size = 112.dp) } }
+            } else {
+                CallPeople(store, call, stage?.shown, videos, Modifier.weight(1f)) { adjusting = it }
+            }
+            CallControls(store, line, call)
+        }
+    }
+    call.people.find { it.id == adjusting }?.let { person ->
+        VolumeDialog(person, { adjusting = null }) { store.app.setVolume(person.id, it) }
+    }
+}
+
+/** O vídeo em destaque, com o nome para mostrar. */
+private class Stage(val shown: Shown, val title: String)
+
+/** O destaque só vale enquanto a pessoa ainda mostra aquilo. */
+@Composable
+private fun rememberStage(store: Store, call: Call): Stage? {
+    val shown by store.watching.collectAsStateWithLifecycle()
+    val person = call.people.find { it.id == shown?.user }
+    val on = when (shown?.kind) {
+        VideoKind.SCREEN -> person?.screen
+        VideoKind.CAMERA -> person?.camera
+        null -> null
+    } == true
+    // Numa queda a lista some por um instante, e a imagem volta com ela.
+    val over = !on && call.phase == CallPhase.LIVE
+    LaunchedEffect(over) { if (over) store.watching.value = null }
+    DisposableEffect(on) {
+        store.looking.value = on
+        onDispose { store.looking.value = false }
+    }
+    val now = shown?.takeIf { on } ?: return null
+    val what = if (now.kind == VideoKind.SCREEN) "Tela" else "Câmera"
+    return Stage(now, "$what de ${person?.name}")
+}
+
+/** Se os vídeos podem abrir já, e como abrir um: nos dados móveis, pergunta antes. */
+private class Videos(val allowed: Boolean, val open: (Shown, whole: Boolean) -> Unit)
+
+@Composable
+private fun rememberVideos(store: Store, open: (Shown, Boolean) -> Unit): Videos {
+    val metered by meteredNetwork()
+    val always by store.watch { videoOnMobile() }
+    val once by store.mobileVideo.collectAsStateWithLifecycle()
+    val allowed = !metered || always || once
+    var asking by remember { mutableStateOf<Pair<Shown, Boolean>?>(null) }
+    asking?.let { (shown, whole) ->
+        MobileDataDialog({ asking = null }) { forever ->
+            asking = null
+            store.mobileVideo.value = true
+            if (forever) store.app.setVideoOnMobile(true)
+            // As câmeras já abrem no lugar delas; a tela é uma escolha à parte.
+            if (shown.kind == VideoKind.SCREEN) open(shown, whole)
+        }
+    }
+    return Videos(allowed) { shown, whole ->
+        if (allowed) open(shown, whole) else asking = shown to whole
+    }
+}
+
+/** A imagem em destaque, no alto. Um toque a leva para a tela inteira. */
+@Composable
+private fun StageVideo(store: Store, stage: Stage, onFull: () -> Unit, onClose: () -> Unit) = Column {
+    val most = LocalWindowInfo.current.containerDpSize.height * 0.45f
+    VideoBox(
+        store, stage.shown,
+        Modifier.floatsFrom(store).fillMaxWidth().heightIn(max = most).aspectRatio(16f / 9f)
+            .clickable(onClickLabel = "ver na tela inteira", onClick = onFull)
+            .semantics { contentDescription = stage.title },
+    )
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stage.title, Modifier.weight(1f), Colors.muted, maxLines = 1)
+        GlyphButton(R.drawable.ic_full, "Ver na tela inteira", onClick = onFull)
+        GlyphButton(R.drawable.ic_close, "Parar de ver", onClick = onClose)
+    }
+}
+
+/** As telas para assistir, as câmeras, e depois quem só fala. */
+@Composable
+private fun CallPeople(
+    store: Store,
+    call: Call,
+    stage: Shown?,
+    videos: Videos,
+    modifier: Modifier,
+    onVolume: (String) -> Unit,
+) {
+    val screens = call.people.filter { it.screen && Shown(it.id, VideoKind.SCREEN) != stage }
+    // A que está em destaque não se decodifica duas vezes.
+    val (cameras, others) = call.people.partition {
+        it.camera && Shown(it.id, VideoKind.CAMERA) != stage
+    }
+    // Uma câmera sozinha usa a largura toda. Só as linhas à vista recebem vídeo.
+    LazyVerticalGrid(GridCells.Fixed(if (cameras.size > 1) 2 else 1), modifier) {
+        items(screens, { "tela/${it.id}" }, { GridItemSpan(maxLineSpan) }) { person ->
+            Line(
+                "${person.name} está mostrando a tela",
+                leading = { Glyph(R.drawable.ic_screen, null, Colors.call) },
+                onClickLabel = "assistir",
+                onClick = { videos.open(Shown(person.id, VideoKind.SCREEN), false) },
+            ) { Text("Assistir", color = Colors.primaryText) }
+        }
+        items(cameras, { "camera/${it.id}" }) { person ->
+            if (person.me) {
+                SelfTile(person)
+            } else {
+                CameraTile(store, person, videos) { onVolume(person.id) }
+            }
+        }
+        items(others, { it.id }, { GridItemSpan(maxLineSpan) }) { person ->
+            CallPersonLine(person) { onVolume(person.id) }
+        }
+    }
+}
+
+/** A sua câmera, para você se ver. */
+@Composable
+private fun SelfTile(person: CallPerson) = CameraFrame(
+    person, Modifier.semantics { contentDescription = "Sua câmera" },
+) {
+    val camera = LocalSelfCamera.current ?: return@CameraFrame
+    SelfVideo(camera, Modifier.fillMaxSize())
+    GlyphButton(
+        R.drawable.ic_flip, "Trocar de câmera",
+        Modifier.align(Alignment.TopEnd).background(Color.Black.copy(alpha = 0.6f), CircleShape),
+        onClick = camera::flip,
+    )
+}
+
+/** A câmera de alguém. Um toque a põe na tela inteira; segurar ajusta o volume. */
+@Composable
+private fun CameraTile(store: Store, person: CallPerson, videos: Videos, onVolume: () -> Unit) {
+    val shown = Shown(person.id, VideoKind.CAMERA)
+    CameraFrame(
+        person,
+        Modifier.combinedClickable(
+            onClickLabel = if (videos.allowed) "ver na tela inteira" else "ver a câmera",
+            onLongClickLabel = "ajustar o volume",
+            onLongClick = onVolume,
+        ) { videos.open(shown, true) }
+            .semantics { contentDescription = "Câmera de ${person.name}, ${person.state()}".tidy() },
+    ) {
+        if (videos.allowed) VideoBox(store, shown, Modifier.fillMaxSize()) else Avatar(person.initials)
+    }
+}
+
+/** O quadro de uma câmera, com o nome no canto e o anel de quem fala. */
+@Composable
+private fun CameraFrame(
+    person: CallPerson,
+    modifier: Modifier,
+    picture: @Composable BoxScope.() -> Unit,
+) {
+    val ring = if (person.speaking) Colors.call else Color.Transparent
+    Box(
+        Modifier.padding(4.dp).border(3.dp, ring).padding(3.dp).fillMaxWidth()
+            .aspectRatio(16f / 9f).background(Color.Black).then(modifier),
+        Alignment.Center,
+    ) {
+        picture()
+        Row(
+            Modifier.align(Alignment.BottomStart).background(Color.Black.copy(alpha = 0.6f))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            Arrangement.spacedBy(4.dp),
+            Alignment.CenterVertically,
+        ) {
+            Text(
+                if (person.me) "Você" else person.name,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium,
+            )
+            StateGlyph(person)
+        }
+    }
+}
+
+@Composable
+private fun CallStatus(call: Call, line: PhoneLine) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    val live = call.phase == CallPhase.LIVE
+    Text(
+        listOfNotNull(call.status(), clock(call)).joinToString(" · "),
+        Modifier.weight(1f).semantics { if (!live) liveRegion = LiveRegionMode.Polite },
+        color = if (live) Colors.muted else Colors.warning,
+    )
+    if (call.phase == CallPhase.HELD) TextButton(line::resume) { Text("Voltar") }
+}
+
+/** Há quanto tempo a chamada está em andamento, contando. */
+@Composable
+private fun clock(call: Call): String? {
+    val since = call.sinceMs?.takeIf { call.phase == CallPhase.LIVE } ?: return null
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(since) {
+        while (true) {
+            now = System.currentTimeMillis()
+            // Vira junto com o segundo, e não um pouco depois de cada vez.
+            delay(1_000 - Math.floorMod(now - since, 1_000L))
+        }
+    }
+    return callTime(now - since)
+}
+
+/** 65 s viram "1:05", e uma hora e pouco, "1:02:03". */
+fun callTime(ms: Long): String {
+    val seconds = (ms / 1_000).coerceAtLeast(0)
+    val (hours, minutes) = seconds / 3_600 to seconds / 60 % 60
+    val end = "%02d".format(seconds % 60)
+    return if (hours > 0) "$hours:%02d:$end".format(minutes) else "$minutes:$end"
+}
+
+@Composable
+private fun CallPersonLine(person: CallPerson, onVolume: () -> Unit) {
+    Line(
+        if (person.me) "${person.name} (você)" else person.name,
+        Modifier.semantics { contentDescription = "${person.name}, ${person.state()}".tidy() },
+        subtitle = "Volume ${person.volume}%".takeIf { person.volume != 100u && !person.me },
+        leading = {
+            // O anel verde de quem fala é o sinal mais importante daqui.
+            val ring = if (person.speaking) Colors.call else Color.Transparent
+            Box(Modifier.border(3.dp, ring, CircleShape).padding(5.dp)) { Avatar(person.initials) }
+        },
+        onClickLabel = "ajustar o volume",
+        onClick = onVolume.takeUnless { person.me },
+    ) { StateGlyph(person) }
+}
+
+/** O que o anel e os ícones dizem, para quem ouve a tela. */
+private fun CallPerson.state() = listOfNotNull(
+    "falando".takeIf { speaking },
+    "sem ouvir".takeIf { deafened },
+    "microfone desligado".takeIf { muted && !deafened },
+).joinToString()
+
+private fun String.tidy() = trimEnd(',', ' ')
+
+@Composable
+private fun StateGlyph(person: CallPerson) = when {
+    person.deafened -> Glyph(R.drawable.ic_speaker_off, null, Colors.dangerText)
+    person.muted -> Glyph(R.drawable.ic_mic_off, null, Colors.dangerText)
+    else -> {}
+}
+
+@Composable
+private fun CallControls(store: Store, line: PhoneLine, call: Call) = Row(
+    Modifier.fillMaxWidth().padding(4.dp, 16.dp),
+) {
+    val each = Modifier.weight(1f)
+    CameraButton(store, call, each)
+    RoundButton(
+        if (call.muted) R.drawable.ic_mic_off else R.drawable.ic_mic,
+        "Microfone",
+        each,
+        if (call.muted) "Ligar o microfone" else "Desligar o microfone",
+        off = call.muted,
+        onClick = store.app::toggleMute,
+    )
+    RoundButton(
+        if (call.deafened) R.drawable.ic_speaker_off else R.drawable.ic_voice,
+        "Ouvir",
+        each,
+        if (call.deafened) "Voltar a ouvir" else "Parar de ouvir",
+        off = call.deafened,
+        onClick = store.app::toggleDeaf,
+    )
+    OutletButton(line, each)
+    RoundButton(
+        R.drawable.ic_hangup, "Sair", each, "Sair da chamada", color = Colors.dangerFill,
+        onClick = store.app::hangUp,
+    )
+}
+
+/** Liga e desliga a sua câmera; na primeira vez, o Android pergunta se pode. */
+@Composable
+private fun CameraButton(store: Store, call: Call, modifier: Modifier) {
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(RequestPermission()) { allowed ->
+        if (allowed) {
+            store.app.setCamera(true)
+        } else {
+            store.notice("Sem a permissão da câmera, ela não liga.")
+        }
+    }
+    val on = call.people.any { it.me && it.camera }
+    RoundButton(
+        R.drawable.ic_camera, "Câmera", modifier,
+        if (on) "Desligar a câmera" else "Ligar a câmera",
+        color = if (on) Colors.primary else Colors.high,
+    ) {
+        when {
+            on -> store.app.setCamera(false)
+            context.hasCamera() -> store.app.setCamera(true)
+            else -> permission.launch(Manifest.permission.CAMERA)
+        }
+    }
+}
+
+/** Entre ouvido e alto-falante, um toque troca; com um fone na conta, abre a lista. */
+@Composable
+private fun OutletButton(line: PhoneLine, modifier: Modifier) {
+    val outlets by line.outputs.collectAsStateWithLifecycle()
+    val current = outlets.current ?: return
+    var choosing by remember { mutableStateOf(false) }
+    Box(modifier) {
+        RoundButton(current.kind.icon, current.name, Modifier.fillMaxWidth(), "Som por: ${current.name}. Trocar") {
+            val others = outlets.all - current
+            if (others.size == 1) line.pick(others.single()) else choosing = true
+        }
+        DropdownMenu(choosing, { choosing = false }) {
+            for (outlet in outlets.all) {
+                DropdownMenuItem(
+                    { Text(outlet.name) },
+                    {
+                        choosing = false
+                        line.pick(outlet)
+                    },
+                    leadingIcon = { Glyph(outlet.kind.icon, null) },
+                )
+            }
+        }
+    }
+}
+
+/** Um botão grande e redondo, com o nome embaixo. `off`: o que ele controla está desligado. */
+@Composable
+private fun RoundButton(
+    @DrawableRes icon: Int,
+    label: String,
+    modifier: Modifier,
+    action: String,
+    off: Boolean = false,
+    color: Color = Colors.high,
+    onClick: () -> Unit,
+) = Column(
+    modifier,
+    Arrangement.spacedBy(6.dp),
+    Alignment.CenterHorizontally,
+) {
+    FilledIconButton(
+        onClick,
+        Modifier.size(64.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(
+            if (off) Colors.onFill else color,
+        ),
+    ) { Glyph(icon, action, if (off) Colors.float else Colors.onFill) }
+    Text(
+        label,
+        // Quem lê a tela já ouviu o botão.
+        Modifier.clearAndSetSemantics {},
+        color = Colors.muted,
+        style = MaterialTheme.typography.labelMedium,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun VolumeDialog(person: CallPerson, onDismiss: () -> Unit, onChange: (UInt) -> Unit) {
+    var volume by remember(person.id) { mutableFloatStateOf(person.volume.toFloat()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Volume de ${person.name}") },
+        text = {
+            Column {
+                Text("${volume.roundToInt()}%")
+                Slider(
+                    volume,
+                    { volume = it },
+                    Modifier.semantics { contentDescription = "volume" },
+                    onValueChangeFinished = { onChange(volume.roundToInt().toUInt()) },
+                    valueRange = 0f..200f,
+                    // De 10 em 10: dá para voltar aos 100% certinhos com o dedo.
+                    steps = 19,
+                )
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("Pronto") } },
+        dismissButton = {
+            TextButton({
+                volume = 100f
+                onChange(100u)
+            }) { Text("Voltar a 100%") }
+        },
+    )
+}
+
+/** Em qualquer outra tela, a faixa que volta para a chamada. */
+@Composable
+fun CallBar(store: Store, call: Call, onOpen: () -> Unit) = Surface(color = Colors.float) {
+    Row(
+        Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 48.dp)
+            .clickable(onClickLabel = "abrir a chamada", onClick = onOpen)
+            .padding(start = 16.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        val live = call.phase == CallPhase.LIVE
+        Box(Modifier.size(10.dp).background(if (live) Colors.call else Colors.warning, CircleShape))
+        val detail = if (live) clock(call) else call.status()
+        Text(
+            listOfNotNull(call.title, detail).joinToString(" · "),
+            Modifier.weight(1f),
+            color = if (live) Colors.call else Colors.warning,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        GlyphButton(
+            if (call.muted) R.drawable.ic_mic_off else R.drawable.ic_mic,
+            if (call.muted) "Ligar o microfone" else "Desligar o microfone",
+            tint = if (call.muted) Colors.dangerText else Colors.text,
+            onClick = store.app::toggleMute,
+        )
+        GlyphButton(
+            R.drawable.ic_hangup, "Sair da chamada", tint = Colors.dangerText,
+            onClick = store.app::hangUp,
+        )
+    }
+}
+
+/** Alguém liga: por cima de tudo, até a pessoa responder. */
+@Composable
+fun RingingScreen(caller: Person, leaves: Call?, onDecline: () -> Unit, onAnswer: () -> Unit) {
+    // O voltar não recusa por engano.
+    BackHandler {}
+    Surface(Modifier.fillMaxSize(), color = Colors.float) {
+        Column(
+            Modifier.safeDrawingPadding().padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(
+                Modifier.weight(1f),
+                Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                Alignment.CenterHorizontally,
+            ) {
+                Avatar(caller.initials, size = 112.dp)
+                Text(
+                    caller.name,
+                    style = MaterialTheme.typography.headlineMedium,
+                    textAlign = TextAlign.Center,
+                )
+                Text("Ligando para você", color = Colors.muted)
+                if (leaves != null) {
+                    Text(
+                        "Se atender, você sai de ${leaves.title}.",
+                        color = Colors.muted,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+                RoundButton(
+                    R.drawable.ic_hangup, "Recusar", Modifier, "Recusar", color = Colors.dangerFill,
+                    onClick = onDecline,
+                )
+                RoundButton(
+                    R.drawable.ic_call, "Atender", Modifier, "Atender", color = Colors.answer,
+                    onClick = onAnswer,
+                )
+            }
+        }
+    }
+}

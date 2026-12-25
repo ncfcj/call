@@ -16,7 +16,7 @@ crate-type = ["cdylib", "rlib"]
 log = "0.4"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 ruopus = { version = "0.1.2", default-features = false, features = ["std"] }
-# Usados pelo desktop/src/mic_cleaner.rs, que entra aqui por caminho.
+# Usados pelo crates/voice/src/cleaner.rs, que entra aqui por caminho.
 sonora = "0.3"
 nnnoiseless = { version = "0.5", default-features = false }
 # O mesmo rev do desktop/Cargo.toml.

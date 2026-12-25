@@ -133,6 +133,12 @@ impl Client {
         }
     }
 
+    /// O servidor fecha a conexão sem mandar mais nada.
+    async fn assert_closed(&mut self) {
+        let end = tokio::time::timeout(WAIT, self.socket.next()).await.expect("continua aberta");
+        assert!(!matches!(end, Some(Ok(Message::Text(_)))), "evento inesperado: {end:?}");
+    }
+
     async fn subscribe(&mut self, guild: &str) -> Value {
         self.send(json!({"t": "SUBSCRIBE", "d": {"guild_id": guild}})).await;
         self.next_of_any(&["SUBSCRIBED", "ERROR"]).await
@@ -459,6 +465,36 @@ async fn client_declared_channel_and_validation(db: PgPool) {
     let err = ws_eve.next_of("ERROR").await;
     assert_eq!(err["d"]["code"], "not_found");
     ws_ana.assert_silent().await;
+}
+
+/// A mesma conta na chamada pelo celular e com o app aberto no PC.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_second_device_does_not_erase_the_one_in_the_call(db: PgPool) {
+    let server = serve(db).await;
+    let ana = user(&server, "ana").await;
+    let bia = user(&server, "bia").await;
+    let (g, _) = guild_with_two_members(&server, &ana, &bia).await;
+    let voice = voice_channel(&server, &ana, &g).await;
+    let state = |channel: Option<&str>, muted: bool| json!({"t": "VOICE_STATE_UPDATE", "d": {"channel_id": channel, "muted": muted, "deafened": false}});
+    let mut ws_ana = Client::connect(&server, &ana).await;
+    ws_ana.subscribe(&g).await;
+    let mut phone = Client::connect(&server, &bia).await;
+    let mut pc = Client::connect(&server, &bia).await;
+
+    phone.send(state(Some(&voice), false)).await;
+    ws_ana.next_of("VOICE_STATE_UPDATE").await;
+    phone.send(state(Some(&voice), true)).await;
+    assert_eq!(ws_ana.next_of("VOICE_STATE_UPDATE").await["d"]["muted"], true);
+
+    // O PC reconecta e diz que não está em chamada nenhuma.
+    pc.send(state(None, false)).await;
+    ws_ana.assert_silent().await;
+
+    // O celular caiu: o que vale volta a ser o do PC.
+    drop(phone);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    pc.send(state(None, true)).await;
+    assert_eq!(ws_ana.next_of("VOICE_STATE_UPDATE").await["d"]["channel_id"], Value::Null);
 }
 
 /// Depois de um restart, o servidor não lembra os sons de ninguém: quem volta a aparecer pelo
@@ -795,4 +831,62 @@ async fn hello_tells_only_the_admin_that_it_is_the_admin(db: PgPool) {
         assert_eq!(hello["t"], "HELLO");
         assert_eq!(hello["d"]["admin"], admin, "{name}");
     }
+}
+
+/// Entra de novo na conta de `name`, como outro aparelho. Devolve também o cookie de refresh.
+async fn login(server: &Server, name: &str) -> (User, String) {
+    let body = json!({"login": format!("login_{name}"), "password": "senha-forte-1"});
+    let r = call(&server.app, "POST", "/auth/login", Some(body), None, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let user = User {
+        token: r.body["access_token"].as_str().unwrap().to_owned(),
+        id: r.body["user"]["id"].as_str().unwrap().to_owned(),
+    };
+    (user, r.refresh_cookie.unwrap())
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn logout_closes_that_session_and_not_the_other_devices(db: PgPool) {
+    let server = serve(db).await;
+    let ana = user(&server, "ana").await;
+    let (pc, cookie) = login(&server, "ana").await;
+    let mut phone_ws = Client::connect(&server, &ana).await;
+    let mut pc_ws = Client::connect(&server, &pc).await;
+    let unused = ticket(&server, &pc).await;
+
+    let r = call(&server.app, "POST", "/auth/logout", None, None, Some(&cookie)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+    pc_ws.assert_closed().await;
+
+    // Nem um ticket novo, nem o que já estava na mão, abrem a conexão de novo.
+    let r = call(&server.app, "POST", "/ws/ticket", None, Some(&pc.token), None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let socket = open(&server, &unused, WEB_ORIGIN).await.unwrap();
+    Client { socket }.assert_closed().await;
+
+    phone_ws.send(json!({"t": "HEARTBEAT"})).await;
+    phone_ws.next_of("HEARTBEAT_ACK").await;
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn a_stolen_refresh_token_closes_the_session(db: PgPool) {
+    let server = serve(db.clone()).await;
+    user(&server, "ana").await;
+    let (pc, first) = login(&server, "ana").await;
+    let mut ws = Client::connect(&server, &pc).await;
+    let refresh = async |cookie: &str| {
+        call(&server.app, "POST", "/auth/refresh", None, None, Some(cookie)).await
+    };
+    let second = refresh(&first).await.refresh_cookie.unwrap();
+    assert_eq!(refresh(&second).await.status, StatusCode::OK);
+    ws.send(json!({"t": "HEARTBEAT"})).await;
+    ws.next_of("HEARTBEAT_ACK").await;
+
+    // Passada a tolerância, o token antigo reaparece.
+    sqlx::query("UPDATE refresh_tokens SET used_at = used_at - interval '1 hour'")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(refresh(&first).await.status, StatusCode::UNAUTHORIZED);
+    ws.assert_closed().await;
 }

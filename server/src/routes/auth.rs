@@ -12,7 +12,12 @@ use uuid::Uuid;
 
 use super::users::find_user;
 use crate::{
-    auth::{cookie, jwt::ACCESS_TTL_SECS, password, refresh},
+    auth::{
+        cookie,
+        jwt::ACCESS_TTL_SECS,
+        password,
+        refresh::{self, Issued, Rotation},
+    },
     error::{AppError, AppResult},
     limit::ClientIp,
     state::AppState,
@@ -22,12 +27,14 @@ type AuthReply = (CookieJar, Json<AuthResponse>);
 
 /// Abre a sessão: refresh token no cookie, access token no corpo.
 async fn open_session(state: &AppState, jar: CookieJar, user: User) -> AppResult<AuthReply> {
-    let refresh_token = refresh::start_session(&state.db, user.id).await?;
-    Ok((cookie::set_refresh(jar, refresh_token, state.cookie_secure), Json(response(state, user)?)))
+    let Issued { session, token } = refresh::start_session(&state.db, user.id).await?;
+    let body = response(state, user, session)?;
+    Ok((cookie::set_refresh(jar, token, state.cookie_secure), Json(body)))
 }
 
-fn response(state: &AppState, user: User) -> AppResult<AuthResponse> {
-    Ok(AuthResponse { access_token: state.jwt.issue(user.id)?, expires_in: ACCESS_TTL_SECS, user })
+fn response(state: &AppState, user: User, session: Uuid) -> AppResult<AuthResponse> {
+    let access_token = state.jwt.issue(user.id, session)?;
+    Ok(AuthResponse { access_token, expires_in: ACCESS_TTL_SECS, user })
 }
 
 /// `POST /auth/register`
@@ -134,19 +141,29 @@ pub async fn refresh(
     state.limits.refresh.check(ip)?;
     let token = cookie::read_refresh(&jar).ok_or(AppError::Unauthorized)?;
     // Em caso de 401 o cookie não é apagado: outra aba pode já ter gravado um mais novo.
-    let (user_id, next) = refresh::rotate(&state.db, &state.refresh_key, &token).await?;
+    let rotation = refresh::rotate(&state.db, &state.refresh_key, &token).await?;
+    let (user_id, Issued { session, token: next }) = match rotation {
+        Rotation::Next(user, issued) => (user, issued),
+        Rotation::Revoked(session) => {
+            state.hub.close_session(session);
+            return Err(AppError::Unauthorized);
+        }
+    };
     let user = find_user(&state.db, user_id).await?.ok_or(AppError::Unauthorized)?;
-    let body = response(&state, user)?;
+    let body = response(&state, user, session)?;
     Ok((cookie::set_refresh(jar, next, state.cookie_secure), Json(body)))
 }
 
-/// `POST /auth/logout`: revoga a sessão do cookie e o apaga. Sempre responde 204.
+/// `POST /auth/logout`: revoga a sessão do cookie, fecha os WebSockets dela e apaga o cookie.
+/// Sempre responde 204.
 pub async fn logout(
     State(state): State<AppState>,
     jar: CookieJar,
 ) -> AppResult<(StatusCode, CookieJar)> {
-    if let Some(token) = cookie::read_refresh(&jar) {
-        refresh::end_session(&state.db, &token).await?;
+    if let Some(token) = cookie::read_refresh(&jar)
+        && let Some(session) = refresh::end_session(&state.db, &token).await?
+    {
+        state.hub.close_session(session);
     }
     Ok((StatusCode::NO_CONTENT, cookie::clear_refresh(jar)))
 }

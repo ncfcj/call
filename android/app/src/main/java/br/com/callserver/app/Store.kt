@@ -1,21 +1,26 @@
 package br.com.callserver.app
 
+import android.graphics.Rect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.call_mobile.AppException
+import uniffi.call_mobile.Call
 import uniffi.call_mobile.CallAppInterface
+import uniffi.call_mobile.Person
 import uniffi.call_mobile.Watcher
 
 /**
@@ -26,6 +31,8 @@ class Store(
     private val vault: Vault,
     /** `null` num APK de teste, que não se atualiza. */
     val updater: Updater? = null,
+    /** Onde os retratos são lidos. */
+    private val reading: CoroutineDispatcher = Dispatchers.Default,
     open: (session: String?, Watcher) -> CallAppInterface,
 ) : Watcher {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -35,9 +42,57 @@ class Store(
     /** Os avisos curtos do pé da tela. */
     val notices = messages.receiveAsFlow()
 
-    val app: CallAppInterface = open(vault.read(), this)
+    private val current = MutableStateFlow<Call?>(null)
+    private val caller = MutableStateFlow<Person?>(null)
+
+    /** A chamada em que você está. */
+    val call: StateFlow<Call?> = current
+
+    /** Quem liga para você agora. */
+    val ringing: StateFlow<Person?> = caller
+
+    /** O que a pessoa tocou no aviso da chamada, para a tela fazer. */
+    val asked = MutableStateFlow<CallAsk?>(null)
+
+    /** A tela ou a câmera que a pessoa escolheu ver em destaque. */
+    val watching = MutableStateFlow<Shown?>(null)
+
+    /** O destaque está mesmo na tela: ao sair do app, ele segue numa janela flutuante. */
+    val looking = MutableStateFlow(false)
+
+    /** Onde o destaque está na janela do app: é dali que a janela flutuante sai. */
+    val place = MutableStateFlow<Rect?>(null)
+
+    /** O app está encolhido na janela flutuante. */
+    val floating = MutableStateFlow(false)
+
+    /** Vídeo nos dados móveis, só até o fim desta chamada. */
+    val mobileVideo = MutableStateFlow(false)
+
+    /** `null` até o miolo abrir: com uma conta guardada, ele já avisa de mudanças enquanto abre. */
+    @Volatile private var opened: CallAppInterface? = null
+
+    val app: CallAppInterface = open(vault.read(), this).also { opened = it }
+
+    init {
+        callChanged()
+    }
 
     override fun changed() = changes.update { it + 1 }
+
+    override fun callChanged() {
+        val app = opened ?: return
+        // De qualquer thread, e várias vezes por segundo enquanto alguém fala: um retrato por vez,
+        // para um velho não ficar no lugar do novo.
+        synchronized(current) {
+            current.value = app.call()
+            caller.value = app.ringing()
+            if (current.value == null) {
+                watching.value = null
+                mobileVideo.value = false
+            }
+        }
+    }
 
     override fun notice(text: String) {
         messages.trySend(text)
@@ -64,11 +119,14 @@ class Store(
     fun <T> watch(vararg keys: Any?, read: CallAppInterface.() -> T): State<T> {
         val state = remember(*keys) { mutableStateOf(app.read()) }
         LaunchedEffect(state) {
-            changes.collect { state.value = withContext(Dispatchers.Default) { app.read() } }
+            changes.collect { state.value = withContext(reading) { app.read() } }
         }
         return state
     }
 }
+
+/** O que se pede à tela pelo aviso da chamada. */
+enum class CallAsk { Show, Answer }
 
 /** O texto para mostrar; ele já vem pronto do miolo. */
 fun AppException.text() = (this as AppException.Refused).text

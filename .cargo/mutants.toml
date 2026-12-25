@@ -3,7 +3,6 @@
 # Código que só compila para wasm32 (ponte com o navegador): os testes nativos não o alcançam.
 # Ele é coberto pelos testes no navegador de cada etapa.
 exclude_globs = [
-    "crates/voice/src/room.rs",
     "crates/api-client/src/ws.rs",
     "web/**",
     # A UI do app desktop é testada à mão em cada etapa (scripts/teste-desktop.ps1).
@@ -11,4 +10,6 @@ exclude_globs = [
     "server/src/main.rs",
     # Só chama o gerador do UniFFI; o Gradle não compila sem o que ele gera.
     "crates/mobile/bindgen.rs",
+    # Só compila para o Android: os testes no PC não o alcançam. Confere-se num celular.
+    "crates/mobile/src/audio/aaudio.rs",
 ]

@@ -78,7 +78,13 @@ import uniffi.call_mobile.Kind
 
 /** Uma conversa, privada ou de canal. */
 @Composable
-fun ChatScreen(store: Store, nav: Nav, channel: String, home: Home) {
+fun ChatScreen(
+    store: Store,
+    nav: Nav,
+    channel: String,
+    home: Home,
+    onCall: (channel: String) -> Unit,
+) {
     // Só conta como lida com ela na tela de verdade, e não com o app atrás de outro.
     LifecycleResumeEffect(channel) {
         store.app.showChat(channel)
@@ -90,7 +96,15 @@ fun ChatScreen(store: Store, nav: Nav, channel: String, home: Home) {
         Gone("Esta conversa não está mais na sua lista.", nav)
         return
     }
-    Screen({ ChatTitle(chat) }, nav::back) { padding ->
+    Screen(
+        { ChatTitle(chat) },
+        nav::back,
+        actions = {
+            if (chat.person != null && chat.blocked == null) {
+                GlyphButton(R.drawable.ic_call, "Ligar para ${chat.title}") { onCall(channel) }
+            }
+        },
+    ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             ConnectionBar(home.connection, store.app::networkChanged)
             Box(Modifier.weight(1f)) {

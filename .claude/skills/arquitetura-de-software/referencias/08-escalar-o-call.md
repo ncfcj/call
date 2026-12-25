@@ -46,7 +46,7 @@ Um contêiner de cada, no mesmo PC, pelo Docker Compose no WSL. [código: `deplo
 - **Deploy que confere a saúde e volta à imagem anterior** sozinho, também quando a versão nova já
   mudou o banco (ponto 1 abaixo).
 - **Já se economiza banda:** a tela só vai a quem assiste, e voz abaixo do limiar ou no mudo não é enviada.
-  [código: `desktop/src/nexus_voice.rs`, `frame_ready`]
+  [código: `crates/voice/src/device.rs`, `frame_ready`]
 
 ## O que acaba primeiro
 

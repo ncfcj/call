@@ -5,6 +5,7 @@ members = [
     "crates/api-client",
     "crates/core",
     "crates/mobile",
+    "crates/voice",
     "server",
     "web",
     "desktop",
@@ -49,6 +50,14 @@ large_futures = "warn"
 proto = { path = "crates/proto" }
 api-client = { path = "crates/api-client" }
 call-core = { path = "crates/core" }
+call-voice = { path = "crates/voice" }
+
+# A voz, a tela e a câmera pelo Nexus. O repositório é privado: no CI entra pela deploy key
+# (segredo NEXUS_SSH); no PC, pelo git de quem compila (`git-fetch-with-cli` no .cargo/config.toml).
+nexus-cliente = { git = "https://github.com/ncfcj/nexus", rev = "308a8d2a04f004ecb1a57ba2900dca4dc310153e", features = ["tls"] }
+nexus-proto = { git = "https://github.com/ncfcj/nexus", rev = "308a8d2a04f004ecb1a57ba2900dca4dc310153e" }
+# Só nos testes: o servidor de verdade.
+nexus-sfu = { git = "https://github.com/ncfcj/nexus", rev = "308a8d2a04f004ecb1a57ba2900dca4dc310153e" }
 
 # Compartilhadas
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
@@ -64,8 +73,8 @@ reqwest = { version = "0.13", default-features = false, features = ["json"] }
 
 [patch.crates-io]
 # O str0m do Nexus, com a janela de NACK maior para o vídeo (vendor/LEIA.md no Nexus). Mesmo rev
-# do nexus-cliente em desktop/Cargo.toml.
-str0m = { git = "https://github.com/ncfcj/nexus", rev = "15428df1767be6030b8262922817c8bb9d3def18" }
+# do nexus-cliente, acima.
+str0m = { git = "https://github.com/ncfcj/nexus", rev = "308a8d2a04f004ecb1a57ba2900dca4dc310153e" }
 
 # As dependências no build de desenvolvimento, sem informação de depuração: o cache de build cai
 # bem (cada versão e cada branch deixam uma cópia dele). O código do workspace continua com ela,
@@ -77,6 +86,15 @@ debug = false
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+# Idem o Opus e o cancelamento de eco e de ruído: sem otimização, os testes do call-voice levam 26 s.
+[profile.dev.package.ruopus]
+opt-level = 3
+[profile.dev.package.sonora]
+opt-level = 3
+[profile.dev.package.sonora-aec3]
+opt-level = 3
+[profile.dev.package.nnnoiseless]
 opt-level = 3
 
 # O app e o servidor saem com otimização entre todos os crates: compila mais devagar (de 7 para

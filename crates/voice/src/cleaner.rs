@@ -79,7 +79,7 @@ impl FarEnd {
     }
 
     /// Tira um quadro de 10 ms, se houver.
-    fn pop(&self, into: &mut [f32; STEP]) -> bool {
+    pub(crate) fn pop(&self, into: &mut [f32; STEP]) -> bool {
         let Ok(mut far) = self.0.lock() else { return false };
         if far.len() < STEP {
             return false;
@@ -106,11 +106,13 @@ pub struct Cleaner {
     scratch: [f32; STEP],
 }
 
-impl Cleaner {
-    pub fn new() -> Self {
+impl Default for Cleaner {
+    fn default() -> Self {
         Self::following(Noise::load)
     }
+}
 
+impl Cleaner {
     fn following(source: fn() -> Noise) -> Self {
         let noise = source();
         let stream = sonora::StreamConfig::new(48_000, 1);

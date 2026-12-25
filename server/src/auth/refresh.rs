@@ -81,13 +81,27 @@ async fn insert(
     Ok(())
 }
 
+/// Um refresh token novo e a sessão (família) dele.
+pub struct Issued {
+    pub session: Uuid,
+    pub token: String,
+}
+
+/// O resultado de apresentar um refresh token que existe.
+pub enum Rotation {
+    Next(UserId, Issued),
+    /// Era um token já trocado, sinal de roubo: a sessão inteira acabou.
+    Revoked(Uuid),
+}
+
 /// Abre uma família nova (login ou cadastro) e devolve o primeiro token.
-pub async fn start_session(db: &PgPool, user: UserId) -> AppResult<String> {
+pub async fn start_session(db: &PgPool, user: UserId) -> AppResult<Issued> {
     let mut tx = db.begin().await?;
     let token = generate();
-    insert(&mut tx, user, Uuid::now_v7(), &token).await?;
+    let session = Uuid::now_v7();
+    insert(&mut tx, user, session, &token).await?;
     tx.commit().await?;
-    Ok(token)
+    Ok(Issued { session, token })
 }
 
 /// O que fazer com um refresh token apresentado.
@@ -157,7 +171,7 @@ async fn lock_family(
 ///
 /// Reapresentar um token velho cujo sucessor já foi usado (fora da janela de tolerância) revoga a
 /// família inteira: ou o ladrão ou o dono legítimo está com ele, e não dá para saber qual.
-pub async fn rotate(db: &PgPool, key: &SuccessorKey, token: &str) -> AppResult<(UserId, String)> {
+pub async fn rotate(db: &PgPool, key: &SuccessorKey, token: &str) -> AppResult<Rotation> {
     let token_hash = hash(token);
     let mut tx = db.begin().await?;
     let family = lock_family(&mut tx, &token_hash).await?.ok_or(AppError::Unauthorized)?;
@@ -188,7 +202,11 @@ pub async fn rotate(db: &PgPool, key: &SuccessorKey, token: &str) -> AppResult<(
             .bind(hash(&next))
             .fetch_one(&mut *tx)
             .await?;
-            return if issued { Ok((user, next)) } else { Err(AppError::Unauthorized) };
+            return if issued {
+                Ok(Rotation::Next(user, Issued { session: family, token: next }))
+            } else {
+                Err(AppError::Unauthorized)
+            };
         }
         Verdict::Replace => {
             sqlx::query(
@@ -204,7 +222,7 @@ pub async fn rotate(db: &PgPool, key: &SuccessorKey, token: &str) -> AppResult<(
             tracing::warn!(user = %row.user_id, %family, "refresh token reusado: revogando a família");
             revoke_family(&mut tx, family).await?;
             tx.commit().await?;
-            return Err(AppError::Unauthorized);
+            return Ok(Rotation::Revoked(family));
         }
     }
 
@@ -219,18 +237,30 @@ pub async fn rotate(db: &PgPool, key: &SuccessorKey, token: &str) -> AppResult<(
     let next = key.successor(token, used_at);
     insert(&mut tx, user, family, &next).await?;
     tx.commit().await?;
-    Ok((user, next))
+    Ok(Rotation::Next(user, Issued { session: family, token: next }))
 }
 
-/// Logout: revoga a família do token apresentado. Token desconhecido não é erro.
-pub async fn end_session(db: &PgPool, token: &str) -> AppResult<()> {
+/// Logout: revoga a família do token apresentado e a devolve. Token desconhecido não é erro.
+pub async fn end_session(db: &PgPool, token: &str) -> AppResult<Option<Uuid>> {
     let mut tx = db.begin().await?;
     let family = lock_family(&mut tx, &hash(token)).await?;
     if let Some(family) = family {
         revoke_family(&mut tx, family).await?;
     }
     tx.commit().await?;
-    Ok(())
+    Ok(family)
+}
+
+/// Se a sessão ainda não foi encerrada.
+pub async fn is_active(db: &PgPool, session: Uuid) -> AppResult<bool> {
+    let active = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM refresh_tokens
+                        WHERE family_id = $1 AND revoked_at IS NULL)",
+    )
+    .bind(session)
+    .fetch_one(db)
+    .await?;
+    Ok(active)
 }
 
 async fn revoke_family(tx: &mut Transaction<'_, Postgres>, family: Uuid) -> sqlx::Result<()> {

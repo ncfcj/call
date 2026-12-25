@@ -6,22 +6,26 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use call_core::{MessageLog, ReadMarks, Typing, ui, unread_count};
+use call_core::{CallClocks, MessageLog, ReadMarks, Typing, VoiceControls, ui, unread_count};
 use chrono::{DateTime, Duration, Utc};
 use proto::{
-    Channel, ChannelId, ChannelKind, Dm, Guild, GuildId, Member, Message, MessageId, MessageKind,
-    PresenceStatus, ReadState, Relation, Relationship, Role, ServerEvent, User, UserId, VoiceState,
+    Channel, ChannelId, ChannelKind, ClientEvent, Dm, Guild, GuildId, Member, Message, MessageId,
+    MessageKind, PresenceStatus, ReadState, Relation, Relationship, Role, ServerEvent, User,
+    UserId, VoiceState,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX},
 };
 use serde::{Deserialize, Serialize};
 
-use crate::view::{
-    Chat, ChatMessage, Connection, Conversation, Delivery, Friendship, GuildItem, GuildMember,
-    GuildPage, Home, Kind, Person, TextChannel, VoiceChannel,
+use crate::{
+    call::{Call, Private},
+    view::{
+        Chat, ChatMessage, Connection, Conversation, Delivery, Friendship, GuildItem, GuildMember,
+        GuildPage, Home, Kind, Person, TextChannel, VoiceChannel,
+    },
 };
 
 /// O que uma mudança pede para fazer fora daqui.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     /// Receber os eventos deste servidor.
     Subscribe(GuildId),
@@ -40,6 +44,29 @@ pub enum Effect {
     After(ChannelId, MessageId),
     /// Um aviso curto para a pessoa.
     Notice(String),
+    /// Mandar este evento ao servidor.
+    Tell(ClientEvent),
+    /// Entrar na sala do canal, depois de `wait`, se a tentativa ainda valer.
+    Join {
+        channel: ChannelId,
+        attempt: u64,
+        wait: std::time::Duration,
+    },
+    CloseRoom,
+    /// O microfone, o som ou os volumes mudaram ([`State::tuning`]).
+    Tune,
+    PlaceCall(ChannelId),
+    AcceptCall(ChannelId),
+    DeclineCall(ChannelId),
+    EndCall(ChannelId),
+    /// Chamar [`State::ring_out`] depois de [`crate::call::RING_OUT`].
+    RingOut {
+        ring: u64,
+    },
+    /// Chamar [`State::give_up`] depois de [`crate::call::GIVE_UP`].
+    GiveUp {
+        since: DateTime<Utc>,
+    },
 }
 
 /// Qual página de mensagens chegou.
@@ -83,6 +110,26 @@ pub struct State {
     pub(crate) told_typing: Option<(ChannelId, DateTime<Utc>)>,
     /// A conversa na tela, com o app na frente.
     pub(crate) open: Option<ChannelId>,
+    pub(crate) call: Option<Call>,
+    pub(crate) private: Option<Private>,
+    pub(crate) controls: VoiceControls,
+    /// O volume da voz de cada um para você; quem não está aqui, 100.
+    pub volumes: HashMap<UserId, u32>,
+    pub(crate) clocks: CallClocks,
+    /// Uma ligação da operadora tomou o lugar da chamada.
+    pub(crate) held: bool,
+    /// Você ligou a sua câmera nesta chamada.
+    pub(crate) camera: bool,
+    /// O app não está na tela.
+    pub(crate) away: bool,
+    /// O celular está sem rede nenhuma.
+    pub(crate) offline: bool,
+    /// O número da última entrada numa sala, ou do último toque.
+    pub(crate) attempts: u64,
+    /// O eco e o ruído saem pelo Call, e não pelo aparelho.
+    pub own_cleaning: bool,
+    /// Telas e câmeras abrem nos dados móveis sem perguntar.
+    pub video_on_mobile: bool,
 }
 
 impl State {
@@ -99,7 +146,10 @@ impl State {
     /// Conectou (ou voltou): o que buscar para recuperar o que passou nesse meio-tempo.
     pub fn connected(&mut self) -> Vec<Effect> {
         self.connection = Some(Connection::Online);
+        // O servidor repete o toque que ainda vale logo depois do `HELLO`.
+        self.private.take_if(|p| p.waits_answer());
         let mut effects = vec![Effect::Guilds, Effect::Friends, Effect::Dms];
+        effects.extend(self.tell_voice());
         effects.extend(self.guilds.iter().map(|g| Effect::Subscribe(g.id)));
         effects.extend(self.logs.iter().map(|(&channel, log)| match log.newest_id() {
             Some(newest) => Effect::After(channel, newest),
@@ -133,15 +183,21 @@ impl State {
             }
             ServerEvent::Subscribed { guild_id, online, voice } => {
                 self.online.insert(guild_id, online.into_iter().collect());
-                self.voice.insert(guild_id, voice.into_iter().map(|v| (v.user_id, v)).collect());
+                self.voice.insert(guild_id, voice.iter().map(|v| (v.user_id, *v)).collect());
+                for state in &voice {
+                    self.hear_call_time(state, now);
+                }
             }
             ServerEvent::VoiceStateUpdate(state) => {
                 let room = self.voice.entry(state.guild_id).or_default();
+                match state.channel_id {
+                    Some(_) => room.insert(state.user_id, state),
+                    None => room.remove(&state.user_id),
+                };
+                self.hear_call_time(&state, now);
                 if state.channel_id.is_some() {
-                    room.insert(state.user_id, state);
                     return self.ensure_member(state.guild_id, state.user_id);
                 }
-                room.remove(&state.user_id);
             }
             ServerEvent::PresenceUpdate { guild_id, user_id, status } => {
                 let online = self.online.entry(guild_id).or_default();
@@ -204,17 +260,16 @@ impl State {
                     friend.online = status == PresenceStatus::Online;
                 }
             }
-            ServerEvent::CallRing { caller, .. } => {
-                return vec![Effect::Notice(format!(
-                    "{} está ligando. Por enquanto, atenda pelo computador.",
-                    caller.display_name
-                ))];
+            ServerEvent::CallRing { channel_id, caller } => {
+                return self.on_ring(channel_id, caller, now);
             }
-            // As chamadas e o quadro de áudios entram na etapa 2. O servidor recusar um evento não
-            // muda a tela.
-            ServerEvent::CallAccepted { .. }
-            | ServerEvent::CallEnded { .. }
-            | ServerEvent::Flashbang { .. }
+            ServerEvent::CallAccepted { channel_id } => return self.on_accepted(channel_id, now),
+            ServerEvent::CallEnded { channel_id, reason } => {
+                return self.on_ended(channel_id, reason);
+            }
+            // O quadro de áudios ainda não tem tela no Android. O servidor recusar um evento não muda a
+            // tela.
+            ServerEvent::Flashbang { .. }
             | ServerEvent::SoundPlay { .. }
             | ServerEvent::GuildSoundsUpdate { .. }
             | ServerEvent::HeartbeatAck
@@ -450,14 +505,14 @@ impl State {
 
     // --- Servidores -------------------------------------------------------------------------
 
-    fn guild_of(&self, channel: ChannelId) -> Option<GuildId> {
+    pub(crate) fn guild_of(&self, channel: ChannelId) -> Option<GuildId> {
         self.channels
             .iter()
             .find(|(_, list)| list.iter().any(|c| c.id == channel))
             .map(|(guild, _)| *guild)
     }
 
-    fn channel(&self, id: ChannelId) -> Option<&Channel> {
+    pub(crate) fn channel(&self, id: ChannelId) -> Option<&Channel> {
         self.channels.values().flatten().find(|c| c.id == id)
     }
 
@@ -765,7 +820,7 @@ impl State {
 /// Uma página cheia: ainda há mais antigas.
 const PAGE: usize = MESSAGES_PAGE_DEFAULT as usize;
 
-fn person(user: &User, online: bool) -> Person {
+pub(crate) fn person(user: &User, online: bool) -> Person {
     Person {
         id: user.id.to_string(),
         name: user.display_name.clone(),

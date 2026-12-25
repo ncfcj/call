@@ -5,6 +5,14 @@ fica em `gradle.properties` (`callVersao`) e não segue a do Windows. A release
 (`.github/workflows/release-android.yml`) publica a seção da versão, e o app a mostra antes de
 atualizar.
 
+## 0.2.0
+
+- Chamadas de voz: toque num canal de voz para entrar, ou no telefone da conversa para ligar. O celular toca com o Call aberto; fechado, ainda não.
+- A chamada continua com a tela apagada, fora do app e ao trocar do Wi-Fi para o 4G, e volta sozinha se a internet cair.
+- Escolha entre alto-falante, ouvido e fone Bluetooth, e ajuste o volume de cada pessoa com um toque no nome dela.
+- Assista à tela dos outros, com pinça para aumentar e tela cheia, e siga vendo numa janela flutuante fora do app.
+- Ligue a sua câmera, a da frente ou a de trás, e veja a dos outros.
+
 ## 0.1.0
 
 - Primeira versão: entre com a sua conta do Call e converse com os amigos e nos canais de texto dos servidores.

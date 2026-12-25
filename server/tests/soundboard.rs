@@ -293,7 +293,7 @@ async fn outsiders_and_other_guilds_see_nothing(db: PgPool) {
 async fn playing_tells_the_guild_who_where_and_what(db: PgPool) {
     let s = setup(db).await;
     let sound = s.add(&s.bia, "buzina").await;
-    let (conn, mut queue) = s.state.hub.register(s.caio.id);
+    let (conn, mut queue) = s.state.hub.register(s.caio.id, None);
     s.state.hub.subscribe(conn, s.guild);
     let mut events = || {
         let mut all = Vec::new();

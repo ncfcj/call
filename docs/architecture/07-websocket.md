@@ -36,6 +36,8 @@ sequenceDiagram
 - **Tamanho:** uma mensagem acima de 64 KB derruba a conexão.
 - **Heartbeat:** sem nenhuma mensagem do client por 60 s (duas vezes o intervalo), o servidor
   fecha a conexão.
+- **Sessão:** o ticket e a conexão guardam a sessão do login. Sair da conta (ou o reuso de um refresh
+  token, sinal de roubo) fecha as conexões daquela sessão, e as dos outros aparelhos continuam.
 
 ## Eventos
 

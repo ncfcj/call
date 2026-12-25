@@ -37,7 +37,7 @@ use proto::{
 use crate::{
     camera,
     chime::{self, Chime},
-    dm_call::{self, DmCall},
+    dm_call::DmCall,
     flash, friends, gateway,
     mic_test::MicTest,
     moderation::{self, Item},
@@ -2927,7 +2927,7 @@ impl Chat {
                     return Task::none();
                 };
                 if let Some(notice) =
-                    dm_call::ended_notice(reason, call.i_called(), &call.peer.display_name)
+                    call_core::ended_notice(reason, call.i_called(), &call.peer.display_name)
                 {
                     self.notify(notice);
                 }
