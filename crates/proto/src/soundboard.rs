@@ -13,6 +13,8 @@ pub const MAX_BYTES: usize = (RATE * MAX_SECS * 2) as usize;
 pub const MAX_SOUNDS: usize = 24;
 /// O maior nome, em caracteres.
 pub const NAME_MAX: usize = 32;
+/// Cada pessoa toca um som a cada tantos segundos.
+pub const PLAY_EVERY_SECS: u64 = 3;
 
 /// `GET /guilds/{id}/sounds`: um som do quadro, sem o áudio.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

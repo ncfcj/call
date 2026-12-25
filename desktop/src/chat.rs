@@ -31,6 +31,7 @@ use proto::{
     UpdateModerationRequest, User, UserId, VoiceState,
     guild::INVITE_NOTE_MAX,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
+    sound::MAX_SECS,
 };
 
 use crate::{
@@ -49,6 +50,10 @@ use crate::{
     video::Control,
     voice::{self, Call, Device},
 };
+
+mod board;
+
+use board::{Board, BoardMsg};
 
 /// O `ApiError` não é `Clone`, e as mensagens do iced precisam ser.
 pub type Res<T> = Result<T, Arc<ApiError>>;
@@ -163,6 +168,8 @@ pub enum Msg {
     ResetSound(SoundKind),
     /// O servidor guardou (ou apagou) o som: os seus sons agora.
     SoundSaved(SoundKind, Res<MySounds>),
+    /// O quadro de áudios do servidor.
+    Board(BoardMsg),
     /// Um som baixado do servidor e, com `Some`, para tocar agora.
     SoundFetched(SoundId, Option<Chime>, Res<Vec<u8>>),
     ThresholdSaved,
@@ -415,6 +422,7 @@ pub enum Confirm {
     Delete(GuildId),
     Transfer(GuildId, UserId),
     Unfriend(UserId),
+    DeleteSound(GuildId, SoundId),
 }
 
 /// Uma ação de moderação sobre alguém, já escolhida no menu.
@@ -541,6 +549,7 @@ pub struct Chat {
     sound_cache: HashMap<SoundId, Arc<Clip>>,
     /// O som sendo enviado.
     sound_busy: Option<SoundKind>,
+    board: Board,
     /// O último som de entrada ou saída de cada pessoa.
     chime_throttle: chime::Throttle<UserId>,
     /// O último som de mensagem nova de cada conversa ou canal.
@@ -715,6 +724,7 @@ impl Chat {
             my_sounds: MySounds::default(),
             sound_cache: HashMap::new(),
             sound_busy: None,
+            board: Board::default(),
             chime_throttle: chime::Throttle::default(),
             message_throttle: chime::Throttle::default(),
             typing: Typing::default(),
@@ -1173,7 +1183,7 @@ impl Chat {
                 self.guild_menu = Some((guild, self.cursor));
             }
             Msg::ServerSettings(guild) => {
-                self.guild_menu = None;
+                let _ = self.handle(Msg::CloseMenu);
                 let select = if self.selected_guild == Some(guild) {
                     Task::none()
                 } else {
@@ -1853,9 +1863,13 @@ impl Chat {
                 self.preview = None;
                 self.mic_test = None;
                 self.mic_level = None;
+                self.board.close_edit();
                 if let Some(section) = section {
                     self.section = section;
                     self.audio_dialog = Some(voice::devices());
+                    if let (Section::Server, Some(guild)) = (section, self.selected_guild) {
+                        return self.load_board(guild);
+                    }
                 }
             }
             Msg::Input(device) => {
@@ -1965,7 +1979,7 @@ impl Chat {
                     path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
                 return Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || chime::prepare(&path))
+                        tokio::task::spawn_blocking(move || chime::prepare(&path, MAX_SECS))
                             .await
                             .unwrap_or_else(|e| Err(e.to_string()))
                     },
@@ -2000,6 +2014,7 @@ impl Chat {
                     Err(err) => self.report(&err),
                 }
             }
+            Msg::Board(msg) => return self.on_board(msg),
             Msg::SoundFetched(id, chime, res) => {
                 let clip = match res {
                     Ok(pcm) => Some(Arc::new(chime::from_pcm(&pcm))),
@@ -2193,6 +2208,7 @@ impl Chat {
                 self.member_menu = None;
                 self.channel_menu = None;
                 self.friend_menu = None;
+                self.board.panel = None;
             }
             Msg::Moderate(guild, user, action) => {
                 self.volume_open = None;
@@ -2256,7 +2272,8 @@ impl Chat {
             voice::connect(api, channel, mic_open, prefs, identity, name),
             move |res| Msg::VoiceJoined(session, res),
         );
-        Task::batch([leave, join])
+        let board = guild.map_or_else(Task::none, |guild| self.load_board(guild));
+        Task::batch([leave, join, board])
     }
 
     /// A conexão com o Nexus caiu (ou a volta falhou): solta a sala antiga e tenta entrar de novo,
@@ -2389,6 +2406,7 @@ impl Chat {
     pub fn leave_voice(&mut self) -> Task<Msg> {
         let Some(call) = self.call.take() else { return Task::none() };
         self.volume_open = None;
+        self.board.panel = None;
         self.control_offer = None;
         self.control_admin = false;
         self.pending_watch = None;
@@ -2808,7 +2826,7 @@ impl Chat {
             Msg::CloseRestrictions
         } else if self.forms.adding {
             Msg::Dialog(false)
-        } else if self.fullscreen {
+        } else if self.fullscreen && self.board.panel.is_none() {
             Msg::FullScreen(false)
         } else {
             Msg::CloseMenu
@@ -2886,7 +2904,8 @@ impl Chat {
         let members = self.members.keys().map(|&guild| self.load_members(guild));
         // A presença dos amigos e os pedidos que chegaram com a conexão caída.
         let friends = [self.load_friends(), self.load_dms()].into_iter();
-        Task::batch(catch_up.chain(members).chain(friends).collect::<Vec<_>>())
+        let tasks: Vec<_> = catch_up.chain(members).chain(friends).collect();
+        Task::batch([Task::batch(tasks), self.reload_boards()])
     }
 
     fn apply(&mut self, event: ServerEvent) -> Task<Msg> {
@@ -2900,8 +2919,10 @@ impl Chat {
                 return self
                     .call(move |api| async move { api.flashbang(id).await }, Msg::FlashFetched);
             }
-            // O quadro de áudios ainda não tem tela (etapa 2 da spec sons-do-servidor).
-            ServerEvent::SoundPlay { .. } | ServerEvent::GuildSoundsUpdate { .. } => {}
+            ServerEvent::SoundPlay { guild_id, channel_id, sound_id, user_id } => {
+                return self.sound_played(guild_id, channel_id, sound_id, user_id);
+            }
+            ServerEvent::GuildSoundsUpdate { guild_id } => return self.board_changed(guild_id),
             ServerEvent::CallRing { channel_id, caller } => {
                 return self.on_ring(channel_id, caller);
             }
@@ -3120,6 +3141,7 @@ impl Chat {
                 move |api| async move { api.unfriend(user).await },
                 move |res| Msg::FriendRemoved(user, res),
             ),
+            Some(Confirm::DeleteSound(guild, sound)) => self.delete_sound(guild, sound),
             None => Task::none(),
         }
     }
@@ -3162,7 +3184,7 @@ impl Chat {
                 next.map_or_else(Task::none, |g| self.select_guild(g))
             }
         };
-        Task::batch([leave, select])
+        Task::batch([leave, select, self.forget_board(guild)])
     }
 
     fn guild_of(&self, channel: ChannelId) -> Option<GuildId> {
@@ -3513,7 +3535,8 @@ impl Chat {
             .or_else(|| self.friend_menu_view())
             .or_else(|| self.volume_menu())
             .or_else(|| self.share_menu_view())
-            .or_else(|| self.shortcut_menu_view());
+            .or_else(|| self.shortcut_menu_view())
+            .or_else(|| self.board_panel());
         if layers.len() == 1
             && let Some(menu) = menu
         {
@@ -4308,6 +4331,16 @@ impl Chat {
         let camera_ok = call.is_some_and(Call::can_film);
         let camera = camera_button(call.is_some_and(Call::camera_on), camera_ok, 44.0);
         let mut controls = row![mic, sound, camera, share].spacing(8);
+        // Uma conversa privada não é de servidor nenhum, e o quadro é.
+        if call.is_some_and(|c| c.guild.is_some()) {
+            controls = controls.push(round_button(
+                SOUNDBOARD,
+                "Quadro de áudios",
+                Msg::Board(BoardMsg::Open),
+                theme::secondary_button,
+                44.0,
+            ));
+        }
         if let Some(ask) = call.and_then(|c| Some(c.control.ask(c.watched()?.id?))) {
             controls = controls.push(control_button(ask, 44.0));
             if ask == Ask::Release {
@@ -4485,6 +4518,7 @@ impl Chat {
                     text(channel.name.as_str()).size(16).font(bold()),
                 ]
                 .push(self.call_time(channel.id).map(time_text))
+                .push(self.board.played().map(|played| text(played).size(13)))
                 .spacing(8)
                 .align_y(iced::Alignment::Center);
                 let seats = call
@@ -4563,13 +4597,17 @@ impl Chat {
                 .map(|d| format!("Em chamada com {}", d.peer.display_name))
                 .unwrap_or_default(),
         };
+        // No lugar do nome do canal, por uns segundos.
+        let name = self.board.played().map_or(name, str::to_owned);
         let (leave, msg) = if call.guild.is_some() {
             ("Sair da voz", Msg::LeaveVoice)
         } else {
             ("Desligar", Msg::EndCall)
         };
         // O tempo numa linha só dele: ao lado do estado não cabe na coluna mais estreita.
-        let mut info = column![text(label).size(12).color(color).font(bold()), text(name).size(12)]
+        // O nome de um áudio pode não ter espaço onde quebrar, e passaria por baixo dos botões.
+        let name = text(name).size(12).wrapping(text::Wrapping::WordOrGlyph);
+        let mut info = column![text(label).size(12).color(color).font(bold()), name]
             .push(self.call_time(call.channel).map(time_text));
         if call.sharing() {
             info = info.push(text("Compartilhando a tela").size(12).color(theme::ONLINE));
@@ -4803,7 +4841,8 @@ impl Chat {
                 .on_press(Msg::Ask(ask))
                 .style(theme::danger_button),
         );
-        col.push(space().height(8)).push(danger).into()
+        let content = col.push(self.board_settings(guild)).push(space().height(8)).push(danger);
+        scrollable(content).spacing(12).into()
     }
 
     /// Os membros de `guild` (menos o dono) cujo nome bate com a busca.
@@ -4851,6 +4890,9 @@ impl Chat {
                     }),
                 ]
                 .spacing(12),
+                switch("Renomear e apagar os áudios dos outros", m.manage_sounds, |r, v| {
+                    r.manage_sounds = Some(v);
+                }),
             ]
             .spacing(12),
         )
@@ -5130,6 +5172,10 @@ impl Chat {
                     "Desfazer",
                 )
             }
+            Confirm::DeleteSound(guild, sound) => {
+                let (title, body) = self.delete_sound_text(guild, sound);
+                (title, body, "Apagar")
+            }
         };
         container(
             column![
@@ -5263,6 +5309,7 @@ impl Chat {
             option("Modo de entrada", input.into()),
             option("Cancelamento de ruído", denoise.into()),
             option("Seus sons de entrada e saída", self.sounds_settings()),
+            option("Volume do quadro de áudios", self.board_volume()),
             option("Teste", test.into()),
         ]
         .spacing(24)
@@ -6197,6 +6244,7 @@ const SCREEN: &[u8] = include_bytes!("../assets/screen.svg");
 const SCREEN_OFF: &[u8] = include_bytes!("../assets/screen-off.svg");
 const CAMERA: &[u8] = include_bytes!("../assets/camera.svg");
 const CAMERA_OFF: &[u8] = include_bytes!("../assets/camera-off.svg");
+const SOUNDBOARD: &[u8] = include_bytes!("../assets/soundboard.svg");
 const FULLSCREEN: &[u8] = include_bytes!("../assets/fullscreen.svg");
 const FULLSCREEN_EXIT: &[u8] = include_bytes!("../assets/fullscreen-exit.svg");
 const MIC_OFF: &[u8] = include_bytes!("../assets/mic-off.svg");

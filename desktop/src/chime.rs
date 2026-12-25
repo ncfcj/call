@@ -12,7 +12,7 @@ use std::{
 
 use proto::{
     ChannelId,
-    sound::{self, MAX_BYTES, MAX_SECS},
+    sound::{self, MAX_BYTES},
 };
 
 use crate::{
@@ -117,28 +117,32 @@ pub fn message_sounds(alerts: Alerts, message: Incoming) -> bool {
     wanted && message.text && !message.mine && !message.on_screen && !message.deafened
 }
 
-/// Lê o arquivo escolhido como som de entrada ou saída e o converte para o PCM do servidor:
-/// mono, 16 bits, em `sound::RATE` Hz. Recusa o que passar de [`MAX_SECS`].
-pub fn prepare(path: &Path) -> Result<Vec<u8>, String> {
+/// Lê o arquivo escolhido como som de entrada, de saída ou do quadro de áudios e o converte para o
+/// PCM do servidor: mono, 16 bits, em `sound::RATE` Hz. Recusa o que passar de `max_secs`.
+pub fn prepare(path: &Path, max_secs: u32) -> Result<Vec<u8>, String> {
     let clip = ringtone::decode(path)?;
     #[allow(clippy::cast_precision_loss)]
     let secs = clip.samples.len() as f32 / clip.rate.max(1) as f32;
-    if secs > MAX_SECS as f32 + 0.05 {
-        return Err(format!("o áudio tem {secs:.1} s, e o limite é {MAX_SECS} s"));
+    if secs > max_secs as f32 + 0.05 {
+        let secs = format!("{secs:.1}").replace('.', ",");
+        return Err(format!(
+            "o áudio tem {secs} s, e o limite é {max_secs} s; corte o trecho e escolha de novo"
+        ));
     }
-    let pcm = to_pcm(&clip);
-    sound::check_pcm(&pcm, MAX_BYTES)?;
+    let max_bytes = (sound::RATE * max_secs * 2) as usize;
+    let pcm = to_pcm(&clip, max_bytes);
+    sound::check_pcm(&pcm, max_bytes)?;
     Ok(pcm)
 }
 
-/// `clip` em `sound::RATE` Hz e 16 bits, até [`MAX_BYTES`].
-fn to_pcm(clip: &Clip) -> Vec<u8> {
+/// `clip` em `sound::RATE` Hz e 16 bits, até `max_bytes`.
+fn to_pcm(clip: &Clip, max_bytes: usize) -> Vec<u8> {
     let step = f64::from(clip.rate.max(1)) / f64::from(sound::RATE);
     let last = clip.samples.len().saturating_sub(1);
     (0..)
         .map(|i| f64::from(i) * step)
         .take_while(|pos| *pos <= last as f64)
-        .take(MAX_BYTES / 2)
+        .take(max_bytes / 2)
         .flat_map(|pos| {
             // shortcut: interpolação linear; serve para sons de poucos segundos.
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -153,8 +157,8 @@ fn to_pcm(clip: &Clip) -> Vec<u8> {
         .collect()
 }
 
-/// O PCM baixado do servidor, pronto para tocar. Corta em [`MAX_SECS`] mesmo que o servidor
-/// mande mais.
+/// O PCM de um som de entrada ou saída baixado do servidor, pronto para tocar. Corta no limite
+/// mesmo que o servidor mande mais.
 pub fn from_pcm(pcm: &[u8]) -> Clip {
     let pcm = &pcm[..pcm.len().min(MAX_BYTES)];
     let samples = sound::samples(pcm).map(|s| f32::from(s) / 32_768.0).collect();
@@ -281,13 +285,13 @@ mod tests {
     #[test]
     fn pcm_goes_to_24_khz_and_is_cut_at_three_seconds() {
         let clip = Clip { samples: vec![0.5; 48_000], rate: 48_000 };
-        let pcm = to_pcm(&clip);
+        let pcm = to_pcm(&clip, MAX_BYTES);
         assert_eq!(pcm.len(), 48_000, "1 s em 24 kHz, 2 bytes cada");
         let back = from_pcm(&pcm);
         assert_eq!(back.rate, 24_000);
         assert!((back.samples[100] - 0.5).abs() < 0.001);
         let long = Clip { samples: vec![0.5; 8000 * 4], rate: 8000 };
-        assert_eq!(to_pcm(&long).len(), MAX_BYTES, "4 s viram 3");
+        assert_eq!(to_pcm(&long, MAX_BYTES).len(), MAX_BYTES, "4 s viram 3");
         assert_eq!(from_pcm(&vec![1; MAX_BYTES + 10]).samples.len(), MAX_BYTES / 2);
     }
 

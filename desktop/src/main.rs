@@ -27,6 +27,7 @@ mod ringtone;
 mod screen;
 mod session;
 mod settings;
+mod soundboard;
 mod taskbar;
 mod theme;
 mod turn;
