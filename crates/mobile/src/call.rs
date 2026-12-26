@@ -428,6 +428,7 @@ impl State {
             deafened: self.controls.deafened,
             screen: false,
             camera: self.filming(),
+            away_ms: None,
         }
     }
 
@@ -531,6 +532,7 @@ impl State {
                     speaking: call.speaking.contains(id),
                     muted: controls.mic_shown_muted(),
                     deafened: controls.deafened,
+                    away: controls.away,
                     volume,
                     screen: shows(p, TipoDePublicacao::Tela),
                     camera: match p {
@@ -548,6 +550,7 @@ impl State {
                 let controls = state.map_or_else(VoiceControls::default, |s| VoiceControls {
                     muted: s.muted,
                     deafened: s.deafened,
+                    away: s.away_ms.is_some(),
                 });
                 let volume = user.and_then(|u| self.volumes.get(&u)).copied();
                 one(&p.identidade, &p.nome, controls, volume.unwrap_or(VOLUME_NORMAL), Some(p))

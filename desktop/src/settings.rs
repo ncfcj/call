@@ -48,7 +48,7 @@ pub struct CallKeys {
     pub decline: Option<String>,
 }
 
-/// Onde aparecem os avisos de mensagem nova. Tudo ligado numa instalação nova.
+/// Os interruptores da aba Notificações. Tudo ligado numa instalação nova.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Alerts {
     /// O ponto no ícone do servidor com canal não lido.
@@ -63,6 +63,8 @@ pub struct Alerts {
     pub sound_private: bool,
     /// `alert_sound_servers`: o mesmo som nos canais de texto dos servidores.
     pub sound_servers: bool,
+    /// `auto_away`: aparecer como ausente na chamada com o computador parado.
+    pub auto_away: bool,
 }
 
 impl Default for Alerts {
@@ -74,6 +76,7 @@ impl Default for Alerts {
             call_on_top: true,
             sound_private: true,
             sound_servers: true,
+            auto_away: true,
         }
     }
 }
@@ -157,6 +160,7 @@ fn parse(text: &str) -> Settings {
             "alert_sound_servers" => {
                 settings.alerts.sound_servers = value.as_deref() != Some("0");
             }
+            "auto_away" => settings.alerts.auto_away = value.as_deref() != Some("0"),
             "call_accept" => settings.call_keys.accept = value,
             "call_decline" => settings.call_keys.decline = value,
             "noise" => {
@@ -189,6 +193,7 @@ fn format(settings: &Settings) -> String {
         line("alert_call_on_top", &Some(u8::from(settings.alerts.call_on_top).to_string())),
         line("alert_sound_private", &Some(u8::from(settings.alerts.sound_private).to_string())),
         line("alert_sound_servers", &Some(u8::from(settings.alerts.sound_servers).to_string())),
+        line("auto_away", &Some(u8::from(settings.alerts.auto_away).to_string())),
         line("call_accept", &settings.call_keys.accept),
         line("call_decline", &settings.call_keys.decline),
         line("noise", &Some(settings.noise.encode().to_owned())),
@@ -225,6 +230,7 @@ mod tests {
                 call_on_top: false,
                 sound_private: true,
                 sound_servers: false,
+                auto_away: false,
             },
             ringtone: Some("minha música.mp3".into()),
             call_keys: CallKeys { accept: Some("F9".into()), decline: None },

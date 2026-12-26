@@ -401,6 +401,11 @@ async fn members_see_who_is_in_voice_with_mute_and_deaf(db: PgPool) {
         (json!(true), json!(true))
     );
 
+    // A bia sai de perto há um minuto; a ana vê, e quem chega depois também.
+    ws_bia.send(json!({"t": "VOICE_STATE_UPDATE", "d": {"channel_id": voice, "muted": true, "deafened": true, "away_ms": 60_000}})).await;
+    let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
+    assert!(update["d"]["away_ms"].as_u64().is_some_and(|ms| (60_000..120_000).contains(&ms)));
+
     // Quem se inscreve depois recebe o estado no SUBSCRIBED.
     let mut ws_ana2 = Client::connect(&server, &ana).await;
     let subscribed = ws_ana2.subscribe(&g).await;
@@ -409,6 +414,19 @@ async fn members_see_who_is_in_voice_with_mute_and_deaf(db: PgPool) {
     assert_eq!(states[0]["user_id"], bia.id.as_str());
     assert_eq!(states[0]["deafened"], true);
     assert!(states[0]["call_ms"].is_u64(), "quem está fora também vê o tempo");
+    assert!(states[0]["away_ms"].is_u64(), "e que ela está ausente");
+
+    const DAY: u64 = 86_400_000;
+    // Voltou. Um tempo absurdo vira um dia.
+    ws_bia.send(json!({"t": "VOICE_STATE_UPDATE", "d": {"channel_id": voice, "muted": true, "deafened": true}})).await;
+    let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
+    assert_eq!(update["d"]["away_ms"], Value::Null);
+    ws_bia.send(json!({"t": "VOICE_STATE_UPDATE", "d": {"channel_id": voice, "muted": true, "deafened": true, "away_ms": u64::MAX}})).await;
+    let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
+    assert!(
+        update["d"]["away_ms"].as_u64().is_some_and(|ms| (DAY..DAY + 60_000).contains(&ms)),
+        "{update}"
+    );
 
     // A saída de uma conexão antiga (ela entrou de novo) não tira a bia; a da conexão atual tira.
     let stale = participant_event("saiu", &voice, &bia, 10);

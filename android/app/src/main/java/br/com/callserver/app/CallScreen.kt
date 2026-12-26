@@ -357,7 +357,10 @@ private fun CallPersonLine(person: CallPerson, onVolume: () -> Unit) {
     Line(
         if (person.me) "${person.name} (você)" else person.name,
         Modifier.semantics { contentDescription = "${person.name}, ${person.state()}".tidy() },
-        subtitle = "Volume ${person.volume}%".takeIf { person.volume != 100u && !person.me },
+        subtitle = listOfNotNull(
+            "Ausente".takeIf { person.away },
+            "Volume ${person.volume}%".takeIf { person.volume != 100u && !person.me },
+        ).joinToString(" · ").ifEmpty { null },
         leading = {
             // O anel verde de quem fala é o sinal mais importante daqui.
             val ring = if (person.speaking) Colors.call else Color.Transparent
@@ -371,6 +374,7 @@ private fun CallPersonLine(person: CallPerson, onVolume: () -> Unit) {
 /** O que o anel e os ícones dizem, para quem ouve a tela. */
 private fun CallPerson.state() = listOfNotNull(
     "falando".takeIf { speaking },
+    "ausente".takeIf { away },
     "sem ouvir".takeIf { deafened },
     "microfone desligado".takeIf { muted && !deafened },
 ).joinToString()
@@ -379,6 +383,8 @@ private fun String.tidy() = trimEnd(',', ' ')
 
 @Composable
 private fun StateGlyph(person: CallPerson) = when {
+    // Diz mais que o mudo, que vem junto.
+    person.away -> Glyph(R.drawable.ic_away, null, Colors.warning)
     person.deafened -> Glyph(R.drawable.ic_speaker_off, null, Colors.dangerText)
     person.muted -> Glyph(R.drawable.ic_mic_off, null, Colors.dangerText)
     else -> {}

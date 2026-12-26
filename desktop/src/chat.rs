@@ -10,7 +10,7 @@ use api_client::{ApiClient, ApiError};
 use call_core::{
     AutoThreshold, CallClocks, ConnState, InputKind, InputMode, MessageLog, ReadMarks, Typing,
     VoiceControls,
-    ui::{call_time_label, initials, starts_group, typing_label},
+    ui::{away_label, call_time_label, initials, starts_group, typing_label},
 };
 use iced::{
     Border, Element, Font, Length, Point, Task,
@@ -35,6 +35,7 @@ use proto::{
 };
 
 use crate::{
+    away::{self, Idle},
     camera,
     chime::{self, Chime},
     dm_call::DmCall,
@@ -144,6 +145,8 @@ pub enum Msg {
     LeaveVoice,
     ToggleMute,
     ToggleDeaf,
+    /// Fica ausente ("volto logo") na chamada, ou volta.
+    ToggleAway,
     /// Abre as Configurações numa seção, ou fecha (`None`).
     Settings(Option<Section>),
     Input(Device),
@@ -575,8 +578,12 @@ pub struct Chat {
     pub expired: bool,
     call: Option<Call>,
     voice_session: u64,
-    /// Mute e deaf. Valem entre chamadas.
+    /// Mute e deaf, que valem entre chamadas, e o ausente, que acaba com ela.
     controls: VoiceControls,
+    /// Desde quando você está ausente pelo botão, enquanto o `controls.away` vale.
+    away_at: Instant,
+    /// A ausência automática, com o computador parado.
+    idle: Idle,
     prefs: voice::Prefs,
     /// Microfones e saídas, com as Configurações abertas.
     audio_dialog: Option<(Vec<Device>, Vec<Device>)>,
@@ -586,6 +593,8 @@ pub struct Chat {
     voice_states: HashMap<GuildId, HashMap<UserId, VoiceState>>,
     /// Desde quando está em andamento a chamada de cada canal de voz.
     call_clocks: CallClocks,
+    /// Desde quando cada pessoa ausente está assim, no relógio do `clock_ms`.
+    away_since: HashMap<UserId, i64>,
     /// Com o Push-to-Talk ligado, o microfone só abre com a tecla apertada.
     ptt: Option<Ptt>,
     capturing_key: bool,
@@ -745,10 +754,13 @@ impl Chat {
             call: None,
             voice_session: 0,
             controls: VoiceControls::default(),
+            away_at: Instant::now(),
+            idle: Idle::new(Instant::now()),
             prefs: saved.prefs,
             audio_dialog: None,
             voice_states: HashMap::new(),
             call_clocks: CallClocks::default(),
+            away_since: HashMap::new(),
             ptt,
             capturing_key: false,
             capturing_call_key: None,
@@ -892,6 +904,7 @@ impl Chat {
                         );
                     }
                 }
+                self.check_idle();
                 self.log_memory();
                 if self.refuse_late_requests() {
                     return attention(false);
@@ -1425,7 +1438,14 @@ impl Chat {
                             self.send_voice_state();
                         }
                     }
-                    voice::Event::Speakers(ids) => call.speaking = ids.into_iter().collect(),
+                    voice::Event::Speakers(ids) => {
+                        call.speaking = ids.into_iter().collect();
+                        if call.speaking.contains(&self.me.id.to_string())
+                            && self.idle.active(Instant::now())
+                        {
+                            self.send_voice_state();
+                        }
+                    }
                     voice::Event::Uplink(true) => log::info!("voz: envio do áudio conectado"),
                     // Reconectando, o estado e o aviso ficam com a reconexão.
                     voice::Event::Uplink(false) if call.status == voice::Status::Connected => {
@@ -1858,6 +1878,18 @@ impl Chat {
                 self.controls.toggle_deaf();
                 self.apply_controls();
             }
+            Msg::ToggleAway => {
+                self.controls.toggle_away();
+                self.away_at = Instant::now();
+                // Ninguém para ver: a câmera desliga, e só liga de novo se você quiser. A tela
+                // fica, porque alguém pode estar assistindo.
+                if self.controls.away
+                    && let Some(call) = &mut self.call
+                {
+                    call.set_camera(None);
+                }
+                self.apply_controls();
+            }
             Msg::Settings(section) => {
                 self.audio_dialog = None;
                 self.preview = None;
@@ -2263,6 +2295,7 @@ impl Chat {
         let leave = self.leave_voice();
         // O teste usa o mesmo microfone; a chamada tem o medidor dela.
         self.mic_test = None;
+        self.idle = Idle::new(Instant::now());
         self.voice_session += 1;
         let session = self.voice_session;
         self.call = Some(Call::new(guild, channel, session));
@@ -2405,6 +2438,7 @@ impl Chat {
     /// Sai da chamada, se estiver numa. Também chamado pelo `main` no logout.
     pub fn leave_voice(&mut self) -> Task<Msg> {
         let Some(call) = self.call.take() else { return Task::none() };
+        self.controls.away = false;
         self.volume_open = None;
         self.board.panel = None;
         self.control_offer = None;
@@ -2613,10 +2647,15 @@ impl Chat {
         i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX)
     }
 
-    /// Guarda o tempo de chamada que veio num estado de voz.
-    fn hear_call_time(&mut self, state: &VoiceState) {
+    /// Guarda os tempos que vieram num estado de voz: o da chamada e o de quem está ausente.
+    fn hear_times(&mut self, state: &VoiceState) {
+        let now = self.clock_ms();
+        match state.away_ms {
+            Some(ms) => self.away_since.insert(state.user_id, now.saturating_sub_unsigned(ms)),
+            None => self.away_since.remove(&state.user_id),
+        };
         if let (Some(channel), Some(ms)) = (state.channel_id, state.call_ms) {
-            self.call_clocks.heard(state.guild_id, channel, ms, self.clock_ms());
+            self.call_clocks.heard(state.guild_id, channel, ms, now);
         }
     }
 
@@ -2644,7 +2683,42 @@ impl Chat {
         Some(call_time_label(elapsed))
     }
 
-    /// Avisa o servidor do canal de voz (só depois de conectado à sala) e do mute e deaf.
+    /// Desde quando você está ausente, pelo botão ou pelo computador parado. Só nos canais de
+    /// servidor: na chamada privada, o servidor não repassa o estado de ninguém.
+    fn my_away(&self) -> Option<Instant> {
+        self.call.as_ref()?.guild?;
+        if self.controls.away { Some(self.away_at) } else { self.idle.since() }
+    }
+
+    /// "Ausente há 5 min", se `user` está ausente na voz.
+    fn away_text(&self, user: UserId) -> Option<String> {
+        let ms = if user == self.me.id && self.call.is_some() {
+            u64::try_from(self.my_away()?.elapsed().as_millis()).unwrap_or(u64::MAX)
+        } else {
+            let since = self.away_since.get(&user)?;
+            u64::try_from(self.clock_ms().saturating_sub(*since)).unwrap_or(0)
+        };
+        Some(away_label(ms))
+    }
+
+    /// Confere se o computador está parado e avisa quando você passa a ausente, ou volta.
+    fn check_idle(&mut self) {
+        let Some(call) = &self.call else { return };
+        let now = Instant::now();
+        let changed = match away::input_idle() {
+            // Quem assiste a uma tela passa muito tempo sem mexer em nada.
+            Some(input) if self.alerts.auto_away && call.watching.is_none() => {
+                self.idle.check(now, input)
+            }
+            _ => self.idle.active(now),
+        };
+        if changed {
+            self.send_voice_state();
+        }
+    }
+
+    /// Avisa o servidor do canal de voz (só depois de conectado à sala), do mute, do deaf e da
+    /// ausência.
     fn send_voice_state(&self) {
         // A sala da conversa privada não é de servidor: o servidor sabe dela pela chamada.
         let channel_id = self
@@ -2654,10 +2728,14 @@ impl Chat {
             .map(|c| c.channel);
         self.send_ws(ClientEvent::VoiceStateUpdate {
             channel_id,
-            muted: self.controls.muted,
+            // Um app antigo não conhece a ausência: mostra pelo menos que você não fala.
+            muted: self.controls.muted || self.controls.away,
             deafened: self.controls.deafened,
             screen: self.call.as_ref().is_some_and(Call::sharing),
             camera: self.call.as_ref().is_some_and(Call::camera_on),
+            away_ms: self
+                .my_away()
+                .map(|since| u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)),
         });
     }
 
@@ -2968,7 +3046,7 @@ impl Chat {
                 let mine = self.call.as_ref().map(|c| c.channel);
                 self.call_clocks.retain(|g, c| g != guild_id || mine == Some(c));
                 for state in &voice {
-                    self.hear_call_time(state);
+                    self.hear_times(state);
                 }
                 self.voice_states
                     .insert(guild_id, voice.into_iter().map(|s| (s.user_id, s)).collect());
@@ -2987,7 +3065,7 @@ impl Chat {
                     None => guild.remove(&state.user_id),
                 };
                 self.prune_call_clocks();
-                self.hear_call_time(&state);
+                self.hear_times(&state);
                 let me = self.me.id == state.user_id;
                 let mut tasks = vec![self.prefetch_sounds([&state])];
                 if let Some(chime) = chime::chime_for(me, mine, old, state.channel_id)
@@ -4104,6 +4182,10 @@ impl Chat {
             side = side.push(self.friends_sidebar());
         }
         let (status, color) = match self.conn {
+            // Quem volta e esquece do botão falaria sozinho.
+            ConnState::Connected if self.controls.away => {
+                ("Ausente, com o microfone fechado".to_owned(), theme::AWAY)
+            }
             ConnState::Connected => ("Conectado".to_owned(), theme::ONLINE),
             ConnState::Connecting => ("Conectando...".to_owned(), theme::MUTED),
             ConnState::Reconnecting { in_secs } => {
@@ -4113,7 +4195,12 @@ impl Chat {
         let user =
             column![text(&self.me.display_name).font(bold()), text(status).size(12).color(color)];
         let [mic, sound] = voice_toggles(self.controls, 32.0);
-        let buttons = row![mic, sound].spacing(6);
+        let away = self
+            .call
+            .as_ref()
+            .filter(|c| c.guild.is_some())
+            .map(|c| away_button(self.controls.away, c.can_share(), 32.0));
+        let buttons = row![mic, sound].push(away).spacing(6);
         let mut bottom = Column::new();
         if let Some(call) = &self.call {
             bottom = bottom
@@ -4172,6 +4259,7 @@ impl Chat {
                             .screen
                             .then(|| (!p.local).then(|| Msg::Watch(Some(p.identity.clone())))),
                         camera: p.camera,
+                        away: p.identity.parse().ok().and_then(|id| self.away_text(UserId(id))),
                     }
                 })
                 .collect();
@@ -4197,6 +4285,7 @@ impl Chat {
                                 .screen
                                 .then(|| other.then_some(Msg::WatchUser(guild, s.user_id))),
                             camera: s.camera,
+                            away: self.away_text(s.user_id),
                         }
                     })
                     .collect()
@@ -4336,8 +4425,9 @@ impl Chat {
         let camera_ok = call.is_some_and(Call::can_film);
         let camera = camera_button(call.is_some_and(Call::camera_on), camera_ok, 44.0);
         let mut controls = row![mic, sound, camera, share].spacing(8);
-        // Uma conversa privada não é de servidor nenhum, e o quadro é.
-        if call.is_some_and(|c| c.guild.is_some()) {
+        // Uma conversa privada não é de servidor nenhum, e a ausência e o quadro são.
+        if let Some(call) = call.filter(|c| c.guild.is_some()) {
+            controls = controls.push(away_button(self.controls.away, call.can_share(), 44.0));
             controls = controls.push(round_button(
                 SOUNDBOARD,
                 "Quadro de áudios",
@@ -4412,7 +4502,9 @@ impl Chat {
             let sharing = person.is_some_and(|(_, p)| p.screen);
             let label = text(seat.name.clone()).size(13);
             let label = if seat.here { label } else { label.color(theme::MUTED) };
-            let quiet = person.and_then(|(guild, p)| {
+            let away = seat.away.clone().map(away_line);
+            // Ausente diz mais que o mudo, que vem junto.
+            let quiet = person.filter(|_| away.is_none()).and_then(|(guild, p)| {
                 let (muted, deafened) = self.quiet(guild, p);
                 quiet_icon(muted, deafened)
             });
@@ -4427,7 +4519,8 @@ impl Chat {
                 .or_else(|| self.camera_frames.get(&seat.identity).and_then(Frames::shown));
             let inner: Element<'a, Msg> = match preview {
                 Some(frame) => {
-                    let mut name = row![label].spacing(8).align_y(iced::Alignment::Center);
+                    let mut name =
+                        row![label].push(away).spacing(8).align_y(iced::Alignment::Center);
                     if let Some(badge) = badge {
                         name = name.push(badge);
                     }
@@ -4441,6 +4534,7 @@ impl Chat {
                     let side = (tile_h * 0.3).max(48.0);
                     let ring = if lit { theme::ONLINE } else { iced::Color::TRANSPARENT };
                     let mut col = column![avatar_sized(&seat.name, ring, side), label]
+                        .push(away)
                         .spacing(8)
                         .align_x(iced::Alignment::Center);
                     if let Some(badge) = badge {
@@ -4540,6 +4634,7 @@ impl Chat {
                         identity: p.identity.clone(),
                         me: p.local,
                         here: true,
+                        away: p.identity.parse().ok().and_then(|id| self.away_text(UserId(id))),
                     })
                     .collect();
                 let status = match call.status {
@@ -4767,6 +4862,13 @@ impl Chat {
                 .color(theme::MUTED),
             key_row("Atender", &self.call_keys.accept, true),
             key_row("Recusar", &self.call_keys.decline, false),
+            switch(
+                "Aparecer como ausente depois de 10 minutos sem mexer no computador nem falar",
+                a.auto_away,
+                |a, v| {
+                    a.auto_away = v;
+                }
+            ),
             space().height(8),
             text("Toque da chamada").size(16).font(bold()),
             text!("Atual: {current}").size(13),
@@ -4796,8 +4898,7 @@ impl Chat {
                 .style(theme::secondary_button),
         ]
         .spacing(12);
-        // As opções não cabem na altura do diálogo; o espaço separa a barra de rolagem delas.
-        scrollable(content).spacing(12).into()
+        scrollable(content).width(Length::Fill).spacing(12).into()
     }
 
     /// A aba Servidor: o nome, os botões que abrem a transferência (o dono) e a moderação (o
@@ -5746,12 +5847,14 @@ impl Chat {
                 identity: self.me.id.to_string(),
                 me: true,
                 here: true,
+                away: None,
             },
             Seat {
                 name: call.peer.display_name.clone(),
                 identity: call.peer.id.to_string(),
                 me: false,
                 here: call.active(),
+                away: None,
             },
         ];
         self.stage(title.into(), seats, voice, status, controls, height, width)
@@ -6121,6 +6224,8 @@ struct Seat {
     identity: String,
     me: bool,
     here: bool,
+    /// "Ausente há 5 min", se está.
+    away: Option<String>,
 }
 
 /// Entre `SIDE_MIN` e 35% da janela.
@@ -6162,6 +6267,8 @@ struct VoiceRow {
     screen: Option<Option<Msg>>,
     /// Está com a câmera ligada.
     camera: bool,
+    /// "Ausente há 5 min", se está.
+    away: Option<String>,
 }
 
 pub fn bold() -> Font {
@@ -6260,6 +6367,7 @@ const CAMERA_OFF: &[u8] = include_bytes!("../assets/camera-off.svg");
 const SOUNDBOARD: &[u8] = include_bytes!("../assets/soundboard.svg");
 const FULLSCREEN: &[u8] = include_bytes!("../assets/fullscreen.svg");
 const FULLSCREEN_EXIT: &[u8] = include_bytes!("../assets/fullscreen-exit.svg");
+const MUG: &[u8] = include_bytes!("../assets/mug.svg");
 const MIC_OFF: &[u8] = include_bytes!("../assets/mic-off.svg");
 const HEADSET: &[u8] = include_bytes!("../assets/headset.svg");
 const HEADSET_OFF: &[u8] = include_bytes!("../assets/headset-off.svg");
@@ -6317,6 +6425,27 @@ fn voice_toggles<'a>(c: VoiceControls, side: f32) -> [Element<'a, Msg>; 2] {
             if c.deafened { "Ativar som" } else { "Desativar som" },
         ),
     ]
+}
+
+/// Ficar ausente ("volto logo") ou, ausente (destacado), voltar. Desligado até a voz conectar.
+fn away_button<'a>(away: bool, enabled: bool, side: f32) -> Element<'a, Msg> {
+    bar_tip(
+        button(center(icon(MUG, side * 0.5, Some(iced::Color::WHITE))))
+            .width(side)
+            .height(side)
+            .padding(0)
+            .on_press_maybe(enabled.then_some(Msg::ToggleAway))
+            .style(if away { theme::success_button } else { theme::secondary_button }),
+        if away { "Voltar" } else { "Volto logo: fecha o microfone e avisa os outros" },
+    )
+}
+
+/// A caneca e "Ausente há 5 min", embaixo do nome no bloco da chamada.
+fn away_line<'a>(label: String) -> Element<'a, Msg> {
+    row![icon(MUG, 14.0, Some(theme::AWAY)), text(label).size(12).color(theme::AWAY)]
+        .spacing(4)
+        .align_y(iced::Alignment::Center)
+        .into()
 }
 
 /// O telefone deitado, vermelho: desligar a chamada ou sair do canal de voz.
@@ -6770,10 +6899,16 @@ fn voice_member<'a>(row: &VoiceRow) -> Element<'a, Msg> {
         },
         ..container::Style::default()
     });
-    let quiet = quiet_icon(row.muted, row.deafened);
-    let color = quiet.is_some().then_some(theme::MUTED);
+    // Ausente diz mais que o mudo, que vem junto.
+    let quiet = if row.away.is_some() { None } else { quiet_icon(row.muted, row.deafened) };
+    let faded = quiet.is_some() || row.away.is_some();
+    let color = faded.then_some(theme::MUTED);
     let name = one_line(row.name.clone(), row.name.clone(), 14.0, Font::DEFAULT, color);
     let mut line = row![dot, name].push(quiet).spacing(7).align_y(iced::Alignment::Center);
+    if let Some(away) = &row.away {
+        line =
+            line.push(tip(away_line("Ausente".to_owned()), away.clone(), tooltip::Position::Top));
+    }
     if row.camera {
         line = line.push(tip(
             icon(CAMERA, 14.0, Some(theme::MUTED)),

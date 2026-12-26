@@ -46,6 +46,7 @@ confirmar ou trocar.
 | 32 | App na bandeja do sistema: abrir o Call e sair da conta pelo ícone perto do relógio | `bandeja-do-sistema/spec.md` | Pedido seu; sem ela, fechar a janela perde mensagens e chamadas. needs-triage; fase 1 só o ícone e o menu. O sair da conta segue o 41 |
 | 42 | Som de mensagem nova | `som-de-mensagem/spec.md` | Pedido seu em 21/12. A 01 (o som e os interruptores) sai na v0.28.0 e espera o teste no Windows; a 02 (som próprio e silenciar) é needs-triage |
 | 44 | Contador de tempo da chamada | `contador-da-chamada/spec.md` | Pedido seu em 22/12. Sai na v0.28.0 e espera o teste no Windows |
+| 45 | Ausente na chamada ("volto logo"), pelo botão ou com o PC parado | `status-ausente/spec.md` | Pedido seu em 25/12. Pronto no código, sai na v0.32.0; faltam o deploy do servidor e o teste no Windows |
 | 20 | Quadro de áudios: sons do servidor tocados para todos na chamada | `sons-do-servidor/spec.md` | Pedido seu em 24/12, no lugar da mesa de sons antiga. Spec refeita para o Nexus, em três etapas, todas feitas; faltam o deploy do servidor, a versão 0.31.0 e o teste com dois PCs |
 | 34 | Links no chat | `links-no-chat/spec.md` | Pequena e esperada em qualquer chat. needs-triage |
 | 29 | Visual dos canais: o resto (tokens, estados, ícones, o bloco da chamada) | `visual-dos-canais/spec.md` | Depois das escolhas do 28; o bloco já nasce pronto para o vídeo. needs-triage |

@@ -7,8 +7,8 @@
 //!   conexão. Cada entrada vem com o id da conexão no Nexus (`sid`); a saída só vale se for da
 //!   mesma conexão. Assim, quando a mesma pessoa entra de novo e o Nexus derruba a conexão antiga,
 //!   a saída da antiga não a tira da lista.
-//! - **Client, pelo WebSocket** (`VOICE_STATE_UPDATE`): o mute e o deaf (o Nexus não sabe deles)
-//!   e o canal em que está. O canal declarado aparece antes do aviso do Nexus chegar. O client não
+//! - **Client, pelo WebSocket** (`VOICE_STATE_UPDATE`): o mute, o deaf e a ausência (o Nexus não
+//!   sabe deles) e o canal em que está. O canal declarado aparece antes do aviso do Nexus chegar. O client não
 //!   tira ninguém de um canal que veio do Nexus. Com a mesma conta em dois aparelhos, vale o que
 //!   está na chamada: o outro, que só abriu o app, não apaga o mute nem a câmera dele.
 //!
@@ -30,6 +30,8 @@ pub struct VoiceFlags {
     pub deafened: bool,
     pub screen: bool,
     pub camera: bool,
+    /// Desde quando está ausente ("volto logo"); `None` é presente.
+    pub away: Option<Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -102,15 +104,18 @@ impl Inner {
             camera: flags.camera,
             join_sound: sounds.join,
             leave_sound: sounds.leave,
-            call_ms: channel
-                .and_then(|channel| self.elapsed(channel, Instant::now()))
-                .map(|t| u64::try_from(t.as_millis()).unwrap_or(u64::MAX)),
+            call_ms: channel.and_then(|channel| self.elapsed(channel, Instant::now())).map(millis),
+            away_ms: flags.away.map(|since| millis(since.elapsed())),
         }
     }
 
     fn left(&self, user: UserId, seat: &Seat) -> VoiceState {
         self.state(user, seat.guild, None)
     }
+}
+
+fn millis(t: Duration) -> u64 {
+    u64::try_from(t.as_millis()).unwrap_or(u64::MAX)
 }
 
 #[derive(Default)]
@@ -391,6 +396,21 @@ mod tests {
         let camera = VoiceFlags { camera: true, ..VoiceFlags::default() };
         assert!(v.set_flags(u, camera).unwrap().camera, "ligar a câmera publica");
         assert!(!v.set_flags(u, VoiceFlags::default()).unwrap().camera);
+    }
+
+    #[test]
+    fn being_away_carries_since_when() {
+        let (g, c, _, u) = ids();
+        let v = VoiceStates::new();
+        assert_eq!(v.join(g, c, u, None)[0].away_ms, None);
+        let away = VoiceFlags {
+            away: Instant::now().checked_sub(Duration::from_secs(60)),
+            ..VoiceFlags::default()
+        };
+        let told = v.set_flags(u, away).unwrap().away_ms.unwrap();
+        assert!((60_000..120_000).contains(&told), "{told}");
+        assert!(v.guild(g)[0].away_ms.is_some(), "quem chega depois também vê");
+        assert_eq!(v.set_flags(u, VoiceFlags::default()).unwrap().away_ms, None);
     }
 
     #[test]

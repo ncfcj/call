@@ -34,7 +34,7 @@ import uniffi.call_mobile.CallPerson
 import uniffi.call_mobile.CallPhase
 
 fun inCall(name: String, me: Boolean = false, speaking: Boolean = false) = CallPerson(
-    name.lowercase(), name, name.take(2).uppercase(), me, speaking, false, false, 100u,
+    name.lowercase(), name, name.take(2).uppercase(), me, speaking, false, false, false, 100u,
     screen = false, camera = false,
 )
 
@@ -126,6 +126,15 @@ class CallTest {
         change { callNow = null }
         ui.onNodeWithText("Canais de voz").assertIsDisplayed()
         ui.onAllNodesWithContentDescription("Sair da chamada").assertCountEquals(0)
+    }
+
+    @Test
+    fun `quem esta ausente aparece como ausente, e nao so como mudo`() {
+        joinRoom()
+        ui.onAllNodesWithText("Ausente").assertCountEquals(0)
+        change { callNow = room.copy(people = listOf(inCall("Ana").copy(muted = true, away = true))) }
+        ui.onNodeWithText("Ausente").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Ana, ausente, microfone desligado").assertIsDisplayed()
     }
 
     @Test

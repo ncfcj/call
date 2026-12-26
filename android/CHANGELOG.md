@@ -5,6 +5,10 @@ fica em `gradle.properties` (`callVersao`) e não segue a do Windows. A release
 (`.github/workflows/release-android.yml`) publica a seção da versão, e o app a mostra antes de
 atualizar.
 
+## 0.2.1
+
+- Na chamada de um servidor, uma caneca e "Ausente" mostram quem saiu de perto do computador e volta logo.
+
 ## 0.2.0
 
 - Chamadas de voz: toque num canal de voz para entrar, ou no telefone da conversa para ligar. O celular toca com o Call aberto; fechado, ainda não.

@@ -25,6 +25,8 @@ pub const DANGER: Color = color!(0xf23f43);
 /// O vermelho de texto e ícone (avisos, itens perigosos): passa de 4,5:1 em toda superfície. O
 /// mesmo `dangerText` do Android.
 pub const DANGER_TEXT: Color = color!(0xff8a8c);
+/// O ícone e o texto de quem está ausente.
+pub const AWAY: Color = color!(0xf0b232);
 /// O fundo dos botões e selos vermelhos com texto branco: 4,5:1 ou mais com o branco.
 pub const DANGER_FILL: Color = color!(0xd22d39);
 const DANGER_FILL_HOVER: Color = color!(0xb8262f);
@@ -94,7 +96,7 @@ pub fn theme() -> Theme {
             text: TEXT,
             primary: color!(0x5865f2),
             success: ONLINE,
-            warning: color!(0xf0b232),
+            warning: AWAY,
             // O `text::danger` do iced usa esta cor; os botões vermelhos têm o fundo próprio.
             danger: DANGER_TEXT,
         },
@@ -162,6 +164,7 @@ mod tests {
         for (color_name, color) in [
             ("texto", TEXT),
             ("atenuado", MUTED),
+            ("ausente", AWAY),
             ("vermelho", DANGER_TEXT),
             ("vermelho do iced", theme().palette().danger),
         ] {
