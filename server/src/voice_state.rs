@@ -262,6 +262,11 @@ impl VoiceStates {
         inner.seats.get(&user).filter(|seat| seat.guild == guild).map(|seat| seat.channel)
     }
 
+    /// Há alguém em `channel`?
+    pub fn occupied(&self, channel: ChannelId) -> bool {
+        self.inner.lock().unwrap().seats.values().any(|seat| seat.channel == channel)
+    }
+
     /// `user` saiu do servidor (`guild`): se estava na voz dele, sai.
     pub fn remove_member(&self, guild: GuildId, user: UserId) -> Option<VoiceState> {
         let mut inner = self.inner.lock().unwrap();
@@ -289,9 +294,10 @@ mod tests {
 
     #[test]
     fn join_and_leave_by_the_same_connection() {
-        let (g, c, _, u) = ids();
+        let (g, c, other, u) = ids();
         let v = VoiceStates::new();
         let events = v.join(g, c, u, Some("PA_1".into()));
+        assert!(v.occupied(c) && !v.occupied(other));
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].channel_id, Some(c));
         assert!(v.join(g, c, u, Some("PA_1".into())).is_empty(), "entrar de novo não repete");
@@ -300,6 +306,7 @@ mod tests {
         let left = v.leave(c, u, Some("PA_1")).unwrap();
         assert_eq!(left.channel_id, None);
         assert!(v.guild(g).is_empty());
+        assert!(!v.occupied(c));
     }
 
     #[test]

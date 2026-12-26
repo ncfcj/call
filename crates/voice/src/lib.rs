@@ -10,7 +10,7 @@
 //!
 //! Na chegada, cada pessoa tem a sua fila, que espera de 40 a 160 ms antes de tocar, conforme a rede
 //! dela; a saída soma as filas, com o volume de cada um ([`Mixer`]), e converte para a taxa do
-//! dispositivo ([`Playback`]).
+//! dispositivo ([`Playback`]). A música da sala entra na mesma soma, com o Opus dela ([`TrackDecoder`]).
 
 mod cleaner;
 mod codec;
@@ -18,6 +18,7 @@ mod converter;
 mod device;
 mod listener;
 mod mixer;
+mod track;
 
 pub use cleaner::{Cleaner, FarEnd, Noise, set_noise, slow_frames};
 pub use codec::{Encoder, Incoming};
@@ -26,7 +27,8 @@ pub use device::{
     Capture, Playback, Sound, encode, mic_level_db, reset_mic_level, set_threshold_db,
 };
 pub use listener::{Listener, SPEAKING_TICK};
-pub use mixer::{Board, Mixer};
+pub use mixer::{Board, Mixer, Music};
+pub use track::{TRACK_FRAME, TrackDecoder, TrackEncoder};
 
 /// A taxa da voz e da mistura.
 pub const RATE: u32 = 48_000;

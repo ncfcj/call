@@ -14,6 +14,8 @@ erDiagram
     guilds ||--o{ channels : "tem (CASCADE)"
     channels ||--o{ messages : "tem (CASCADE)"
     users |o--o{ messages : "escreve (SET NULL)"
+    guilds ||--o{ music_tracks : "tem (CASCADE)"
+    users |o--o{ music_tracks : "enviou (SET NULL)"
     users ||--o{ refresh_tokens : "tem (CASCADE)"
 
     users {
@@ -52,6 +54,16 @@ erDiagram
         TIMESTAMPTZ revoked_at "logout ou reuso"
         TIMESTAMPTZ created_at
     }
+    music_tracks {
+        UUID id PK
+        UUID guild_id FK
+        TEXT title "1 a 80 caracteres"
+        TEXT artist "opcional"
+        INT packets "a duração, em pacotes de 20 ms"
+        BYTEA audio "Opus, até 9,6 MB"
+        UUID created_by FK "nulo se a conta for apagada"
+        TIMESTAMPTZ created_at
+    }
     messages {
         UUID id PK
         UUID channel_id FK
@@ -80,4 +92,5 @@ erDiagram
   Defina o comportamento na Fase 1 (transferir o servidor ou bloquear a exclusão).
 - **Retenção:** o servidor apaga as mensagens com mais de `MESSAGE_TTL_DAYS` dias (padrão 30) na
   subida e a cada 6 h, em lotes de 1000, pelo tempo contido no próprio id (`retention.rs`).
+- **Músicas:** `music_tracks` é a única tabela que o backup diário leva vazia (`deploy/wsl/backup.sh`).
 - O fluxo dos refresh tokens está em [05-auth.md](05-auth.md).

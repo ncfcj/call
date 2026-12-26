@@ -7,6 +7,7 @@ pub(crate) mod friends;
 mod guilds;
 mod health;
 pub(crate) mod messages;
+mod music;
 mod reads;
 mod soundboard;
 pub(crate) mod sounds;
@@ -91,6 +92,11 @@ pub fn router(state: AppState) -> Router {
             get(soundboard::get).patch(soundboard::rename).delete(soundboard::remove),
         )
         .route("/guilds/{id}/sounds/{sound}/play", post(soundboard::play))
+        // A rota lê o corpo ela mesma, até o teto da faixa: assim o envio espera a vez antes de ocupar
+        // memória.
+        .route("/guilds/{id}/music", get(music::list).post(music::add))
+        .route("/guilds/{id}/music/player", post(music::command))
+        .route("/guilds/{id}/music/{track}", get(music::get).delete(music::remove))
         .route("/guilds/{id}/owner", put(guilds::transfer))
         .route("/guilds/{id}/invites", get(guilds::list_invites).post(guilds::create_invite))
         .route("/guilds/{id}/invites/{code}", delete(guilds::revoke_invite))

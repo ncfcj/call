@@ -58,6 +58,26 @@ async fn rest(server: &Server, u: &User, method: &str, uri: &str, body: Option<V
     r.body
 }
 
+/// Envia uma faixa de um segundo e devolve o id dela.
+async fn upload_track(server: &Server, u: &User, guild: &str) -> Value {
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    let mut audio = vec![0; 50 * proto::music::PACKET_BYTES];
+    audio
+        .iter_mut()
+        .step_by(proto::music::PACKET_BYTES)
+        .for_each(|b| *b = proto::music::PACKET_TOC);
+    let req = Request::post(format!("/guilds/{guild}/music?title=Aurora"))
+        .header("authorization", format!("Bearer {}", u.token))
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(audio))
+        .unwrap();
+    let res = server.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let body = axum::body::to_bytes(res.into_body(), 10_000).await.unwrap();
+    serde_json::from_slice::<Value>(&body).unwrap()["id"].clone()
+}
+
 async fn ticket(server: &Server, u: &User) -> String {
     let body = rest(server, u, "POST", "/ws/ticket", None).await;
     assert_eq!(body["expires_in"], 30);
@@ -339,6 +359,35 @@ async fn voice_channel(server: &Server, u: &User, guild: &str) -> String {
     let channels = rest(server, u, "GET", &format!("/guilds/{guild}/channels"), None).await;
     let voice = channels.as_array().unwrap().iter().find(|c| c["kind"] == "voice").unwrap();
     voice["id"].as_str().unwrap().to_owned()
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn members_follow_the_player_and_latecomers_get_it_whole(db: PgPool) {
+    let server = serve(db).await;
+    let ana = user(&server, "ana").await;
+    let bia = user(&server, "bia").await;
+    let (g, _) = guild_with_two_members(&server, &ana, &bia).await;
+    let voice = voice_channel(&server, &ana, &g).await;
+    let track = upload_track(&server, &ana, &g).await;
+
+    let mut ws_bia = Client::connect(&server, &bia).await;
+    assert_eq!(ws_bia.subscribe(&g).await["d"]["music"], json!([]));
+    let joined = participant_event("entrou", &voice, &ana, 1);
+    assert_eq!(nexus(&server, joined, true).await, StatusCode::OK);
+    let add = json!({"command": "add", "tracks": [track]});
+    rest(&server, &ana, "POST", &format!("/guilds/{g}/music/player"), Some(add)).await;
+
+    let update = ws_bia.next_of("MUSIC_UPDATE").await;
+    assert_eq!(update["d"]["guild_id"], g.as_str());
+    assert_eq!(update["d"]["channel_id"], voice.as_str());
+    assert_eq!(update["d"]["player"]["items"][0]["track_id"], track);
+
+    let mut late = Client::connect(&server, &bia).await;
+    let subscribed = late.subscribe(&g).await;
+    let rooms = subscribed["d"]["music"].as_array().unwrap();
+    assert_eq!(rooms.len(), 1);
+    assert_eq!(rooms[0]["channel_id"], voice.as_str());
+    assert_eq!(rooms[0]["player"]["playing"], true);
 }
 
 /// Um aviso do Nexus: assinado como ele manda, ou com uma assinatura errada.

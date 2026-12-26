@@ -4,7 +4,6 @@
 //! Configurações pelo `cpal`, como o teste do microfone.
 
 use std::{
-    fs::File,
     path::Path,
     sync::{
         Arc,
@@ -18,31 +17,16 @@ use cpal::{
     FromSample, SampleFormat, SizedSample,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use symphonia::core::{
-    audio::SampleBuffer,
-    codecs::{CODEC_TYPE_OPUS, Decoder, DecoderOptions},
-    errors::Error as DecodeError,
-    formats::{FormatOptions, Packet},
-    io::MediaSourceStream,
-    meta::MetadataOptions,
-    probe::Hint,
-};
+
+pub use crate::audio_file::EXTENSIONS;
+use crate::audio_file::Reader;
 
 /// O áudio mais longo aceito como toque. A chamada toca 30 s; o resto fica para o futuro (o
 /// toque de quem liga, por exemplo).
 pub const MAX_SECS: u32 = 60;
-/// Os formatos aceitos (e os que a janela de escolher arquivo mostra). O conteúdo é conferido de
-/// novo ao decodificar: a extensão sozinha não basta.
-pub const EXTENSIONS: [&str; 5] = ["mp3", "wav", "ogg", "opus", "flac"];
 /// O maior arquivo lido. Um minuto de WAV estéreo em 96 kHz e 24 bits cabe; mais que isso não é
 /// um toque, e não vale ler para a memória.
 pub const MAX_BYTES: u64 = 40 * 1024 * 1024;
-/// As taxas e os canais que fazem sentido. Um cabeçalho fora disso é arquivo estragado (ou feito
-/// para estourar a memória ao calcular o limite).
-const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
-const MAX_CHANNELS: usize = 8;
-/// O Opus sempre decodifica em 48 kHz.
-const OPUS_RATE: u32 = 48_000;
 
 /// Os dois tons e o volume do padrão (baixo, para não assustar).
 const TONES: [f32; 2] = [440.0, 480.0];
@@ -113,92 +97,14 @@ impl Drop for Ringer {
     }
 }
 
-/// Quem decodifica os pacotes: o symphonia, ou o `ruopus` no Opus (o symphonia só separa os
-/// pacotes do Ogg).
-enum Codec {
-    Symphonia(Box<dyn Decoder>),
-    Opus { decoder: Box<ruopus::OpusDecoder>, channels: usize },
-}
-
-impl Codec {
-    /// As amostras do pacote, intercaladas, e quantos canais; `None` num pedaço estragado, que é
-    /// pulado como faz um player.
-    fn decode(&mut self, packet: &Packet) -> Result<Option<(Vec<f32>, usize)>, String> {
-        match self {
-            Self::Symphonia(decoder) => {
-                let decoded = match decoder.decode(packet) {
-                    Ok(decoded) => decoded,
-                    Err(DecodeError::DecodeError(_)) => return Ok(None),
-                    Err(e) => return Err(format!("o áudio não decodificou ({e})")),
-                };
-                let spec = *decoded.spec();
-                let mut buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
-                buf.copy_interleaved_ref(decoded);
-                Ok(Some((buf.samples().to_vec(), spec.channels.count())))
-            }
-            Self::Opus { decoder, channels } => {
-                Ok(decoder.decode_packet(&packet.data).ok().map(|pcm| (pcm, *channels)))
-            }
-        }
-    }
-}
-
-/// Decodifica o arquivo inteiro para mono. Recusa o que não for um dos [`EXTENSIONS`], passar de
-/// [`MAX_BYTES`] ou de [`MAX_SECS`], tiver um cabeçalho absurdo ou não tiver áudio.
+/// Decodifica o arquivo inteiro para mono. Recusa o que o [`Reader`] recusa e o que passar de
+/// [`MAX_BYTES`] ou de [`MAX_SECS`].
 pub fn decode(path: &Path) -> Result<Clip, String> {
-    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_lowercase);
-    if !ext.as_deref().is_some_and(|e| EXTENSIONS.contains(&e)) {
-        return Err(format!("só {} são aceitos", EXTENSIONS.join(", ")));
-    }
-    let file = File::open(path).map_err(|e| format!("não abriu o arquivo ({e})"))?;
-    let size = file.metadata().map_err(|e| format!("não leu o arquivo ({e})"))?.len();
-    if size > MAX_BYTES {
-        return Err(format!("o arquivo passa de {} MB", MAX_BYTES / 1024 / 1024));
-    }
-    let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        hint.with_extension(ext);
-    }
-    let stream = MediaSourceStream::new(Box::new(file), Default::default());
-    let probed = symphonia::default::get_probe()
-        .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
-        .map_err(|_| "o formato do arquivo não é de áudio conhecido".to_owned())?;
-    let mut format = probed.format;
-    let track = format.default_track().ok_or("o arquivo não tem áudio")?;
-    let (track_id, params) = (track.id, track.codec_params.clone());
-    let channels = params.channels.map_or(1, |c| c.count());
-    if channels == 0 || channels > MAX_CHANNELS {
-        return Err("o arquivo diz ter um número de canais estranho".to_owned());
-    }
-    let (mut codec, rate) = if params.codec == CODEC_TYPE_OPUS {
-        if channels > 2 {
-            return Err("Opus com mais de dois canais não é aceito".to_owned());
-        }
-        let decoder = Box::new(ruopus::OpusDecoder::new(channels));
-        (Codec::Opus { decoder, channels }, OPUS_RATE)
-    } else {
-        let rate = params.sample_rate.ok_or("o arquivo não diz a taxa do áudio")?;
-        let decoder = symphonia::default::get_codecs()
-            .make(&params, &DecoderOptions::default())
-            .map_err(|_| "o codec do arquivo não é suportado".to_owned())?;
-        (Codec::Symphonia(decoder), rate)
-    };
-    if !RATES.contains(&rate) {
-        return Err(format!("a taxa do áudio ({rate} Hz) não é aceita"));
-    }
+    let mut reader = Reader::open(path, MAX_BYTES)?;
+    let rate = reader.rate;
     let max = MAX_SECS as usize * rate as usize;
     let mut samples = Vec::new();
-    loop {
-        let packet = match format.next_packet() {
-            Ok(packet) => packet,
-            Err(DecodeError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(format!("o arquivo está corrompido ({e})")),
-        };
-        if packet.track_id() != track_id {
-            continue;
-        }
-        let Some((interleaved, channels)) = codec.decode(&packet)? else { continue };
-        let channels = channels.max(1);
+    while let Some((interleaved, channels)) = reader.next()? {
         #[allow(clippy::cast_precision_loss)] // poucos canais
         samples
             .extend(interleaved.chunks(channels).map(|c| c.iter().sum::<f32>() / channels as f32));
@@ -423,8 +329,8 @@ mod tests {
         // 0,5 s de 440 Hz, mono, gerado com `ffmpeg -c:a libopus`.
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/toque.ogg");
         let clip = decode(&path).unwrap();
-        assert_eq!(clip.rate, OPUS_RATE);
-        let secs = clip.samples.len() as f32 / OPUS_RATE as f32;
+        assert_eq!(clip.rate, 48_000, "o Opus sempre decodifica em 48 kHz");
+        let secs = clip.samples.len() as f32 / 48_000.0;
         assert!((0.45..0.6).contains(&secs), "{secs} s");
         assert!(clip.samples.iter().any(|s| s.abs() > 0.1), "tem som, não só silêncio");
     }

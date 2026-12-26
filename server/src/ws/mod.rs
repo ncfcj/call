@@ -187,7 +187,8 @@ async fn handle(state: &AppState, conn: ConnId, user: UserId, text: &str) -> Opt
                 guild_member(&state.db, guild_id, user).await?;
                 let online = state.hub.subscribe(conn, guild_id);
                 let voice = state.voice_states.guild(guild_id);
-                Ok(Some(ServerEvent::Subscribed { guild_id, online, voice }))
+                let music = state.players.guild(guild_id);
+                Ok(Some(ServerEvent::Subscribed { guild_id, online, voice, music }))
             }
             ClientEvent::TypingStart { channel_id } => {
                 let access = match message_place(&state.db, channel_id, user).await? {

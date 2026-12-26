@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::{
     guilds::log_action,
-    sounds::{normalize, pcm_response},
+    sounds::{audio_response, normalize},
 };
 use crate::{
     access::guild_member,
@@ -184,7 +184,7 @@ pub async fn get(
             .bind(guild.0)
             .fetch_optional(&state.db)
             .await?;
-    Ok(pcm_response(pcm.ok_or(AppError::NotFound)?))
+    Ok(audio_response(pcm.ok_or(AppError::NotFound)?))
 }
 
 /// `POST /guilds/{id}/sounds/{som}/play`: toca para todos no canal de voz em que a pessoa está. O

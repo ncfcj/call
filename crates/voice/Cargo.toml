@@ -11,6 +11,7 @@ publish.workspace = true
 call-core.workspace = true
 log = "0.4"
 nexus-cliente.workspace = true
+proto.workspace = true
 # Opus em Rust puro. Sem o `spectrograms` a transformada dele é a ingênua, O(n²): 8,3 ms para
 # codificar e 4,9 ms para decodificar um quadro de 20 ms, contra 0,13 e 0,04 com ele (medido em 24/12).
 ruopus = { version = "0.1.2", default-features = false, features = ["std", "spectrograms"] }

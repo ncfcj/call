@@ -55,10 +55,10 @@ pub enum BoardMsg {
     Deleted(Res<()>),
 }
 
-/// O quadro de um servidor, segundo o servidor.
-enum List {
+/// Uma lista de um servidor: a do quadro ou a das músicas.
+pub(super) enum List<T> {
     Loading,
-    Ready(Vec<GuildSound>),
+    Ready(Vec<T>),
     Failed(String),
 }
 
@@ -76,7 +76,7 @@ enum Edit {
 #[derive(Default)]
 pub(super) struct Board {
     /// Os quadros já pedidos: o do canal de voz e os abertos nas Configurações.
-    lists: HashMap<GuildId, List>,
+    lists: HashMap<GuildId, List<GuildSound>>,
     /// Onde o painel da chamada abriu.
     pub(super) panel: Option<Point>,
     /// Acabou de tocar um: os botões esperam o intervalo.
@@ -349,27 +349,11 @@ impl Chat {
         .into()
     }
 
-    /// O painel da chamada: embaixo do botão da barra, ou acima do que fica no pé da tela cheia.
+    /// O painel da chamada.
     pub(super) fn board_panel(&self) -> Option<Element<'_, Msg>> {
         let at = self.board.panel?;
         let guild = self.call.as_ref()?.guild?;
-        let left =
-            (at.x - PANEL_WIDTH / 2.0).clamp(8.0, (self.window.width - PANEL_WIDTH).max(8.0));
-        let below = at.y < self.window.height / 2.0;
-        let (top, bottom) =
-            if below { (at.y + 32.0, 8.0) } else { (8.0, self.window.height - at.y + 32.0) };
-        let card = container(self.board_body(guild))
-            .padding(12)
-            .width(PANEL_WIDTH)
-            .style(|_| float_style());
-        Some(
-            container(opaque(card))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_y(if below { iced::Alignment::Start } else { iced::Alignment::End })
-                .padding(iced::Padding { top, left, bottom, right: 0.0 })
-                .into(),
-        )
+        Some(call_panel(at, self.window, PANEL_WIDTH, self.board_body(guild)))
     }
 
     fn board_body(&self, guild: GuildId) -> Element<'_, Msg> {
@@ -564,6 +548,26 @@ impl Chat {
             |res| Msg::Board(BoardMsg::Deleted(res)),
         )
     }
+}
+
+/// Um painel aberto por um botão da chamada, no ponto `at`: embaixo do botão da barra, ou acima do que
+/// fica no pé da tela cheia.
+pub(super) fn call_panel(
+    at: Point,
+    window: iced::Size,
+    width: f32,
+    body: Element<'_, Msg>,
+) -> Element<'_, Msg> {
+    let left = (at.x - width / 2.0).clamp(8.0, (window.width - width - 8.0).max(8.0));
+    let below = at.y < window.height / 2.0;
+    let (top, bottom) = if below { (at.y + 32.0, 8.0) } else { (8.0, window.height - at.y + 32.0) };
+    let card = container(body).padding(12).width(width).style(|_| float_style());
+    container(opaque(card))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(if below { iced::Alignment::Start } else { iced::Alignment::End })
+        .padding(iced::Padding { top, left, bottom, right: 0.0 })
+        .into()
 }
 
 /// Um botão por som. Muitos rolam dentro do painel.

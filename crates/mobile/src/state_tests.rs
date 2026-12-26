@@ -92,6 +92,7 @@ fn without_a_connection_nobody_is_online_or_typing() {
         guild_id: gid(1),
         online: vec![uid(ANA)],
         voice: vec![sits(ANA, Some(11))],
+        music: vec![],
     };
     state.apply(subscribed, at(0));
     let typing =
