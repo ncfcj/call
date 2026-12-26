@@ -18,8 +18,12 @@ use crate::{
 };
 
 const PANEL_WIDTH: f32 = 440.0;
-/// O que o painel ocupa fora da lista, para ela caber na janela menor.
-const PANEL_REST: f32 = 400.0;
+/// O que o painel ocupa fora da lista, para o rodapé caber na janela menor: o que está sempre lá, o
+/// que toca, o andamento do envio e os envios que falharam.
+const PANEL_REST: f32 = 246.0;
+const NOW_PLAYING_HEIGHT: f32 = 178.0;
+const UPLOADS_HEIGHT: f32 = 38.0;
+const FAILED_HEIGHT: f32 = 64.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -547,7 +551,13 @@ impl Chat {
 
     /// As linhas de uma lista de músicas, que rola quando não cabe.
     fn song_list<'a>(&self, rows: impl Iterator<Item = Element<'a, Msg>>) -> Element<'a, Msg> {
-        let height = (self.window.height - PANEL_REST).clamp(120.0, 320.0);
+        let playing = self.call.as_ref().is_some_and(|c| self.music.has_player(c.channel));
+        let uploads = self.music.uploads.as_ref();
+        let rest = PANEL_REST
+            + if playing { NOW_PLAYING_HEIGHT } else { 0.0 }
+            + if uploads.is_some() { UPLOADS_HEIGHT } else { 0.0 }
+            + if uploads.is_some_and(|u| !u.failed.is_empty()) { FAILED_HEIGHT } else { 0.0 };
+        let height = (self.window.height - rest).clamp(72.0, 320.0);
         container(scroll(Column::with_children(rows).spacing(4)).spacing(8))
             .max_height(height)
             .into()
@@ -679,7 +689,10 @@ impl Chat {
         let failed = scroll(Column::with_children(failed).spacing(4));
         Some(
             column![line]
-                .push((!uploads.failed.is_empty()).then(|| container(failed).max_height(64)))
+                .push(
+                    (!uploads.failed.is_empty())
+                        .then(|| container(failed).max_height(FAILED_HEIGHT)),
+                )
                 .spacing(4)
                 .into(),
         )

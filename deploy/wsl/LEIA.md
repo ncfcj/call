@@ -492,11 +492,17 @@ printf 'MAX_GUILDS_PER_OWNER=5\nMAX_CHANNELS_PER_KIND=5\n' >> ~/call-env/call.en
 
 Baixar um número não apaga nada: quem já passou dele fica com o que tem e só não cria mais.
 
+As músicas que os grupos enviam moram no banco e, somadas, ocupam até 5.000 MB. Com o disco apertado,
+ponha um `MAX_MUSIC_MB` menor no `call.env`, do mesmo jeito. Uma música de 4 minutos ocupa uns 4 MB.
+
 ## 4. O backup do banco (issue 06)
 
 O banco mora no disco virtual do WSL: reinstalar a distro o apaga. Por isso, todo dia de madrugada,
 o `deploy/wsl/backup.sh` faz um `pg_dump` para uma pasta num disco do Windows. Ele guarda os 7
 backups mais novos e, antes deles, um por semana de mais 4 semanas: cerca de um mês de história.
+
+As músicas dos grupos ficam de fora: são gigabytes que mudam pouco, e quem as enviou tem o arquivo.
+Depois de voltar um backup, a biblioteca de músicas começa vazia.
 
 ### 4.1 Escolher a pasta
 

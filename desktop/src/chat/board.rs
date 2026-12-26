@@ -558,7 +558,7 @@ pub(super) fn call_panel(
     width: f32,
     body: Element<'_, Msg>,
 ) -> Element<'_, Msg> {
-    let left = (at.x - width / 2.0).clamp(8.0, (window.width - width).max(8.0));
+    let left = (at.x - width / 2.0).clamp(8.0, (window.width - width - 8.0).max(8.0));
     let below = at.y < window.height / 2.0;
     let (top, bottom) = if below { (at.y + 32.0, 8.0) } else { (8.0, window.height - at.y + 32.0) };
     let card = container(body).padding(12).width(width).style(|_| float_style());
