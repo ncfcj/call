@@ -12,13 +12,14 @@ use webview2_com::{
     CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler,
     Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
-        CreateCoreWebView2EnvironmentWithOptions, ICoreWebView2, ICoreWebView2Controller,
-        ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
+        COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_WEB_ERROR_STATUS,
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, CreateCoreWebView2EnvironmentWithOptions,
+        ICoreWebView2, ICoreWebView2Controller, ICoreWebView2Environment,
+        ICoreWebView2EnvironmentOptions,
     },
-    NavigationStartingEventHandler, NewWindowRequestedEventHandler,
-    PermissionRequestedEventHandler, WebMessageReceivedEventHandler,
-    WebResourceRequestedEventHandler, take_pwstr,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
+    NewWindowRequestedEventHandler, PermissionRequestedEventHandler,
+    WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::{
     Win32::{
@@ -285,6 +286,15 @@ fn protect(page: &ICoreWebView2) -> Result<()> {
             args.SetCancel(!stays)
         }));
         page.add_NavigationStarting(&navigation, &raw mut token)?;
+        let loaded = NavigationCompletedEventHandler::create(Box::new(|_, args| {
+            let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+            if let Some(args) = args {
+                args.WebErrorStatus(&raw mut status)?;
+            }
+            log::info!("youtube: página carregada, erro {}", status.0);
+            Ok(())
+        }));
+        page.add_NavigationCompleted(&loaded, &raw mut token)?;
         // "Assistir no YouTube" abre no navegador da pessoa.
         let new_window = NewWindowRequestedEventHandler::create(Box::new(|_, args| {
             let Some(args) = args else { return Ok(()) };
@@ -351,11 +361,32 @@ mod tests {
     use super::*;
     use crate::music::Now;
 
+    /// Guarda o log, para a falha do teste dizer até onde o player foi.
+    struct Log(Mutex<Vec<String>>);
+
+    static LOG: Log = Log(Mutex::new(Vec::new()));
+
+    impl log::Log for Log {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record) {
+            if record.target().contains("youtube") {
+                self.0.lock().unwrap().push(record.args().to_string());
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
     /// Precisa de uma tela, do WebView2 e da internet: abre o vídeo de demonstração da documentação do
     /// YouTube. `cargo test -p call-desktop youtube -- --ignored`.
     #[test]
     #[ignore = "abre o player do YouTube na tela"]
     fn the_official_player_plays_and_tells_the_length() {
+        log::set_logger(&LOG).unwrap();
+        log::set_max_level(log::LevelFilter::Info);
         let item = QueueItem {
             id: 7,
             track_id: TrackId(Uuid::nil()),
@@ -386,7 +417,7 @@ mod tests {
         window.join().unwrap().unwrap();
         // Só conta a duração depois de o vídeo estar tocando.
         let Some(Event::Length { item: 7, duration_ms }) = heard else {
-            panic!("o vídeo não tocou: {heard:?}")
+            panic!("o vídeo não tocou: {heard:?}; {:#?}", LOG.0.lock().unwrap())
         };
         assert!(duration_ms > 60_000, "{duration_ms}");
     }

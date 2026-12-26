@@ -108,12 +108,11 @@ fn event(message: &str) -> Option<Event> {
         }),
         "pause" => Some(Event::Pause),
         "play" => Some(Event::Play),
-        "error" => {
-            // O player já diz à pessoa o que houve, na própria janela.
-            log::warn!("youtube: o vídeo não tocou ({message})");
+        // O player já diz à pessoa, na própria janela, por que um vídeo não toca.
+        _ => {
+            log::info!("youtube: {message}");
             None
         }
-        _ => None,
     }
 }
 
@@ -154,7 +153,8 @@ mod tests {
     fn the_page_tells_what_happened() {
         assert_eq!(event("length 7 213061"), Some(Event::Length { item: 7, duration_ms: 213_061 }));
         assert_eq!((event("pause"), event("play")), (Some(Event::Pause), Some(Event::Play)));
-        for other in ["", "length", "length 7", "length 7 -1", "length x 1", "error 7 150", "oi"] {
+        for other in ["", "length", "length 7", "length 7 -1", "length x 1", "error 7 150", "ready"]
+        {
             assert_eq!(event(other), None, "{other:?}");
         }
     }
