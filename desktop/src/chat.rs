@@ -425,6 +425,18 @@ struct SharePicker {
     quality: screen::Quality,
 }
 
+impl SharePicker {
+    /// Abre com o som marcado. Trocando o que transmite, começa com o som e a qualidade de `now`; a
+    /// tela inteira vai sempre sem som, então não diz se a pessoa o quer.
+    fn opening(now: Option<(&screen::Source, bool, screen::Quality)>) -> Self {
+        Self {
+            quality: now.map_or_else(screen::Quality::default, |(_, _, quality)| quality),
+            audio: now.is_none_or(|(source, audio, _)| audio || !source.window),
+            ..Self::default()
+        }
+    }
+}
+
 /// As seções das Configurações.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -1585,13 +1597,9 @@ impl Chat {
             Msg::LeaveVoice => return self.leave_voice(),
             Msg::SharePicker(true) => {
                 self.share_menu = None;
-                // Trocando o que transmite: começa com a qualidade e o som de agora.
                 let now = self.call.as_ref().and_then(Call::share);
-                self.share_picker = Some(SharePicker {
-                    quality: now.map_or_else(screen::Quality::default, |s| s.quality),
-                    audio: now.is_some_and(|s| s.audio),
-                    ..SharePicker::default()
-                });
+                self.share_picker =
+                    Some(SharePicker::opening(now.map(|s| (&s.source, s.audio, s.quality))));
                 return Task::perform(
                     async {
                         tokio::task::spawn_blocking(screen::sources).await.unwrap_or_default()
@@ -5668,6 +5676,21 @@ fn shortcut_key(event: iced::Event, _: iced::event::Status, _: iced::window::Id)
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_share_dialog_opens_with_the_sound_on_unless_the_window_on_air_has_none() {
+        use crate::screen::{QUALITIES, Source};
+        assert!(super::SharePicker::opening(None).audio);
+        // (o que está no ar é uma janela, tem som, a caixa abre marcada)
+        for (window, audio, marked) in
+            [(true, true, true), (true, false, false), (false, false, true)]
+        {
+            let source = Source { id: 1, title: String::new(), window };
+            let picker = super::SharePicker::opening(Some((&source, audio, QUALITIES[4])));
+            assert_eq!(picker.audio, marked, "janela: {window}, som: {audio}");
+            assert_eq!(picker.quality, QUALITIES[4]);
+        }
+    }
+
     #[test]
     fn invite_history_puts_the_active_first_and_the_last_expired_next() {
         let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();

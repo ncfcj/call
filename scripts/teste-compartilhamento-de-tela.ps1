@@ -71,7 +71,7 @@ Write-Host "   Clique em 'Qualidade da transmissão' e escolha '720p 30fps'."
 Confirm-Step "na $bia, a tela continua sozinha (pode piscar uma vez) e fica visivelmente menos nítida"
 Write-Host "   Abra um vídeo com som no navegador. Na $ana, monitor vermelho, 'Mudar o que transmite'."
 Confirm-Step "o diálogo abre com a qualidade em '720p 30fps'"
-Write-Host "   Aba 'Janelas', marque 'Compartilhar também o som da janela' e escolha o navegador."
+Write-Host "   Aba 'Janelas', confira que 'Compartilhar também o som da janela' já vem marcada e escolha o navegador."
 Confirm-Step "na $bia, a tela virou o navegador sozinha, com o som do vídeo, sem parar de assistir"
 
 Write-Host ""
