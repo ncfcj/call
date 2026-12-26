@@ -212,8 +212,8 @@ enum Message {
     Chat(u64, chat::Msg),
     /// Hora de procurar uma versão nova (a cada 6 h, com o app aberto).
     CheckUpdate,
-    /// Resultado da procura. `true` na abertura: aí instala sem perguntar.
-    UpdateFound(Option<Box<cargo_packager_updater::Update>>, bool),
+    /// Resultado da procura, com quem a pediu.
+    UpdateFound(Result<Option<Box<cargo_packager_updater::Update>>, String>, Asked),
     /// Fim do download do instalador, já com a assinatura conferida.
     Downloaded(Result<Arc<Vec<u8>>, String>),
     /// Redesenha o progresso do download.
@@ -228,6 +228,28 @@ enum Message {
     Notes(Option<Notes>),
     /// "Changelog completo": abre a página da release dessa versão no navegador.
     Changelog(String),
+}
+
+/// Quem pediu para procurar uma versão nova.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// A abertura do app: instala sem perguntar.
+    Open,
+    /// A procura de tempos em tempos: só baixa e avisa.
+    Timer,
+    /// O botão da aba Sobre: baixa, instala e reinicia.
+    Button,
+}
+
+/// A procura pedida no botão da aba Sobre.
+#[derive(Debug, Default)]
+enum Search {
+    #[default]
+    Idle,
+    Running,
+    /// Não há versão mais nova que esta.
+    Latest,
+    Failed,
 }
 
 /// De qual versão são as novidades do modal.
@@ -259,6 +281,7 @@ struct State {
     /// Release nova, se houver, e o download do instalador dela.
     update: Option<Box<cargo_packager_updater::Update>>,
     fetch: Fetch,
+    search: Search,
     /// Instalar assim que o download terminar, e de que jeito.
     install_when_ready: Option<update::How>,
     /// A versão de uma atualização anterior que não terminou (o `updating=` do `config.txt`).
@@ -288,8 +311,7 @@ fn boot() -> (State, Task<Message>) {
         }
         None => Task::done(Message::Booted(None, None)),
     };
-    let check =
-        Task::perform(update::check(), |found| Message::UpdateFound(found.map(Box::new), true));
+    let check = look_for_update(Asked::Open);
     let news_pending = news_at_open(saved.is_some());
     let state = State {
         api,
@@ -298,6 +320,7 @@ fn boot() -> (State, Task<Message>) {
         saved,
         update: None,
         fetch: Fetch::Idle,
+        search: Search::Idle,
         install_when_ready: None,
         failed: failed_update(),
         update_screen: false,
@@ -305,6 +328,10 @@ fn boot() -> (State, Task<Message>) {
         news_pending,
     };
     (state, Task::batch([task, check]))
+}
+
+fn look_for_update(asked: Asked) -> Task<Message> {
+    Task::perform(update::check(), move |found| Message::UpdateFound(found, asked))
 }
 
 /// A atualização da vez anterior não terminou? Se terminou, o registro sai.
@@ -403,12 +430,21 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
         }
         Message::CheckUpdate => {
             if !matches!(state.fetch, Fetch::Downloading(_)) {
-                return Task::perform(update::check(), |found| {
-                    Message::UpdateFound(found.map(Box::new), false)
-                });
+                return look_for_update(Asked::Timer);
             }
         }
-        Message::UpdateFound(found, at_open) => {
+        Message::UpdateFound(found, asked) => {
+            if asked == Asked::Button {
+                state.search = match &found {
+                    Ok(Some(_)) => Search::Idle,
+                    Ok(None) => Search::Latest,
+                    Err(_) => Search::Failed,
+                };
+            }
+            let found = found.unwrap_or_else(|err| {
+                log::warn!("atualização: não consegui conferir ({err})");
+                None
+            });
             // Sem resposta (ex.: sem rede), não apaga um aviso que já está na tela.
             let mut task = Task::none();
             if let Some(found) = found {
@@ -417,11 +453,14 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
                     task = start_download(state, &found);
                 }
                 state.update = Some(found);
+                if asked == Asked::Button {
+                    return Task::batch([task, install(state, update::How::Quiet)]);
+                }
             }
             // Na abertura instala sozinho, se não estiver numa chamada; depois, só avisa, para
             // não fechar o app no meio de uma conversa. Se a vez anterior falhou, a pessoa decide.
             let in_call = matches!(&state.screen, Screen::Home(chat) if chat.in_call());
-            if at_open && !in_call && state.update.is_some() {
+            if asked == Asked::Open && !in_call && state.update.is_some() {
                 state.update_screen = true;
                 if state.failed.is_none() {
                     state.install_when_ready = Some(update::How::Quiet);
@@ -470,6 +509,14 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
             }
         }
         Message::Chat(_, chat::Msg::News) => state.notes = Some(Notes::Current),
+        Message::Chat(_, chat::Msg::UpdateApp) => {
+            // Já achada, é só instalar; `install` baixa antes, se faltar.
+            if state.update.is_some() {
+                return install(state, update::How::Quiet);
+            }
+            state.search = Search::Running;
+            return look_for_update(Asked::Button);
+        }
         Message::Chat(epoch, msg) => {
             let Screen::Home(chat) = &mut state.screen else { return Task::none() };
             if epoch != state.epoch {
@@ -677,7 +724,14 @@ fn view(state: &State) -> Element<'_, Message> {
         Screen::Auth(auth) => auth_view(auth),
         Screen::Home(chat) => {
             let epoch = state.epoch;
-            chat.view().map(move |msg| Message::Chat(epoch, msg))
+            chat.view(update_status(
+                state.update.as_ref().map(|found| found.version.as_str()),
+                &state.fetch,
+                &state.search,
+                state.install_when_ready.is_some(),
+                chat.in_call(),
+            ))
+            .map(move |msg| Message::Chat(epoch, msg))
         }
     };
     let page = match &state.update {
@@ -732,6 +786,76 @@ fn view(state: &State) -> Element<'_, Message> {
 /// A lista de novidades, um item por linha.
 fn notes_list<'a>(notes: Vec<&str>) -> Element<'a, Message> {
     column(notes.into_iter().map(|note| text!("• {note}").into())).spacing(6).into()
+}
+
+/// O que a aba Sobre mostra do atualizador. `version` é a versão nova já achada, e `restarting`,
+/// se ela instala sozinha no fim do download. Reiniciar fecha o app: nunca durante uma chamada.
+fn update_status(
+    version: Option<&str>,
+    fetch: &Fetch,
+    search: &Search,
+    restarting: bool,
+    in_call: bool,
+) -> chat::UpdateStatus {
+    let status =
+        |text: String, button, enabled| chat::UpdateStatus { text, failed: false, button, enabled };
+    let Some(version) = version else {
+        const UPDATE: &str = "Procurar e atualizar";
+        return match search {
+            Search::Idle if in_call => status(
+                "Procura e baixa a versão nova. O Call só reinicia depois da chamada.".to_owned(),
+                UPDATE,
+                true,
+            ),
+            Search::Idle => status(
+                "Procura a versão nova, baixa, instala e abre o Call de novo.".to_owned(),
+                UPDATE,
+                true,
+            ),
+            Search::Running => status("Procurando a versão nova…".to_owned(), UPDATE, false),
+            Search::Latest => {
+                status("Você já está na versão mais nova.".to_owned(), "Procurar de novo", true)
+            }
+            Search::Failed => chat::UpdateStatus {
+                failed: true,
+                ..status(
+                    "Não deu para procurar a versão nova. Confira a internet e tente de novo."
+                        .to_owned(),
+                    "Tentar de novo",
+                    true,
+                )
+            },
+        };
+    };
+    match fetch {
+        Fetch::Idle | Fetch::Downloading(_) => {
+            let percent = match fetch {
+                Fetch::Downloading(progress) => progress.percent(),
+                _ => None,
+            };
+            let percent = percent.map_or(String::new(), |percent| format!(" ({percent}%)"));
+            let next = match (in_call, restarting) {
+                (true, _) => " O Call só reinicia depois da chamada.",
+                (false, true) => " O Call reinicia sozinho no fim.",
+                (false, false) => "",
+            };
+            status(
+                format!("Baixando a versão {version}{percent}.{next}"),
+                "Reiniciar para atualizar",
+                !in_call && !restarting,
+            )
+        }
+        Fetch::Ready(_) if in_call => {
+            status(format!("A versão {version} está pronta."), "Reiniciar depois da chamada", false)
+        }
+        Fetch::Ready(_) => {
+            status(format!("A versão {version} está pronta."), "Reiniciar para atualizar", true)
+        }
+        Fetch::Failed(err) => chat::UpdateStatus {
+            failed: true,
+            ..status(format!("A atualização falhou: {err}"), "Tentar de novo", true)
+        },
+    }
 }
 
 /// O que o download e a instalação estão fazendo, para as duas telas.
@@ -1022,5 +1146,58 @@ mod tests {
             Some(Message::Submit)
         ));
         assert!(auth_key(press(Key::Character("a".into()), none)).is_none());
+    }
+
+    fn about(fetch: &Fetch, restarting: bool, in_call: bool) -> chat::UpdateStatus {
+        update_status(Some("9.9.9"), fetch, &Search::Idle, restarting, in_call)
+    }
+
+    #[test]
+    fn about_never_offers_a_restart_during_a_call() {
+        let ready = Fetch::Ready(Arc::default());
+        assert!(about(&ready, false, false).enabled);
+        assert!(!about(&ready, false, true).enabled);
+
+        let downloading = Fetch::Downloading(Arc::default());
+        assert!(about(&downloading, false, false).enabled);
+        assert!(!about(&downloading, false, true).enabled);
+        assert!(!about(&downloading, true, false).enabled, "já vai reiniciar sozinho");
+    }
+
+    #[test]
+    fn about_lets_you_try_again_after_a_failure() {
+        let failed = about(&Fetch::Failed("sem rede".to_owned()), false, false);
+        assert!(failed.failed && failed.enabled);
+        assert!(failed.text.contains("sem rede"));
+    }
+
+    #[test]
+    fn the_button_tells_up_to_date_from_a_failed_search() {
+        let mut state = State {
+            api: ApiClient::new("http://localhost"),
+            screen: Screen::Booting(None),
+            epoch: 0,
+            saved: None,
+            update: None,
+            fetch: Fetch::Idle,
+            search: Search::Idle,
+            install_when_ready: None,
+            failed: None,
+            update_screen: false,
+            notes: None,
+            news_pending: false,
+        };
+        let status = |state: &State| update_status(None, &state.fetch, &state.search, false, false);
+        state.search = Search::Running;
+        assert!(!status(&state).enabled, "um clique por vez");
+
+        let _ = update(&mut state, Message::UpdateFound(Err("fora".to_owned()), Asked::Timer));
+        assert!(matches!(state.search, Search::Running), "só a resposta do botão conta");
+
+        let _ = update(&mut state, Message::UpdateFound(Ok(None), Asked::Button));
+        assert!(!status(&state).failed && status(&state).enabled);
+
+        let _ = update(&mut state, Message::UpdateFound(Err("fora".to_owned()), Asked::Button));
+        assert!(status(&state).failed && status(&state).enabled);
     }
 }

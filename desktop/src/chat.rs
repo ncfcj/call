@@ -261,6 +261,8 @@ pub enum Msg {
     Logout,
     /// "Novidades desta versão" na aba Sobre; o modal é do `main`.
     News,
+    /// O botão de atualizar da aba Sobre; o atualizador é do `main`.
+    UpdateApp,
     Friends(Res<Vec<Relationship>>),
     /// O primeiro item da barra da esquerda: a tela de Amigos.
     OpenFriends,
@@ -2397,7 +2399,7 @@ impl Chat {
                 }
             }
             Msg::VolumeSaved => self.save_settings(),
-            Msg::Done | Msg::Logout | Msg::News => {}
+            Msg::Done | Msg::Logout | Msg::News | Msg::UpdateApp => {}
         }
         Task::none()
     }
@@ -3734,7 +3736,8 @@ impl Chat {
         self.call.as_ref()?.control.offer()
     }
 
-    pub fn view(&self) -> Element<'_, Msg> {
+    /// `update` é o que a aba Sobre mostra do atualizador.
+    pub fn view(&self, update: UpdateStatus) -> Element<'_, Msg> {
         // Na tela cheia, a tela assistida ocupa tudo; os menus e diálogos continuam por cima.
         let base = match self.fullscreen.then(|| self.full_screen_view()).flatten() {
             Some(screen) => screen,
@@ -3755,7 +3758,7 @@ impl Chat {
             layers.push(modal(self.restrictions_dialog(dialog)));
         }
         if let Some((inputs, outputs)) = &self.audio_dialog {
-            layers.push(modal(self.settings_dialog(inputs, outputs)));
+            layers.push(modal(self.settings_dialog(inputs, outputs, update)));
         }
         if let Some((guild, chosen)) = self.transfer {
             layers.push(modal(self.transfer_dialog(guild, chosen)));
@@ -4175,6 +4178,7 @@ impl Chat {
         &'a self,
         inputs: &'a [Device],
         outputs: &'a [Device],
+        update: UpdateStatus,
     ) -> Element<'a, Msg> {
         let open = self.selected_guild.and_then(|id| self.guilds.iter().find(|g| g.id == id));
         // Sem grupo aberto, a seção Grupo não existe.
@@ -4186,7 +4190,7 @@ impl Chat {
             (Section::Alerts, _) => (Section::Alerts, self.alerts_settings()),
             (Section::Look, _) => (Section::Look, self.look_settings()),
             (Section::Account, _) => (Section::Account, self.account_settings()),
-            (Section::About, _) => (Section::About, about_settings()),
+            (Section::About, _) => (Section::About, about_settings(update)),
         };
         let mut nav = column![
             container(text("Configurações").size(18).font(theme::TITLE))
@@ -5369,12 +5373,33 @@ fn control_dialog(guest: &remote::Person, admin: bool, offering: bool) -> Elemen
     .into()
 }
 
+/// O atualizador na aba Sobre: o que está acontecendo e o botão.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UpdateStatus {
+    pub text: String,
+    pub failed: bool,
+    pub button: &'static str,
+    /// Dá para clicar no botão agora?
+    pub enabled: bool,
+}
+
 /// A aba Sobre.
-fn about_settings<'a>() -> Element<'a, Msg> {
+fn about_settings<'a>(update: UpdateStatus) -> Element<'a, Msg> {
+    let c = theme::c();
+    let status = text(update.text).size(13).color(if update.failed { c.danger } else { c.muted });
     column![
         text("Call").size(28).font(theme::TITLE),
-        text!("Versão {}", env!("CARGO_PKG_VERSION")).color(theme::c().muted),
+        text!("Versão {}", env!("CARGO_PKG_VERSION")).color(c.muted),
         row![small_button("Novidades desta versão", Some(Msg::News))],
+        column![
+            text("Atualização").font(bold()),
+            status,
+            button(update.button)
+                .on_press_maybe(update.enabled.then_some(Msg::UpdateApp))
+                .style(theme::primary_button),
+        ]
+        .spacing(8)
+        .padding(iced::Padding::ZERO.top(16)),
     ]
     .spacing(8)
     .padding([12, 0])

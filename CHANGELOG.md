@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.33.0
+
+- Atualizar quando quiser: em Configurações > Sobre, um botão procura a versão nova, baixa, instala e abre o Call de novo. Durante uma chamada, ele só baixa, e o Call não reinicia.
+
 ## 0.32.1
 
 - Controle remoto: o que você digita depois de clicar na imagem sai no computador controlado, com acentos e atalhos. O Push-to-Talk continua valendo no seu.
