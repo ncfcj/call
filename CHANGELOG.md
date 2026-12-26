@@ -8,6 +8,7 @@ existir.
 ## 0.32.1
 
 - Controle remoto: o que você digita depois de clicar na imagem sai no computador controlado, com acentos e atalhos. O Push-to-Talk continua valendo no seu.
+- Convidar ficou mais fácil de achar: além da página da sala, há um + ao lado do nome do grupo e o botão no topo dos canais de texto e no menu do botão direito do grupo, para o dono e os moderadores.
 
 ## 0.32.0
 
