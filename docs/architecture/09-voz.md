@@ -83,6 +83,9 @@ instante (alguém caiu e voltou) não encerra.
 - `desktop/src/capture.rs` e `screen.rs`: a tela pelo Windows Graphics Capture, convertida para
   NV12 e reduzida na GPU, e codificada em H.264 (`nexus-video`). Só a tela que você assiste
   desce: o app avisa o Nexus de qual é (`Assistir`).
+- `desktop/src/loopback.rs`: o som que vai com a tela, pelo loopback de processo do WASAPI. De uma
+  janela, só o do programa dela. Da tela inteira, o do computador todo menos o do próprio Call,
+  para ninguém ouvir a própria voz de volta.
 - `desktop/src/camera.rs`: a câmera pelo Media Foundation, na qualidade nativa.
 - **A chamada não cai sozinha:** se a conexão com o Nexus cai sem você sair, o app entra de
   novo (de 0,5 s a 8 s entre as tentativas) e volta a transmitir a tela e a câmera. Só desiste

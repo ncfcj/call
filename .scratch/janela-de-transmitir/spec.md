@@ -1,8 +1,8 @@
 # Janela de transmitir a tela
 
-Status: needs-info (falta escolher entre as opções A, B e C)
+Status: ready-for-human (feito; falta conferir no Windows)
 Prioridade: alta (pedido de 26/12/2026)
-Depende de: o som na tela inteira, que tem PR próprio
+Depende de: `compartilhamento-de-tela` 02, o som na tela inteira
 Bloqueia: nada
 
 ## Objetivo
@@ -10,12 +10,12 @@ Bloqueia: nada
 Escolher o que transmitir sem erro e sem demora. Quem usa está numa chamada, muitas vezes com um jogo
 aberto. O pior erro é mostrar à sala o que não queria; o segundo, transmitir sem som sem perceber.
 
-## Já feito: o som vem marcado
+## Decidido
 
-A caixa do som abre marcada (`SharePicker::opening`, em `desktop/src/chat.rs`). Trocando uma janela
-que está no ar sem som, por escolha da pessoa, ela abre desmarcada.
+O Nilton escolheu a opção **B, Prévia grande**, em 26/12/2026. O som abre marcado; trocando o que está
+no ar sem som, a caixa abre desmarcada.
 
-## O que há de ruim na janela de hoje
+## O que havia de ruim na janela de antes
 
 - Clicar numa miniatura já transmite: um clique errado mostra a tela errada para a sala.
 - A caixa do som e a qualidade ficam embaixo, e o clique que transmite vem antes delas.
@@ -36,29 +36,30 @@ Desenhos: quadro "Call: opções para a janela de compartilhar". Todas usam a pa
 
 Na A, a tela principal já vem escolhida, então valem os mesmos cliques da B.
 
-**Recomendação: B.** É a única em que a pessoa vê, em tamanho legível, o que a sala vai ver, e o som e a
-qualidade ficam ao lado do botão que transmite. O preço é um clique a mais que a C.
+Na B a pessoa vê, em tamanho legível, o que a sala vai ver, e o som e a qualidade ficam ao lado do botão que
+transmite. O preço é um clique a mais que a C.
 
-## Regras que valem para qualquer opção
+## Regras
 
-- O botão diz o que vai acontecer: "Transmitir com som" ou "Transmitir sem som" (na C, a caixa no topo).
+- O botão diz o que vai acontecer: "Transmitir com som" ou "Transmitir sem som".
 - O texto do som muda com a escolha. Janela: "Só o som deste programa". Tela: "Todos os programas, até os
   avisos. A chamada não." Não existe som de um monitor só: é o do computador inteiro.
 - Windows anterior ao 10 versão 2004: a caixa fica desligada e diz por quê.
-- Qualidade: a máxima da fonte continua sendo a padrão. Todas as de `screen::QUALITIES` continuam
-  disponíveis; as que passam do tamanho da fonte não aparecem.
-- Trocando o que está no ar: o botão diz "Trocar para esta", e a atual segue até a nova abrir.
-- Enter transmite, Esc fecha, setas mudam a escolha (na A e na B). Os botões do iced não recebem foco.
+- Qualidade: "Máxima", a da fonte, continua sendo a padrão. As outras alturas de `screen::QUALITIES` só
+  aparecem quando mudam a imagem dessa fonte. O 480p só existe a 30 quadros por segundo.
+- A tela principal já vem escolhida; trocando, vem o que está no ar. O botão diz "Trocar para esta", e a atual segue até a nova abrir.
+- Enter transmite, Esc fecha, setas mudam a escolha na lista. Os botões do iced não
+  recebem foco, e a conversa por baixo o perde ao abrir, para o Enter não enviar uma mensagem.
 - Nada é transmitido antes do botão: a prévia é só local.
 - Estados: procurando, janela minimizada, janela fechada, sem som, título comprido.
 
-## Prévia ao vivo (só na B)
+## Como foi feito
 
-- Reusa a captura (`capture::Capturer`) e o `Tap` da prévia de quem transmite: uma fonte por vez, em
-  640 × 360 e uns 15 quadros por segundo.
-- Trocar de item ou fechar a janela encerra a captura anterior. Medir CPU e memória com a janela aberta.
-- Escolher a tela em que o Call está mostra o Call dentro da prévia, repetido: conferir se incomoda e, se
-  sim, congelar a imagem nesse caso.
+- A janela é o `desktop/src/chat/share.rs`. A prévia é a `screen::peek`: uma thread captura a fonte escolhida
+  em até 1280 × 720 e uns 15 quadros por segundo, e entrega pelo mesmo `Tap` da prévia de quem transmite.
+- Trocar de fonte ou fechar a janela larga a `Peek`, e a captura anterior acaba.
+- O nome do programa sai do fim do título da janela ("notas.txt - Bloco de Notas").
+- A tela em que o Call está mostra o Call dentro da prévia, repetido. Conferir se incomoda.
 
 ## Fora do escopo
 
@@ -67,8 +68,7 @@ qualidade ficam ao lado do botão que transmite. O preço é um clique a mais qu
 
 ## Plano de testes
 
-- Unidade: som inicial (feito), qualidades oferecidas para cada fonte, escolha inicial e escolha que some
-  quando a janela fecha.
-- Funcional no Windows (`scripts/teste-janela-de-transmitir.ps1`, a criar): dois monitores, janela
-  minimizada, janela fechada com o diálogo aberto, troca no ar, tema claro e janela de 960 × 600.
-- Regressão: `scripts/teste-compartilhamento-de-tela.ps1`.
+- Unidade (feito): som e escolha iniciais, qualidades oferecidas para cada fonte, janela que fechou, setas.
+- Funcional no Windows (`scripts/teste-compartilhamento-de-tela.ps1`): a parte 4c e as outras que passam
+  pela janela. À parte, dois monitores, tema claro e janela de 960 × 600.
+- Medir CPU e memória com a janela aberta, na tela inteira e numa janela.

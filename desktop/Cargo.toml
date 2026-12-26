@@ -53,6 +53,7 @@ keyring = "4"
 # O mouse, a faixa e o atalho do controle remoto (SendInput, RegisterHotKey).
 windows = { version = "0.62", features = [
   "Foundation",
+  "Foundation_Metadata",
   "Graphics",
   "Graphics_Capture",
   "Graphics_DirectX",

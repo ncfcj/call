@@ -83,11 +83,8 @@ impl Chat {
     /// da sala e os membros abrem ao lado.
     pub(super) fn room_page<'a>(&'a self, guild: GuildId, room: &'a Channel) -> Element<'a, Msg> {
         let call = self.call.as_ref().filter(|c| c.channel == room.id);
-        let invite = self
-            .can_invite(guild)
-            .then(|| action(PERSON_PLUS, "Convidar", Some(Msg::OpenInvite(guild)), Tone::Ghost));
         let actions = row![]
-            .push(invite)
+            .push(self.invite_button(guild))
             .push(self.side_chat_button("Conversa da sala", room.id, false))
             .push(self.members_button(guild))
             .spacing(4);
@@ -573,7 +570,7 @@ fn strip<'a>(content: iced::widget::Row<'a, Msg>) -> Element<'a, Msg> {
 }
 
 /// A tela de uma `slot`, desenhada pela GPU, ocupando o bloco sem distorcer.
-fn screen_picture<'a>(slot: &Arc<crate::video::Slot>) -> Element<'a, Msg> {
+pub(super) fn screen_picture<'a>(slot: &Arc<crate::video::Slot>) -> Element<'a, Msg> {
     screen_widget(slot, None)
 }
 

@@ -58,11 +58,13 @@ mod messages;
 mod people;
 mod pieces;
 mod room;
+mod share;
 
 use bar::Place;
 use board::{Board, BoardMsg};
 use list::{SIDE_WIDTH, nav_row, side_clamp};
 pub(crate) use pieces::*;
+use share::SharePicker;
 
 /// O `ApiError` não é `Clone`, e as mensagens do iced precisam ser.
 pub type Res<T> = Result<T, Arc<ApiError>>;
@@ -318,12 +320,16 @@ pub enum Msg {
     ShareSources(Vec<screen::Source>),
     /// A miniatura de uma tela ou janela do diálogo, pelo id.
     ShareThumb(u64, iced::widget::image::Handle),
-    /// A aba do diálogo: janelas (`true`) ou telas.
-    ShareTab(bool),
-    /// Compartilhar também o som da janela.
+    /// Escolhe esta tela ou janela (pelo id) e mostra a imagem dela.
+    ShareChoose(u64),
+    /// Escolhe a de baixo (`true`) ou a de cima.
+    ShareStep(bool),
+    /// O que a prévia da tela ou janela (pelo id) encontrou.
+    ShareSeen(u64, screen::Seen),
+    /// Transmitir com o som: o da janela ou, na tela inteira, o do computador.
     ShareAudio(bool),
-    /// Compartilha esta tela ou janela.
-    Share(screen::Source),
+    /// Transmite a tela ou janela escolhida.
+    Share,
     /// Resposta de compartilhar, na chamada `session`.
     Shared(u64, Result<screen::Share, String>),
     StopShare,
@@ -380,6 +386,8 @@ pub enum Feed {
     Watched,
     /// A prévia da sua.
     Own,
+    /// A tela ou janela que você está escolhendo para transmitir.
+    Peek,
     /// A câmera de alguém (ou a sua), no bloco da pessoa.
     Camera,
 }
@@ -410,30 +418,6 @@ impl Frames {
     /// O quadro para desenhar, depois que o primeiro chegou.
     fn shown(&self) -> Option<&std::sync::Arc<crate::video::Slot>> {
         self.slot.as_ref().filter(|_| self.received.is_some())
-    }
-}
-
-/// O diálogo de compartilhar: as telas e janelas, as miniaturas, a aba e o som.
-#[derive(Default)]
-struct SharePicker {
-    sources: Vec<screen::Source>,
-    /// Já veio a lista (antes disso, o "procurando").
-    loaded: bool,
-    thumbs: HashMap<u64, iced::widget::image::Handle>,
-    windows: bool,
-    audio: bool,
-    quality: screen::Quality,
-}
-
-impl SharePicker {
-    /// Abre com o som marcado. Trocando o que transmite, começa com o som e a qualidade de `now`; a
-    /// tela inteira vai sempre sem som, então não diz se a pessoa o quer.
-    fn opening(now: Option<(&screen::Source, bool, screen::Quality)>) -> Self {
-        Self {
-            quality: now.map_or_else(screen::Quality::default, |(_, _, quality)| quality),
-            audio: now.is_none_or(|(source, audio, _)| audio || !source.window),
-            ..Self::default()
-        }
     }
 }
 
@@ -721,6 +705,8 @@ pub struct Chat {
     /// A tela assistida e a prévia da sua.
     watched_frames: Frames,
     own_frames: Frames,
+    /// A prévia da janela de escolher o que transmitir.
+    peek_frames: Frames,
     /// As câmeras ligadas na chamada, pela identidade de cada pessoa.
     camera_frames: HashMap<String, Frames>,
     /// A câmera ampliada (identidade). Divide a área grande com a tela assistida: uma por vez.
@@ -869,6 +855,7 @@ impl Chat {
             camera_pending: false,
             watched_frames: Frames::default(),
             own_frames: Frames::default(),
+            peek_frames: Frames::default(),
             camera_frames: HashMap::new(),
             zoomed_camera: None,
             memory_log: None,
@@ -989,9 +976,14 @@ impl Chat {
                     self.send_ws(ClientEvent::Subscribe { guild_id: guild.id });
                 }
                 // Os canais de todos: sem eles, uma mensagem de um servidor ainda não aberto não
-                // tem como ser reconhecida (nem marca o ícone dele).
-                let mut tasks: Vec<_> =
-                    self.guilds.iter().skip(1).map(|g| self.load_channels(g.id)).collect();
+                // tem como ser reconhecida (nem marca o ícone dele). E os membros: é deles que vem o
+                // seu cargo, que decide se o grupo mostra o "+" de convidar.
+                let mut tasks: Vec<_> = self
+                    .guilds
+                    .iter()
+                    .skip(1)
+                    .flat_map(|g| [self.load_channels(g.id), self.load_members(g.id)])
+                    .collect();
                 if let Some(first) = self.guilds.first() {
                     tasks.push(self.select_guild(first.id));
                 }
@@ -1303,6 +1295,7 @@ impl Chat {
             }
             Msg::CloseModeration => self.moderation_open = None,
             Msg::OpenInvite(guild) => {
+                self.guild_menu = None;
                 self.invite = Some(InviteDialog {
                     guild,
                     single: true,
@@ -1598,48 +1591,63 @@ impl Chat {
             Msg::SharePicker(true) => {
                 self.share_menu = None;
                 let now = self.call.as_ref().and_then(Call::share);
-                self.share_picker =
-                    Some(SharePicker::opening(now.map(|s| (&s.source, s.audio, s.quality))));
-                return Task::perform(
+                self.share_picker = Some(SharePicker::opening(
+                    now.map(|s| (&s.source, s.audio, s.quality.raised(s.source_size))),
+                ));
+                let list = Task::perform(
                     async {
                         tokio::task::spawn_blocking(screen::sources).await.unwrap_or_default()
                     },
                     Msg::ShareSources,
                 );
+                // O Enter daqui não pode enviar a mensagem que estava sendo escrita.
+                let quiet = iced::advanced::widget::operate(
+                    iced::advanced::widget::operation::focusable::unfocus(),
+                );
+                return Task::batch([list, quiet]);
             }
             Msg::SharePicker(false) => self.share_picker = None,
             Msg::ShareSources(list) => {
                 if let Some(picker) = &mut self.share_picker {
-                    picker.sources.clone_from(&list);
-                    picker.loaded = true;
-                    return Task::run(screen::thumbnails(list), |(id, thumb)| {
-                        Msg::ShareThumb(id, thumb)
-                    });
+                    return picker.list(list);
                 }
             }
             Msg::ShareThumb(id, thumb) => {
                 if let Some(picker) = &mut self.share_picker {
-                    picker.thumbs.insert(id, thumb);
+                    picker.thumb(id, thumb);
                 }
             }
-            Msg::ShareTab(windows) => {
+            Msg::ShareChoose(id) => {
                 if let Some(picker) = &mut self.share_picker {
-                    picker.windows = windows;
+                    return picker.choose(id);
+                }
+            }
+            Msg::ShareStep(down) => {
+                if let Some(picker) = &mut self.share_picker {
+                    return picker.step(down);
+                }
+            }
+            Msg::ShareSeen(id, seen) => {
+                if let Some(picker) = &mut self.share_picker {
+                    picker.saw(id, seen);
                 }
             }
             Msg::ShareAudio(on) => {
                 if let Some(picker) = &mut self.share_picker {
-                    picker.audio = on;
+                    picker.set_audio(on);
                 }
             }
             Msg::ShareQuality(quality) => {
                 if let Some(picker) = &mut self.share_picker {
-                    picker.quality = quality;
+                    picker.set_quality(quality);
                 }
             }
-            Msg::Share(source) => {
-                let picker = self.share_picker.take().unwrap_or_default();
-                return self.start_share(source, picker.audio, picker.quality);
+            Msg::Share => {
+                let ready = self.share_picker.as_ref().and_then(SharePicker::ready);
+                if let Some((source, audio, quality)) = ready {
+                    self.share_picker = None;
+                    return self.start_share(source, audio, quality);
+                }
             }
             Msg::ShareMenu => {
                 let _ = self.handle(Msg::CloseMenu);
@@ -1871,6 +1879,7 @@ impl Chat {
                 let frames = match feed {
                     Feed::Watched => Some(&mut self.watched_frames),
                     Feed::Own => Some(&mut self.own_frames),
+                    Feed::Peek => Some(&mut self.peek_frames),
                     Feed::Camera => self.camera_frames.values_mut().find(|f| f.playing(&key)),
                 };
                 if let Some(frames) = frames.filter(|f| f.playing(&key)) {
@@ -2614,9 +2623,7 @@ impl Chat {
     ) -> Task<Msg> {
         let Some(call) = self.call.as_ref() else { return Task::none() };
         let session = call.session;
-        let Some(link) =
-            call.nexus_room().and_then(|room| room.screen_link(audio && source.window))
-        else {
+        let Some(link) = call.nexus_room().and_then(|room| room.screen_link(audio)) else {
             return Task::none();
         };
         Task::perform(screen::start_nexus(link, source, audio, quality), move |res| {
@@ -2657,9 +2664,11 @@ impl Chat {
         let own = call
             .and_then(Call::share)
             .map(|share| (format!("own-{}", share.sid), share.preview.feed()));
+        let peek = self.share_picker.as_ref().and_then(SharePicker::feed);
         Task::batch([
             follow(&mut self.watched_frames, Feed::Watched, watched),
             follow(&mut self.own_frames, Feed::Own, own),
+            follow(&mut self.peek_frames, Feed::Peek, peek),
             self.follow_cameras(),
         ])
     }
@@ -3036,6 +3045,15 @@ impl Chat {
         self.handle(close)
     }
 
+    /// A janela de escolher o que transmitir está por cima de tudo: o teclado é dela.
+    fn choosing_screen(&self) -> bool {
+        self.share_picker.is_some()
+            && self.jump.is_none()
+            && self.control_request().is_none()
+            && self.control_offered().is_none()
+            && !self.dm_call.as_ref().is_some_and(|c| c.ringing_me() && !c.mine)
+    }
+
     pub fn voice_subscription(&self) -> iced::Subscription<Msg> {
         let call = match &self.call {
             Some(call) => call.subscription().with(call.session).map(|(s, e)| Msg::Voice(s, e)),
@@ -3062,7 +3080,11 @@ impl Chat {
             true => iced::Subscription::none(),
             false => iced::event::listen_with(shortcut_key),
         };
-        iced::Subscription::batch([call, held, capture, meter, escape])
+        let share = match self.choosing_screen() {
+            true => iced::event::listen_with(share_key),
+            false => iced::Subscription::none(),
+        };
+        iced::Subscription::batch([call, held, capture, meter, escape, share])
     }
 
     // --- WebSocket --------------------------------------------------------------------------
@@ -3486,6 +3508,12 @@ impl Chat {
         owner || self.my_role(guild) == Role::Moderator
     }
 
+    /// O botão de convidar no topo da sala e do canal, para quem gera convites.
+    fn invite_button(&self, guild: GuildId) -> Option<Element<'_, Msg>> {
+        self.can_invite(guild)
+            .then(|| action(PERSON_PLUS, "Convidar", Some(Msg::OpenInvite(guild)), Tone::Ghost))
+    }
+
     /// As não lidas de todas as conversas da lista. Só as dos amigos: a de um ex-amigo não
     /// aparece, e não tem como ser lida.
     fn dm_unread_total(&self) -> usize {
@@ -3748,7 +3776,7 @@ impl Chat {
             layers.push(modal(self.confirm_dialog(confirm)));
         }
         if let Some(picker) = &self.share_picker {
-            layers.push(modal(share_dialog(picker)));
+            layers.push(modal(picker.view(self.peek_frames.shown())));
         }
         if let Some(share) = self.quality_open.then(|| self.call.as_ref()?.share()).flatten() {
             layers.push(modal(quality_dialog(share.quality, share.source_size)));
@@ -4474,9 +4502,13 @@ impl Chat {
         let guild = self.guilds.iter().find(|g| g.id == id)?;
         let owner = guild.owner_id == self.me.id;
         let name = guild.name.clone();
-        let rows = if owner { 3 } else { 2 };
-        Some(menu_at(at, 44.0 + (MENU_ROW + 2.0) * rows as f32, move || {
+        let invites = self.can_invite(id);
+        let rows = 2 + u8::from(owner) + u8::from(invites);
+        Some(menu_at(at, 44.0 + (MENU_ROW + 2.0) * f32::from(rows), move || {
             let mut col = column![text(name.clone()).font(bold())].spacing(2);
+            if invites {
+                col = col.push(menu_entry(PERSON_PLUS, "Convidar", Msg::OpenInvite(id), false));
+            }
             col = col.push(menu_entry(
                 SETTINGS,
                 "Configurações do grupo",
@@ -5087,99 +5119,6 @@ const TIMEOUTS: [(&str, TimeoutDuration); 4] = [
     ("1 semana", TimeoutDuration::OneWeek),
 ];
 
-/// O diálogo de compartilhar: as abas Telas e Janelas, cada fonte com a miniatura do que vai
-/// aparecer, e, nas janelas, a opção de levar o som junto. Clicar numa já compartilha.
-fn share_dialog<'a>(picker: &'a SharePicker) -> Element<'a, Msg> {
-    const COLS: usize = 3;
-    let tab = |label, windows: bool| {
-        let selected = picker.windows == windows;
-        button(text(label).size(14).font(bold()))
-            .padding([6, 16])
-            .on_press(Msg::ShareTab(windows))
-            .style(move |t, st| row_button(t, st, selected))
-    };
-    let tabs = row![tab("Telas", false), tab("Janelas", true)].spacing(6);
-    let card = |s: &'a screen::Source| -> Element<'a, Msg> {
-        let thumb: Element<'a, Msg> = match picker.thumbs.get(&s.id) {
-            Some(handle) => iced::widget::image(handle.clone())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .content_fit(iced::ContentFit::Contain)
-                .into(),
-            None => center(icon(SCREEN, 32.0, theme::c().muted)).into(),
-        };
-        let preview = container(thumb).width(Length::Fill).height(96).style(|_| container::Style {
-            border: Border { radius: 6.0.into(), ..Border::default() },
-            ..panel(iced::Color::BLACK)
-        });
-        button(
-            column![preview, one_line(s.title.clone(), &s.title, 13.0, theme::BODY, None)]
-                .spacing(6),
-        )
-        .width(Length::FillPortion(1))
-        .padding(8)
-        .on_press(Msg::Share(s.clone()))
-        .style(|t, st| row_button(t, st, false))
-        .into()
-    };
-    let shown: Vec<&screen::Source> =
-        picker.sources.iter().filter(|s| s.window == picker.windows).collect();
-    let body: Element<'_, Msg> = if !picker.loaded {
-        container(text("Procurando telas e janelas…").size(13).color(theme::c().muted))
-            .padding(14)
-            .into()
-    } else if shown.is_empty() {
-        let none = if picker.windows { "Nenhuma janela aberta." } else { "Nenhuma tela." };
-        container(text(none).size(13).color(theme::c().muted)).padding(14).into()
-    } else {
-        let mut grid = Column::new().spacing(8).padding(8);
-        for line in shown.chunks(COLS) {
-            let mut cards: Vec<Element<'_, Msg>> = line.iter().map(|s| card(s)).collect();
-            // A última linha completa com vazios, para os cartões não esticarem.
-            cards.extend((line.len()..COLS).map(|_| space().width(Length::FillPortion(1)).into()));
-            grid = grid.push(iced::widget::Row::with_children(cards).spacing(8));
-        }
-        scroll(grid).into()
-    };
-    let mut bottom = row![
-        text("Qualidade").size(13),
-        pick_list(screen::QUALITIES, Some(picker.quality), Msg::ShareQuality)
-            .text_size(13)
-            .padding([6, 10])
-            .style(dropdown)
-            .menu_style(dropdown_menu),
-    ]
-    .spacing(12)
-    .align_y(iced::Alignment::Center);
-    if picker.windows {
-        bottom = bottom.push(
-            checkbox(picker.audio)
-                .label("Compartilhar também o som da janela")
-                .on_toggle(Msg::ShareAudio),
-        );
-    }
-    bottom = bottom.push(space().width(Length::Fill)).push(
-        button("Cancelar")
-            .padding([8, 14])
-            .on_press(Msg::SharePicker(false))
-            .style(theme::secondary_button),
-    );
-    dialog_card(
-        720,
-        600,
-        column![
-            text("Compartilhar a tela").size(20).font(theme::TITLE),
-            text("Escolha uma tela inteira ou uma janela. Quem está na chamada pode assistir.")
-                .size(13)
-                .color(theme::c().muted),
-            tabs,
-            container(body).width(Length::Fill).height(Length::Fill).style(|_| section_style()),
-            bottom,
-        ]
-        .spacing(12),
-    )
-}
-
 /// A qualidade da transmissão no ar: escolher uma recomeça a transmissão nela. As que passam
 /// da fonte (`source`, quando medida) ficam desligadas: dariam a mesma imagem.
 fn quality_dialog<'a>(now: screen::Quality, source: Option<(u32, u32)>) -> Element<'a, Msg> {
@@ -5674,23 +5613,25 @@ fn shortcut_key(event: iced::Event, _: iced::event::Status, _: iced::window::Id)
     }
 }
 
+/// As teclas da janela de escolher o que transmitir: as setas escolhem e o Enter confirma.
+#[allow(clippy::needless_pass_by_value, reason = "a assinatura é a do `listen_with`")]
+fn share_key(event: iced::Event, _: iced::event::Status, _: iced::window::Id) -> Option<Msg> {
+    use iced::keyboard::{Event, Key, key::Named};
+    match event {
+        iced::Event::Keyboard(Event::KeyPressed { key: Key::Named(key), repeat, .. }) => {
+            match key {
+                Named::ArrowDown => Some(Msg::ShareStep(true)),
+                Named::ArrowUp => Some(Msg::ShareStep(false)),
+                Named::Enter if !repeat => Some(Msg::Share),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_share_dialog_opens_with_the_sound_on_unless_the_window_on_air_has_none() {
-        use crate::screen::{QUALITIES, Source};
-        assert!(super::SharePicker::opening(None).audio);
-        // (o que está no ar é uma janela, tem som, a caixa abre marcada)
-        for (window, audio, marked) in
-            [(true, true, true), (true, false, false), (false, false, true)]
-        {
-            let source = Source { id: 1, title: String::new(), window };
-            let picker = super::SharePicker::opening(Some((&source, audio, QUALITIES[4])));
-            assert_eq!(picker.audio, marked, "janela: {window}, som: {audio}");
-            assert_eq!(picker.quality, QUALITIES[4]);
-        }
-    }
-
     #[test]
     fn invite_history_puts_the_active_first_and_the_last_expired_next() {
         let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();

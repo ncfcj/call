@@ -208,7 +208,7 @@ async fn setup(o: &Options) -> (screen::Share, Option<video::Tap>) {
     let host = Arc::new(host);
     let link = screen::NexusLink {
         publish: Box::new({
-            let (host, audio) = (host.clone(), o.audio && source.window);
+            let (host, audio) = (host.clone(), o.audio);
             move || {
                 let ended = host.clone();
                 let end = move || ended.parar_tela();

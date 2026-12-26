@@ -1,8 +1,8 @@
 //! Compartilhamento de tela (`.scratch/compartilhamento-de-tela`). A captura é a do Windows
 //! Graphics Capture ([`crate::capture`]), numa thread que acorda quando a tela muda, com o quadro já
 //! reduzido na GPU para o tamanho de envio, e o entrega ao [`crate::nexus_screen`], que o
-//! codifica em H.264 na mesma thread (sem fila no meio) e manda pelo Nexus. O som de uma janela
-//! vem do `loopback`. Quem assiste recebe sempre o que o host envia e desenha os quadros com o
+//! codifica em H.264 na mesma thread (sem fila no meio) e manda pelo Nexus. O som, da janela ou do
+//! computador, vem do `loopback`. Quem assiste recebe sempre o que o host envia e desenha os quadros com o
 //! `video`.
 
 use std::{
@@ -22,7 +22,8 @@ use crate::{
     capture::{Capturer, Grab},
     i420::I420,
     latency::Shots,
-    loopback, nexus_screen,
+    loopback::{self, Sound},
+    nexus_screen,
     pace::Pace,
     turn::Turn,
     video::{Frame, Tap},
@@ -34,6 +35,8 @@ pub const PREVIEW: (u32, u32) = (640, 360);
 pub const PREVIEW_GAP: Duration = Duration::from_millis(66);
 /// As miniaturas do diálogo de compartilhar.
 const THUMB: (u32, u32) = (320, 180);
+/// A imagem grande do diálogo, para dar para ler o que vai ao ar.
+const PEEK: (u32, u32) = (1280, 720);
 
 /// Uma tela ou uma janela que dá para compartilhar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +44,31 @@ pub struct Source {
     pub id: u64,
     pub title: String,
     pub window: bool,
+    /// A tela principal do Windows.
+    pub primary: bool,
+    /// O tamanho de uma tela; o de uma janela só se sabe ao capturá-la.
+    pub size: Option<(u32, u32)>,
+}
+
+impl Source {
+    /// Como aparece numa lista: o nome e, embaixo, o tamanho da tela ou o programa da janela, que
+    /// costuma vir no fim do título ("notas.txt - Bloco de Notas").
+    pub fn label(&self) -> (&str, Option<String>) {
+        if !self.window {
+            let main = if self.primary { ", principal" } else { "" };
+            return (&self.title, self.size.map(|(w, h)| format!("{w} × {h}{main}")));
+        }
+        let cut = [" - ", " – ", " — "]
+            .into_iter()
+            .filter_map(|dash| self.title.rsplit_once(dash))
+            .max_by_key(|(name, _)| name.len());
+        match cut {
+            Some((name, program)) if !name.trim().is_empty() && !program.trim().is_empty() => {
+                (name.trim(), Some(program.trim().to_owned()))
+            }
+            _ => (&self.title, None),
+        }
+    }
 }
 
 impl fmt::Display for Source {
@@ -92,7 +120,7 @@ impl Quality {
     }
 
     /// O tamanho publicado de uma fonte `source` nesta qualidade: nunca maior que a fonte.
-    fn size(self, source: (u32, u32)) -> (u32, u32) {
+    pub fn size(self, source: (u32, u32)) -> (u32, u32) {
         fit(source.0, source.1, self.max())
     }
 
@@ -105,6 +133,13 @@ impl Quality {
             .filter(|q| q.fps == self.fps && q.height <= self.height && q.size(source) == size)
             .min_by_key(|q| q.height)
             .unwrap_or(self)
+    }
+
+    /// O contrário do [`Self::capped`]: a máxima, se `source` já saía no tamanho dela. Assim, trocar
+    /// uma janela pequena por uma tela grande não herda a qualidade da janela.
+    pub fn raised(self, source: Option<(u32, u32)>) -> Self {
+        let best = Self { height: QUALITIES[0].height, ..self };
+        if source.is_some_and(|s| self.size(s) == best.size(s)) { best } else { self }
     }
 }
 
@@ -133,15 +168,19 @@ pub fn sources() -> Vec<Source> {
     // Antes da primeira captura: sem ela, o Windows desenha a borda amarela.
     static ASKED: std::sync::Once = std::sync::Once::new();
     ASKED.call_once(loopback::borderless);
-    let screens = crate::capture::list(false).into_iter().enumerate().map(|(i, (id, _))| Source {
-        id,
+    let screens = crate::capture::monitors().into_iter().enumerate().map(|(i, monitor)| Source {
+        id: monitor.id,
         title: format!("Tela {}", i + 1),
         window: false,
+        primary: monitor.primary,
+        size: monitor.size,
     });
-    let windows = crate::capture::list(true).into_iter().map(|(id, title)| Source {
+    let windows = crate::capture::windows().into_iter().map(|(id, title)| Source {
         id,
         title,
         window: true,
+        primary: false,
+        size: None,
     });
     screens.chain(windows).collect()
 }
@@ -179,6 +218,106 @@ fn snapshot(source: &Source) -> Option<image::Handle> {
     None
 }
 
+/// O que a prévia do diálogo encontrou.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seen {
+    /// A imagem está chegando, de uma fonte deste tamanho.
+    Live((u32, u32)),
+    /// A janela está minimizada: o Windows não desenha nada.
+    Minimized,
+    /// A janela fechou, a tela sumiu ou a captura não abriu.
+    Gone,
+}
+
+/// A prévia ao vivo de uma fonte, antes de ir ao ar: nada sai do computador. Largar encerra a captura.
+pub struct Peek {
+    stop: Arc<AtomicBool>,
+    tap: Tap,
+    /// Muda a cada prévia: o desenho troca junto.
+    pub sid: String,
+}
+
+impl Peek {
+    pub fn feed(&self) -> Feed {
+        Feed::Tap(self.tap.clone())
+    }
+}
+
+impl Drop for Peek {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Começa a prévia de `source`; o stream conta o que ela encontra.
+pub fn peek(source: Source) -> (Peek, impl Stream<Item = Seen>) {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+    let peek = Peek {
+        stop: Arc::default(),
+        tap: Tap::default(),
+        sid: format!("peek-{}", NEXT.fetch_add(1, Ordering::Relaxed)),
+    };
+    let (stop, tap) = (peek.stop.clone(), peek.tap.clone());
+    std::thread::spawn(move || {
+        let mut last = None;
+        let mut tell = |seen| {
+            if last.replace(seen) != Some(seen) {
+                let _ = tx.unbounded_send(seen);
+            }
+        };
+        if let Err(err) = look(&source, &stop, &tap, &mut tell) {
+            log::info!("tela: a prévia acabou ({err})");
+            tell(Seen::Gone);
+        }
+    });
+    (peek, rx)
+}
+
+/// A thread da prévia: manda a imagem de `source` para o `tap`, no ritmo de [`PREVIEW_GAP`], até o
+/// `stop`. Erra quando não há mais o que mostrar.
+fn look(
+    source: &Source,
+    stop: &AtomicBool,
+    tap: &Tap,
+    tell: &mut impl FnMut(Seen),
+) -> Result<(), String> {
+    let mut capturer = Capturer::open(source.id, source.window, true)?;
+    let mut frame = I420::default();
+    while !stop.load(Ordering::Relaxed) {
+        if source.window {
+            if !loopback::window_alive(source.id) {
+                return Err("a janela fechou".into());
+            }
+            if crate::capture::minimized(source.id) {
+                tell(Seen::Minimized);
+            }
+        }
+        // O quadro só é pego quando há quem o desenhe: o de uma tela parada não vem de novo.
+        if !tap.wanted() || !capturer.wait(PREVIEW_GAP) {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        let Some(size) = capturer.source_size() else { continue };
+        match capturer.grab(fit_source(size, PEEK)) {
+            Ok(Grab::New(_)) => {
+                capturer.read(&mut frame)?;
+                if let Some(Frame::Own(old)) = tap.put(Frame::Own(std::mem::take(&mut frame))) {
+                    frame = old;
+                }
+                tell(Seen::Live(size));
+                std::thread::sleep(PREVIEW_GAP);
+            }
+            Ok(Grab::Same | Grab::Nothing) => {}
+            Err(err) if capturer.closed() => return Err(err),
+            Err(err) => {
+                capturer = reopen(source, stop, Instant::now() + REOPEN_FOR).ok_or(err)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// O [`fit`] de um tamanho de fonte que pode vir ímpar ou zerado.
 fn fit_source((w, h): (u32, u32), max: (u32, u32)) -> (u32, u32) {
     fit(w.max(2), h.max(2), max)
@@ -193,7 +332,7 @@ pub struct Share {
     pub preview: Preview,
     /// Muda a cada compartilhamento: a prévia troca junto.
     pub sid: String,
-    /// Com o som da janela.
+    /// Com o som: o da janela ou, na tela inteira, o do computador.
     pub audio: bool,
     /// O que está no ar e como: trocar a qualidade recomeça com a mesma fonte.
     pub source: Source,
@@ -415,15 +554,14 @@ pub struct NexusLink {
 }
 
 /// Começa a capturar `source` em `quality` e a mandar pelo Nexus (`link`, que publica o som também se
-/// `audio`); com `audio` e uma janela, o som dela vai numa faixa à parte (o volume de quem
-/// assiste é separado do da voz).
+/// `audio`). O som da janela, ou o do computador numa tela inteira, vai numa faixa à parte (o volume
+/// de quem assiste é separado do da voz).
 pub async fn start_nexus(
     link: NexusLink,
     source: Source,
     audio: bool,
     quality: Quality,
 ) -> Result<Share, String> {
-    let with_audio = audio && source.window;
     let NexusLink { publish, clock, budget, keyframe } = link;
     let stop = Arc::new(AtomicBool::new(false));
     let preview = Tap::default();
@@ -471,13 +609,18 @@ pub async fn start_nexus(
         quality,
         source_size,
     };
-    if with_audio {
-        match loopback::process_of(share.source.id) {
-            Some(pid) => {
-                let mut sound = nexus_screen::SoundSender::new(projetor);
+    if audio {
+        let sound = if share.source.window {
+            Sound::of_window(share.source.id)
+        } else {
+            Some(Sound::of_computer())
+        };
+        match sound {
+            Some(sound) => {
+                let mut sender = nexus_screen::SoundSender::new(projetor);
                 std::thread::spawn(move || {
-                    if let Err(err) = loopback::capture(pid, &stop, |pcm| sound.push(pcm)) {
-                        log::warn!("tela: o som da janela parou ({err})");
+                    if let Err(err) = loopback::capture(sound, &stop, |pcm| sender.push(pcm)) {
+                        log::warn!("tela: o som parou ({err})");
                     }
                 });
                 share.audio = true;
@@ -503,7 +646,7 @@ fn fit(w: u32, h: u32, max: (u32, u32)) -> (u32, u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{PREVIEW, QUALITIES, Quality, bitrate, fit, fit_source};
+    use super::{PREVIEW, QUALITIES, Quality, Source, bitrate, fit, fit_source};
 
     #[test]
     fn fit_keeps_small_sizes_and_shrinks_big_ones_without_distortion() {
@@ -535,6 +678,45 @@ mod tests {
         assert!(QUALITIES.windows(2).all(|w| w[0].height >= w[1].height));
         let mbps = |q: Quality| bitrate(q.max(), q.fps) / 1_000_000;
         assert_eq!([0, 2, 4, 6].map(|n| mbps(QUALITIES[n])), [24, 14, 9, 5]);
+    }
+
+    #[test]
+    fn a_source_is_listed_by_its_name_and_its_size_or_program() {
+        let window = |title: &str| Source {
+            id: 1,
+            title: title.into(),
+            window: true,
+            primary: false,
+            size: None,
+        };
+        // (título, nome, programa)
+        for (title, name, program) in [
+            ("notas.txt - Bloco de Notas", "notas.txt", Some("Bloco de Notas")),
+            ("a - b — Navegador", "a - b", Some("Navegador")),
+            ("Ilha Perdida", "Ilha Perdida", None),
+            (" - Editor", " - Editor", None),
+        ] {
+            assert_eq!(window(title).label(), (name, program.map(str::to_owned)), "{title}");
+        }
+        let mut screen = Source {
+            title: "Tela 1".into(),
+            window: false,
+            primary: true,
+            size: Some((2560, 1440)),
+            ..window("")
+        };
+        assert_eq!(screen.label(), ("Tela 1", Some("2560 × 1440, principal".into())));
+        screen.primary = false;
+        assert_eq!(screen.label(), ("Tela 1", Some("2560 × 1440".into())));
+    }
+
+    #[test]
+    fn changing_the_source_keeps_a_chosen_quality_but_not_one_the_source_imposed() {
+        let q = |height, fps| Quality { height, fps };
+        assert_eq!(q(1440, 60).raised(Some((2560, 1440))), q(2160, 60));
+        assert_eq!(q(720, 30).raised(Some((800, 600))), q(2160, 30));
+        assert_eq!(q(1080, 60).raised(Some((2560, 1440))), q(1080, 60));
+        assert_eq!(q(1080, 60).raised(None), q(1080, 60));
     }
 
     #[test]
