@@ -346,6 +346,7 @@ fn a_sent_message_goes_from_sending_to_delivered() {
         (last.id.as_str(), last.author.as_str(), last.at_ms),
         ("envio-1", "Eu Mesmo", at(10).timestamp_millis())
     );
+    assert_eq!(last.author_id, Some(uid(ME).to_string()));
     assert!(last.starts_group, "a anterior é da Ana");
 
     let other = state.enqueue(cid(20), "oi".into(), at(11));
@@ -516,6 +517,9 @@ fn messages_show_who_wrote_them_once_per_group() {
             ("Conta apagada", "CA", false, true),
         ]
     );
+    let authors: Vec<_> = chat.messages.iter().map(|m| m.author_id.clone()).collect();
+    let (me, ana) = (Some(uid(ME).to_string()), Some(uid(ANA).to_string()));
+    assert_eq!(authors, [me, ana.clone(), ana, None]);
     assert_eq!(chat.messages[0].id, mid(4).to_string());
     assert_eq!(chat.messages[0].at_ms, at(4).timestamp_millis());
 }
@@ -628,7 +632,7 @@ fn a_timeout_or_a_restriction_closes_the_text_box() {
     assert_eq!(chat(&state, 0).blocked, None, "o castigo é da Ana");
     assert_eq!(state.members[&gid(1)][1].role, Role::Moderator);
     assert_eq!(state.apply(update(ME, Some(at(60))), at(0)), [Effect::Channels(gid(1))]);
-    let silenced = "Você está silenciado neste servidor por enquanto.";
+    let silenced = "Você está silenciado neste grupo por enquanto.";
     assert_eq!(chat(&state, 59).blocked.as_deref(), Some(silenced));
     assert_eq!(chat(&state, 60).blocked, None);
 
@@ -651,7 +655,7 @@ fn members_come_and_go() {
     assert!(state.apply(remove(9), at(0)).is_empty());
     assert_eq!(count(&state), 3);
     assert!(state.members[&gid(1)].iter().all(|m| m.user.id != uid(9)));
-    let notice = Effect::Notice("Você não está mais no servidor Turma 1.".into());
+    let notice = Effect::Notice("Você não está mais no grupo Turma 1.".into());
     assert_eq!(state.apply(remove(ME), at(0)), [notice]);
     assert!(state.guilds.is_empty());
     assert!(state.apply(remove(ME), at(0)).is_empty(), "quem saiu pelo botão não é avisado");
@@ -668,7 +672,7 @@ fn guild_changes_reach_the_list() {
     assert_eq!(effects, [Effect::Members(gid(1)), Effect::Channels(gid(1))]);
     assert!(state.apply(ServerEvent::GuildUpdate(guild(5, ANA)), at(0)).is_empty());
     assert_eq!(state.guilds.len(), 1);
-    let notice = Effect::Notice("O servidor Turma 1 foi excluído pelo dono.".into());
+    let notice = Effect::Notice("O grupo Turma 1 foi excluído pelo dono.".into());
     assert_eq!(state.apply(ServerEvent::GuildDelete { guild_id: gid(1) }, at(0)), [notice]);
     assert!(state.home().unwrap().guilds.is_empty());
 }

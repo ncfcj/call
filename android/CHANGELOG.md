@@ -5,9 +5,13 @@ fica em `gradle.properties` (`callVersao`) e não segue a do Windows. A release
 (`.github/workflows/release-android.yml`) publica a seção da versão, e o app a mostra antes de
 atualizar.
 
-## 0.2.1
+## 0.3.0
 
-- Na chamada de um servidor, uma caneca e "Ausente" mostram quem saiu de perto do computador e volta logo.
+- Visual novo, o mesmo do computador: outras cores, letras mais fáceis de ler e ícones novos.
+- O app fica claro ou escuro, como o seu celular estiver.
+- Servidor agora se chama grupo, e canal de voz se chama sala. As salas aparecem antes dos canais.
+- Cada pessoa tem uma cor, a mesma no celular e no computador.
+- Na chamada de um grupo, uma caneca e "Ausente" mostram quem saiu de perto do computador e volta logo.
 
 ## 0.2.0
 

@@ -130,8 +130,8 @@ janela para transmitir e a correção do volume dos outros apps no Windows.
 
 ## As telas
 
-Visual: Material 3 escuro, com as cores do tema do desktop em um arquivo só, para trocar tudo
-quando a refatoração visual decidir a paleta. Fonte do sistema.
+Visual: Material 3 com as cores, as fontes e os ícones do desktop (desde a 0.3.0), num arquivo só
+(`Theme.kt`). Claro ou escuro, como o celular estiver.
 
 Três abas embaixo e uma tela de chamada por cima de tudo:
 

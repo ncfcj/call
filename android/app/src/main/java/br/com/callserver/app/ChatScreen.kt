@@ -3,6 +3,7 @@ package br.com.callserver.app
 import android.view.KeyCharacterMap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -151,7 +151,7 @@ private fun ChatTitle(chat: Chat) {
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
-        Avatar(person.initials, person.online, 36.dp)
+        Avatar(person.id, person.initials, person.online, 36.dp)
         Column {
             Text(
                 chat.title,
@@ -233,7 +233,7 @@ private fun Messages(store: Store, chat: Chat) {
             SmallFloatingActionButton(
                 { scope.launch { list.scrollToItem(0) } },
                 Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                containerColor = Colors.high,
+                containerColor = Colors.raised,
             ) { Glyph(R.drawable.ic_down, "Ir para a mensagem mais nova") }
         }
     }
@@ -295,7 +295,7 @@ private fun MessageRow(
     }
     Column(
         Modifier.fillMaxWidth()
-            .background(if (selected) Colors.high else Color.Transparent)
+            .background(if (selected) Colors.raised else Color.Transparent)
             // O toque e o toque longo mostram as mesmas ações, logo abaixo da mensagem.
             .combinedClickable(
                 onClickLabel = "ver as ações",
@@ -311,7 +311,7 @@ private fun MessageRow(
             },
             Arrangement.spacedBy(12.dp),
         ) {
-            if (header) Avatar(message.initials) else Spacer(Modifier.width(40.dp))
+            if (header) Avatar(message.authorId, message.initials) else Spacer(Modifier.width(40.dp))
             Column(Modifier.weight(1f)) {
                 if (header) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -339,7 +339,7 @@ private fun MessageRow(
                     Text(
                         message.text,
                         color = when {
-                            message.delivery == Delivery.FAILED -> Colors.dangerText
+                            message.delivery == Delivery.FAILED -> Colors.danger
                             quiet -> Colors.muted
                             else -> Colors.text
                         },
@@ -349,7 +349,7 @@ private fun MessageRow(
         }
         if (message.delivery == Delivery.FAILED) {
             Actions {
-                Text("Não enviada", color = Colors.dangerText)
+                Text("Não enviada", color = Colors.danger)
                 TextButton({ store.app.discard(message.id) }) { Text("Apagar") }
                 TextButton({ store.app.resend(message.id) }) { Text("Tentar de novo") }
             }
@@ -389,7 +389,7 @@ private fun Composer(store: Store, chat: Chat) {
             store.notice(refused.text().replaceFirstChar(Char::uppercase))
         }
     }
-    Surface(color = Colors.bar) {
+    Surface(color = Colors.panel) {
         Row(
             Modifier.fillMaxWidth().padding(8.dp),
             Arrangement.spacedBy(4.dp),
@@ -401,7 +401,7 @@ private fun Composer(store: Store, chat: Chat) {
                     if (it.text != value.text) store.app.draft(chat.channel, it.text)
                     value = it
                 },
-                Modifier.weight(1f).onPreviewKeyEvent {
+                Modifier.weight(1f).border(1.dp, Colors.fieldBorder, CORNER).onPreviewKeyEvent {
                     // Só num teclado de verdade (DeX, Bluetooth): no da tela, Enter quebra linha.
                     val typed = it.nativeKeyEvent.deviceId > KeyCharacterMap.VIRTUAL_KEYBOARD &&
                         it.key == Key.Enter && !it.isShiftPressed
@@ -410,12 +410,12 @@ private fun Composer(store: Store, chat: Chat) {
                 },
                 placeholder = { Text("Mensagem") },
                 maxLines = 5,
-                shape = RoundedCornerShape(24.dp),
+                shape = CORNER,
                 keyboardOptions =
                     KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Colors.high,
-                    unfocusedContainerColor = Colors.high,
+                    focusedContainerColor = Colors.raised,
+                    unfocusedContainerColor = Colors.raised,
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
                 ),
@@ -425,7 +425,7 @@ private fun Composer(store: Store, chat: Chat) {
                 "Enviar",
                 Modifier.padding(bottom = 4.dp),
                 enabled = value.text.isNotBlank(),
-                tint = Colors.primaryText,
+                tint = Colors.accentText,
                 onClick = ::send,
             )
         }

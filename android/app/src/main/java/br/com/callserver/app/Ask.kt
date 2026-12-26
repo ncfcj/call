@@ -41,9 +41,9 @@ fun AddFriendScreen(store: Store, nav: Nav) = AskScreen(
 
 @Composable
 fun JoinScreen(store: Store, nav: Nav) = AskScreen(
-    "Entrar em um servidor",
+    "Entrar em um grupo",
     "Código do convite",
-    "Quem está no servidor gera o código no app do PC.",
+    "Quem está no grupo gera o código no app do PC.",
     "Entrar",
     nav,
 ) {

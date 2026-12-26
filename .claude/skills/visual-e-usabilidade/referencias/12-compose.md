@@ -58,8 +58,8 @@ Defina **todos** os papéis usados. Um teste pode comparar o esquema com `darkCo
 igual ao padrão.
 
 **`primary` serve de fundo e de texto** no Material: o botão cheio usa como fundo, o `TextButton` usa como letra.
-Numa paleta em que `destaque` e `destaque_texto` diferem, ou o claro vai em `primary` (como o Call faz com o
-roxo claro) ou o botão de texto recebe cor própria.
+Numa paleta em que `destaque` e `destaque_texto` diferem, ou o de texto vai em `primary` (como o Call faz com
+o `accentText`) ou o botão de texto recebe cor própria.
 
 **Cor dinâmica** (a paleta tirada do papel de parede, Android 12+): agrada quem gosta, e apaga a identidade. Se
 houver, opcional e desligada. As cores de estado não podem mudar com ela.

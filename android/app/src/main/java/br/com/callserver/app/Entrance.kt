@@ -89,10 +89,16 @@ fun EntranceScreen(store: Store) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.widthIn(max = 420.dp), Arrangement.spacedBy(12.dp)) {
+            Text("Call", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Call",
+                "A sala está aberta.",
                 Modifier.padding(top = 24.dp).semantics { heading() },
                 style = MaterialTheme.typography.displaySmall,
+            )
+            Text(
+                "Voz, tela e conversa com a sua turma, sem precisar ligar para ninguém.",
+                Modifier.padding(bottom = 12.dp),
+                color = Colors.muted,
             )
             PrimaryTabRow(if (register) 1 else 0, containerColor = Colors.background) {
                 for ((label, value) in listOf("Entrar" to false, "Criar conta" to true)) {

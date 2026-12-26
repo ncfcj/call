@@ -62,7 +62,7 @@ private fun Bar(
     text: String,
     modifier: Modifier = Modifier,
     action: @Composable () -> Unit = {},
-) = Surface(color = Colors.high) {
+) = Surface(color = Colors.raised) {
     Row(
         modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp),
         Arrangement.spacedBy(8.dp),

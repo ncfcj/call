@@ -110,7 +110,7 @@ private fun ConversationLine(conversation: Conversation, times: Times, onOpen: (
             conversation.previewMine -> "Você: ${conversation.preview}"
             else -> conversation.preview
         },
-        leading = { Avatar(person.initials, person.online) },
+        leading = { Avatar(person.id, person.initials, person.online) },
         strong = unread,
         onClickLabel = "abrir a conversa",
         onClick = onOpen,

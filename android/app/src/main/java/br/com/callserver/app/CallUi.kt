@@ -43,7 +43,7 @@ import uniffi.call_mobile.Stage
 
 enum class Tab(val label: String, val icon: Int) {
     Conversations("Conversas", R.drawable.ic_chat),
-    Guilds("Servidores", R.drawable.ic_guilds),
+    Guilds("Grupos", R.drawable.ic_guilds),
     You("Você", R.drawable.ic_person),
 }
 
@@ -221,7 +221,7 @@ fun TabBar(store: Store, nav: Nav, home: Home) = Column {
 }
 
 @Composable
-private fun Tabs(nav: Nav, home: Home) = NavigationBar(containerColor = Colors.bar) {
+private fun Tabs(nav: Nav, home: Home) = NavigationBar(containerColor = Colors.panel) {
     for (tab in Tab.entries) {
         NavigationBarItem(
             nav.tab == tab,
@@ -233,16 +233,19 @@ private fun Tabs(nav: Nav, home: Home) = NavigationBar(containerColor = Colors.b
                             Modifier.semantics {
                                 contentDescription = "${home.pending} para ver"
                             },
-                            Colors.dangerFill,
-                            Colors.onFill,
+                            Colors.accent,
+                            Colors.onAccent,
                         ) { Text(if (home.pending > 99u) "99+" else "${home.pending}") }
 
                         tab == Tab.Guilds && home.guilds.any { it.unread } -> Badge(
                             Modifier.semantics { contentDescription = "mensagens novas" },
-                            Colors.onFill,
+                            Colors.accent,
                         )
                     }
-                }) { Glyph(tab.icon, null) }
+                }) {
+                    val tint = if (nav.tab == tab) Colors.accentText else Colors.muted
+                    Glyph(tab.icon, null, tint)
+                }
             },
             label = {
                 // Com a letra grande do sistema, cresce só até caber.

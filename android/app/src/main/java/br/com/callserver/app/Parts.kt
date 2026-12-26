@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -83,19 +84,24 @@ fun GlyphButton(
     Glyph(icon, label, if (enabled) tint else Colors.muted.copy(alpha = 0.5f))
 }
 
-/** O botão de cor cheia: o do tema tem o roxo claro, que é para texto. */
+/** O botão de cor cheia: a ação principal da tela, ou a que não se desfaz. */
 @Composable
 fun FillButton(
     label: String,
     modifier: Modifier = Modifier,
-    color: Color = Colors.primary,
+    danger: Boolean = false,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) = Button(
     onClick,
     modifier.heightIn(min = 48.dp),
     enabled,
-    colors = ButtonDefaults.buttonColors(color, Colors.onFill),
+    CORNER,
+    if (danger) {
+        ButtonDefaults.buttonColors(Colors.dangerFill, Colors.onDanger)
+    } else {
+        ButtonDefaults.buttonColors(Colors.accent, Colors.onAccent)
+    },
 ) { Text(label) }
 
 /** A moldura das telas: barra em cima, e o conteúdo longe do recorte, das barras e do teclado. */
@@ -118,7 +124,7 @@ fun Screen(
             windowInsets = WindowInsets.safeDrawing.only(
                 WindowInsetsSides.Horizontal + WindowInsetsSides.Top,
             ),
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = Colors.bar),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Colors.panel),
         )
     },
     bottomBar = bottomBar,
@@ -134,29 +140,34 @@ fun Title(text: String) = Text(
     overflow = TextOverflow.Ellipsis,
 )
 
-/** As iniciais num círculo, com o ponto de quem está online. Quem lê a tela ouve o nome ao lado. */
+/**
+ * As iniciais num quadrado arredondado, com o ponto de quem está online. `id` dá a cor da pessoa;
+ * sem ele (um grupo, uma conta apagada), a cor é neutra. Quem lê a tela ouve o nome ao lado.
+ */
 @Composable
-fun Avatar(initials: String, online: Boolean? = null, size: Dp = 40.dp) =
+fun Avatar(id: String?, initials: String, online: Boolean = false, size: Dp = 40.dp) =
     Box(Modifier.clearAndSetSemantics {}) {
+        val fill = if (id == null) Colors.raised else Colors.person(id)
         Box(
-            Modifier.size(size).clip(CircleShape).background(Colors.divider),
+            Modifier.size(size)
+                .background(fill, if (size > 50.dp) BIG_CORNER else CORNER),
             contentAlignment = Alignment.Center,
         ) {
-            // Em pixels do tamanho do círculo: com a letra grande do sistema, elas não cabem.
+            // Do tamanho do quadrado: com a letra grande do sistema, elas não cabem.
             val letter = with(LocalDensity.current) { (size * 0.38f).toSp() }
             Text(
                 initials,
-                color = Colors.text,
+                color = if (id == null) Colors.text else Color.White,
                 fontSize = letter,
                 lineHeight = letter,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
         }
-        if (online == true) {
+        if (online) {
             Box(
                 Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(14.dp)
-                    .clip(CircleShape).background(Colors.online)
+                    .clip(CircleShape).background(Colors.speaking)
                     .border(2.dp, Colors.background, CircleShape),
             )
         }
@@ -192,7 +203,7 @@ fun Line(
             Text(
                 title,
                 color = Colors.text,
-                fontWeight = if (strong) FontWeight.Bold else FontWeight.Normal,
+                fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -220,7 +231,7 @@ fun PersonLine(
 ) = Line(
     person.name,
     subtitle = listOfNotNull("@${person.username}", detail).joinToString(" · "),
-    leading = { Avatar(person.initials, person.online) },
+    leading = { Avatar(person.id, person.initials, person.online) },
     modifier = Modifier.semantics {
         contentDescription = person.name + if (person.online) ", online" else ""
     },
@@ -241,8 +252,8 @@ fun Section(title: String, count: Int? = null) = Text(
 fun CountBadge(count: UInt) {
     if (count == 0u) return
     Box(
-        Modifier.sizeIn(minWidth = 22.dp, minHeight = 22.dp).clip(CircleShape)
-            .background(Colors.dangerFill)
+        Modifier.sizeIn(minWidth = 22.dp, minHeight = 22.dp)
+            .background(Colors.accent, RoundedCornerShape(6.dp))
             .padding(horizontal = 6.dp)
             .clearAndSetSemantics {
                 contentDescription = if (count == 1u) "1 não lida" else "$count não lidas"
@@ -251,10 +262,10 @@ fun CountBadge(count: UInt) {
     ) {
         Text(
             if (count > 99u) "99+" else "$count",
-            color = Colors.onFill,
+            color = Colors.onAccent,
             fontSize = 12.sp,
             lineHeight = 16.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -283,7 +294,7 @@ fun ConnectionBar(connection: Connection, onRetry: () -> Unit) {
         Connection.Connecting -> "Conectando…"
         is Connection.Waiting -> "Sem conexão. Tentando…"
     }
-    Surface(color = Colors.high) {
+    Surface(color = Colors.raised) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp)
                 .semantics { liveRegion = LiveRegionMode.Polite },
@@ -334,7 +345,7 @@ fun Confirm(
     title = { Text(title) },
     text = { Text(text) },
     confirmButton = {
-        FillButton(action, color = Colors.dangerFill) {
+        FillButton(action, danger = true) {
             onDismiss()
             onConfirm()
         }
