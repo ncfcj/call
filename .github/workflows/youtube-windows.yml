@@ -1,7 +1,7 @@
 # O player do YouTube de verdade, no WebView2 de um Windows. Só quando ele muda, para não gastar um
-# Windows em todo PR. Não bloqueia: o ci-ok não depende dele. O YouTube
-# não toca nas máquinas do GitHub ("confirme que você não é um robô"): aqui se confere que o player
-# abre e aceita o app. Tocar mesmo, só num PC.
+# Windows em todo PR. Não bloqueia: o ci-ok não depende dele. O YouTube não
+# toca nas máquinas do GitHub ("confirme que você não é um robô"): aqui se confere que o player abre e
+# aceita o app. Tocar mesmo, só num PC.
 name: YouTube no Windows
 
 on:
