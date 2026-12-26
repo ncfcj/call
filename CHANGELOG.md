@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.32.0
+
+- Volto logo: na chamada de um servidor, o botão da caneca fecha o seu microfone e mostra a todos que você está ausente, e há quanto tempo. Clique de novo, ou ligue o microfone, para voltar.
+- Se você esquecer do botão, depois de 10 minutos sem mexer no computador nem falar você aparece como ausente sozinho, e volta ao mexer em algo. Dá para desligar em Configurações > Notificações.
+
 ## 0.31.0
 
 - Quadro de áudios: na chamada de um servidor, o botão da nota musical abre sons curtos que tocam para todo mundo do canal, e aparece quem tocou.

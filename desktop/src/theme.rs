@@ -21,6 +21,8 @@ pub const ONLINE: Color = color!(0x23a55a);
 pub const CALL: Color = color!(0x57d68d);
 /// O vermelho de texto e ícone (avisos, desligar). Com texto branco por cima, use `DANGER_FILL`.
 pub const DANGER: Color = color!(0xf23f43);
+/// O ícone e o texto de quem está ausente.
+pub const AWAY: Color = color!(0xf0b232);
 /// O fundo dos botões e selos vermelhos com texto branco: 4,5:1 ou mais com o branco.
 pub const DANGER_FILL: Color = color!(0xd22d39);
 const DANGER_FILL_HOVER: Color = color!(0xb8262f);
@@ -88,7 +90,7 @@ pub fn theme() -> Theme {
             text: TEXT,
             primary: color!(0x5865f2),
             success: ONLINE,
-            warning: color!(0xf0b232),
+            warning: AWAY,
             danger: DANGER,
         },
     )
@@ -147,7 +149,7 @@ mod tests {
             ("painel de voz", PANEL_VOICE),
             ("seu painel", PANEL_USER),
         ];
-        for (color_name, color) in [("texto", TEXT), ("atenuado", MUTED)] {
+        for (color_name, color) in [("texto", TEXT), ("atenuado", MUTED), ("ausente", AWAY)] {
             for (surface_name, surface) in surfaces {
                 let ratio = contrast(color, surface);
                 assert!(ratio >= TEXT_MIN, "{color_name} sobre {surface_name}: {ratio:.2}:1");

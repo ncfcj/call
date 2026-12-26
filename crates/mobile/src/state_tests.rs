@@ -52,6 +52,7 @@ fn sits(user: u128, channel: Option<u128>) -> VoiceState {
         join_sound: None,
         leave_sound: None,
         call_ms: None,
+        away_ms: None,
     }
 }
 

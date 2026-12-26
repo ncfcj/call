@@ -36,6 +36,8 @@ const HEARTBEAT_INTERVAL_MS: u64 = 30_000;
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
 /// Sem nenhuma mensagem do client nesse prazo, a conexão é considerada morta.
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(60);
+/// O maior tempo de ausência aceito de um client: mais que isso só pode ser inventado.
+const MAX_AWAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// `POST /ws/ticket`
 pub async fn ticket(
@@ -208,12 +210,23 @@ async fn handle(state: &AppState, conn: ConnId, user: UserId, text: &str) -> Opt
                 state.hub.publish(guild_id, &typing, Some(conn));
                 Ok(None)
             }
-            ClientEvent::VoiceStateUpdate { channel_id, muted, deafened, screen, camera } => {
+            ClientEvent::VoiceStateUpdate {
+                channel_id,
+                muted,
+                deafened,
+                screen,
+                camera,
+                away_ms,
+            } => {
                 let voice = &state.voice_states;
                 if !voice.speaks_for(user, conn, channel_id.is_some()) {
                     return Ok(None);
                 }
-                let flags = VoiceFlags { muted, deafened, screen, camera };
+                let away = away_ms.map(|ms| {
+                    let now = std::time::Instant::now();
+                    now.checked_sub(Duration::from_millis(ms).min(MAX_AWAY)).unwrap_or(now)
+                });
+                let flags = VoiceFlags { muted, deafened, screen, camera, away };
                 let mut events: Vec<_> = voice.set_flags(user, flags).into_iter().collect();
                 match channel_id {
                     Some(channel_id) => {

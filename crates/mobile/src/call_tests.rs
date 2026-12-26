@@ -40,6 +40,7 @@ fn tell(channel: Option<u128>, muted: bool, deafened: bool) -> Effect {
         deafened,
         screen: false,
         camera: false,
+        away_ms: None,
     })
 }
 
@@ -416,6 +417,7 @@ fn the_people_come_with_who_speaks_and_who_is_muted() {
         join_sound: None,
         leave_sound: None,
         call_ms: Some(60_000),
+        away_ms: (n == ANA).then_some(0),
     };
     s.apply(ServerEvent::VoiceStateUpdate(state(ANA, false, true)), at(0));
     // A sala mostra as pessoas antes de a voz abrir, e fora de ordem.
@@ -426,12 +428,12 @@ fn the_people_come_with_who_speaks_and_who_is_muted() {
     let people: Vec<_> = shown
         .people
         .iter()
-        .map(|p| (p.name.as_str(), p.me, p.speaking, p.muted, p.deafened))
+        .map(|p| (p.name.as_str(), p.me, p.speaking, p.muted, p.deafened, p.away))
         .collect();
     let expected = [
-        ("Eu Mesmo", true, true, false, false),
-        ("Ana", false, false, true, true),
-        ("bia", false, true, false, false),
+        ("Eu Mesmo", true, true, false, false, false),
+        ("Ana", false, false, true, true, true),
+        ("bia", false, true, false, false, false),
     ];
     assert_eq!(people, expected);
     assert_eq!(shown.since_ms, Some(at(-60).timestamp_millis()), "a chamada já andava");
@@ -518,6 +520,7 @@ fn the_time_of_a_call_you_are_not_in_is_kept() {
         join_sound: None,
         leave_sound: None,
         call_ms,
+        away_ms: None,
     };
     s.apply(ServerEvent::VoiceStateUpdate(state(ANA, Some(cid(ROOM)), Some(60_000))), at(0));
     s.apply(ServerEvent::VoiceStateUpdate(state(BIA, None, None)), at(1));

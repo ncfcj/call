@@ -47,13 +47,17 @@ WebSocket do chat (`SUBSCRIBED` traz todos, e cada mudança vem como `VOICE_STAT
 - **Conferência a cada 30 s:** o server pergunta ao Nexus quem está em cada sala
   (`POST /call` com `{"pedido": "presenca"}`, assinado) e corrige a lista com um aviso que se
   perdeu (o server reiniciou, a rede piscou).
-- **O app** avisa pelo WebSocket o mute, o deaf, a tela e a câmera, e o canal em que está, só
+- **O app** avisa pelo WebSocket o mute, o deaf, a ausência, a tela e a câmera, e o canal em que está, só
   depois de conectado. Esse aviso repõe o mapa quando o servidor reinicia.
 - **Tempo da chamada:** cada estado leva `call_ms`, há quanto tempo a chamada do canal está em
   andamento, do primeiro que entrou ao último que saiu. É uma duração, para o relógio do PC não
   importar. Vazio por menos de 20 s, o canal continua a mesma chamada. Se o servidor reinicia, ele
   recomeça do zero, mas quem já estava na chamada mantém o seu contador. A chamada privada conta no
   próprio app, desde o `CALL_ACCEPTED`.
+- **Ausente:** `away_ms`, há quanto tempo a pessoa está ausente, nos dois sentidos: o app conta, e o
+  server soma o tempo que passa até alguém perguntar. Assim o contador sobrevive a um server que
+  reinicia. O botão fecha o microfone, e o app manda também `muted`, para os apps antigos; a marca
+  automática (`desktop/src/away.rs`: 10 minutos sem mouse, teclado e voz) só avisa.
 - **Sala cheia:** com 10 pessoas na sala, o `nexus-token` responde 409.
 - **Limite:** o mapa só funciona com uma instância do servidor.
 
