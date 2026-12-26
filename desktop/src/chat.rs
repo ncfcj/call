@@ -4138,24 +4138,29 @@ impl Chat {
         container(side).style(|_| panel(theme::SURFACE_CARD)).into()
     }
 
+    /// Quem está na sua chamada está mudo? E sem som? Na privada (sem `guild`), o servidor não
+    /// conta o "sem som" do outro.
+    fn quiet(&self, guild: Option<GuildId>, p: &voice::Participant) -> (bool, bool) {
+        if p.local {
+            return (!self.mic_live(), self.controls.deafened);
+        }
+        let state = guild.and_then(|guild| {
+            let user = p.identity.parse().ok().map(UserId)?;
+            self.voice_states.get(&guild)?.get(&user)
+        });
+        let (muted, deafened) = state.map_or((false, false), |s| (s.muted, s.deafened));
+        (muted || !p.mic, deafened)
+    }
+
     /// Quem está num canal de voz: na chamada, a sala (com quem está falando); fora
     /// dela, o que o servidor sabe.
     fn voice_rows(&self, guild: GuildId, channel: ChannelId) -> Vec<VoiceRow> {
-        let flags = |user: &str| {
-            let user = user.parse().ok().map(UserId)?;
-            self.voice_states.get(&guild)?.get(&user).map(|s| (s.muted, s.deafened))
-        };
         if let Some(call) = self.call.as_ref().filter(|c| c.channel == channel) {
             return call
                 .participants
                 .iter()
                 .map(|p| {
-                    let (muted, deafened) = if p.local {
-                        (!self.mic_live(), self.controls.deafened)
-                    } else {
-                        let (m, d) = flags(&p.identity).unwrap_or((false, false));
-                        (m || !p.mic, d)
-                    };
+                    let (muted, deafened) = self.quiet(call.guild, p);
                     VoiceRow {
                         name: p.name.clone(),
                         speaking: call.speaking.contains(&p.identity),
@@ -4400,11 +4405,18 @@ impl Chat {
         let (cols, tile_w, tile_h) = tile_size(height, width, seats.len());
         let tile = |seat: Seat| -> Element<'a, Msg> {
             let lit = voice.is_some_and(|c| c.speaking.contains(&seat.identity));
-            let sharing = voice
-                .and_then(|c| c.participants.iter().find(|p| p.identity == seat.identity))
-                .is_some_and(|p| p.screen);
+            let person = voice.and_then(|c| {
+                let p = c.participants.iter().find(|p| p.identity == seat.identity)?;
+                Some((c.guild, p))
+            });
+            let sharing = person.is_some_and(|(_, p)| p.screen);
             let label = text(seat.name.clone()).size(13);
             let label = if seat.here { label } else { label.color(theme::MUTED) };
+            let quiet = person.and_then(|(guild, p)| {
+                let (muted, deafened) = self.quiet(guild, p);
+                quiet_icon(muted, deafened)
+            });
+            let label = row![].push(quiet).push(label).spacing(6).align_y(iced::Alignment::Center);
             let badge =
                 sharing.then(|| live((!seat.me).then(|| Msg::Watch(Some(seat.identity.clone())))));
             // A sua tela no ar aparece no seu bloco, como prévia; senão, a câmera da pessoa.
@@ -4453,8 +4465,7 @@ impl Chat {
                 }
             });
             // Botão direito no bloco de outra pessoa na sala: o volume dela (e assistir).
-            let in_room =
-                voice.is_some_and(|c| c.participants.iter().any(|p| p.identity == seat.identity));
+            let in_room = person.is_some();
             // Clicar na câmera de alguém a amplia.
             let camera =
                 self.camera_frames.get(&seat.identity).is_some_and(|f| f.shown().is_some());
@@ -6037,19 +6048,20 @@ fn friend_row<'a>(r: &'a Relationship, actions: impl Into<Element<'a, Msg>>) -> 
 /// mostra `full` na dica do mouse.
 fn one_line<'a>(
     shown: String,
-    full: &'a str,
+    full: impl text::IntoFragment<'a>,
     size: f32,
     font: Font,
     color: Option<iced::Color>,
 ) -> Element<'a, Msg> {
     let height = (size * 1.3).ceil();
+    let full = full.into_fragment();
     responsive(move |room| {
         let (label, cut) = ellipsize(&shown, room.width, |s| text_width(s, size, font));
         let mut label = text(label).size(size).font(font).wrapping(text::Wrapping::None);
         if let Some(color) = color {
             label = label.color(color);
         }
-        if cut { tip(label, full, tooltip::Position::Bottom) } else { label.into() }
+        if cut { tip(label, full.clone(), tooltip::Position::Bottom) } else { label.into() }
     })
     .height(height)
     .into()
@@ -6702,7 +6714,7 @@ fn bar_tip<'a>(content: impl Into<Element<'a, Msg>>, label: &'a str) -> Element<
 /// A dica do mouse: pequena, num fundo próprio com borda, a uns pixels do botão.
 fn tip<'a>(
     content: impl Into<Element<'a, Msg>>,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     position: tooltip::Position,
 ) -> Element<'a, Msg> {
     let label = text(label).size(13).font(bold()).color(iced::Color::WHITE);
@@ -6734,8 +6746,19 @@ fn labeled<'a>(
     .into()
 }
 
+/// O ícone de quem está sem som ou mudo, com a palavra na dica. Sem som já fecha o microfone:
+/// aparece só ele.
+fn quiet_icon<'a>(muted: bool, deafened: bool) -> Option<Element<'a, Msg>> {
+    let (glyph, label) = match (muted, deafened) {
+        (_, true) => (HEADSET_OFF, "Sem som"),
+        (true, false) => (MIC_OFF, "Mudo"),
+        (false, false) => return None,
+    };
+    Some(tip(icon(glyph, 14.0, Some(theme::MUTED)), label, tooltip::Position::Top))
+}
+
 /// Uma pessoa no canal de voz: a bolinha no lugar da foto, com o
-/// anel verde enquanto fala, e o nome, em cinza quando mudo ou sem som.
+/// anel verde enquanto fala, e o nome, em cinza e com o ícone quando mudo ou sem som.
 fn voice_member<'a>(row: &VoiceRow) -> Element<'a, Msg> {
     let speaking = row.speaking;
     let dot = container(space()).width(18).height(18).style(move |_| container::Style {
@@ -6747,21 +6770,10 @@ fn voice_member<'a>(row: &VoiceRow) -> Element<'a, Msg> {
         },
         ..container::Style::default()
     });
-    let quiet = row.muted || row.deafened;
-    let mut line =
-        row![dot, text(row.name.clone()).size(14).color_maybe(quiet.then_some(theme::MUTED))]
-            .spacing(7)
-            .align_y(iced::Alignment::Center);
-    let flag = if row.deafened {
-        Some("sem som")
-    } else if row.muted {
-        Some("mudo")
-    } else {
-        None
-    };
-    if let Some(flag) = flag {
-        line = line.push(text(flag).size(12).color(theme::MUTED));
-    }
+    let quiet = quiet_icon(row.muted, row.deafened);
+    let color = quiet.is_some().then_some(theme::MUTED);
+    let name = one_line(row.name.clone(), row.name.clone(), 14.0, Font::DEFAULT, color);
+    let mut line = row![dot, name].push(quiet).spacing(7).align_y(iced::Alignment::Center);
     if row.camera {
         line = line.push(tip(
             icon(CAMERA, 14.0, Some(theme::MUTED)),
