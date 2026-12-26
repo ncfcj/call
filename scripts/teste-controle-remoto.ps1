@@ -16,11 +16,20 @@ function Confirm-Step([string]$Pergunta) {
     Test-Step $Pergunta ($resposta.Trim() -eq "s")
 }
 
-Write-Host "1. Só a tela inteira pode ser controlada." -ForegroundColor Cyan
-Write-Host "   Entrem os dois no mesmo canal de voz. No host, compartilhe uma JANELA. No convidado, assista."
-Confirm-Step "no convidado, o botão do ponteiro está desligado e a dica diz que precisa ser a tela inteira"
+Write-Host "1. Só uma janela." -ForegroundColor Cyan
+Write-Host "   Entrem os dois no mesmo canal de voz. No host, abra o Bloco de Notas e uma pasta por cima dele, e transmita só o BLOCO DE NOTAS. No convidado, assista e peça o controle."
+Confirm-Step "a pergunta no host fala da janela, e não do computador, e a faixa diz 'está controlando a sua janela'"
+Write-Host "   No convidado, clique no texto e digite. Abra o menu Arquivo e escolha Abrir."
+Confirm-Step "o Bloco de Notas veio para a frente da pasta, o texto saiu nele, e o clique acertou o lugar"
+Confirm-Step "o menu e o diálogo de abrir apareceram na imagem do convidado (só no Windows 11 24H2 ou mais novo)"
+Write-Host "   No convidado, aperte a tecla Windows, Alt+Tab e Ctrl+Shift+Esc. Depois, arraste o Bloco de Notas pelo título."
+Confirm-Step "os atalhos não fizeram nada em nenhum dos dois, e a janela andou junto do ponteiro"
+Write-Host "   No host, clique na pasta e, sem mexer no mouse, espere o convidado digitar."
+Confirm-Step "nada foi digitado na pasta"
+Write-Host "   No host, minimize o Bloco de Notas. No convidado, clique na imagem duas vezes."
+Confirm-Step "ele voltou, e o segundo clique funcionou"
 Write-Host "   No host, troque para a TELA INTEIRA. No convidado, assista de novo, se parou."
-Confirm-Step "o botão do ponteiro ligou, com a dica 'Pedir controle'"
+Confirm-Step "o controle acabou com a troca, e dá para pedir de novo"
 
 Write-Host ""
 Write-Host "2. Recusar e deixar vencer." -ForegroundColor Cyan

@@ -546,9 +546,9 @@ pub struct Strip {
 }
 
 impl Strip {
-    /// Abre a faixa no alto do monitor do `target`, com o botão e o atalho que chamam `cut`. Quando o
-    /// convidado esbarra numa janela de administrador, ela oferece `release`, se houver. Só
-    /// devolve `Ok` com o corte funcionando.
+    /// Abre a faixa no alto do monitor do `target`, com o botão e o atalho que chamam `cut`.
+    /// Quando o convidado esbarra numa janela de administrador, ela oferece `release`, se houver.
+    /// Só devolve `Ok` com o corte funcionando.
     pub fn open(
         label: String,
         target: Target,
@@ -1363,8 +1363,7 @@ mod tests {
         assert_eq!(pc.under(middle), Under::Blocked, "coberta por outra");
         assert_eq!(pc.focus(), Focus::Blocked, "outra em foco");
         pc.uncover(middle);
-        settle();
-        assert_eq!(pc.under(middle), Under::Other, "veio para a frente");
+        assert_eq!(pc.under(middle), Under::Other, "veio para a frente, já para este clique");
         click(&mut pc, Botao::Esquerdo, middle);
         assert_eq!(unsafe { GetForegroundWindow() }, shared.0, "o clique a ativa");
         assert_eq!(pc.focus(), Focus::Shared);
@@ -1401,12 +1400,13 @@ mod tests {
         assert!((38..=42).contains(&by.0) && (28..=32).contains(&by.1), "andou {by:?}");
         assert_eq!((moved.width, moved.height), (area.width, area.height));
 
-        // Minimizada, o clique a traz de volta.
+        // Minimizada, um clique a traz de volta, e o seguinte vale.
         let _ = unsafe { ShowWindowAsync(shared.0, SW_MINIMIZE) };
         settle();
         assert_eq!(pc.under(middle), Under::Blocked);
         pc.uncover(middle);
         settle();
+        pc.uncover(middle);
         assert_eq!(pc.under(middle), Under::Other);
 
         // Fechada, não sobra nada para controlar.
