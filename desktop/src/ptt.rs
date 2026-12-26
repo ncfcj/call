@@ -1,7 +1,7 @@
 //! Push-to-Talk: uma tecla global, que vale com o Call em segundo plano, e abre o microfone só
 //! enquanto está apertada.
 
-use std::time::Duration;
+use std::{sync::Mutex, time::Duration};
 
 use global_hotkey::{
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
@@ -9,9 +9,45 @@ use global_hotkey::{
 };
 use iced::{Subscription, futures::SinkExt, keyboard};
 
+/// As teclas registradas agora, no código do Windows (virtual-key).
+static HOTKEYS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// A tecla é um atalho global do Call: vale aqui mesmo controlando outro computador.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_hotkey(vk: u32) -> bool {
+    HOTKEYS.lock().is_ok_and(|keys| keys.contains(&vk))
+}
+
+/// As teclas que ninguém registrou como atalho. A `global-hotkey` não diz em que código do
+/// Windows transformou a tecla: é a que deixa de estar livre depois do registro.
+#[cfg(windows)]
+#[allow(unsafe_code, reason = "só o Win32 sabe quais atalhos estão livres")]
+fn free_keys() -> Vec<u32> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+    };
+    // Um número que nenhum outro atalho desta thread usa.
+    const PROBE: i32 = 0x3FFF;
+    let free = |vk: &u32| unsafe {
+        let free = RegisterHotKey(None, PROBE, MOD_NOREPEAT, *vk).is_ok();
+        if free {
+            let _ = UnregisterHotKey(None, PROBE);
+        }
+        free
+    };
+    (1..255).filter(free).collect()
+}
+
+#[cfg(not(windows))]
+fn free_keys() -> Vec<u32> {
+    Vec::new()
+}
+
 pub struct Ptt {
     manager: GlobalHotKeyManager,
     hotkey: HotKey,
+    /// A tecla no código do Windows, em [`HOTKEYS`].
+    vk: Option<u32>,
     /// O nome da tecla, como "F8" ou "KeyV".
     pub label: String,
     pub held: bool,
@@ -22,10 +58,16 @@ impl Ptt {
     pub fn new(code: Code) -> Result<Self, String> {
         let manager = GlobalHotKeyManager::new().map_err(|err| err.to_string())?;
         let hotkey = HotKey::new(None, code);
+        let before = free_keys();
         manager
             .register(hotkey)
             .map_err(|_| format!("a tecla {code} já é usada por outro programa"))?;
-        Ok(Self { manager, hotkey, label: code.to_string(), held: false })
+        let after = free_keys();
+        let vk = before.into_iter().find(|vk| !after.contains(vk));
+        if let (Some(vk), Ok(mut keys)) = (vk, HOTKEYS.lock()) {
+            keys.push(vk);
+        }
+        Ok(Self { manager, hotkey, vk, label: code.to_string(), held: false })
     }
 
     /// O id que volta em [`events`].
@@ -37,6 +79,9 @@ impl Ptt {
 impl Drop for Ptt {
     fn drop(&mut self) {
         let _ = self.manager.unregister(self.hotkey);
+        if let Ok(mut keys) = HOTKEYS.lock() {
+            keys.retain(|vk| Some(*vk) != self.vk);
+        }
     }
 }
 

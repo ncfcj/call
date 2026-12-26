@@ -125,7 +125,7 @@ services:
   # O painel da voz (LEIA.md, seção 7.5): o Prometheus guarda as métricas do Nexus, e o Grafana as
   # mostra. Sobem com o Nexus. O Prometheus não sai da rede do compose; o Grafana fica na porta 3001
   # de todas as interfaces, para outro PC da rede de casa. Os firewalls do Windows e do Hyper-V
-  # barram tudo que chega até você liberar a porta só para 192.168.15.0/24: nunca no túnel nem no
+  # barram tudo que chega até você liberar a porta só para a rede de casa: nunca no túnel nem no
   # roteador.
   prometheus:
     image: prom/prometheus:v3.16.0
