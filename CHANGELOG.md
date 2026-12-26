@@ -8,6 +8,7 @@ existir.
 ## 0.33.0
 
 - Controle remoto de uma janela só: dá para pedir e oferecer o controle também quando a pessoa transmite só uma janela. O mouse e o teclado valem nela e no que ela abre, e não chegam aos outros programas.
+- Atualizar quando quiser: em Configurações > Sobre, um botão procura a versão nova, baixa, instala e abre o Call de novo. Durante uma chamada, ele só baixa, e o Call não reinicia.
 - Ao escolher o que transmitir, a maior qualidade continua já marcada, e agora mostra a resolução de verdade (1440p, 4K) no lugar de "Máxima".
 
 ## 0.32.1

@@ -120,7 +120,8 @@ a release falham sem ela (`scripts\notas-da-versao.ps1`; teste em
 `scripts\teste-notas-da-versao.ps1`). O app instalado confere a release mais nova ao
 abrir e a cada 6 h. Na abertura, fora de uma chamada, atualiza sozinho numa tela com as
 novidades; depois, mostra um aviso
-com o botão de atualizar. Atualizar baixa o instalador, confere a assinatura com a chave pública
+com o botão de atualizar. O botão de Configurações > Sobre procura na hora, baixa, instala e
+reinicia (nunca durante uma chamada). Atualizar baixa o instalador, confere a assinatura com a chave pública
 de `desktop/src/update.rs` e o roda.
 
 ## App Android
