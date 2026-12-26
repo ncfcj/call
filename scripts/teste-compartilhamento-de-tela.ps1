@@ -83,6 +83,15 @@ Confirm-Step "o som do vídeo sumiu na $bia e a voz da $ana continua (fale algo 
 Write-Host "   Volte a transmissão para 100% e feche o menu."
 
 Write-Host ""
+Write-Host "4b. A tela inteira com som." -ForegroundColor Cyan
+Write-Host "   As duas janelas são programas diferentes para o Windows: aqui, o que a $bia toca entra no som da tela."
+Write-Host "   Deixe as duas mudas. Na $ana, monitor vermelho, 'Mudar o que transmite', aba 'Telas'."
+Confirm-Step "a caixa agora diz 'Compartilhar também o som do computador'"
+Write-Host "   Marque a caixa, escolha a Tela 1 e toque um vídeo no navegador."
+Confirm-Step "na $bia, chegam a tela inteira e o som do vídeo"
+Write-Host "   Fora deste teste, com dois PCs e fone: quem assiste fala e confere que não ouve a própria voz de volta."
+
+Write-Host ""
 Write-Host "5. A tela cheia." -ForegroundColor Cyan
 Write-Host "   Na $bia, clique em 'Tela cheia' e não mexa o mouse."
 Confirm-Step "os controles (mudo, som, monitor, parar de assistir, sair da tela cheia, telefone) aparecem embaixo e somem em uns 3 segundos"
