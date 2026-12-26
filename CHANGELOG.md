@@ -7,9 +7,11 @@ existir.
 
 ## 0.32.1
 
+- Controle remoto: o que você digita depois de clicar na imagem sai no computador controlado, com acentos e atalhos. O Push-to-Talk continua valendo no seu.
 - Convidar ficou mais fácil de achar: além da página da sala, há um + ao lado do nome do grupo e o botão no topo dos canais de texto e no menu do botão direito do grupo, para o dono e os moderadores.
 - Música na sala: o botão Música, na barra da chamada, abre um player que toca para todos na sala. Dá para montar a fila, pausar, pular, voltar, embaralhar, repetir e arrastar a barra até o ponto que quiser. Todos na sala controlam.
 - As músicas vêm dos arquivos que vocês adicionam ao grupo (mp3, wav, ogg, opus ou flac, de até 10 minutos). O volume da música é só seu.
+- Transmitir a tela inteira agora pode levar o som do computador: marque a caixa na aba Telas, e quem assiste ouve o jogo, o vídeo ou a música. O som da própria chamada fica de fora, para ninguém ouvir a própria voz de volta.
 
 ## 0.32.0
 

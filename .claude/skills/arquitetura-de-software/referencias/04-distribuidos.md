@@ -54,7 +54,7 @@ Pergunte por operação, não por sistema:
 | Operação | Se estiver isolado | Por quê |
 |---|---|---|
 | Login, permissão, expulsar | Recusar | Aceitar errado é falha de segurança |
-| Mandar mensagem | Guardar no cliente e tentar depois | Repetir é seguro com id do cliente (o Call ainda não tem: [cap. 8](08-escalar-o-call.md), ponto 9) |
+| Mandar mensagem | Guardar no cliente e tentar depois | Repetir é seguro com id do cliente (o Call ainda não tem: [cap. 8](08-escalar-o-call.md), ponto 5) |
 | Presença, "digitando" | Mostrar o último estado, ou nada | Errar não custa quase nada |
 | Continuar uma chamada em andamento | Continuar | O plano de dados não depende do de controle |
 

@@ -9,6 +9,9 @@ Regras para o guia todo:
   direito no Iniciar → "Terminal (Admin)"). **Ubuntu** quer dizer o terminal do Ubuntu do WSL.
 - **Senhas, chaves e tokens nunca vão para o git, para o chat nem para arquivos fora do lugar
   indicado.** Guarde cada um num gerenciador de senhas assim que for criado.
+- **`IP-DO-PC` e `REDE-DE-CASA`** nos comandos são para trocar antes de rodar: o IP do PC servidor na
+  rede de casa (ex.: `192.168.0.10`) e a faixa dela (ex.: `192.168.0.0/24`). O `ipconfig` mostra os
+  dois. O repositório é público: não escreva os valores de verdade aqui.
 - **Não instale o Docker Desktop** neste PC: ele só sobe depois do login. Se já estiver instalado,
   desinstale antes, ou desligue a integração dele com o WSL.
 - **Nunca rode `wsl --unregister`** na distro do Call: o banco mora no disco virtual dela.
@@ -355,7 +358,7 @@ Para desligar: `sudo systemctl disable --now call-deploy.timer`.
 
 Um painel web com os contêineres, os logs e o uso de CPU e memória, aberto só na rede de casa.
 Com o socket do Docker, quem entra no Portainer manda no PC: senha forte, a porta só para
-192.168.15.0/24 e **nunca** no túnel nem no roteador.
+a rede de casa e **nunca** no túnel nem no roteador.
 
 1. Ligar (no Ubuntu):
 
@@ -371,11 +374,11 @@ Com o socket do Docker, quem entra no Portainer manda no PC: senha forte, a port
    precisa das duas regras:
 
    ```powershell
-   New-NetFirewallRule -DisplayName "Call Portainer" -Direction Inbound -Protocol TCP -LocalPort 9443 -RemoteAddress 192.168.15.0/24 -Action Allow
-   New-NetFirewallHyperVRule -Name CallPortainer -DisplayName "Call Portainer" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 9443 -RemoteAddresses 192.168.15.0/24 -Action Allow
+   New-NetFirewallRule -DisplayName "Call Portainer" -Direction Inbound -Protocol TCP -LocalPort 9443 -RemoteAddress REDE-DE-CASA -Action Allow
+   New-NetFirewallHyperVRule -Name CallPortainer -DisplayName "Call Portainer" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 9443 -RemoteAddresses REDE-DE-CASA -Action Allow
    ```
 
-4. Do outro PC: `https://192.168.15.10:9443`. Daqui mesmo o IP da rede pode não responder: teste
+4. Do outro PC: `https://IP-DO-PC:9443`. Daqui mesmo o IP da rede pode não responder: teste
    de outra máquina.
 
 Desligar: `rm ~/call-env/portainer.ligado && docker rm -f call-portainer-1` (os dados ficam no
@@ -385,7 +388,7 @@ volume `call_portainer`).
 
 O console do Portainer só entra nos contêineres. Para rodar comandos no Ubuntu do servidor (o
 `atualizar.sh`, o `nexus.sh`, um `cat ~/call-env/...`) de outro PC, use SSH. Quem entra por ele
-manda no PC, igual ao Portainer: **só chave, nunca senha**, a porta só para 192.168.15.0/24 e
+manda no PC, igual ao Portainer: **só chave, nunca senha**, a porta só para a rede de casa e
 **nunca** no túnel nem no roteador. A porta é a **2222**: com o WSL espelhado, a 22 brigaria com um
 SSH do próprio Windows.
 
@@ -396,7 +399,7 @@ SSH do próprio Windows.
    PowerShell.
 
    ```powershell
-   ssh-keygen -t ed25519 -C "Nilton-Desktop"
+   ssh-keygen -t ed25519 -C "NOME-DO-PC"
    Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub | Set-Clipboard
    ```
 
@@ -409,7 +412,7 @@ SSH do próprio Windows.
    ```bash
    sudo apt install -y openssh-server
    mkdir -p ~/.ssh && chmod 700 ~/.ssh
-   echo 'ssh-ed25519 AAAA... Nilton-Desktop' >> ~/.ssh/authorized_keys   # a linha inteira do .pub
+   echo 'ssh-ed25519 AAAA... NOME-DO-PC' >> ~/.ssh/authorized_keys   # a linha inteira do .pub
    chmod 600 ~/.ssh/authorized_keys
    cat ~/.ssh/authorized_keys       # só as linhas ssh-ed25519, nada perdido
    sudo tee /etc/ssh/sshd_config.d/10-call.conf >/dev/null <<EOF
@@ -430,8 +433,8 @@ SSH do próprio Windows.
    WSL espelhado, precisa das duas regras:
 
    ```powershell
-   New-NetFirewallRule -DisplayName "Call SSH" -Direction Inbound -Protocol TCP -LocalPort 2222 -RemoteAddress 192.168.15.0/24 -Action Allow
-   New-NetFirewallHyperVRule -Name CallSSH -DisplayName "Call SSH" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 2222 -RemoteAddresses 192.168.15.0/24 -Action Allow
+   New-NetFirewallRule -DisplayName "Call SSH" -Direction Inbound -Protocol TCP -LocalPort 2222 -RemoteAddress REDE-DE-CASA -Action Allow
+   New-NetFirewallHyperVRule -Name CallSSH -DisplayName "Call SSH" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 2222 -RemoteAddresses REDE-DE-CASA -Action Allow
    ```
 
 4. **No outro PC**, dê um apelido ao servidor: o PowerShell abaixo cria o `%UserProfile%\.ssh\config`.
@@ -440,7 +443,7 @@ SSH do próprio Windows.
    ```powershell
    @"
    Host servidor
-       HostName 192.168.15.10
+       HostName IP-DO-PC
        Port 2222
        User USUARIO
    "@ | Set-Content -Encoding ascii $env:USERPROFILE\.ssh\config
@@ -676,10 +679,10 @@ A voz (o Nexus, seção 7) roda no próprio PC. O túnel do Cloudflare só leva 
 WebSocket); a mídia vai direto ao PC, em UDP, então esta parte depende da rede de casa e expõe o IP
 de casa a quem entra na voz.
 
-1. **IP público de verdade.** No roteador (`192.168.15.1`), veja o IP da WAN/Internet. Ele precisa
+1. **IP público de verdade.** No roteador, veja o IP da WAN/Internet. Ele precisa
    ser igual ao que `https://1.1.1.1/cdn-cgi/trace` mostra em `ip=`. Se começar com `100.64` a
    `100.127`, ou for diferente, é CGNAT: peça IP público à operadora.
-2. **IP fixo do PC na rede de casa:** reserve no DHCP do roteador o IP do PC (`192.168.15.10`),
+2. **IP fixo do PC na rede de casa:** reserve no DHCP do roteador o IP do PC (`IP-DO-PC`),
    para o encaminhamento não se perder.
 3. **Encaminhar no roteador** para o IP do PC só a **7892/UDP** (seção 7.1).
 4. **O WSL na rede do Windows.** No modo padrão, o Windows não repassa UDP para dentro do WSL. No
@@ -726,7 +729,7 @@ O Nexus (`ncfcj/nexus`) é o servidor de mídia do Call: a voz, a tela e a câme
    Faça com o mesmo usuário do WSL que roda o `call-deploy` (o da seção 3.8): o login fica no
    `~/.docker/config.json` dele, e o deploy automático usa esse login para baixar as imagens novas.
 
-2. **A porta da mídia.** Encaminhe no roteador **7892/UDP** para o IP do PC (`192.168.15.10`), e
+2. **A porta da mídia.** Encaminhe no roteador **7892/UDP** para o IP do PC (`IP-DO-PC`), e
    libere nos dois firewalls (seção 6, item 4), no **PowerShell (Admin)**:
 
    ```powershell
@@ -765,7 +768,7 @@ Ele gera o segredo na primeira vez (`~/call-env/nexus.env`), põe `NEXUS_URL` e 
 sobem o Nexus junto (o `comum.sh` liga o perfil quando o `nexus.env` existe).
 
 - Além do IP público, o Nexus anuncia o IP do PC na rede de casa e o do próprio contêiner
-  (`CALL_NEXUS_IPS_LOCAIS`, calculado pelo `comum.sh`). O roteador da Vivo não devolve para dentro
+  (`CALL_NEXUS_IPS_LOCAIS`, calculado pelo `comum.sh`). Muitos roteadores não devolvem para dentro
   o que vai ao IP público, então quem está em casa (e os bots do teste) entra por eles.
 - O IP público vem do STUN ao subir e de novo a cada 10 segundos: se o IP de casa mudar, quem entra
   depois já recebe o novo, sem reiniciar.
@@ -821,13 +824,13 @@ repassados e pedidos de quadro-chave, e tokens recusados. Atualiza a cada 10 s e
   JSON e suba de novo.
 - Os logs dos contêineres ficam em outro painel do mesmo Grafana (7.7).
 
-**De outro PC da casa:** `http://192.168.15.10:3001`. Antes, no **PowerShell (Admin)**, libere a
+**De outro PC da casa:** `http://IP-DO-PC:3001`. Antes, no **PowerShell (Admin)**, libere a
 3001 só para a rede de casa, nos dois firewalls (o do WSL espelhado bloqueia tudo que chega). Nunca
 encaminhe a 3001 no roteador nem a ponha no túnel: o painel não tem login.
 
 ```powershell
-New-NetFirewallRule -DisplayName "Call Grafana" -Direction Inbound -Protocol TCP -LocalPort 3001 -RemoteAddress 192.168.15.0/24 -Action Allow
-New-NetFirewallHyperVRule -Name CallGrafana -DisplayName "Call Grafana" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 3001 -RemoteAddresses 192.168.15.0/24 -Action Allow
+New-NetFirewallRule -DisplayName "Call Grafana" -Direction Inbound -Protocol TCP -LocalPort 3001 -RemoteAddress REDE-DE-CASA -Action Allow
+New-NetFirewallHyperVRule -Name CallGrafana -DisplayName "Call Grafana" -Direction Inbound -VMCreatorId '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -Protocol TCP -LocalPorts 3001 -RemoteAddresses REDE-DE-CASA -Action Allow
 ```
 
 Teste do outro PC: neste aqui, o IP da rede não alcança o WSL (só o `localhost`).
@@ -857,7 +860,7 @@ janela, sem a prévia). O codificador vai pela placa de vídeo quando ela tem um
 ### 7.7 Os logs (Loki)
 
 No mesmo Grafana: **`http://localhost:3001/d/call-logs`** (de outro PC da casa,
-`http://192.168.15.10:3001/d/call-logs`). O painel **Call — logs** mostra os logs de todos os
+`http://IP-DO-PC:3001/d/call-logs`). O painel **Call — logs** mostra os logs de todos os
 contêineres do compose, com filtro por serviço (`server`, `nexus`, `db`, `cloudflared`...), por
 nível e por texto.
 
@@ -883,7 +886,7 @@ cd ~/call/deploy/wsl && . ./comum.sh && docker compose up -d --force-recreate pr
 últimas 100 linhas do Nexus na última hora:
 
 ```bash
-curl -sG http://192.168.15.10:3001/api/datasources/proxy/uid/loki/loki/api/v1/query_range \
+curl -sG http://IP-DO-PC:3001/api/datasources/proxy/uid/loki/loki/api/v1/query_range \
     --data-urlencode 'query={servico="nexus"}' --data-urlencode since=1h --data-urlencode limit=100
 ```
 

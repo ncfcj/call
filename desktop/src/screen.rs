@@ -1,8 +1,8 @@
 //! Compartilhamento de tela (`.scratch/compartilhamento-de-tela`). A captura é a do Windows
 //! Graphics Capture ([`crate::capture`]), numa thread que acorda quando a tela muda, com o quadro já
 //! reduzido na GPU para o tamanho de envio, e o entrega ao [`crate::nexus_screen`], que o
-//! codifica em H.264 na mesma thread (sem fila no meio) e manda pelo Nexus. O som de uma janela
-//! vem do `loopback`. Quem assiste recebe sempre o que o host envia e desenha os quadros com o
+//! codifica em H.264 na mesma thread (sem fila no meio) e manda pelo Nexus. O som, da janela ou do
+//! computador, vem do `loopback`. Quem assiste recebe sempre o que o host envia e desenha os quadros com o
 //! `video`.
 
 use std::{
@@ -22,7 +22,8 @@ use crate::{
     capture::{Capturer, Grab},
     i420::I420,
     latency::Shots,
-    loopback, nexus_screen,
+    loopback::{self, Sound},
+    nexus_screen,
     pace::Pace,
     turn::Turn,
     video::{Frame, Tap},
@@ -193,7 +194,7 @@ pub struct Share {
     pub preview: Preview,
     /// Muda a cada compartilhamento: a prévia troca junto.
     pub sid: String,
-    /// Com o som da janela.
+    /// Com o som: o da janela ou, na tela inteira, o do computador.
     pub audio: bool,
     /// O que está no ar e como: trocar a qualidade recomeça com a mesma fonte.
     pub source: Source,
@@ -415,15 +416,14 @@ pub struct NexusLink {
 }
 
 /// Começa a capturar `source` em `quality` e a mandar pelo Nexus (`link`, que publica o som também se
-/// `audio`); com `audio` e uma janela, o som dela vai numa faixa à parte (o volume de quem
-/// assiste é separado do da voz).
+/// `audio`). O som da janela, ou o do computador numa tela inteira, vai numa faixa à parte (o volume
+/// de quem assiste é separado do da voz).
 pub async fn start_nexus(
     link: NexusLink,
     source: Source,
     audio: bool,
     quality: Quality,
 ) -> Result<Share, String> {
-    let with_audio = audio && source.window;
     let NexusLink { publish, clock, budget, keyframe } = link;
     let stop = Arc::new(AtomicBool::new(false));
     let preview = Tap::default();
@@ -471,13 +471,18 @@ pub async fn start_nexus(
         quality,
         source_size,
     };
-    if with_audio {
-        match loopback::process_of(share.source.id) {
-            Some(pid) => {
-                let mut sound = nexus_screen::SoundSender::new(projetor);
+    if audio {
+        let sound = if share.source.window {
+            Sound::of_window(share.source.id)
+        } else {
+            Some(Sound::of_computer())
+        };
+        match sound {
+            Some(sound) => {
+                let mut sender = nexus_screen::SoundSender::new(projetor);
                 std::thread::spawn(move || {
-                    if let Err(err) = loopback::capture(pid, &stop, |pcm| sound.push(pcm)) {
-                        log::warn!("tela: o som da janela parou ({err})");
+                    if let Err(err) = loopback::capture(sound, &stop, |pcm| sender.push(pcm)) {
+                        log::warn!("tela: o som parou ({err})");
                     }
                 });
                 share.audio = true;

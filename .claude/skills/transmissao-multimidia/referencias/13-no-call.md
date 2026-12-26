@@ -17,7 +17,7 @@ A rede está no capítulo 14 da `fundamentos-de-rede`; medições de atraso e o 
 | Tela | captura por evento, NV12 na GPU, H.264 da placa, OpenH264 como volta | `capture.rs`, `screen.rs` |
 | Taxa da tela | teto de 10 Mbps em 1080p60 e 25 em 4K60; desce com a banda | `screen.rs`, `bitrate` |
 | Espectador lento | perde quadros, só ele | novidades da 0.28.0 |
-| Som da tela | do processo da janela, Opus estéreo a 128 kbps | `loopback.rs`, `nexus_screen.rs` |
+| Som da tela | do processo da janela ou, na tela inteira, do PC menos o Call; Opus estéreo a 128 kbps | `loopback.rs`, `nexus_screen.rs` |
 | Quem assiste | decodifica e mostra só o quadro mais novo | `nexus_screen.rs` |
 | Atraso | medido por etapa, com mediana e p95 no log | `latency.rs` |
 | Controle remoto | permissão a cada vez, faixa e atalho de corte independentes da janela do app | `desktop/src/remote.rs` |

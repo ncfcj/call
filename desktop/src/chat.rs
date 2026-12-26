@@ -323,7 +323,7 @@ pub enum Msg {
     ShareThumb(u64, iced::widget::image::Handle),
     /// A aba do diálogo: janelas (`true`) ou telas.
     ShareTab(bool),
-    /// Compartilhar também o som da janela.
+    /// Compartilhar também o som: o da janela ou, na tela inteira, o do computador.
     ShareAudio(bool),
     /// Compartilha esta tela ou janela.
     Share(screen::Source),
@@ -2625,9 +2625,7 @@ impl Chat {
     ) -> Task<Msg> {
         let Some(call) = self.call.as_ref() else { return Task::none() };
         let session = call.session;
-        let Some(link) =
-            call.nexus_room().and_then(|room| room.screen_link(audio && source.window))
-        else {
+        let Some(link) = call.nexus_room().and_then(|room| room.screen_link(audio)) else {
             return Task::none();
         };
         Task::perform(screen::start_nexus(link, source, audio, quality), move |res| {
@@ -5122,7 +5120,7 @@ const TIMEOUTS: [(&str, TimeoutDuration); 4] = [
 ];
 
 /// O diálogo de compartilhar: as abas Telas e Janelas, cada fonte com a miniatura do que vai
-/// aparecer, e, nas janelas, a opção de levar o som junto. Clicar numa já compartilha.
+/// aparecer, e a opção de levar o som junto. Clicar numa já compartilha.
 fn share_dialog<'a>(picker: &'a SharePicker) -> Element<'a, Msg> {
     const COLS: usize = 3;
     let tab = |label, windows: bool| {
@@ -5175,29 +5173,28 @@ fn share_dialog<'a>(picker: &'a SharePicker) -> Element<'a, Msg> {
         }
         scroll(grid).into()
     };
-    let mut bottom = row![
+    // Na tela inteira vai o som de todos os programas, menos o do Call.
+    let sound = if picker.windows {
+        "Compartilhar também o som da janela"
+    } else {
+        "Compartilhar também o som do computador"
+    };
+    let bottom = row![
         text("Qualidade").size(13),
         pick_list(screen::QUALITIES, Some(picker.quality), Msg::ShareQuality)
             .text_size(13)
             .padding([6, 10])
             .style(dropdown)
             .menu_style(dropdown_menu),
-    ]
-    .spacing(12)
-    .align_y(iced::Alignment::Center);
-    if picker.windows {
-        bottom = bottom.push(
-            checkbox(picker.audio)
-                .label("Compartilhar também o som da janela")
-                .on_toggle(Msg::ShareAudio),
-        );
-    }
-    bottom = bottom.push(space().width(Length::Fill)).push(
+        checkbox(picker.audio).label(sound).on_toggle(Msg::ShareAudio),
+        space().width(Length::Fill),
         button("Cancelar")
             .padding([8, 14])
             .on_press(Msg::SharePicker(false))
             .style(theme::secondary_button),
-    );
+    ]
+    .spacing(12)
+    .align_y(iced::Alignment::Center);
     dialog_card(
         720,
         600,
