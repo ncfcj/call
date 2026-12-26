@@ -5,7 +5,7 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
-## 0.32.2
+## 0.33.0
 
 - Ao escolher o que transmitir, a maior qualidade continua já marcada, e agora mostra a resolução de verdade (1440p, 4K) no lugar de "Máxima".
 
