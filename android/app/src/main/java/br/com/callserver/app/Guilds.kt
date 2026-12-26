@@ -31,7 +31,7 @@ import uniffi.call_mobile.VoiceChannel
 @Composable
 fun GuildsScreen(store: Store, nav: Nav, home: Home) {
     Screen(
-        { Title("Servidores") },
+        { Title("Grupos") },
         actions = { GlyphButton(R.drawable.ic_add, "Entrar com um convite") { nav.join() } },
         bottomBar = { TabBar(store, nav, home) },
     ) { padding ->
@@ -41,7 +41,7 @@ fun GuildsScreen(store: Store, nav: Nav, home: Home) {
                 if (home.guilds.isEmpty()) {
                     item {
                         Empty(
-                            "Nenhum servidor ainda",
+                            "Nenhum grupo ainda",
                             "Peça um código de convite a quem já está em um.",
                         ) { FillButton("Entrar com um convite") { nav.join() } }
                     }
@@ -49,9 +49,9 @@ fun GuildsScreen(store: Store, nav: Nav, home: Home) {
                 items(home.guilds, { it.id }) { guild ->
                     Line(
                         guild.name,
-                        leading = { Avatar(guild.initials) },
+                        leading = { Avatar(null, guild.initials) },
                         strong = guild.unread,
-                        onClickLabel = "abrir os canais",
+                        onClickLabel = "abrir o grupo",
                         onClick = { nav.guild(guild.id) },
                     ) { if (guild.unread) NewDot() }
                 }
@@ -62,11 +62,11 @@ fun GuildsScreen(store: Store, nav: Nav, home: Home) {
 
 @Composable
 private fun NewDot() = Box(
-    Modifier.size(10.dp).background(Colors.onFill, CircleShape)
+    Modifier.size(10.dp).background(Colors.accent, CircleShape)
         .semantics { contentDescription = "mensagens novas" },
 )
 
-/** Os canais de um servidor. */
+/** As salas e os canais de um grupo. */
 @Composable
 fun GuildScreen(
     store: Store,
@@ -75,13 +75,13 @@ fun GuildScreen(
     home: Home,
     onVoice: (channel: String) -> Unit,
 ) {
-    // Os canais de voz mostram quem está neles pelo nome.
+    // As salas mostram quem está nelas pelo nome.
     LaunchedEffect(id) { store.app.visitGuild(id) }
     val snapshot by store.watch(id) { guild(id) }
     var leaving by remember { mutableStateOf(false) }
     val guild = snapshot
     if (guild == null) {
-        Gone("Este servidor não está mais na sua lista.", nav)
+        Gone("Este grupo não está mais na sua lista.", nav)
         return
     }
     Screen(
@@ -90,7 +90,7 @@ fun GuildScreen(
         actions = {
             GlyphButton(R.drawable.ic_people, "Membros") { nav.members(id) }
             if (!guild.mine) {
-                MoreMenu("Mais ações do servidor", "Sair do servidor" to { leaving = true })
+                MoreMenu("Mais ações do grupo", "Sair do grupo" to { leaving = true })
             }
         },
     ) { padding ->
@@ -101,10 +101,10 @@ fun GuildScreen(
                 return@Column
             }
             LazyColumn(Modifier.fillMaxSize()) {
-                if (guild.text.isNotEmpty()) item { Section("Canais de texto") }
-                items(guild.text, { it.id }) { TextLine(it) { nav.chat(it.id) } }
-                if (guild.voice.isNotEmpty()) item { Section("Canais de voz") }
+                if (guild.voice.isNotEmpty()) item { Section("Salas") }
                 items(guild.voice, { it.id }) { VoiceLine(it) { onVoice(it.id) } }
+                if (guild.text.isNotEmpty()) item { Section("Canais") }
+                items(guild.text, { it.id }) { TextLine(it) { nav.chat(it.id) } }
             }
         }
     }
@@ -112,7 +112,7 @@ fun GuildScreen(
         Confirm(
             "Sair de ${guild.name}?",
             "Para voltar, você vai precisar de um convite novo.",
-            "Sair do servidor",
+            "Sair do grupo",
             { leaving = false },
         ) {
             store.act {
@@ -126,7 +126,7 @@ fun GuildScreen(
 @Composable
 private fun TextLine(channel: TextChannel, onOpen: () -> Unit) = Line(
     channel.name,
-    leading = { Text("#", color = Colors.muted) },
+    leading = { Glyph(R.drawable.ic_hash, null, Colors.muted) },
     strong = channel.unread,
     onClickLabel = "abrir o canal",
     onClick = onOpen,
@@ -138,11 +138,11 @@ private fun VoiceLine(channel: VoiceChannel, onClick: () -> Unit) = Line(
     subtitle = channel.people.joinToString(", ").ifEmpty { null },
     leading = {
         Glyph(
-            R.drawable.ic_voice, "canal de voz",
-            if (channel.people.isEmpty()) Colors.muted else Colors.call,
+            R.drawable.ic_room, "sala",
+            if (channel.people.isEmpty()) Colors.muted else Colors.speaking,
         )
     },
-    onClickLabel = "entrar na chamada",
+    onClickLabel = "entrar na sala",
     onClick = onClick,
 )
 
@@ -152,7 +152,7 @@ fun MembersScreen(store: Store, nav: Nav, id: String) {
     val snapshot by store.watch(id) { guild(id) }
     val guild = snapshot
     if (guild == null) {
-        Gone("Este servidor não está mais na sua lista.", nav)
+        Gone("Este grupo não está mais na sua lista.", nav)
         return
     }
     val (online, offline) = guild.members.partition { it.person.online }

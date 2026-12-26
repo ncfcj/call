@@ -260,21 +260,21 @@ class ScreensTest {
     @Test
     fun `um convite leva direto aos canais, e o voltar vai para a lista`() {
         start()
-        tap("Servidores")
+        tap("Grupos")
         tapIcon("Entrar com um convite")
         field("Código do convite").performTextInput(" abc ")
         tap("Entrar")
         assertTrue("convite abc" in app.did)
-        ui.onNodeWithText("Canais de voz").assertIsDisplayed()
+        ui.onNodeWithText("Salas").assertIsDisplayed()
         back()
         ui.onNodeWithText("Turma").assertIsDisplayed()
-        ui.onAllNodesWithText("Canais de voz").assertCountEquals(0)
+        ui.onAllNodesWithText("Salas").assertCountEquals(0)
     }
 
     @Test
-    fun `um servidor abre os canais, os membros e a saida`() {
+    fun `um grupo abre as salas, os canais, os membros e a saida`() {
         start()
-        tap("Servidores")
+        tap("Grupos")
         tap("Turma")
         ui.onNodeWithText("Ana, Bruno").assertIsDisplayed()
         tapIcon("Membros")
@@ -284,18 +284,18 @@ class ScreensTest {
         ui.waitForIdle()
         assertEquals("pedir rui", app.did.last())
         back()
-        tapIcon("Mais ações do servidor")
-        tap("Sair do servidor")
-        tap("Sair do servidor")
+        tapIcon("Mais ações do grupo")
+        tap("Sair do grupo")
+        tap("Sair do grupo")
         ui.waitForIdle()
         assertEquals("sair de g", app.did.last())
         ui.onNodeWithContentDescription("Entrar com um convite").assertIsDisplayed()
     }
 
     @Test
-    fun `um servidor que sumiu avisa em vez de travar`() {
+    fun `um grupo que sumiu avisa em vez de travar`() {
         start()
-        tap("Servidores")
+        tap("Grupos")
         tap("Turma")
         change { guildNow = null }
         ui.waitUntil(5_000) {

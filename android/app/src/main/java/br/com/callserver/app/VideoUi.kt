@@ -121,7 +121,9 @@ fun VideoBox(
             else -> null
         }
         if (text != null) {
-            Text(text, Modifier.padding(16.dp), Colors.muted, textAlign = TextAlign.Center)
+            OnVideo {
+                Text(text, Modifier.padding(16.dp), Colors.muted, textAlign = TextAlign.Center)
+            }
         }
     }
 }
@@ -247,17 +249,19 @@ fun FullVideo(store: Store, shown: Shown, title: String, floating: Boolean, onCl
         val place = if (floating) Modifier else Modifier.floatsFrom(store)
         VideoBox(store, shown, place.fillMaxSize(), zoom) { picture = it }
         if (controls && !floating) {
-            Row(
-                Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.6f))
-                    .windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(
-                            WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+            OnVideo {
+                Row(
+                    Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.6f))
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                            ),
                         ),
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                GlyphButton(R.drawable.ic_back, "Sair da tela cheia", onClick = onClose)
-                Title(title)
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    GlyphButton(R.drawable.ic_back, "Sair da tela cheia", onClick = onClose)
+                    Title(title)
+                }
             }
         }
     }

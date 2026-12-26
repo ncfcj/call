@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -135,7 +136,7 @@ fun CallScreen(store: Store, line: PhoneLine, nav: Nav) {
                     Modifier.weight(1f).fillMaxWidth(),
                     Arrangement.Center,
                     Alignment.CenterHorizontally,
-                ) { call.person?.let { Avatar(it.initials, size = 112.dp) } }
+                ) { call.person?.let { Avatar(it.id, it.initials, size = 112.dp) } }
             } else {
                 CallPeople(store, call, stage?.shown, videos, Modifier.weight(1f)) { adjusting = it }
             }
@@ -236,10 +237,10 @@ private fun CallPeople(
         items(screens, { "tela/${it.id}" }, { GridItemSpan(maxLineSpan) }) { person ->
             Line(
                 "${person.name} está mostrando a tela",
-                leading = { Glyph(R.drawable.ic_screen, null, Colors.call) },
+                leading = { Glyph(R.drawable.ic_screen, null, Colors.speaking) },
                 onClickLabel = "assistir",
                 onClick = { videos.open(Shown(person.id, VideoKind.SCREEN), false) },
-            ) { Text("Assistir", color = Colors.primaryText) }
+            ) { Text("Assistir", color = Colors.accentText) }
         }
         items(cameras, { "camera/${it.id}" }) { person ->
             if (person.me) {
@@ -281,7 +282,11 @@ private fun CameraTile(store: Store, person: CallPerson, videos: Videos, onVolum
         ) { videos.open(shown, true) }
             .semantics { contentDescription = "Câmera de ${person.name}, ${person.state()}".tidy() },
     ) {
-        if (videos.allowed) VideoBox(store, shown, Modifier.fillMaxSize()) else Avatar(person.initials)
+        if (videos.allowed) {
+            VideoBox(store, shown, Modifier.fillMaxSize())
+        } else {
+            Avatar(person.id, person.initials)
+        }
     }
 }
 
@@ -292,25 +297,27 @@ private fun CameraFrame(
     modifier: Modifier,
     picture: @Composable BoxScope.() -> Unit,
 ) {
-    val ring = if (person.speaking) Colors.call else Color.Transparent
+    val ring = if (person.speaking) Colors.speaking else Color.Transparent
     Box(
         Modifier.padding(4.dp).border(3.dp, ring).padding(3.dp).fillMaxWidth()
             .aspectRatio(16f / 9f).background(Color.Black).then(modifier),
         Alignment.Center,
     ) {
-        picture()
-        Row(
-            Modifier.align(Alignment.BottomStart).background(Color.Black.copy(alpha = 0.6f))
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-            Arrangement.spacedBy(4.dp),
-            Alignment.CenterVertically,
-        ) {
-            Text(
-                if (person.me) "Você" else person.name,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelMedium,
-            )
-            StateGlyph(person)
+        OnVideo {
+            picture()
+            Row(
+                Modifier.align(Alignment.BottomStart).background(Color.Black.copy(alpha = 0.6f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                Arrangement.spacedBy(4.dp),
+                Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (person.me) "Você" else person.name,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                StateGlyph(person)
+            }
         }
     }
 }
@@ -363,8 +370,10 @@ private fun CallPersonLine(person: CallPerson, onVolume: () -> Unit) {
         ).joinToString(" · ").ifEmpty { null },
         leading = {
             // O anel verde de quem fala é o sinal mais importante daqui.
-            val ring = if (person.speaking) Colors.call else Color.Transparent
-            Box(Modifier.border(3.dp, ring, CircleShape).padding(5.dp)) { Avatar(person.initials) }
+            val ring = if (person.speaking) Colors.speaking else Color.Transparent
+            Box(Modifier.border(3.dp, ring, RoundedCornerShape(13.dp)).padding(5.dp)) {
+                Avatar(person.id, person.initials)
+            }
         },
         onClickLabel = "ajustar o volume",
         onClick = onVolume.takeUnless { person.me },
@@ -385,8 +394,9 @@ private fun String.tidy() = trimEnd(',', ' ')
 private fun StateGlyph(person: CallPerson) = when {
     // Diz mais que o mudo, que vem junto.
     person.away -> Glyph(R.drawable.ic_away, null, Colors.warning)
-    person.deafened -> Glyph(R.drawable.ic_speaker_off, null, Colors.dangerText)
-    person.muted -> Glyph(R.drawable.ic_mic_off, null, Colors.dangerText)
+    person.deafened -> Glyph(R.drawable.ic_speaker_off, null, Colors.danger)
+    person.muted -> Glyph(R.drawable.ic_mic_off, null, Colors.danger)
+    person.speaking -> Glyph(R.drawable.ic_wave, null, Colors.speaking)
     else -> {}
 }
 
@@ -401,7 +411,7 @@ private fun CallControls(store: Store, line: PhoneLine, call: Call) = Row(
         "Microfone",
         each,
         if (call.muted) "Ligar o microfone" else "Desligar o microfone",
-        off = call.muted,
+        if (call.muted) Tone.Off else Tone.Neutral,
         onClick = store.app::toggleMute,
     )
     RoundButton(
@@ -409,12 +419,12 @@ private fun CallControls(store: Store, line: PhoneLine, call: Call) = Row(
         "Ouvir",
         each,
         if (call.deafened) "Voltar a ouvir" else "Parar de ouvir",
-        off = call.deafened,
+        if (call.deafened) Tone.Off else Tone.Neutral,
         onClick = store.app::toggleDeaf,
     )
     OutletButton(line, each)
     RoundButton(
-        R.drawable.ic_hangup, "Sair", each, "Sair da chamada", color = Colors.dangerFill,
+        R.drawable.ic_hangup, "Sair", each, "Sair da chamada", Tone.Danger,
         onClick = store.app::hangUp,
     )
 }
@@ -434,7 +444,7 @@ private fun CameraButton(store: Store, call: Call, modifier: Modifier) {
     RoundButton(
         R.drawable.ic_camera, "Câmera", modifier,
         if (on) "Desligar a câmera" else "Ligar a câmera",
-        color = if (on) Colors.primary else Colors.high,
+        tone = if (on) Tone.On else Tone.Neutral,
     ) {
         when {
             on -> store.app.setCamera(false)
@@ -470,28 +480,46 @@ private fun OutletButton(line: PhoneLine, modifier: Modifier) {
     }
 }
 
-/** Um botão grande e redondo, com o nome embaixo. `off`: o que ele controla está desligado. */
+/** O papel de um botão da chamada. */
+private enum class Tone {
+    /** A ação principal da tela. */
+    Main,
+    Neutral,
+    /** Sair ou recusar. */
+    Danger,
+    /** Ligado agora, como a câmera no ar: as cores do neutro, trocadas. */
+    On,
+    /** Desligado por você: só o contorno, para não competir com o Sair. */
+    Off,
+}
+
+/** Um botão grande, com o nome embaixo. */
 @Composable
 private fun RoundButton(
     @DrawableRes icon: Int,
     label: String,
     modifier: Modifier,
     action: String,
-    off: Boolean = false,
-    color: Color = Colors.high,
+    tone: Tone = Tone.Neutral,
     onClick: () -> Unit,
 ) = Column(
     modifier,
     Arrangement.spacedBy(6.dp),
     Alignment.CenterHorizontally,
 ) {
+    val (fill, ink) = when (tone) {
+        Tone.Main -> Colors.accent to Colors.onAccent
+        Tone.Neutral -> Colors.raised to Colors.text
+        Tone.Danger -> Colors.dangerFill to Colors.onDanger
+        Tone.On -> Colors.text to Colors.background
+        Tone.Off -> Color.Transparent to Colors.danger
+    }
     FilledIconButton(
         onClick,
-        Modifier.size(64.dp),
-        colors = IconButtonDefaults.filledIconButtonColors(
-            if (off) Colors.onFill else color,
-        ),
-    ) { Glyph(icon, action, if (off) Colors.float else Colors.onFill) }
+        Modifier.size(64.dp).border(1.5.dp, if (tone == Tone.Off) ink else fill, BIG_CORNER),
+        shape = BIG_CORNER,
+        colors = IconButtonDefaults.filledIconButtonColors(fill),
+    ) { Glyph(icon, action, ink) }
     Text(
         label,
         // Quem lê a tela já ouviu o botão.
@@ -536,7 +564,7 @@ private fun VolumeDialog(person: CallPerson, onDismiss: () -> Unit, onChange: (U
 
 /** Em qualquer outra tela, a faixa que volta para a chamada. */
 @Composable
-fun CallBar(store: Store, call: Call, onOpen: () -> Unit) = Surface(color = Colors.float) {
+fun CallBar(store: Store, call: Call, onOpen: () -> Unit) = Surface(color = Colors.raised) {
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 48.dp)
             .clickable(onClickLabel = "abrir a chamada", onClick = onOpen)
@@ -545,23 +573,23 @@ fun CallBar(store: Store, call: Call, onOpen: () -> Unit) = Surface(color = Colo
         Alignment.CenterVertically,
     ) {
         val live = call.phase == CallPhase.LIVE
-        Box(Modifier.size(10.dp).background(if (live) Colors.call else Colors.warning, CircleShape))
+        Box(Modifier.size(10.dp).background(if (live) Colors.speaking else Colors.warning, CircleShape))
         val detail = if (live) clock(call) else call.status()
         Text(
             listOfNotNull(call.title, detail).joinToString(" · "),
             Modifier.weight(1f),
-            color = if (live) Colors.call else Colors.warning,
+            color = if (live) Colors.text else Colors.warning,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         GlyphButton(
             if (call.muted) R.drawable.ic_mic_off else R.drawable.ic_mic,
             if (call.muted) "Ligar o microfone" else "Desligar o microfone",
-            tint = if (call.muted) Colors.dangerText else Colors.text,
+            tint = if (call.muted) Colors.danger else Colors.text,
             onClick = store.app::toggleMute,
         )
         GlyphButton(
-            R.drawable.ic_hangup, "Sair da chamada", tint = Colors.dangerText,
+            R.drawable.ic_hangup, "Sair da chamada", tint = Colors.danger,
             onClick = store.app::hangUp,
         )
     }
@@ -572,7 +600,7 @@ fun CallBar(store: Store, call: Call, onOpen: () -> Unit) = Surface(color = Colo
 fun RingingScreen(caller: Person, leaves: Call?, onDecline: () -> Unit, onAnswer: () -> Unit) {
     // O voltar não recusa por engano.
     BackHandler {}
-    Surface(Modifier.fillMaxSize(), color = Colors.float) {
+    Surface(Modifier.fillMaxSize(), color = Colors.panel) {
         Column(
             Modifier.safeDrawingPadding().padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -582,7 +610,7 @@ fun RingingScreen(caller: Person, leaves: Call?, onDecline: () -> Unit, onAnswer
                 Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 Alignment.CenterHorizontally,
             ) {
-                Avatar(caller.initials, size = 112.dp)
+                Avatar(caller.id, caller.initials, size = 112.dp)
                 Text(
                     caller.name,
                     style = MaterialTheme.typography.headlineMedium,
@@ -599,11 +627,11 @@ fun RingingScreen(caller: Person, leaves: Call?, onDecline: () -> Unit, onAnswer
             }
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
                 RoundButton(
-                    R.drawable.ic_hangup, "Recusar", Modifier, "Recusar", color = Colors.dangerFill,
+                    R.drawable.ic_hangup, "Recusar", Modifier, "Recusar", Tone.Danger,
                     onClick = onDecline,
                 )
                 RoundButton(
-                    R.drawable.ic_call, "Atender", Modifier, "Atender", color = Colors.answer,
+                    R.drawable.ic_call, "Atender", Modifier, "Atender", Tone.Main,
                     onClick = onAnswer,
                 )
             }

@@ -186,6 +186,8 @@ pub struct Chat {
 pub struct ChatMessage {
     /// Estável enquanto a mensagem é a mesma: serve de chave da lista.
     pub id: String,
+    /// De quem é a cor do avatar; vazio numa conta apagada.
+    pub author_id: Option<String>,
     pub author: String,
     pub initials: String,
     pub text: String,

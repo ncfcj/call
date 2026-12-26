@@ -79,10 +79,10 @@ class CallTest {
         ui.waitForIdle()
     }
 
-    /** Abre o servidor e entra no canal de voz. */
+    /** Abre o grupo e entra na sala. */
     private fun joinRoom() {
         start()
-        tap("Servidores")
+        tap("Grupos")
         tap("Turma")
         // O miolo já tem a chamada quando a tela dela abre.
         app.callNow = room
@@ -101,13 +101,13 @@ class CallTest {
     }
 
     @Test
-    fun `um toque no canal entra, e o voltar deixa a chamada numa faixa`() {
+    fun `um toque na sala entra, e o voltar deixa a chamada numa faixa`() {
         joinRoom()
         assertEquals(listOf("microfone: true", "entrar em v"), app.did.takeLast(2))
         ui.onNodeWithContentDescription("Ana, falando").assertIsDisplayed()
         ui.onNodeWithText("Turma · 1:0", substring = true).assertIsDisplayed()
         back()
-        ui.onNodeWithText("Canais de voz").assertIsDisplayed()
+        ui.onNodeWithText("Salas").assertIsDisplayed()
         ui.onNodeWithText("Sala · 1:0", substring = true).performClick()
         ui.waitForIdle()
         ui.onNodeWithContentDescription("Ana, falando").assertIsDisplayed()
@@ -124,7 +124,7 @@ class CallTest {
         tapIcon("Sair da chamada")
         assertEquals(listOf("mudo", "mudo", "surdo", "desligar"), app.did.takeLast(4))
         change { callNow = null }
-        ui.onNodeWithText("Canais de voz").assertIsDisplayed()
+        ui.onNodeWithText("Salas").assertIsDisplayed()
         ui.onAllNodesWithContentDescription("Sair da chamada").assertCountEquals(0)
     }
 

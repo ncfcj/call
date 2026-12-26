@@ -33,7 +33,7 @@ fun message(
     mine: Boolean = false,
     delivery: Delivery = Delivery.SENT,
 ) = ChatMessage(
-    "m$n", if (mine) "Eu" else "Ana", if (mine) "EU" else "AN", text,
+    "m$n", if (mine) "eu" else "ana", if (mine) "Eu" else "Ana", if (mine) "EU" else "AN", text,
     System.currentTimeMillis() - 1_000L * (1_000 - n), mine, true, Kind.TEXT, delivery,
 )
 

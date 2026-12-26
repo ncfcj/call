@@ -52,7 +52,7 @@ fun YouScreen(store: Store, nav: Nav, home: Home) {
                 Arrangement.spacedBy(16.dp),
                 Alignment.CenterVertically,
             ) {
-                Avatar(home.me.initials, home.me.online, 64.dp)
+                Avatar(home.me.id, home.me.initials, home.me.online, 64.dp)
                 Column {
                     Text(home.me.name, style = MaterialTheme.typography.titleLarge)
                     Text("@${home.me.username}", color = Colors.muted)
@@ -69,7 +69,8 @@ fun YouScreen(store: Store, nav: Nav, home: Home) {
             OutlinedButton(
                 { leaving = true },
                 Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 48.dp),
-            ) { Text("Sair da conta", color = Colors.dangerText) }
+                shape = CORNER,
+            ) { Text("Sair da conta", color = Colors.danger) }
         }
     }
     if (leaving) {

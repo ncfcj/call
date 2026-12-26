@@ -238,7 +238,7 @@ impl State {
             ServerEvent::GuildMemberRemove { guild_id, user_id } => {
                 if self.is_me(user_id) {
                     return self.lost_guild(guild_id, |name| {
-                        format!("Você não está mais no servidor {name}.")
+                        format!("Você não está mais no grupo {name}.")
                     });
                 }
                 if let Some(list) = self.members.get_mut(&guild_id) {
@@ -251,7 +251,7 @@ impl State {
             ServerEvent::GuildUpdate(guild) => return self.guild_updated(guild),
             ServerEvent::GuildDelete { guild_id } => {
                 return self.lost_guild(guild_id, |name| {
-                    format!("O servidor {name} foi excluído pelo dono.")
+                    format!("O grupo {name} foi excluído pelo dono.")
                 });
             }
             ServerEvent::FriendUpdate(relationship) => self.relate(relationship),
@@ -755,7 +755,7 @@ impl State {
                 .and_then(|m| m.timeout_until)
                 .is_some_and(|until| until > now);
             blocked = if timeout {
-                Some("Você está silenciado neste servidor por enquanto.".to_owned())
+                Some("Você está silenciado neste grupo por enquanto.".to_owned())
             } else if c.can_send {
                 None
             } else {
@@ -785,6 +785,7 @@ impl State {
                 m.author.as_ref().map_or("Conta apagada", |a| a.display_name.as_str()).to_owned();
             rows.push(ChatMessage {
                 id: m.id.to_string(),
+                author_id: m.author.as_ref().map(|a| a.id.to_string()),
                 initials: ui::initials(&author),
                 author,
                 text: m.content.clone(),
@@ -803,6 +804,7 @@ impl State {
         for o in self.outbox.iter().filter(|o| o.channel == channel) {
             rows.push(ChatMessage {
                 id: format!("envio-{}", o.id),
+                author_id: self.my_id().map(|me| me.to_string()),
                 initials: ui::initials(&me),
                 author: me.clone(),
                 text: o.text.clone(),

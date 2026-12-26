@@ -28,11 +28,8 @@ o repositório vale. Repositório público: nada de captura com dados de pessoas
 - **O visual do desktop** (25/12/2026): paleta Grafite e brasa, com o claro Névoa e brasa; Bricolage nos títulos e
   Atkinson no texto; lista única, com as salas antes dos canais; a chamada na barra de cima; pessoa em quadrado
   arredondado; "grupo" e "sala" na tela (no código seguem `Guild` e `Voice`).
-- No Android, visual simples no início, com cada função bem-feita.
-
-## Em aberto
-
-O Android ainda usa as cores e os nomes antigos. Só o Nilton decide quando ele acompanha o desktop.
+- No Android, visual simples no início, com cada função bem-feita. Desde a 0.3.0, usa as cores, as fontes, os ícones
+  e os nomes do desktop; o tema claro ou escuro segue o do celular.
 
 ## O que a pesquisa muda nas specs
 
@@ -55,6 +52,6 @@ O Android ainda usa as cores e os nomes antigos. Só o Nilton decide quando ele 
 
 1. Leia a spec da área. Muitas telas já têm uma.
 2. Use as peças da tabela de cima.
-3. Cor nova do desktop entra nos dois temas de `theme.rs`.
-4. Novidade visível entra no `CHANGELOG.md`.
+3. Cor nova entra nos dois temas de `theme.rs` e, se o Android a usa, nos de `Theme.kt`.
+4. Novidade visível entra no `CHANGELOG.md`; a do Android, no `android/CHANGELOG.md`.
 5. Vocabulário na tela em português; os nomes no código seguem os de lá.
