@@ -5,11 +5,14 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.33.0
+
+- Música na sala: o botão Música, na barra da chamada, abre um player que toca para todos na sala, com fila, pausa, pular, voltar, embaralhar e repetir. As músicas vêm dos arquivos que vocês adicionam ao grupo (mp3, wav, ogg, opus ou flac, de até 10 minutos), e o volume é só seu.
+
 ## 0.32.1
 
 - Controle remoto: o que você digita depois de clicar na imagem sai no computador controlado, com acentos e atalhos. O Push-to-Talk continua valendo no seu.
 - Convidar ficou mais fácil de achar: além da página da sala, há um + ao lado do nome do grupo e o botão no topo dos canais de texto e no menu do botão direito do grupo, para o dono e os moderadores.
-- Música na sala: o botão Música, na barra da chamada, abre um player que toca para todos na sala, com fila, pausa, pular, voltar, embaralhar e repetir. As músicas vêm dos arquivos que vocês adicionam ao grupo (mp3, wav, ogg, opus ou flac, de até 10 minutos), e o volume é só seu.
 - Transmitir a tela inteira agora pode levar o som do computador: quem assiste ouve o jogo, o vídeo ou a música. O som da própria chamada fica de fora, para ninguém ouvir a própria voz de volta.
 - Janela nova para escolher o que transmitir: telas e janelas numa lista só, com a imagem grande e ao vivo do que a sala vai ver antes de ir ao ar. O som já vem marcado, e o botão diz se você vai transmitir com ou sem ele.
 
