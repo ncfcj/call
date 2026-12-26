@@ -56,7 +56,9 @@ impl Chat {
             &format!("Mensagem em #{}", channel.name),
             Fit::Page,
         );
-        let header = page_header(HASH, &channel.name, self.members_button(guild));
+        let actions =
+            row![].push(self.invite_button(guild)).push(self.members_button(guild)).spacing(4);
+        let header = page_header(HASH, &channel.name, actions);
         with_side(header, chat, self.members_open.then(|| self.member_list(guild)))
     }
 

@@ -977,9 +977,14 @@ impl Chat {
                     self.send_ws(ClientEvent::Subscribe { guild_id: guild.id });
                 }
                 // Os canais de todos: sem eles, uma mensagem de um servidor ainda não aberto não
-                // tem como ser reconhecida (nem marca o ícone dele).
-                let mut tasks: Vec<_> =
-                    self.guilds.iter().skip(1).map(|g| self.load_channels(g.id)).collect();
+                // tem como ser reconhecida (nem marca o ícone dele). E os membros: é deles que vem o
+                // seu cargo, que decide se o grupo mostra o "+" de convidar.
+                let mut tasks: Vec<_> = self
+                    .guilds
+                    .iter()
+                    .skip(1)
+                    .flat_map(|g| [self.load_channels(g.id), self.load_members(g.id)])
+                    .collect();
                 if let Some(first) = self.guilds.first() {
                     tasks.push(self.select_guild(first.id));
                 }
@@ -1291,6 +1296,7 @@ impl Chat {
             }
             Msg::CloseModeration => self.moderation_open = None,
             Msg::OpenInvite(guild) => {
+                self.guild_menu = None;
                 self.invite = Some(InviteDialog {
                     guild,
                     single: true,
@@ -3478,6 +3484,12 @@ impl Chat {
         owner || self.my_role(guild) == Role::Moderator
     }
 
+    /// O botão de convidar no topo da sala e do canal, para quem gera convites.
+    fn invite_button(&self, guild: GuildId) -> Option<Element<'_, Msg>> {
+        self.can_invite(guild)
+            .then(|| action(PERSON_PLUS, "Convidar", Some(Msg::OpenInvite(guild)), Tone::Ghost))
+    }
+
     /// As não lidas de todas as conversas da lista. Só as dos amigos: a de um ex-amigo não
     /// aparece, e não tem como ser lida.
     fn dm_unread_total(&self) -> usize {
@@ -4466,9 +4478,13 @@ impl Chat {
         let guild = self.guilds.iter().find(|g| g.id == id)?;
         let owner = guild.owner_id == self.me.id;
         let name = guild.name.clone();
-        let rows = if owner { 3 } else { 2 };
-        Some(menu_at(at, 44.0 + (MENU_ROW + 2.0) * rows as f32, move || {
+        let invites = self.can_invite(id);
+        let rows = 2 + u8::from(owner) + u8::from(invites);
+        Some(menu_at(at, 44.0 + (MENU_ROW + 2.0) * f32::from(rows), move || {
             let mut col = column![text(name.clone()).font(bold())].spacing(2);
+            if invites {
+                col = col.push(menu_entry(PERSON_PLUS, "Convidar", Msg::OpenInvite(id), false));
+            }
             col = col.push(menu_entry(
                 SETTINGS,
                 "Configurações do grupo",

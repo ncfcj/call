@@ -83,11 +83,8 @@ impl Chat {
     /// da sala e os membros abrem ao lado.
     pub(super) fn room_page<'a>(&'a self, guild: GuildId, room: &'a Channel) -> Element<'a, Msg> {
         let call = self.call.as_ref().filter(|c| c.channel == room.id);
-        let invite = self
-            .can_invite(guild)
-            .then(|| action(PERSON_PLUS, "Convidar", Some(Msg::OpenInvite(guild)), Tone::Ghost));
         let actions = row![]
-            .push(invite)
+            .push(self.invite_button(guild))
             .push(self.side_chat_button("Conversa da sala", room.id, false))
             .push(self.members_button(guild))
             .spacing(4);

@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.32.1
+
+- Convidar ficou mais fácil de achar: além da página da sala, há um + ao lado do nome do grupo e o botão no topo dos canais de texto e no menu do botão direito do grupo, para o dono e os moderadores.
+
 ## 0.32.0
 
 - Volto logo: na chamada de um servidor, o botão da caneca fecha o seu microfone e mostra a todos que você está ausente, e há quanto tempo. Clique de novo, ou ligue o microfone, para voltar.
