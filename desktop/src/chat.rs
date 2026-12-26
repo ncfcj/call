@@ -3921,9 +3921,9 @@ impl Chat {
             column![
                 text("Sua transmissão").font(bold()),
                 text(quality.clone()).size(12).color(theme::c().muted),
-                menu_entry(SETTINGS, "Qualidade da transmissão", Msg::QualityDialog(true), false,),
-                menu_entry(SCREEN, "Mudar o que transmite", Msg::SharePicker(true), false,),
-                menu_entry(SCREEN_OFF, "Parar de transmitir", Msg::StopShare, true,),
+                menu_entry(SETTINGS, "Qualidade da transmissão", Msg::QualityDialog(true), false),
+                menu_entry(SCREEN, "Mudar o que transmite", Msg::SharePicker(true), false),
+                menu_entry(SCREEN_OFF, "Parar de transmitir", Msg::StopShare, true),
             ]
             .spacing(2)
             .into()
@@ -4215,7 +4215,7 @@ impl Chat {
         let choice = |label, hint, look| {
             let selected = self.look == look;
             button(
-                column![text(label).font(bold()), text(hint).size(12).color(theme::c().muted),]
+                column![text(label).font(bold()), text(hint).size(12).color(theme::c().muted)]
                     .spacing(2),
             )
             .width(Length::Fill)
@@ -4565,12 +4565,12 @@ impl Chat {
         );
         container(col.push(row![
                 button(text!("Convites criados ({})", d.history.len()))
-                    .padding([6, 14])
+                    .padding([8, 14])
                     .on_press(Msg::InviteList(true))
                     .style(theme::secondary_button),
                 space().width(Length::Fill),
                 button("Fechar")
-.padding([8, 14])
+                    .padding([8, 14])
                     .on_press(Msg::CloseInvite)
                     .style(theme::secondary_button),
             ]))
@@ -4624,7 +4624,7 @@ impl Chat {
                         .on_press(Msg::CloseTransfer)
                         .style(theme::secondary_button),
                     button(action)
-                        .padding([6, 14])
+                        .padding([8, 14])
                         .on_press_maybe(chosen.map(|u| {
                             Msg::Ask(if leaving {
                                 Confirm::TransferAndLeave(guild, u)
@@ -4765,7 +4765,8 @@ impl Chat {
                 })
                 .width(Length::Fill),
                 button(if self.capturing_key { "Aperte uma tecla…" } else { "Escolher tecla" })
-                    .on_press(Msg::PttCapture).style(theme::secondary_button),
+                    .on_press(Msg::PttCapture)
+                    .style(theme::secondary_button),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center)
@@ -5358,8 +5359,8 @@ fn offered_dialog(host: &remote::Person) -> Element<'_, Msg> {
 fn answer_buttons<'a>(no: &'a str, on_no: Msg, yes: &'a str, on_yes: Msg) -> Element<'a, Msg> {
     row![
         space().width(Length::Fill),
-        button(no).padding([6, 14]).on_press(on_no).style(theme::danger_button),
-        button(yes).padding([6, 14]).on_press(on_yes).style(theme::primary_button),
+        button(no).padding([8, 14]).on_press(on_no).style(theme::danger_button),
+        button(yes).padding([8, 14]).on_press(on_yes).style(theme::primary_button),
     ]
     .spacing(8)
     .into()
@@ -5634,7 +5635,7 @@ fn created_invites_dialog(d: &InviteDialog) -> Element<'_, Msg> {
     container(col.push(row![
             space().width(Length::Fill),
             button("Fechar")
-.padding([8, 14])
+                    .padding([8, 14])
                 .on_press(Msg::InviteList(false))
                 .style(theme::secondary_button),
         ]))

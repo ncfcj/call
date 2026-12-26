@@ -9,6 +9,9 @@ existir.
 
 - Volto logo: na chamada de um servidor, o botão da caneca fecha o seu microfone e mostra a todos que você está ausente, e há quanto tempo. Clique de novo, ou ligue o microfone, para voltar.
 - Se você esquecer do botão, depois de 10 minutos sem mexer no computador nem falar você aparece como ausente sozinho, e volta ao mexer em algo. Dá para desligar em Configurações > Notificações.
+- Visual novo no app inteiro, com cores, letras e ícones próprios, e um tema claro em Configurações > Aparência. O servidor agora se chama grupo, e o canal de voz, sala.
+- Grupos, salas e canais ficam numa lista só, e os controles da chamada, na barra de cima, à vista em qualquer tela. Ctrl+K vai direto para uma sala, um canal ou uma pessoa.
+- Clicar numa sala mostra quem está nela antes de entrar, e dá para entrar já mudo. A conversa da sala abre ao lado.
 
 ## 0.31.0
 

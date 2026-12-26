@@ -759,7 +759,7 @@ fn update_screen<'a>(
 ) -> Element<'a, Message> {
     // Os dois botões da falha, à direita; o texto nunca quebra dentro do botão.
     let footer = || -> Option<Element<'a, Message>> {
-        let action = |label| button(text(label).wrapping(text::Wrapping::None)).padding([6, 14]);
+        let action = |label| button(text(label).wrapping(text::Wrapping::None)).padding([8, 14]);
         Some(
             row![
                 space().width(Length::Fill),

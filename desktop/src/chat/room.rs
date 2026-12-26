@@ -341,13 +341,18 @@ impl Chat {
                 },
                 ..panel(theme::c().panel)
             });
-        // Clicar na câmera de alguém a amplia.
+        // Clicar na câmera de alguém a amplia; no bloco de quem só transmite a tela, assiste.
         let filming = self.camera_frames.get(&seat.identity).is_some_and(|f| f.shown().is_some());
+        let click = if filming {
+            Some(Msg::ZoomCamera(Some(seat.identity.clone())))
+        } else {
+            person
+                .filter(|(_, p)| p.screen && !seat.me)
+                .map(|_| Msg::Watch(Some(seat.identity.clone())))
+        };
         let mut area = mouse_area(block);
-        if filming {
-            area = area
-                .on_press(Msg::ZoomCamera(Some(seat.identity.clone())))
-                .interaction(iced::mouse::Interaction::Pointer);
+        if let Some(click) = click {
+            area = area.on_press(click).interaction(iced::mouse::Interaction::Pointer);
         }
         // Botão direito em outra pessoa na sala: o volume dela (e assistir).
         if person.is_some() && !seat.me {

@@ -184,7 +184,7 @@ fn who<'a>(user: &'a User, title: String) -> iced::widget::Row<'a, Msg> {
 fn request_card(request: &Relationship) -> Element<'_, Msg> {
     let user = &request.user;
     let plain =
-        |label, msg, tone: Tone| button(label).padding([6, 14]).on_press(msg).style(tone.style());
+        |label, msg, tone: Tone| button(label).padding([8, 14]).on_press(msg).style(tone.style());
     let line = who(user, format!("{} quer a sua amizade", user.display_name))
         .push(plain("Aceitar", Msg::AcceptFriend(user.id), Tone::Primary))
         .push(plain("Recusar", Msg::CancelFriend(user.id), Tone::Neutral));

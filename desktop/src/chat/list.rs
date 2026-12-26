@@ -196,7 +196,7 @@ impl Chat {
             ConnState::Connected => None,
             ConnState::Connecting => Some("Conectando…".to_owned()),
             ConnState::Reconnecting { in_secs } => {
-                Some(format!("Sem conexão. Tentando em {in_secs} s"))
+                Some(format!("Sem conexão, tenta em {in_secs} s"))
             }
         };
         let status = status
@@ -298,11 +298,11 @@ impl Chat {
                 row![
                     space().width(Length::Fill),
                     button("Cancelar")
-                        .padding([6, 14])
+                        .padding([8, 14])
                         .on_press(Msg::NewChannel(None))
                         .style(theme::secondary_button),
                     button("Criar")
-                        .padding([6, 14])
+                        .padding([8, 14])
                         .on_press_maybe(ready.then_some(Msg::CreateChannel))
                         .style(theme::primary_button),
                 ]
