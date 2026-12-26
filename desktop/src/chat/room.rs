@@ -570,7 +570,7 @@ fn strip<'a>(content: iced::widget::Row<'a, Msg>) -> Element<'a, Msg> {
 }
 
 /// A tela de uma `slot`, desenhada pela GPU, ocupando o bloco sem distorcer.
-fn screen_picture<'a>(slot: &Arc<crate::video::Slot>) -> Element<'a, Msg> {
+pub(super) fn screen_picture<'a>(slot: &Arc<crate::video::Slot>) -> Element<'a, Msg> {
     screen_widget(slot, None)
 }
 
