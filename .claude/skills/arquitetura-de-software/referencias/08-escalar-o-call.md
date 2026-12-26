@@ -36,7 +36,7 @@ Um contêiner de cada, no mesmo PC, pelo Docker Compose no WSL. [código: `deplo
 - **Mídia separada do chat**, com o token assinado pelo `server` sem consultar o Nexus. O corte está no
   lugar certo: recursos diferentes, falhas diferentes. [código: `routes/voice.rs`]
 - **Grava antes de avisar.** Quem reconecta busca com `?after=<último id>`. O aviso pode se perder sem
-  perder a mensagem, e por isso o barramento futuro pode ser simples. Sobra uma fresta (ponto 8 abaixo). [código, `07-websocket.md`]
+  perder a mensagem, e por isso o barramento futuro pode ser simples. Sobra uma fresta (ponto 4 abaixo). [código, `07-websocket.md`]
 - **Presença de voz com reconciliação:** avisos do Nexus mais conferência a cada 30 s. É o desenho certo
   para aviso que pode falhar. [código: `PRESENCE_CHECK`]
 - **Fila limitada por conexão** (256) e desligamento do lento; evento serializado uma vez. [código: `ws/hub.rs`]
@@ -72,8 +72,6 @@ anotada no repositório: sem ela, esta conta não fecha. Meça primeiro.
 **2º: a máquina única.** Energia, internet, Windows Update, disco: qualquer um derruba tudo. Não é limite
 de carga, é de **disponibilidade**, e costuma incomodar antes da carga.
 
-**3º: a reconexão em massa** depois de um reinício (abaixo).
-
 **Sem medida, então não suponha: quantos pacotes/s o Nexus aguenta.** Dez salas cheias, com todos enviando,
 são ~45 mil pacotes/s de saída; uma tela 4K60 são ~2.600 por espectador. A referência do LiveKit (cap. 2) é
 de outro programa, em 16 núcleos. Antes de contar com máquina maior, confira no repositório do Nexus como o
@@ -86,20 +84,16 @@ parados. O pool de 5 conexões com 4 ms por pedido daria ~1.250 pedidos/s. Os 4 
 ## Exemplo: 2 mil pessoas
 
 "E se forem 2 mil online, 300 em chamada e 40 assistindo a telas?" Números supostos: 30 salas de 10, com duas
-pessoas falando em cada; dez consultas de 4 ms por app ao reconectar. [conta]
+pessoas falando em cada. [conta]
 
 | Recurso | Conta | Resultado |
 |---|---|---|
 | Voz, saída | 30 × 2 × 9 × 0,216 | ~117 Mbps e 27 mil pacotes/s |
 | Tela a 1080p60 | 40 × 6,2 | ~250 Mbps e ~26 mil pacotes/s |
 | Tela a 4K60 | 40 × 24,9 | ~1.000 Mbps e ~104 mil pacotes/s |
-| Consultas na volta de um reinício | 2.000 × 10 × 4 ms ÷ 5 conexões | ~16 s de fila; o pool desiste em 10 s |
-| Presença na volta, 40 servidores de 50 | 40 × 50² ÷ 2 | 50 mil avisos |
-| Presença na volta, **um** servidor de 2 mil | 2.000² ÷ 2 | 2 milhões de avisos |
 
-Leitura: a **subida** acaba primeiro (~370 Mbps com tela em 1080p60, mais de 500 com 30% de folga); depois, a
-volta de um reinício. A resolução das telas pesa mais que tudo, e o formato (muitos servidores pequenos ou um
-gigante) decide se a presença importa. Uma segunda instância do `server` não alivia nenhum dos dois primeiros.
+Leitura: a **subida** acaba primeiro (~370 Mbps com tela em 1080p60, mais de 500 com 30% de folga), e a
+resolução das telas pesa mais que tudo. Uma segunda instância do `server` não alivia isso.
 
 ## O que quebra com duas instâncias
 
@@ -124,43 +118,30 @@ Postgres; o expurgo rodaria nas duas (inofensivo, porque apagar é idempotente).
 Valem mesmo com uma instância. São deduções da leitura, **sem medição**, salvo indicação: reproduza antes de
 corrigir.
 
+O repositório é público: fraqueza ainda aberta não entra aqui. Conte ao dono em particular.
+
 1. **A volta do deploy com migração (corrigido em 23/12/2026).** O `sqlx` recusava subir quando o banco tinha
    uma migração que a imagem não conhece, e a versão anterior não voltava. Agora ela sobe. Ficam duas regras:
    só mudança compatível no banco, e a volta só funciona se a versão **anterior** já tiver a correção.
    [código: `server/src/migrations.rs`, teste em `scripts/teste-compose-producao.sh`]
-2. **O sorteio da reconexão é estreito e some no teto.** `Backoff` soma de 0 a 25% à espera e depois corta
-   em 30 s. Na primeira tentativa, todos voltam em uma janela de 250 ms; da sexta em diante, a conta dá
-   exatamente 30 s para todos, sem sorteio. O sorteio cheio (cap. 6) conserta o teto, mas, com base de 1 s, a primeira onda ainda cabe em 1 s. Para reinício, sorteie a
-   **primeira** espera numa janela de `clientes ÷ aberturas por segundo que o servidor aguenta`; o servidor
-   pode mandá-la ao fechar. Cada volta custa também consultas: histórico, membros, amigos e conversas.
-   [código: `crates/core/src/backoff.rs`]
-3. **Presença custa o quadrado na volta.** Num servidor com N pessoas, reconectar todas gera
-   ~N²/2 avisos de online: mil pessoas, 500 mil. Cada inscrição ainda percorre as conexões do servidor com
-   a trava global do hub na mão. Se passar de 256 pendentes para alguém, o hub desliga a conexão, que
-   reconecta e gera mais avisos: é um **laço que se sustenta**. Com dezenas de pessoas, não aparece. O N é o de
-   **cada servidor do Call**, não o total online.
-   [código: `subscribe`, `user_conns_in`, `drop_slow`]
-4. **`send_to` percorre todas as conexões** para achar as de uma pessoa. Um índice por usuário resolve.
-5. **Reiniciar o `server` não tira mais ninguém da chamada, a partir do app 0.29.0.** A sinalização passa por
+2. **Reiniciar o `server` não tira mais ninguém da chamada, a partir do app 0.29.0.** A sinalização passa por
    ele (`/nexus/rtc`); a mídia, não. Quando a sinalização cai, o Nexus segura a vaga e o app retoma de onde
    parou, o que também cobre a queda do túnel. Reiniciar o **Nexus** ainda derruba: o estado da conexão de
    mídia vive no processo. Zero queda ali exige dois lado a lado, em portas UDP diferentes: as salas novas
    vão para o novo e o antigo esvazia. [código: `server/src/nexus.rs`, `restore_calls`]
-6. **O `/health` responde 200 mesmo com o banco fora.** A verdade está no campo `database` do corpo. O deploy
+3. **O `/health` responde 200 mesmo com o banco fora.** A verdade está no campo `database` do corpo. O deploy
    lê o corpo; um monitor ou balanceador que olhe só o código HTTP nunca verá a falha. Também não deve virar
    motivo de reinício automático. [código: `routes/health.rs`]
-7. **O backup fica no mesmo PC** e a cópia fora de casa é manual, segundo o guia. O RPO é de até 24 h para
-   o banco e, num incêndio ou roubo, o da última cópia levada para fora.
-8. **O cursor `?after=` pode pular uma mensagem.** O id nasce antes do `INSERT` terminar; duas gravações
+4. **O cursor `?after=` pode pular uma mensagem.** O id nasce antes do `INSERT` terminar; duas gravações
    quase juntas podem confirmar fora de ordem, e quem já viu o id maior não volta ao menor. Raro com uma
    instância; piora com duas, por causa dos relógios. Remédio barato: recarregar a partir de alguns segundos
    **antes** do último id e descartar repetidas. [código: `routes/messages.rs`]
-9. **Enviar mensagem não é idempotente.** O pedido só leva o texto. Se a resposta se perder e o app repetir, a
+5. **Enviar mensagem não é idempotente.** O pedido só leva o texto. Se a resposta se perder e o app repetir, a
    mensagem duplica. Antes de qualquer reenvio automático: id gerado pelo app, com índice único por autor.
    [código: `CreateMessageRequest`]
-10. **Quem está numa rede que barra UDP.** Empresa, escola e hotel costumam barrar. Sem um caminho por TCP ou
-    TURN em 443, essas pessoas ficam sem voz. A spec `midia-propria` prevê a reserva; confira se já existe e
-    meça quantas entradas falham. O TURN soma banda: a mídia passa por ele e pelo SFU.
+6. **Quem está numa rede que barra UDP.** Empresa, escola e hotel costumam barrar. Sem um caminho por TCP ou
+   TURN em 443, essas pessoas ficam sem voz. A spec `midia-propria` prevê a reserva; confira se já existe e
+   meça quantas entradas falham. O TURN soma banda: a mídia passa por ele e pelo SFU.
 
 ## Os degraus
 
@@ -170,7 +151,7 @@ medidos.
 | # | Degrau | Gatilho | Custo |
 |---|---|---|---|
 | 0 | **Medir**: subida usada, conexões, p99 por rota, espera do pool | Já | Baixo |
-| 1 | **Tirar risco barato**: cópia automática, cifrada, fora de casa; ensaio de restauração cronometrado; sorteio largo | Já | Baixo |
+| 1 | **Tirar risco barato**: ajustes pequenos, que não mudam o desenho | Já | Baixo |
 | 2 | **Gastar menos banda**: teto de resolução ou de taxa quando a subida aperta, camadas de qualidade. O dono já decidiu manter a máxima por padrão: leve os números a ele | Subida acima de 60% no pico | Médio |
 | 3 | **Nexus fora de casa**, um nó em datacenter perto dos usuários, controle em casa | Subida acima de 70% mesmo após o 2, ou queixa de quem está longe | Médio; banda paga |
 | 4 | **Vários Nexus, sala por nó**: registro com prazo, escolha na entrada, esvaziar antes de atualizar | Um nó acima de 60% de banda, ou de uma thread sua; deploy não pode cortar chamada | Médio |
