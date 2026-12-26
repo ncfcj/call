@@ -6,6 +6,7 @@ use sqlx::PgPool;
 use crate::{
     auth::{jwt::JwtKeys, refresh::SuccessorKey},
     calls::Calls,
+    config::Caps,
     limit::Limits,
     nexus::Nexus,
     routes::Flashbangs,
@@ -40,6 +41,8 @@ pub struct AppState {
     /// Chamadas privadas tocando ou atendidas.
     pub calls: Arc<Calls>,
     pub limits: Arc<Limits>,
+    /// Quantos servidores e canais cada pessoa pode ter.
+    pub caps: Caps,
     /// Header com o IP do client, escrito por um proxy na frente (ver `limit.rs`).
     pub client_ip_header: Option<HeaderName>,
     /// Os logins dos administradores do Call. Vazia, ninguém é.
@@ -75,6 +78,7 @@ impl AppState {
             voice_states: Arc::new(VoiceStates::new()),
             calls: Arc::default(),
             limits: Arc::default(),
+            caps: Caps::default(),
             client_ip_header: None,
             admin_logins: Vec::new(),
             flashbangs: Arc::default(),

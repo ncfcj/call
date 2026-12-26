@@ -2,12 +2,15 @@
 
 mod common;
 
+use std::time::Duration;
+
 use axum::{
     Router,
     body::Body,
     http::{Request, Response, StatusCode, header},
 };
-use common::{app, call, register};
+use call_server::config::Caps;
+use common::{app, call, invite_path, register, router, state};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -97,7 +100,10 @@ async fn logged_in_routes_are_limited_per_user(db: PgPool) {
 
 #[sqlx::test(migrations = "../migrations")]
 async fn creating_guilds_channels_and_invites_is_limited_per_user(db: PgPool) {
-    let app = app(db);
+    // Sem os tetos de quantidade no caminho, só o de velocidade.
+    let mut state = state(db);
+    state.caps = Caps { guilds_per_owner: 100, channels_per_kind: 100 };
+    let app = router(state);
     let ana = token(&app, "ana").await;
     let bia = token(&app, "bia").await;
     let create = async |uri: &str, body: &Value, who: &str| {
@@ -237,4 +243,114 @@ async fn a_correct_login_clears_the_account_limit(db: PgPool) {
     // Com o saldo zerado, erra de novo e ainda recebe 401, não 429: o burst voltou.
     let r = raw(&app, "POST", "/auth/login", "10.1.0.51", errada).await;
     assert_eq!(r.status(), StatusCode::UNAUTHORIZED, "o acerto limpou o limite da conta");
+}
+
+/// Os tetos padrão: 2 servidores por dono e, em cada um, 2 canais de texto e 2 de voz.
+#[sqlx::test(migrations = "../migrations")]
+async fn each_owner_has_a_cap_of_guilds_and_channels(db: PgPool) {
+    let app = app(db.clone());
+    let ana = token(&app, "ana").await;
+    let bia = token(&app, "bia").await;
+    let send = async |method: &str, uri: &str, body: Value, who: &str| {
+        call(&app, method, uri, Some(body), Some(who), None).await
+    };
+    let guild = json!({"name": "Amigos"});
+
+    let first = send("POST", "/guilds", guild.clone(), &ana).await.body;
+    assert_eq!(send("POST", "/guilds", guild.clone(), &ana).await.status, StatusCode::CREATED);
+    let refused = send("POST", "/guilds", guild.clone(), &ana).await;
+    assert_eq!((refused.status, &refused.body["code"]), (StatusCode::CONFLICT, &json!("conflict")));
+    assert_eq!(
+        refused.body["message"],
+        "você chegou ao limite de servidores por pessoa (2); apague um para criar outro"
+    );
+
+    // Participar não conta: a bia entra num servidor da ana e ainda cria os dois dela.
+    let invite = invite_path(&app, &ana, &first).await;
+    assert_eq!(send("POST", &invite, Value::Null, &bia).await.status, StatusCode::OK);
+    for _ in 0..2 {
+        assert_eq!(send("POST", "/guilds", guild.clone(), &bia).await.status, StatusCode::CREATED);
+    }
+
+    // Todo servidor nasce com um canal de cada tipo: cabe mais um de cada.
+    let g = first["id"].as_str().unwrap();
+    let channels = format!("/guilds/{g}/channels");
+    for (kind, name) in [("text", "texto"), ("voice", "voz")] {
+        let body = json!({"name": "novo", "kind": kind});
+        let r = send("POST", &channels, body.clone(), &ana).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{kind}");
+        let refused = send("POST", &channels, body.clone(), &ana).await;
+        assert_eq!(refused.status, StatusCode::CONFLICT, "{kind}");
+        assert_eq!(
+            refused.body["message"],
+            format!(
+                "o servidor chegou ao limite de canais de {name} (2); apague um para criar outro"
+            )
+        );
+        // Apagar um abre o lugar.
+        let uri = format!("/channels/{}", r.body["id"].as_str().unwrap());
+        assert_eq!(send("DELETE", &uri, Value::Null, &ana).await.status, StatusCode::NO_CONTENT);
+        assert_eq!(send("POST", &channels, body, &ana).await.status, StatusCode::CREATED);
+    }
+
+    // Transferir não fura o teto de quem recebe, e a recusa não muda nada.
+    let me = send("GET", "/users/@me", Value::Null, &bia).await.body;
+    let owner = format!("/guilds/{g}/owner");
+    let to_bia = json!({"user_id": me["id"]});
+    let refused = send("PUT", &owner, to_bia.clone(), &ana).await;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(
+        refused.body["message"],
+        "essa pessoa chegou ao limite de servidores por pessoa (2)"
+    );
+    let still = send("GET", &format!("/guilds/{g}"), Value::Null, &ana).await.body;
+    assert_eq!(still["owner_id"], first["owner_id"]);
+
+    // Teto baixado: quem já passou dele fica com o que tem, e só não cria mais.
+    let mut state = state(db);
+    state.caps = Caps { guilds_per_owner: 1, channels_per_kind: 1 };
+    let lower = router(state);
+    let r = call(&lower, "POST", "/guilds", Some(guild), Some(&ana), None).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    let mine = call(&lower, "GET", "/users/@me/guilds", None, Some(&ana), None).await.body;
+    assert_eq!(mine.as_array().unwrap().len(), 2);
+}
+
+/// Outra criação no meio do caminho segura a contagem: o pedido espera ela terminar e a conta, em vez
+/// de contar antes e passar do teto.
+#[sqlx::test(migrations = "../migrations")]
+async fn simultaneous_creations_do_not_pass_the_cap(db: PgPool) {
+    let app = app(db.clone());
+    let ana = token(&app, "ana").await;
+    let guild = json!({"name": "Amigos"});
+    let first = call(&app, "POST", "/guilds", Some(guild.clone()), Some(&ana), None).await.body;
+    let (g, owner) = (first["id"].as_str().unwrap(), first["owner_id"].as_str().unwrap());
+
+    // Cada caso ocupa o último lugar numa transação aberta, com a mesma trava da rota.
+    let cases = [
+        (
+            "/guilds".to_owned(),
+            guild,
+            ("SELECT 1 FROM users WHERE id = $1::uuid FOR NO KEY UPDATE", owner),
+            "INSERT INTO guilds (id, name, owner_id) VALUES (gen_random_uuid(), 'x', $1::uuid)",
+        ),
+        (
+            format!("/guilds/{g}/channels"),
+            json!({"name": "novo", "kind": "text"}),
+            ("SELECT 1 FROM guilds WHERE id = $1::uuid FOR UPDATE", g),
+            "INSERT INTO channels (id, guild_id, name, kind)
+             VALUES (gen_random_uuid(), $1::uuid, 'x', 'text')",
+        ),
+    ];
+    for (uri, body, (lock, id), insert) in cases {
+        let mut tx = db.begin().await.unwrap();
+        for sql in [lock, insert] {
+            sqlx::query(sql).bind(id).execute(&mut *tx).await.unwrap();
+        }
+        let mut request = std::pin::pin!(call(&app, "POST", &uri, Some(body), Some(&ana), None));
+        let early = tokio::time::timeout(Duration::from_millis(300), &mut request).await;
+        assert!(early.is_err(), "{uri}: devia esperar a outra criação");
+        tx.commit().await.unwrap();
+        assert_eq!(request.await.status, StatusCode::CONFLICT, "{uri}");
+    }
 }

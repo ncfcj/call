@@ -247,7 +247,7 @@ ouvido: as duas janelas usam o mesmo microfone.
 | `GET /user-sounds/{id}` | Bearer | O PCM de um som, só para quem tem um servidor em comum com o dono |
 | `GET/POST /guilds/{id}/sounds`, `GET/PATCH/DELETE /guilds/{id}/sounds/{som}` | Bearer | O quadro de áudios: lista, adiciona (`?name=`; corpo: PCM de 16 bits, mono, 24 kHz, até 5 s; 24 por servidor, 10 por hora), baixa, renomeia e apaga. Qualquer membro adiciona; mudam o som quem o adicionou, o dono e os moderadores autorizados |
 | `POST /guilds/{id}/sounds/{som}/play` | Bearer | Toca o som para todos no canal de voz em que você está (`SOUND_PLAY` no WebSocket). Um a cada 3 s; 403 fora da voz, sem som ou de timeout |
-| `POST /guilds`, `GET/PATCH/DELETE /guilds/{id}` | Bearer | Cria, vê, renomeia e apaga um servidor (mudanças só para o dono) |
+| `POST /guilds`, `GET/PATCH/DELETE /guilds/{id}` | Bearer | Cria, vê, renomeia e apaga um servidor (mudanças só para o dono). Até 2 por dono (`MAX_GUILDS_PER_OWNER`); 409 acima disso |
 | `GET /guilds/{id}/members`, `DELETE /guilds/{id}/members/@me` | Bearer | Lista os membros e sai do servidor |
 | `POST /invites/{code}` | Bearer | Entra no servidor pelo código de convite |
 | `GET/POST /guilds/{id}/invites`, `DELETE /guilds/{id}/invites/{code}` | Bearer | Histórico dos convites (os ativos primeiro; os vencidos ficam 30 dias), gera um (uso único ou com prazo, com observação opcional) e revoga (o revogado fica no histórico). Só o dono e os moderadores |
@@ -255,7 +255,7 @@ ouvido: as duas janelas usam o mesmo microfone.
 | `POST /friends/requests/{user}/accept`, `DELETE /friends/requests/{user}`, `DELETE /friends/{user}` | Bearer | Aceita, recusa ou cancela um pedido, e desfaz a amizade |
 | `GET /dms`, `POST /dms` | Bearer | Conversas privadas, da última mensagem mais recente para a mais antiga; abre (ou devolve) a conversa com um amigo (403 para quem não é amigo). As mensagens usam `/channels/{id}/messages` |
 | `POST /dms/{id}/call`, `.../call/accept`, `.../call/decline`, `.../call/end` | Bearer | Chamada privada entre amigos: liga (se o outro já ligava, atende), atende, recusa e desliga (antes de atender, cancela). Sem resposta em 30 s, acaba como perdida. 404 para quem não é da conversa, 403 para quem não é mais amigo, 409 para quem já está em outra chamada |
-| `GET/POST /guilds/{id}/channels`, `PATCH/DELETE /channels/{id}` | Bearer | Canais de texto e voz (mudanças só para o dono) |
+| `GET/POST /guilds/{id}/channels`, `PATCH/DELETE /channels/{id}` | Bearer | Canais de texto e voz (mudanças só para o dono). Até 2 de cada tipo por servidor (`MAX_CHANNELS_PER_KIND`); 409 acima disso |
 | `GET/POST /channels/{id}/messages` | Bearer | Histórico paginado (`before`, `after`, `limit`) e envio de mensagem |
 | `POST /ws/ticket` | Bearer | Ticket de uso único (30 s) para abrir o WebSocket |
 | `GET /ws?ticket=...` | ticket | WebSocket do chat: `SUBSCRIBE`, `MESSAGE_CREATE`, `TYPING_START`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`, `FRIEND_UPDATE`, `FRIEND_PRESENCE`, `DM_TYPING`, `CALL_RING`, `CALL_ACCEPTED`, `CALL_ENDED`, `SOUND_PLAY`, `GUILD_SOUNDS_UPDATE` e heartbeat |

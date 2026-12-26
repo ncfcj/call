@@ -23,6 +23,23 @@ pub struct Config {
     pub client_ip_header: Option<HeaderName>,
     /// Os logins dos administradores do Call, já normalizados. Vazia, ninguém é.
     pub admin_logins: Vec<String>,
+    pub caps: Caps,
+}
+
+/// Quanto cada pessoa pode ter. Baixar um teto não apaga nada: quem já passou dele fica com o que
+/// tem e só não cria mais.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Caps {
+    /// Servidores de que a pessoa é dona. Participar dos outros não conta.
+    pub guilds_per_owner: u32,
+    /// Canais de cada tipo (texto e voz, contados à parte) em cada servidor.
+    pub channels_per_kind: u32,
+}
+
+impl Default for Caps {
+    fn default() -> Self {
+        Self { guilds_per_owner: 2, channels_per_kind: 2 }
+    }
 }
 
 impl Config {
@@ -94,6 +111,18 @@ impl Config {
             .filter(|login| !login.is_empty())
             .collect();
 
+        let cap = |name: &str, default: u32| match var(name) {
+            None => Ok(default),
+            Some(n) => {
+                n.parse().with_context(|| format!("{name} deve ser um número inteiro, não {n:?}"))
+            }
+        };
+        let defaults = Caps::default();
+        let caps = Caps {
+            guilds_per_owner: cap("MAX_GUILDS_PER_OWNER", defaults.guilds_per_owner)?,
+            channels_per_kind: cap("MAX_CHANNELS_PER_KIND", defaults.channels_per_kind)?,
+        };
+
         Ok(Self {
             database_url,
             bind_addrs,
@@ -103,6 +132,7 @@ impl Config {
             message_ttl_days,
             client_ip_header,
             admin_logins,
+            caps,
         })
     }
 }
@@ -161,6 +191,8 @@ mod tests {
             ("MESSAGE_TTL_DAYS", "4000000000", "entre 1 e 36500"),
             ("MESSAGE_TTL_DAYS", "-1", "entre 1 e 36500"),
             ("MESSAGE_TTL_DAYS", "", "entre 1 e 36500"),
+            ("MAX_GUILDS_PER_OWNER", "dois", "MAX_GUILDS_PER_OWNER deve ser um número"),
+            ("MAX_CHANNELS_PER_KIND", "-1", "MAX_CHANNELS_PER_KIND deve ser um número"),
             ("NEXUS_URL", "wss://nexus.exemplo/rtc", "juntos"),
             ("NEXUS_SEGREDO", "segredo-do-nexus-com-mais-de-32-bytes", "juntos"),
         ];
@@ -224,6 +256,15 @@ mod tests {
         assert_eq!(load(&v).unwrap().message_ttl_days, 30);
         v.insert("MESSAGE_TTL_DAYS", "1".into());
         assert_eq!(load(&v).unwrap().message_ttl_days, 1);
+    }
+
+    #[test]
+    fn caps_are_two_by_default_and_each_has_its_variable() {
+        let mut v = base();
+        assert_eq!(load(&v).unwrap().caps, Caps { guilds_per_owner: 2, channels_per_kind: 2 });
+        v.insert("MAX_GUILDS_PER_OWNER", "5".into());
+        v.insert("MAX_CHANNELS_PER_KIND", "7".into());
+        assert_eq!(load(&v).unwrap().caps, Caps { guilds_per_owner: 5, channels_per_kind: 7 });
     }
 
     #[test]
