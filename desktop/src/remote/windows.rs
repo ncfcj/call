@@ -856,6 +856,10 @@ mod tests {
         LUA_TOKEN, PSID, RevertToSelf, SID_AND_ATTRIBUTES, SecurityImpersonation,
         SetTokenInformation, TOKEN_ALL_ACCESS, WinMediumLabelSid,
     };
+    use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_DEVNOTIFY, RegisterRawInputDevices};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        HWND_MESSAGE, PM_REMOVE, PeekMessageW, WINDOW_STYLE, WM_KEYDOWN, WS_VISIBLE,
+    };
 
     use super::*;
 
@@ -933,5 +937,87 @@ mod tests {
             }
             assert!(seen);
         }
+    }
+
+    fn window(style: WINDOW_STYLE, parent: Option<HWND>) -> HWND {
+        let (class, ex) = (w!("BUTTON"), WS_EX_TOPMOST);
+        unsafe {
+            CreateWindowExW(ex, class, w!(""), style, 0, 0, 300, 200, parent, None, None, None)
+        }
+        .expect("a janela")
+    }
+
+    /// Lê as mensagens desta thread por `time` e devolve quantas teclas a janela recebeu.
+    fn typed_here(time: Duration) -> usize {
+        let (end, mut keys) = (Instant::now() + time, 0);
+        while Instant::now() < end {
+            let mut msg = MSG::default();
+            while unsafe { PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                keys += usize::from(msg.message == WM_KEYDOWN);
+                unsafe { DispatchMessageW(&raw const msg) };
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        keys
+    }
+
+    /// O que uma tecla de verdade faz: sem a marca do Call.
+    fn press(key: Key) {
+        for up in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] {
+            let ki = KEYBDINPUT {
+                wScan: key.code,
+                dwFlags: KEYEVENTF_SCANCODE | up,
+                ..Default::default()
+            };
+            send(&[INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } }]);
+        }
+    }
+
+    /// Com a janela do Call em foco e o teclado cru registrado, como o winit deixa em todo app do
+    /// iced: a tecla vai para o outro computador, e a que vem de lá chega à janela daqui.
+    #[test]
+    #[ignore = "abre uma janela, clica nela e digita"]
+    fn what_is_typed_over_the_call_goes_to_the_other_computer() {
+        let _one = ONE_STRIP.lock();
+        let front = window(WS_POPUP | WS_VISIBLE, None);
+        let sink = window(WINDOW_STYLE(0), Some(HWND_MESSAGE));
+        let raw = [2, 6].map(|usage| RAWINPUTDEVICE {
+            usUsagePage: 1,
+            usUsage: usage,
+            dwFlags: RIDEV_DEVNOTIFY,
+            hwndTarget: sink,
+        });
+        let size = u32::try_from(size_of::<RAWINPUTDEVICE>()).expect("cabe");
+        unsafe { RegisterRawInputDevices(&raw, size) }.expect("o teclado cru");
+
+        let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        let mut pc = Pc::new(monitor.0 as u64, 0);
+        let at = Posicao { x: 2000, y: 2000 };
+        pc.button(Botao::Esquerdo, true, Some(at));
+        pc.button(Botao::Esquerdo, false, Some(at));
+        typed_here(Duration::from_millis(300));
+        assert_eq!(unsafe { GetForegroundWindow() }, front, "a janela do teste em foco");
+
+        let (tx, sent) = mpsc::channel();
+        let guest = Guest::new(
+            nexus_cliente::ParticipanteId(1),
+            Box::new(move |action| {
+                let _ = tx.send(action);
+            }),
+        );
+        let guest = Arc::new(guest);
+        guest.listen_keys();
+        guest.set_typing(true, Instant::now());
+        press(Key::D);
+        assert_eq!(typed_here(Duration::from_millis(300)), 0, "a tecla não age aqui");
+        let sent: Vec<_> = sent.try_iter().collect();
+        assert_eq!(
+            sent,
+            [super::super::key_action(Key::D, true), super::super::key_action(Key::D, false)]
+        );
+
+        pc.key(Key::D, true);
+        pc.key(Key::D, false);
+        assert_eq!(typed_here(Duration::from_millis(300)), 1, "o que vem do convidado age aqui");
     }
 }
