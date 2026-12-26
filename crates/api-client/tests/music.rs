@@ -75,3 +75,23 @@ async fn music_routes_send_the_right_requests() {
     let seen: Vec<_> = seen.iter().map(|(m, u, b)| (m.as_str(), u.clone(), b.clone())).collect();
     assert_eq!(seen, expected);
 }
+
+#[tokio::test]
+async fn the_title_of_a_video_comes_from_youtube() {
+    let app = Router::new().route(
+        "/oembed",
+        axum::routing::get(|uri: axum::http::Uri| async move {
+            let known = "format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DaB3-_678901";
+            match uri.query() {
+                Some(query) if query == known => Ok(r#"{"title":"Clipe","author_name":"Cor"}"#),
+                _ => Err(StatusCode::NOT_FOUND),
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let youtube = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    assert_eq!(ApiClient::video_title(&youtube, "aB3-_678901").await.unwrap(), "Clipe");
+    let missing = ApiClient::video_title(&youtube, "aB3-_678902").await;
+    assert!(matches!(missing, Err(api_client::ApiError::Status(404))));
+}

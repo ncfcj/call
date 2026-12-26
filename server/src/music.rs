@@ -12,11 +12,12 @@ use std::{
 };
 
 use proto::{
-    ChannelId, GuildId, MusicPlayer, QueueItem, RoomMusic, ServerEvent, TrackId, UserId,
-    music::MAX_QUEUE,
+    ChannelId, GuildId, MusicPlayer, QueueItem, RoomMusic, ServerEvent, TrackId, UserId, Video,
+    music::{MAX_QUEUE, VIDEO_MAX_MS},
 };
 use rand::seq::SliceRandom;
 use tokio::sync::Notify;
+use uuid::Uuid;
 
 use crate::{state::AppState, ws::hub::Hub};
 
@@ -25,11 +26,19 @@ const LEAD_MS: i64 = 500;
 /// Até este ponto da faixa, "anterior" vai à de antes; depois dele, volta ao começo da mesma.
 const RESTART_AFTER_MS: i64 = 3000;
 
-/// Uma faixa a pôr na fila.
-#[derive(Debug, Clone, Copy)]
+/// Uma faixa ou um vídeo a pôr na fila.
+#[derive(Debug, Clone)]
 pub struct NewItem {
     pub track_id: TrackId,
     pub duration_ms: u32,
+    pub video: Option<Video>,
+}
+
+impl NewItem {
+    /// Um vídeo, que dura o máximo até um app contar quanto.
+    pub fn video(video: Video) -> Self {
+        Self { track_id: TrackId(Uuid::nil()), duration_ms: VIDEO_MAX_MS, video: Some(video) }
+    }
 }
 
 /// O que um comando fez com o player.
@@ -79,6 +88,7 @@ impl Player {
                 track_id: item.track_id,
                 duration_ms: item.duration_ms,
                 user_id: user,
+                video: item.video.clone(),
             });
             self.next_id += 1;
         }
@@ -181,6 +191,18 @@ impl Player {
     pub fn seek(&mut self, position_ms: u32, now: Instant) -> Outcome {
         self.base_ms = i64::from(position_ms).min(self.duration_ms());
         self.running_since = self.running_since.map(|_| now);
+        Outcome::Changed
+    }
+
+    /// Um app contou quanto dura o vídeo `item`. Vale só para o atual, e a maior duração contada:
+    /// durante um anúncio, o player pode contar a dele.
+    pub fn video_length(&mut self, item: u32, duration_ms: u32) -> Outcome {
+        let current = &mut self.items[self.current];
+        let known = if current.duration_ms == VIDEO_MAX_MS { 0 } else { current.duration_ms };
+        if current.id != item || current.video.is_none() || duration_ms <= known {
+            return Outcome::Same;
+        }
+        current.duration_ms = duration_ms.min(VIDEO_MAX_MS);
         Outcome::Changed
     }
 

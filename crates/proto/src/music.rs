@@ -30,6 +30,8 @@ pub const MAX_TRACKS: usize = 100;
 pub const MAX_QUEUE: usize = 100;
 /// O maior título e o maior nome de artista, em caracteres.
 pub const TITLE_MAX: usize = 80;
+/// O vídeo mais longo aceito, 12 h, e a duração de um vídeo que ninguém abriu ainda.
+pub const VIDEO_MAX_MS: u32 = 12 * 60 * 60 * 1000;
 
 /// `GET /guilds/{id}/music`: uma faixa da biblioteca, sem o áudio.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,16 +44,29 @@ pub struct MusicTrack {
     pub created_by: Option<UserId>,
 }
 
-/// Uma vez de uma faixa na fila. A mesma faixa pode estar na fila mais de uma vez, com ids
-/// diferentes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Uma vez de uma faixa ou de um vídeo na fila. A mesma faixa pode estar na fila mais de uma vez,
+/// com ids diferentes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueItem {
     /// Único enquanto o player existir.
     pub id: u32,
+    /// A faixa da biblioteca. Num vídeo, zerado: o app 0.33.0, que não conhece vídeos, lê o resto
+    /// da fila mesmo assim.
     pub track_id: TrackId,
+    /// Num vídeo, [`VIDEO_MAX_MS`] até um app contar a duração.
     pub duration_ms: u32,
     /// Quem pôs na fila.
     pub user_id: UserId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<Video>,
+}
+
+/// Um vídeo do YouTube na fila. Cada app o mostra no player oficial.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Video {
+    /// O id do YouTube, conferido por [`is_video_id`].
+    pub id: String,
+    pub title: String,
 }
 
 /// O player de uma sala, como estava quando o servidor mandou.
@@ -76,6 +91,15 @@ pub enum MusicCommand {
     /// Põe as faixas no fim da fila. Sem nada tocando, começa pela primeira delas.
     Add {
         tracks: Vec<TrackId>,
+    },
+    /// Põe um vídeo do YouTube no fim da fila. Sem nada tocando, começa por ele.
+    AddVideo {
+        video: Video,
+    },
+    /// O player do YouTube contou quanto dura o vídeo `item`, o atual. O servidor não abre vídeos.
+    VideoLength {
+        item: u32,
+        duration_ms: u32,
     },
     Play,
     Pause,
@@ -134,6 +158,30 @@ pub fn clean_title(raw: &str) -> Result<String, &'static str> {
     Ok(title.to_owned())
 }
 
+/// O id de um vídeo do YouTube: 11 letras, números, `-` ou `_`.
+pub fn is_video_id(id: &str) -> bool {
+    id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// O id do vídeo de um link do YouTube ou do YouTube Music. `None`: não é um link de vídeo.
+pub fn video_id(link: &str) -> Option<&str> {
+    let link = link.trim();
+    let link = link.strip_prefix("https://").or(link.strip_prefix("http://")).unwrap_or(link);
+    let (host, path) = link.split_once('/')?;
+    let id = match host.strip_prefix("www.").unwrap_or(host) {
+        "youtu.be" => path,
+        "youtube.com" | "m.youtube.com" | "music.youtube.com" => {
+            match path.strip_prefix("watch?") {
+                Some(query) => query.split(['&', '#']).find_map(|pair| pair.strip_prefix("v="))?,
+                None => ["shorts/", "live/", "embed/"].iter().find_map(|p| path.strip_prefix(p))?,
+            }
+        }
+        _ => return None,
+    };
+    let id = id.split(['?', '&', '#', '/']).next()?;
+    is_video_id(id).then_some(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +215,46 @@ mod tests {
         for bad in ["", "  ", "a\nb", &"a".repeat(TITLE_MAX + 1)] {
             assert!(clean_title(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_video_link_gives_the_id_and_any_other_link_does_not() {
+        for link in [
+            "https://www.youtube.com/watch?v=aB3-_678901",
+            " https://youtube.com/watch?list=PL1&v=aB3-_678901&t=42s ",
+            "http://m.youtube.com/watch?v=aB3-_678901#t=1",
+            "https://music.youtube.com/watch?v=aB3-_678901&si=x",
+            "https://youtu.be/aB3-_678901?si=x",
+            "youtu.be/aB3-_678901",
+            "https://www.youtube.com/shorts/aB3-_678901/",
+            "https://www.youtube.com/live/aB3-_678901?feature=share",
+            "https://www.youtube.com/embed/aB3-_678901",
+        ] {
+            assert_eq!(video_id(link), Some("aB3-_678901"), "{link}");
+        }
+        for link in [
+            "",
+            "aB3-_678901",
+            "https://www.youtube.com/",
+            "https://www.youtube.com/playlist?list=PL1",
+            "https://www.youtube.com/watch?av=aB3-_678901",
+            "https://www.youtube.com/watch?v=curto",
+            "https://youtu.be/aB3-_6789012",
+            "https://youtu.be/aB3-_67890'",
+            "https://youtube.com.exemplo.net/watch?v=aB3-_678901",
+            "https://exemplo.net/youtu.be/aB3-_678901",
+        ] {
+            assert_eq!(video_id(link), None, "{link}");
+        }
+    }
+
+    #[test]
+    fn an_item_without_a_video_keeps_the_format_of_0_33() {
+        let old = r#"{"id":1,"track_id":"00000000-0000-0000-0000-000000000007","duration_ms":10,"user_id":"00000000-0000-0000-0000-000000000001"}"#;
+        let item: QueueItem = serde_json::from_str(old).unwrap();
+        assert_eq!(item.video, None);
+        assert_eq!(VIDEO_MAX_MS, 43_200_000, "12 h");
+        assert_eq!(serde_json::to_string(&item).unwrap(), old);
     }
 
     #[test]

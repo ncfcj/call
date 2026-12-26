@@ -10,7 +10,7 @@ use std::{
 
 use call_voice::{Converter, Mixer, RATE, Sound, TRACK_FRAME, TrackDecoder, TrackEncoder};
 use proto::{
-    MusicPlayer, TrackId,
+    MusicPlayer, TrackId, Video,
     music::{CHUNK_PACKETS, MAX_MINUTES, PACKET_BYTES, PACKET_MS, TITLE_MAX, clean_title},
 };
 use tokio::{sync::watch, task::JoinSet};
@@ -93,7 +93,7 @@ fn gain(reader: &mut Reader) -> Result<f32, String> {
 }
 
 /// Uma etiqueta do arquivo no que o servidor aceita; `None` se não sobra nada.
-fn tag(text: &str) -> Option<String> {
+pub fn tag(text: &str) -> Option<String> {
     let visible: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let short: String = visible.trim().chars().take(TITLE_MAX).collect();
     clean_title(&short).ok()
@@ -108,7 +108,10 @@ fn file_title(path: &Path) -> String {
 /// O que tocar agora, contado pelo relógio deste PC a partir do último aviso do servidor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Now {
+    pub item: u32,
     pub track: TrackId,
+    /// Um vídeo do YouTube, que quem mostra é o [`crate::youtube`].
+    pub video: Option<Video>,
     pub duration_ms: i64,
     pub playing: bool,
     position_ms: i64,
@@ -121,15 +124,17 @@ impl Now {
     /// O estado que `player` descreve, recebido em `heard`.
     pub fn new(player: &MusicPlayer, heard: Instant) -> Option<Self> {
         let index = player.items.iter().position(|item| item.id == player.current)?;
-        let item = player.items[index];
+        let item = &player.items[index];
         let next = player.items.get(index + 1).or(player.items.first().filter(|_| player.repeat));
         Some(Self {
+            item: item.id,
             track: item.track_id,
+            video: item.video.clone(),
             duration_ms: i64::from(item.duration_ms),
             playing: player.playing,
             position_ms: player.position_ms,
             heard,
-            next: next.map(|item| item.track_id),
+            next: next.filter(|item| item.video.is_none()).map(|item| item.track_id),
         })
     }
 
@@ -409,6 +414,7 @@ mod tests {
             track_id: id(*track),
             duration_ms: 30_000,
             user_id: UserId(Uuid::nil()),
+            video: None,
         };
         MusicPlayer {
             items: tracks.iter().enumerate().map(item).collect(),

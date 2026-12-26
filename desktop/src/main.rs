@@ -37,6 +37,7 @@ mod turn;
 mod update;
 mod video;
 mod voice;
+mod youtube;
 
 use std::{
     fs::{File, OpenOptions},

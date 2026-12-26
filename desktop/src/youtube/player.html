@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://www.youtube.com; frame-src https://www.youtube.com">
+<title>YouTube</title>
+<style>html, body, iframe { width: 100%; height: 100%; margin: 0; border: 0; display: block; overflow: hidden; background: #000 }</style>
+<div id="player"></div>
+<script>
+// O player oficial do YouTube, no ponto que o servidor conta. O app manda "item id tocando segundos
+// volume" quatro vezes por segundo; daqui saem "length item ms", "pause" e "play". O resto ("ready", "state
+// número", "error item código") só vai para o log do app.
+// Nada fica por cima do player: é uma regra do YouTube.
+const PLAYING = 1, PAUSED = 2, BUFFERING = 3, CUED = 5, ENDED = 0;
+const SETTLE = 1500; // o tempo de o player obedecer, ou de o servidor responder a um clique
+const DRIFT = 1.5;   // quanto este PC pode se afastar do ponto da sala, em segundos
+const SEEK_EVERY = 5000; // durante um anúncio, o player não obedece: sem insistir a cada aviso
+
+const app = window.chrome.webview;
+const say = (...words) => app.postMessage(words.join(' '));
+let want = null, wantAt = 0, player = null, ready = false;
+let loaded = 0, length = 0, volume = -1, asked = 0, sought = 0;
+
+app.addEventListener('message', event => {
+  const [item, id, playing, at, loud] = event.data.split(' ');
+  const now = performance.now();
+  const next = { item: +item, id, playing: playing === '1', at: +at, volume: +loud };
+  if (want && want.item === next.item) {
+    const expected = want.at + (want.playing ? (now - wantAt) / 1000 : 0);
+    if (Math.abs(next.at - expected) > DRIFT) sought = -SEEK_EVERY; // alguém arrastou a barra
+  }
+  want = next;
+  wantAt = now;
+  follow(now);
+});
+
+addEventListener('securitypolicyviolation', e => say('blocked', e.violatedDirective, e.blockedURI));
+
+function follow(now) {
+  if (!ready) return;
+  if (volume !== want.volume) player.setVolume(volume = want.volume);
+  if (loaded !== want.item) {
+    loaded = want.item;
+    length = 0;
+    asked = sought = now;
+    const video = { videoId: want.id, startSeconds: want.at };
+    if (want.playing) player.loadVideoById(video); else player.cueVideoById(video);
+    return;
+  }
+  if (now - asked < SETTLE) return;
+  const state = player.getPlayerState();
+  if (state === ENDED) {
+    // A fila deu a volta na mesma música, ou alguém voltou a barra.
+    if (want.playing && want.at < player.getDuration() - 2) {
+      asked = sought = now;
+      player.seekTo(want.at, true);
+      player.playVideo();
+    }
+    return;
+  }
+  if (want.playing && (state === PAUSED || state === CUED)) {
+    asked = now;
+    player.playVideo();
+  } else if (!want.playing && (state === PLAYING || state === BUFFERING)) {
+    asked = now;
+    player.pauseVideo();
+  }
+  if (state !== PLAYING && state !== PAUSED) return;
+  const ms = Math.round(player.getDuration() * 1000);
+  if (state === PLAYING && ms > length) say('length', want.item, length = ms);
+  if (now - sought >= SEEK_EVERY && Math.abs(player.getCurrentTime() - want.at) > DRIFT) {
+    sought = now;
+    player.seekTo(want.at, true);
+  }
+}
+
+// Um clique no vídeo pausa e toca para a sala toda. Entre um anúncio e o vídeo, e no fim dele, o player
+// também passa por "pausado": só conta se continuar assim.
+function changed({ data: state }) {
+  say('state', state);
+  if (!want || performance.now() - asked < SETTLE) return;
+  const clicked = () => state === (want.playing ? PAUSED : PLAYING)
+    && player.getPlayerState() === state
+    && player.getCurrentTime() < player.getDuration() - 1;
+  if (!clicked()) return;
+  asked = performance.now();
+  setTimeout(() => clicked() && say(state === PAUSED ? 'pause' : 'play'), 400);
+}
+
+function onYouTubeIframeAPIReady() {
+  if (!want) return setTimeout(onYouTubeIframeAPIReady, 100);
+  player = new YT.Player('player', {
+    width: '100%',
+    height: '100%',
+    videoId: want.id,
+    playerVars: { controls: 0, disablekb: 1, fs: 0, playsinline: 1, rel: 0, origin: location.origin },
+    events: {
+      onReady: () => { say('ready'); ready = true; follow(performance.now()); },
+      onStateChange: changed,
+      onError: ({ data }) => say('error', want.item, data),
+    },
+  });
+}
+</script>
+<script src="https://www.youtube.com/iframe_api" onerror="say('error', 0, 'rede')"></script>
+</html>

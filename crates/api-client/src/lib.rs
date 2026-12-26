@@ -52,6 +52,9 @@ const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// precisa de folga numa internet lenta.
 const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// Onde [`ApiClient::video_title`] pergunta.
+pub const YOUTUBE: &str = "https://www.youtube.com";
+
 #[derive(Clone)]
 pub struct ApiClient {
     base_url: String,
@@ -434,6 +437,26 @@ impl ApiClient {
     pub async fn music_command(&self, guild: GuildId, command: &MusicCommand) -> ApiResult<()> {
         let path = format!("/guilds/{guild}/music/player");
         self.send(Method::POST, &path, Some(command)).await.map(drop)
+    }
+
+    /// O título de um vídeo do YouTube, pelo serviço público dele (oEmbed). Sai por uma conexão à parte: os
+    /// cookies e o token do Call não vão, e os do YouTube não ficam. `youtube` é [`YOUTUBE`], menos nos testes.
+    pub async fn video_title(youtube: &str, id: &str) -> ApiResult<String> {
+        #[derive(serde::Deserialize)]
+        struct About {
+            title: String,
+        }
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(READ_TIMEOUT)
+            .build()?;
+        let video = encode(&format!("{YOUTUBE}/watch?v={id}"));
+        let url = format!("{youtube}/oembed?format=json&url={video}");
+        let resp = http.get(url).send().await?;
+        if !resp.status().is_success() {
+            return Err(ApiError::Status(resp.status().as_u16()));
+        }
+        Ok(resp.json::<About>().await?.title)
     }
 
     // --- Convites, membros e o servidor -------------------------------------------------------

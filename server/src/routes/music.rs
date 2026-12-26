@@ -12,10 +12,10 @@ use axum::{
     response::Response,
 };
 use proto::{
-    GuildId, MusicCommand, MusicTrack, ServerEvent, TrackId, UserId,
+    GuildId, MusicCommand, MusicTrack, ServerEvent, TrackId, UserId, Video,
     music::{
         CHUNK_PACKETS, MAX_BYTES, MAX_PACKETS, MAX_QUEUE, MAX_TRACKS, PACKET_BYTES, PACKET_MS,
-        check_track, clean_title,
+        check_track, clean_title, is_video_id,
     },
 };
 use serde::Deserialize;
@@ -236,6 +236,15 @@ pub async fn command(
                 return Err(AppError::Conflict("a fila já tem 100 músicas"));
             }
         }
+        MusicCommand::AddVideo { video } => {
+            let new = [NewItem::video(checked(&video)?)];
+            if !players.add(hub, guild, channel, user, &new) {
+                return Err(AppError::Conflict("a fila já tem 100 músicas"));
+            }
+        }
+        MusicCommand::VideoLength { item, duration_ms } => {
+            players.change(hub, channel, |p| p.video_length(item, duration_ms));
+        }
         MusicCommand::Play => players.change(hub, channel, |p| p.play(now)),
         MusicCommand::Pause => players.change(hub, channel, |p| p.pause(now)),
         MusicCommand::Stop => players.change(hub, channel, |_| Outcome::Ended),
@@ -250,6 +259,15 @@ pub async fn command(
         MusicCommand::Repeat { on } => players.change(hub, channel, |p| p.set_repeat(on)),
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// O vídeo pedido, se o id e o título têm a forma certa. Se ele existe, só o YouTube sabe.
+fn checked(video: &Video) -> AppResult<Video> {
+    if !is_video_id(&video.id) {
+        return Err(AppError::Validation("o link não é de um vídeo do YouTube"));
+    }
+    let title = clean_title(&video.title).map_err(AppError::Validation)?;
+    Ok(Video { id: video.id.clone(), title })
 }
 
 /// As faixas pedidas que existem na biblioteca de `guild`, na ordem do pedido.
@@ -268,7 +286,11 @@ async fn new_items(
     let items: Vec<NewItem> = ids
         .iter()
         .filter_map(|id| found.iter().find(|(track, _)| track == id))
-        .map(|(id, packets)| NewItem { track_id: TrackId(*id), duration_ms: duration_ms(*packets) })
+        .map(|(id, packets)| NewItem {
+            track_id: TrackId(*id),
+            duration_ms: duration_ms(*packets),
+            video: None,
+        })
         .collect();
     if items.is_empty() { Err(AppError::NotFound) } else { Ok(items) }
 }

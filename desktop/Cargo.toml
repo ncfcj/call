@@ -1,6 +1,6 @@
 [package]
 name = "call-desktop"
-description = "App desktop nativo do Call (iced), sem WebView."
+description = "App desktop nativo do Call (iced)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -91,6 +91,8 @@ windows = { version = "0.62", features = [
 ] }
 # O `#[implement]` do COM gera código que chama o `windows_core` pelo nome.
 windows-core = "0.62"
+# A janela do player do YouTube: o WebView2, que já vem no Windows.
+webview2-com = "0.39"
 
 [dev-dependencies]
 uuid.workspace = true
