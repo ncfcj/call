@@ -363,7 +363,7 @@ pub enum Msg {
     Restream(screen::Quality),
     /// O botão de controle da tela assistida: pede, desiste do pedido ou larga.
     ToggleControl,
-    /// Abre a pergunta para oferecer o controle do seu computador a alguém da chamada.
+    /// Abre a pergunta para oferecer o controle do que você transmite a alguém da chamada.
     OfferControl(ParticipanteId),
     /// Oferece (`true`) ou desiste.
     ConfirmOffer(bool),
@@ -1768,16 +1768,16 @@ impl Chat {
                 let admin = std::mem::take(&mut self.control_admin);
                 let Some(call) = &mut self.call else { return Task::none() };
                 let Some(room) = call.nexus_room() else { return Task::none() };
-                let monitor = call.shared_monitor().filter(|_| allow);
-                let Some(person) = call.control.answered(guest, monitor.is_some()) else {
+                let target = call.shared_target().filter(|_| allow);
+                let Some(person) = call.control.answered(guest, target.is_some()) else {
                     return Task::none();
                 };
-                let Some(monitor) = monitor else {
+                let Some(target) = target else {
                     room.refuse_control(guest);
                     return attention(false);
                 };
                 let session = call.session;
-                let grant = remote::Grant { guest, name: person.name, monitor, admin };
+                let grant = remote::Grant { guest, name: person.name, target, admin };
                 if admin {
                     self.toast = Some((
                         "Confirme no aviso do Windows para incluir os programas de administrador."
@@ -3749,6 +3749,14 @@ impl Chat {
         self.call.as_ref()?.control.request()
     }
 
+    /// Até onde vai o controle, com o que está no ar.
+    fn control_reach(&self) -> Reach {
+        match self.call.as_ref().and_then(Call::shared_target) {
+            Some(remote::Target::Window(_)) => Reach::Window,
+            _ => Reach::Computer(self.control_admin),
+        }
+    }
+
     /// Quem ofereceu o controle a você, para responder agora.
     fn control_offered(&self) -> Option<&remote::Person> {
         self.call.as_ref()?.control.offer()
@@ -3802,11 +3810,11 @@ impl Chat {
             layers.push(modal(quality_dialog(share.quality, share.source_size)));
         }
         if let Some(guest) = self.control_request() {
-            layers.push(modal(control_dialog(guest, self.control_admin, false)));
+            layers.push(modal(control_dialog(guest, self.control_reach(), false)));
         } else if let Some(host) = self.control_offered() {
             layers.push(modal(offered_dialog(host)));
         } else if let Some(guest) = self.control_offer.as_ref().filter(|_| self.call.is_some()) {
-            layers.push(modal(control_dialog(guest, self.control_admin, true)));
+            layers.push(modal(control_dialog(guest, self.control_reach(), true)));
         }
         // Atendido aqui, o diálogo some enquanto a sala conecta.
         if let Some(call) = self.dm_call.as_ref().filter(|c| c.ringing_me() && !c.mine) {
@@ -3915,13 +3923,13 @@ impl Chat {
             .iter()
             .any(|p| p.identity == identity && p.screen_audio && !p.local)
             .then(|| voice::stream_volume_key(&identity));
-        // Com a sua tela inteira no ar, dá para oferecer o controle dela.
+        // Com a sua tela ou janela no ar, dá para oferecer o controle dela.
         let offer = call
             .participants
             .iter()
             .find(|p| p.identity == identity)
             .and_then(|p| p.id)
-            .filter(|_| call.shared_monitor().is_some() && !call.control.hosting())
+            .filter(|_| call.shared_target().is_some() && !call.control.hosting())
             .map(Msg::OfferControl);
         let items = [remove.is_some(), watch.is_some(), offer.is_some()];
         let height = 96.0
@@ -3959,8 +3967,12 @@ impl Chat {
     fn shortcut_menu_view(&self) -> Option<Element<'_, Msg>> {
         let at = self.shortcut_menu?;
         self.call.as_ref()?.guest()?;
-        Some(menu_at(at, 60.0 + (MENU_ROW + 2.0) * Shortcut::ALL.len() as f32, move || {
-            let mut col = column![text("Enviar atalho").font(bold())].spacing(2);
+        Some(menu_at(at, 78.0 + (MENU_ROW + 2.0) * Shortcut::ALL.len() as f32, move || {
+            let mut col = column![
+                text("Enviar atalho").font(bold()),
+                text("Só valem com a tela inteira no ar.").size(12).color(theme::c().muted),
+            ]
+            .spacing(2);
             for shortcut in Shortcut::ALL {
                 let send = Msg::SendShortcut(shortcut);
                 col = col.push(menu_item(shortcut.label(), send));
@@ -5316,7 +5328,7 @@ fn offered_dialog(host: &remote::Person) -> Element<'_, Msg> {
     container(
         column![
             text!("{name} oferece para controlar a tela").size(18).font(theme::TITLE),
-            text!("Se você aceitar, o seu mouse e o seu teclado passam a mexer no computador de {name}. A tela abre sozinha, se ainda não estiver aberta.")
+            text!("Se você aceitar, o seu mouse e o seu teclado passam a mexer no que {name} transmite: o computador ou só uma janela. A tela abre sozinha, se ainda não estiver aberta.")
                 .size(14),
             answer_buttons("Recusar", Msg::AnswerOffer(false), "Aceitar", Msg::AnswerOffer(true)),
         ]
@@ -5339,13 +5351,36 @@ fn answer_buttons<'a>(no: &'a str, on_no: Msg, yes: &'a str, on_yes: Msg) -> Ele
     .into()
 }
 
-/// Alguém quer controlar o seu computador ou, com `offering`, você vai oferecer. Diz com todas as
-/// letras o que isso deixa fazer.
-fn control_dialog(guest: &remote::Person, admin: bool, offering: bool) -> Element<'_, Msg> {
+/// Até onde vai o controle que você está para permitir.
+#[derive(Clone, Copy)]
+enum Reach {
+    /// O computador todo; o `bool` inclui os programas de administrador.
+    Computer(bool),
+    /// Só a janela que você transmite. Se ela for de administrador, a faixa oferece liberar.
+    Window,
+}
+
+/// Alguém quer controlar o que você transmite ou, com `offering`, você vai oferecer. Diz com todas
+/// as letras o que isso deixa fazer.
+fn control_dialog(guest: &remote::Person, reach: Reach, offering: bool) -> Element<'_, Msg> {
     let name = guest.name.as_str();
-    let title = match offering {
-        true => format!("Oferecer o controle do seu computador a {name}?"),
-        false => format!("{name} quer controlar o seu computador"),
+    let title = match (reach, offering) {
+        (Reach::Computer(_), true) => format!("Oferecer o controle do seu computador a {name}?"),
+        (Reach::Computer(_), false) => format!("{name} quer controlar o seu computador"),
+        (Reach::Window, true) => format!("Oferecer o controle da sua janela a {name}?"),
+        (Reach::Window, false) => format!("{name} quer controlar a janela que você transmite"),
+    };
+    let what = match reach {
+        Reach::Computer(_) => format!(
+            "{name} vai poder abrir, apagar e mudar qualquer coisa, como se estivesse aí. Só \
+             permita se você conhece a pessoa e combinou isso com ela."
+        ),
+        Reach::Window => format!(
+            "{name} vai poder usar essa janela e as que ela abrir, e fazer tudo o que o programa \
+             faz: numa pasta ou num terminal, por exemplo, isso inclui abrir e apagar coisas. O \
+             mouse e o teclado não vão para os outros programas. Só permita se você conhece a \
+             pessoa e combinou isso com ela."
+        ),
     };
     let answers = match offering {
         true => answer_buttons(
@@ -5361,30 +5396,35 @@ fn control_dialog(guest: &remote::Person, admin: bool, offering: bool) -> Elemen
             Msg::AnswerControl(guest.id, true),
         ),
     };
+    let admin = match reach {
+        Reach::Computer(admin) => Some(
+            column![
+                checkbox(admin)
+                    .label("Incluir programas de administrador")
+                    .on_toggle(Msg::ControlAdmin),
+                text(
+                    "Sem isso, janelas como a do Gerenciador de Tarefas não respondem; dá para \
+                     liberar depois, pela faixa. O Windows pede a sua confirmação, que vale só \
+                     para este controle, e os avisos de permissão dele continuam só com você."
+                )
+                .size(13)
+                .color(theme::c().muted),
+            ]
+            .spacing(12),
+        ),
+        Reach::Window => None,
+    };
     container(
         column![
             text(title).size(18).font(theme::TITLE),
-            text!(
-                "{name} vai poder abrir, apagar e mudar qualquer coisa, como se estivesse aí. Só \
-                 permita se você conhece a pessoa e combinou isso com ela."
-            )
-            .size(14),
+            text(what).size(14),
             text!(
                 "Para parar, use o botão da faixa que aparece no alto da tela ou {}.",
                 remote::CUT_KEYS
             )
             .size(13)
             .color(theme::c().muted),
-            checkbox(admin)
-                .label("Incluir programas de administrador")
-                .on_toggle(Msg::ControlAdmin),
-            text(
-                "Sem isso, janelas como a do Gerenciador de Tarefas não respondem; dá para liberar \
-                 depois, pela faixa. O Windows pede a sua confirmação, que vale só para este \
-                 controle, e os avisos de permissão dele continuam só com você."
-            )
-            .size(13)
-            .color(theme::c().muted),
+            admin,
             answers,
         ]
         .spacing(12),

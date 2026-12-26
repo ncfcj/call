@@ -25,12 +25,13 @@ use windows::{
             COLORREF, CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
             POINT, RECT, WPARAM,
         },
+        Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
         Graphics::Gdi::{
             BeginPaint, CLEARTYPE_QUALITY, CreateFontW, CreateSolidBrush, DT_CENTER,
             DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
             EndPaint, FW_SEMIBOLD, FillRect, GetMonitorInfoW, HDC, HMONITOR, InvalidateRect,
-            MONITORINFO, PAINTSTRUCT, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
-            TRANSPARENT,
+            MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT, ScreenToClient,
+            SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
         },
         Security::{
             GetSidSubAuthority, GetTokenInformation, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
@@ -64,18 +65,20 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-                GetClassNameW, GetClientRect, GetForegroundWindow, GetMessageW, GetShellWindow,
-                GetSystemMetrics, GetWindowThreadProcessId, HHOOK, HTBOTTOMRIGHT, HTCAPTION,
-                HTCLIENT, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HWND_TOPMOST, IDC_ARROW,
-                KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, LLMHF_INJECTED,
-                LoadCursorW, MSG, MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage,
-                PostThreadMessageW, RegisterClassExW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-                SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG,
-                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW,
-                SetForegroundWindow, SetTimer, SetWindowPos, SetWindowsHookExW,
-                UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WM_APP,
-                WM_CLOSE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDOWN, WM_NCHITTEST, WM_PAINT, WM_QUIT,
-                WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW,
+                GetClientRect, GetForegroundWindow, GetMessageW, GetShellWindow, GetSystemMetrics,
+                GetWindow, GetWindowLongW, GetWindowThreadProcessId, HHOOK, HTBOTTOMRIGHT,
+                HTCAPTION, HTCLIENT, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HWND_NOTOPMOST,
+                HWND_TOPMOST, IDC_ARROW, IsHungAppWindow, IsIconic, KBDLLHOOKSTRUCT,
+                LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, LLMHF_INJECTED, LoadCursorW, MSG,
+                MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage, PostThreadMessageW,
+                RegisterClassExW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON,
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SW_RESTORE, SWP_NOACTIVATE,
+                SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW, SetForegroundWindow,
+                SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindowAsync, UnhookWindowsHookEx,
+                WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
+                WM_HOTKEY, WM_LBUTTONDOWN, WM_NCHITTEST, WM_PAINT, WM_QUIT, WM_TIMER, WNDCLASSEXW,
+                WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
                 WindowFromPoint, XBUTTON1, XBUTTON2,
             },
         },
@@ -85,7 +88,9 @@ use windows::{
 
 use crate::ptt;
 
-use super::{Admin, CUT_KEYS, Guest, Input, Key, Pixels, Shared, Under, absolute, pixel};
+use super::{
+    Admin, CUT_KEYS, Focus, Guest, Input, Key, Pixels, Shared, Target, Under, absolute, pixel,
+};
 
 /// Vai em tudo que o app injeta: o gancho do convidado não devolve o que veio do outro lado.
 const OURS: usize = 0x4341_4C4C;
@@ -97,6 +102,9 @@ const WIDTH: i32 = 660;
 const HEIGHT: i32 = 40;
 const BUTTON: i32 = 220;
 const RELEASE_BUTTON: i32 = 100;
+
+/// Até quantos donos subir, de uma janela à compartilhada.
+const OWNERS: usize = 16;
 
 /// O app fechou a faixa: o controle acabou por outro caminho, não é um corte.
 const CLOSE: u32 = WM_APP;
@@ -115,6 +123,17 @@ fn monitor_info(monitor: u64) -> Option<MONITORINFO> {
 
 fn pixels(r: RECT) -> Pixels {
     Pixels { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top }
+}
+
+/// O monitor onde a faixa abre: o compartilhado, ou o que tem a maior parte da janela.
+fn monitor_of(target: Target) -> u64 {
+    match target {
+        Target::Monitor(monitor) => monitor,
+        Target::Window(window) => {
+            let window = HWND(window as *mut _);
+            unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) }.0 as u64
+        }
+    }
 }
 
 /// O mouse e o teclado crus, na numeração do USB.
@@ -139,9 +158,16 @@ fn drop_raw_input() {
 
 // --- O mouse -------------------------------------------------------------------------------------
 
-/// O mouse e o teclado deste computador; o mouse, preso ao monitor compartilhado.
+/// O mouse e o teclado deste computador, presos ao que está no ar.
 pub struct Pc {
-    monitor: u64,
+    target: Target,
+    /// A thread da janela compartilhada. O Windows reaproveita o número de uma janela que fechou:
+    /// com outra thread, não é mais ela.
+    thread: u32,
+    /// Quantos botões o convidado segura e, enquanto isso, onde a janela compartilhada estava:
+    /// arrastada pelo título, ela anda junto do ponteiro, e a posição na imagem não muda com ela.
+    held: u32,
+    grabbed: Option<Pixels>,
     /// O processo do Call. No ajudante de administrador, é outro processo.
     app: u32,
     /// O nível de permissão deste processo.
@@ -149,15 +175,74 @@ pub struct Pc {
 }
 
 impl Pc {
-    pub fn new(monitor: u64, app: u32) -> Self {
-        Self { monitor, app, level: level_of(unsafe { GetCurrentProcess() }).ok() }
+    pub fn new(target: Target, app: u32) -> Self {
+        let thread = match target {
+            Target::Monitor(_) => 0,
+            Target::Window(window) => thread_of(HWND(window as *mut _)),
+        };
+        let level = level_of(unsafe { GetCurrentProcess() }).ok();
+        Self { target, thread, held: 0, grabbed: None, app, level }
     }
 
-    /// A pessoa acabou de clicar em Permitir: o Call sai do primeiro plano, senão as teclas do
-    /// convidado seriam para ele, e descartadas.
+    /// A pessoa acabou de clicar em Permitir: o Call dá o primeiro plano ao que está no ar, senão
+    /// as teclas do convidado seriam para ele, e descartadas.
     pub fn leave_call(&self) {
-        if self.call_focused() {
-            let _ = unsafe { SetForegroundWindow(GetShellWindow()) };
+        unsafe {
+            if self.is_call(GetForegroundWindow()) {
+                let next = self.shared().unwrap_or_else(|| GetShellWindow());
+                let _ = SetForegroundWindow(next);
+            }
+        }
+    }
+
+    /// A janela no ar, se é só uma.
+    fn shared(&self) -> Option<HWND> {
+        match self.target {
+            Target::Monitor(_) => None,
+            Target::Window(window) => Some(HWND(window as *mut _)),
+        }
+    }
+
+    /// Se `window` é a compartilhada (`shared`), uma que ela abriu (os diálogos têm dono) ou um
+    /// menu dela. O menu e a lista de um campo nem sempre têm dono: são da mesma thread e, ao
+    /// contrário das outras janelas do programa, sem barra de título.
+    fn is_shared(&self, shared: HWND, window: HWND) -> bool {
+        unsafe {
+            let root = GetAncestor(window, GA_ROOT);
+            let mut next = root;
+            for _ in 0..OWNERS {
+                if next.is_invalid() {
+                    break;
+                }
+                if next == shared {
+                    return thread_of(shared) == self.thread;
+                }
+                next = GetWindow(next, GW_OWNER).unwrap_or_default();
+            }
+            let has = |index, bits: u32| GetWindowLongW(root, index).cast_unsigned() & bits == bits;
+            thread_of(root) == self.thread
+                && has(GWL_STYLE, WS_POPUP.0)
+                && !has(GWL_STYLE, WS_CAPTION.0)
+                && has(GWL_EXSTYLE, WS_EX_TOOLWINDOW.0)
+        }
+    }
+
+    /// O que está no ar, em pixels. `None` se o monitor foi desligado, ou se a janela fechou ou
+    /// está minimizada.
+    fn area(&self) -> Option<Pixels> {
+        if let Some(area) = self.grabbed {
+            return Some(area);
+        }
+        match self.target {
+            Target::Monitor(monitor) => Some(pixels(monitor_info(monitor)?.rcMonitor)),
+            Target::Window(window) => {
+                let window = HWND(window as *mut _);
+                let gone = self.thread == 0 || thread_of(window) != self.thread;
+                if gone || unsafe { IsIconic(window) }.as_bool() {
+                    return None;
+                }
+                window_area(window)
+            }
         }
     }
 
@@ -168,11 +253,21 @@ impl Pc {
     }
 
     fn pixel(&self, at: Posicao) -> Option<(i32, i32)> {
-        Some(pixel(at, pixels(monitor_info(self.monitor)?.rcMonitor)))
+        // As coordenadas valem para a escala real de cada monitor. É por thread, e barato.
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        Some(pixel(at, self.area()?))
+    }
+
+    /// O ponto e a janela que está nele.
+    fn window_at(&self, at: Posicao) -> Option<(POINT, HWND)> {
+        let (x, y) = self.pixel(at)?;
+        let p = POINT { x, y };
+        Some((p, unsafe { WindowFromPoint(p) }))
     }
 
     /// O movimento até `at`, para o `SendInput`.
     fn to(&self, at: Posicao) -> Option<INPUT> {
+        let to = self.pixel(at)?;
         let desk = unsafe {
             Pixels {
                 x: GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -181,7 +276,7 @@ impl Pc {
                 height: GetSystemMetrics(SM_CYVIRTUALSCREEN),
             }
         };
-        let (x, y) = absolute(self.pixel(at)?, desk);
+        let (x, y) = absolute(to, desk);
         let flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
         Some(mouse(x, y, 0, flags))
     }
@@ -191,6 +286,22 @@ fn process_of(window: HWND) -> u32 {
     let mut process = 0;
     unsafe { GetWindowThreadProcessId(window, Some(&raw mut process)) };
     process
+}
+
+/// A thread da janela, ou 0 se ela não existe mais.
+fn thread_of(window: HWND) -> u32 {
+    unsafe { GetWindowThreadProcessId(window, None) }
+}
+
+/// Onde a janela aparece, sem a sombra nem as bordas invisíveis: é o que a captura manda. O OBS e o
+/// FFmpeg fazem a mesma conta.
+fn window_area(window: HWND) -> Option<Pixels> {
+    let mut area = RECT::default();
+    let size = u32::try_from(size_of::<RECT>()).ok()?;
+    let bounds = DWMWA_EXTENDED_FRAME_BOUNDS;
+    unsafe { DwmGetWindowAttribute(window, bounds, (&raw mut area).cast(), size) }.ok()?;
+    let area = pixels(area);
+    (area.width > 0 && area.height > 0).then_some(area)
 }
 
 /// O nível de permissão do processo (o "integrity level", que o Windows compara para deixar um
@@ -236,8 +347,21 @@ fn part_of_call(window: HWND, p: POINT) -> Under {
     let len = unsafe { GetClassNameW(window, &mut name) };
     let len = usize::try_from(len).unwrap_or(0);
     if len == 0 || name[..len] == *unsafe { STRIP_CLASS.as_wide() } {
-        return Under::Call;
+        return Under::Blocked;
     }
+    match hit_test(window, p) {
+        Some(HTCAPTION | HTMINBUTTON | HTMAXBUTTON) => Under::Frame,
+        Some(hit) if is_border(hit) => Under::Frame,
+        _ => Under::Blocked,
+    }
+}
+
+fn is_border(hit: u32) -> bool {
+    (HTLEFT..=HTBOTTOMRIGHT).contains(&hit)
+}
+
+/// O que a janela diz que há em `p`. `None` se ela não responde.
+fn hit_test(window: HWND, p: POINT) -> Option<u32> {
     let at = LPARAM(isize::try_from((p.y & 0xFFFF) << 16 | (p.x & 0xFFFF)).unwrap_or(0));
     let mut hit = 0;
     let sent = unsafe {
@@ -251,14 +375,7 @@ fn part_of_call(window: HWND, p: POINT) -> Under {
             Some(&raw mut hit),
         )
     };
-    let hit = u32::try_from(hit).unwrap_or(0);
-    let border = (HTLEFT..=HTBOTTOMRIGHT).contains(&hit);
-    match hit {
-        _ if sent.0 == 0 => Under::Call,
-        HTCAPTION | HTMINBUTTON | HTMAXBUTTON => Under::Frame,
-        _ if border => Under::Frame,
-        _ => Under::Call,
-    }
+    (sent.0 != 0).then(|| u32::try_from(hit).unwrap_or(0))
 }
 
 fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
@@ -284,25 +401,67 @@ fn send(inputs: &[INPUT]) {
 }
 
 impl Input for Pc {
-    fn under(&self, at: Posicao) -> Under {
-        // As coordenadas valem para a escala real de cada monitor. É por thread, e barato.
-        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        // Sem o monitor, nada é aplicado.
-        let Some((x, y)) = self.pixel(at) else { return Under::Call };
-        let p = POINT { x, y };
-        let window = unsafe { WindowFromPoint(p) };
-        if self.is_call(window) { part_of_call(window, p) } else { Under::Other }
+    fn uncover(&mut self, at: Posicao) {
+        let Some(shared) = self.shared() else { return };
+        // Uma janela travada prenderia esta thread junto.
+        if thread_of(shared) != self.thread || unsafe { IsHungAppWindow(shared) }.as_bool() {
+            return;
+        }
+        unsafe {
+            if IsIconic(shared).as_bool() {
+                // O clique se perde, mas a imagem volta para o próximo.
+                let _ = ShowWindowAsync(shared, SW_RESTORE);
+                return;
+            }
+            let there = self.window_at(at);
+            if there.is_none_or(|(_, window)| self.is_shared(shared, window)) {
+                return;
+            }
+            // Só quem está em primeiro plano pode pôr outra janela nele. Passar por "sempre no
+            // topo" a deixa acima das outras, e o clique a ativa.
+            let topmost = WS_EX_TOPMOST.0;
+            let always = GetWindowLongW(shared, GWL_EXSTYLE).cast_unsigned() & topmost == topmost;
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            let _ = SetWindowPos(shared, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            if !always {
+                let _ = SetWindowPos(shared, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+            }
+        }
     }
 
-    fn call_focused(&self) -> bool {
-        self.is_call(unsafe { GetForegroundWindow() })
+    fn under(&self, at: Posicao) -> Under {
+        // Sem o monitor ou a janela, nada é aplicado.
+        let Some((p, window)) = self.window_at(at) else { return Under::Blocked };
+        match self.shared() {
+            Some(shared) if self.is_shared(shared, window) => Under::Other,
+            Some(_) => Under::Blocked,
+            None if self.is_call(window) => part_of_call(window, p),
+            None => Under::Other,
+        }
+    }
+
+    fn moves_shared(&self, at: Posicao) -> bool {
+        self.shared().is_some()
+            && self.window_at(at).is_some_and(|(p, window)| {
+                hit_test(window, p).is_some_and(|hit| hit == HTCAPTION || is_border(hit))
+            })
+    }
+
+    fn focus(&self) -> Focus {
+        let window = unsafe { GetForegroundWindow() };
+        match self.shared() {
+            Some(shared) if self.is_shared(shared, window) => Focus::Shared,
+            Some(_) => Focus::Blocked,
+            None if self.is_call(window) => Focus::Call,
+            None => Focus::Other,
+        }
     }
 
     fn out_of_reach(&self, at: Option<Posicao>) -> bool {
         let window = match at {
             Some(at) => {
-                let Some((x, y)) = self.pixel(at) else { return false };
-                unsafe { WindowFromPoint(POINT { x, y }) }
+                let Some((_, window)) = self.window_at(at) else { return false };
+                window
             }
             None => unsafe { GetForegroundWindow() },
         };
@@ -328,7 +487,6 @@ impl Input for Pc {
     }
 
     fn go(&mut self, at: Posicao) {
-        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         if let Some(to) = self.to(at) {
             send(&[to]);
         }
@@ -351,9 +509,19 @@ impl Input for Pc {
             Botao::Avancar => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, i32::from(XBUTTON2)),
         };
         let click = mouse(0, 0, data, if down { press } else { release });
+        if down {
+            self.grabbed = self.shared().and_then(|_| self.area());
+            self.held += 1;
+        }
         match at.and_then(|at| self.to(at)) {
             Some(to) => send(&[to, click]),
             None => send(&[click]),
+        }
+        if !down {
+            self.held = self.held.saturating_sub(1);
+            if self.held == 0 {
+                self.grabbed = None;
+            }
         }
     }
 
@@ -378,12 +546,12 @@ pub struct Strip {
 }
 
 impl Strip {
-    /// Abre a faixa no alto do `monitor`, com o botão e o atalho que chamam `cut`. Quando o
-    /// convidado esbarra numa janela de administrador, ela oferece `release`, se houver. Só
-    /// devolve `Ok` com o corte funcionando.
+    /// Abre a faixa no alto do monitor do `target`, com o botão e o atalho que chamam `cut`.
+    /// Quando o convidado esbarra numa janela de administrador, ela oferece `release`, se houver.
+    /// Só devolve `Ok` com o corte funcionando.
     pub fn open(
         label: String,
-        monitor: u64,
+        target: Target,
         shared: Arc<Shared>,
         cut: Box<dyn Fn() + Send>,
         release: Option<Box<dyn Fn() + Send>>,
@@ -393,7 +561,7 @@ impl Strip {
             .name("faixa do controle".into())
             .spawn(move || {
                 let shown = Cell::new(Admin::Quiet);
-                strip_thread(State { label, shared, cut, release, shown }, monitor, &tx);
+                strip_thread(State { label, shared, cut, release, shown }, monitor_of(target), &tx);
             })
             .map_err(|err| err.to_string())?;
         // Se demorar, o `tx` da thread falha e ela fecha a faixa sozinha.
@@ -882,7 +1050,9 @@ unsafe fn fill(dc: HDC, area: RECT, rgb: u32) {
 mod tests {
     use std::sync::Mutex;
 
-    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+    use windows::Win32::Graphics::Gdi::{
+        ClientToScreen, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint,
+    };
     use windows::Win32::Security::{
         CreateRestrictedToken, CreateWellKnownSid, DuplicateToken, ImpersonateLoggedOnUser,
         LUA_TOKEN, PSID, RevertToSelf, SID_AND_ATTRIBUTES, SecurityImpersonation,
@@ -890,7 +1060,9 @@ mod tests {
     };
     use windows::Win32::UI::Input::RIDEV_DEVNOTIFY;
     use windows::Win32::UI::WindowsAndMessaging::{
-        HWND_MESSAGE, PM_REMOVE, PeekMessageW, WINDOW_STYLE, WM_KEYDOWN, WS_VISIBLE,
+        AppendMenuW, CreatePopupMenu, DestroyMenu, HWND_MESSAGE, MF_STRING, PM_REMOVE,
+        PeekMessageW, SW_MINIMIZE, TPM_LEFTALIGN, TrackPopupMenu, WINDOW_STYLE, WM_KEYDOWN,
+        WM_RBUTTONUP, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     use super::*;
@@ -903,7 +1075,7 @@ mod tests {
     fn the_strip_offers_to_release_and_gives_way_to_the_next() {
         let _one = ONE_STRIP.lock();
         let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
-        let monitor = monitor.0 as u64;
+        let monitor = Target::Monitor(monitor.0 as u64);
         let (released, was_released) = mpsc::channel();
         let shared = Shared::new();
         let release = Box::new(move || {
@@ -1023,7 +1195,7 @@ mod tests {
         unsafe { RegisterRawInputDevices(&raw, size) }.expect("o teclado cru");
 
         let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
-        let mut pc = Pc::new(monitor.0 as u64, 0);
+        let mut pc = Pc::new(Target::Monitor(monitor.0 as u64), 0);
         let at = Posicao { x: 2000, y: 2000 };
         pc.button(Botao::Esquerdo, true, Some(at));
         pc.button(Botao::Esquerdo, false, Some(at));
@@ -1063,5 +1235,185 @@ mod tests {
         pc.key(Key::D, true);
         pc.key(Key::D, false);
         assert_eq!(typed_here(Duration::from_millis(300)), 1, "o que vem do convidado age aqui");
+    }
+
+    /// Uma janela comum na thread dela, como a de outro programa: com barra de título e, no botão
+    /// direito, um menu que passa da borda.
+    struct Program(HWND);
+
+    // O número da janela serve em qualquer thread.
+    unsafe impl Send for Program {}
+
+    unsafe extern "system" fn program_proc(
+        window: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_RBUTTONUP => unsafe {
+                let menu = CreatePopupMenu().expect("o menu");
+                for item in 1..=5 {
+                    AppendMenuW(menu, MF_STRING, item, w!("Um item de menu")).expect("o item");
+                }
+                let mut p = point(lparam);
+                let _ = ClientToScreen(window, &raw mut p);
+                let _ = TrackPopupMenu(menu, TPM_LEFTALIGN, p.x, p.y, None, window, None);
+                let _ = DestroyMenu(menu);
+            },
+            WM_DESTROY => unsafe { PostQuitMessage(0) },
+            _ => return unsafe { DefWindowProcW(window, msg, wparam, lparam) },
+        }
+        LRESULT(0)
+    }
+
+    impl Program {
+        /// Abre `N` janelas na mesma thread, uma ao lado da outra, a primeira em `x`, `y`.
+        fn open<const N: usize>(x: i32, y: i32) -> [Self; N] {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || unsafe {
+                SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                let module = GetModuleHandleW(None).expect("o módulo").into();
+                let class = WNDCLASSEXW {
+                    cbSize: u32::try_from(size_of::<WNDCLASSEXW>()).expect("cabe"),
+                    lpfnWndProc: Some(program_proc),
+                    hInstance: module,
+                    hbrBackground: CreateSolidBrush(color(0xff_0000)),
+                    lpszClassName: w!("CallTeste"),
+                    ..WNDCLASSEXW::default()
+                };
+                RegisterClassExW(&raw const class);
+                let windows = std::array::from_fn(|n| {
+                    let x = x + 40 * i32::try_from(n).expect("cabe");
+                    let (style, ex) = (WS_OVERLAPPEDWINDOW | WS_VISIBLE, WINDOW_EX_STYLE(0));
+                    let (class, name) = (w!("CallTeste"), w!("Teste"));
+                    let made = CreateWindowExW(
+                        ex,
+                        class,
+                        name,
+                        style,
+                        x,
+                        y,
+                        400,
+                        300,
+                        None,
+                        None,
+                        Some(module),
+                        None,
+                    );
+                    Self(made.expect("a janela"))
+                });
+                tx.send(windows).expect("quem pediu");
+                let mut msg = MSG::default();
+                while GetMessageW(&raw mut msg, None, 0, 0).0 > 0 {
+                    DispatchMessageW(&raw const msg);
+                }
+            });
+            let windows = rx.recv().expect("as janelas");
+            settle();
+            windows
+        }
+
+        fn target(&self) -> Target {
+            Target::Window(self.0.0 as u64)
+        }
+
+        fn area(&self) -> Pixels {
+            window_area(self.0).expect("a janela aberta")
+        }
+    }
+
+    impl Drop for Program {
+        fn drop(&mut self) {
+            let _ = unsafe { PostMessageW(Some(self.0), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+    }
+
+    /// O tempo de as janelas reagirem.
+    fn settle() {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    /// `x` e `y` pixels para dentro da imagem de `area`.
+    fn inside_of(area: Pixels, x: i32, y: i32) -> Posicao {
+        let along = |v: i32, size: i32| {
+            u16::try_from((v * 65_535 + (size - 1) / 2) / (size - 1)).expect("dentro")
+        };
+        Posicao { x: along(x, area.width), y: along(y, area.height) }
+    }
+
+    fn click(pc: &mut Pc, button: Botao, at: Posicao) {
+        pc.button(button, true, Some(at));
+        pc.button(button, false, Some(at));
+        settle();
+    }
+
+    /// Com só uma janela no ar, o mouse e o teclado valem nela e no menu dela, e em mais nada: nem
+    /// noutra janela do mesmo programa.
+    #[test]
+    #[ignore = "abre janelas, clica nelas e as move"]
+    fn only_the_shared_window_can_be_used() {
+        let _one = ONE_STRIP.lock();
+        let [shared, sibling] = Program::open(100, 100);
+        let [other] = Program::open(120, 120);
+        let mut pc = Pc::new(shared.target(), 0);
+        let area = shared.area();
+        let middle = inside_of(area, area.width / 2, area.height / 2);
+
+        assert_eq!(pc.under(middle), Under::Blocked, "coberta por outra");
+        assert_eq!(pc.focus(), Focus::Blocked, "outra em foco");
+        pc.uncover(middle);
+        assert_eq!(pc.under(middle), Under::Other, "veio para a frente, já para este clique");
+        click(&mut pc, Botao::Esquerdo, middle);
+        assert_eq!(unsafe { GetForegroundWindow() }, shared.0, "o clique a ativa");
+        assert_eq!(pc.focus(), Focus::Shared);
+
+        // O menu, que sai da janela.
+        let corner = inside_of(area, area.width - 20, area.height - 20);
+        click(&mut pc, Botao::Direito, corner);
+        let on_menu = POINT { x: area.x + area.width + 20, y: area.y + area.height };
+        let menu = unsafe { WindowFromPoint(on_menu) };
+        assert!(![shared.0, sibling.0, other.0].contains(&menu), "o menu abriu");
+        assert!(pc.is_shared(shared.0, menu), "o menu é da janela");
+        press(Key::ESC);
+        settle();
+
+        for window in [sibling.0, other.0, unsafe { GetShellWindow() }] {
+            assert!(!pc.is_shared(shared.0, window));
+        }
+
+        // Arrastada pelo título, ela anda o mesmo que o ponteiro, para a frente e para trás.
+        assert!(!pc.moves_shared(middle));
+        let title = |x, y| inside_of(area, x, y);
+        assert!(pc.moves_shared(title(100, 15)));
+        pc.button(Botao::Esquerdo, true, Some(title(100, 15)));
+        for step in 1..=10 {
+            pc.go(title(100 + 6 * step, 15 + 5 * step));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        pc.go(title(140, 45));
+        std::thread::sleep(Duration::from_millis(100));
+        pc.button(Botao::Esquerdo, false, Some(title(140, 45)));
+        settle();
+        let moved = shared.area();
+        let by = (moved.x - area.x, moved.y - area.y);
+        assert!((38..=42).contains(&by.0) && (28..=32).contains(&by.1), "andou {by:?}");
+        assert_eq!((moved.width, moved.height), (area.width, area.height));
+
+        // Minimizada, um clique a traz de volta, e o seguinte vale.
+        let _ = unsafe { ShowWindowAsync(shared.0, SW_MINIMIZE) };
+        settle();
+        assert_eq!(pc.under(middle), Under::Blocked);
+        pc.uncover(middle);
+        settle();
+        pc.uncover(middle);
+        assert_eq!(pc.under(middle), Under::Other);
+
+        // Fechada, não sobra nada para controlar.
+        let target = shared.0;
+        drop(shared);
+        settle();
+        assert_eq!(pc.under(middle), Under::Blocked);
+        assert!(!pc.is_shared(target, target));
     }
 }

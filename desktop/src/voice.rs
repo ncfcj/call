@@ -290,9 +290,8 @@ impl Call {
     /// A tela começou (`Some`) ou parou: a anterior para a captura e sai da sala.
     pub fn set_share(&mut self, share: Option<Share>) {
         // A permissão vale para o que estava no ar; trocar só a qualidade não a tira.
-        let screen =
-            |s: &Option<Share>| s.as_ref().filter(|s| !s.source.window).map(|s| s.source.id);
-        let same = screen(&self.share).is_some() && screen(&self.share) == screen(&share);
+        let target = |s: &Option<Share>| s.as_ref().map(|s| s.source.target());
+        let same = self.share.is_some() && target(&self.share) == target(&share);
         if !same {
             self.control.withdraw_offer();
         }
@@ -308,17 +307,17 @@ impl Call {
         self.announce_control();
     }
 
-    /// O monitor no ar, se a tela pode ser controlada: só uma tela inteira.
-    pub fn shared_monitor(&self) -> Option<u64> {
-        self.share().filter(|s| !s.source.window).map(|s| s.source.id)
+    /// O que você tem no ar, para outra pessoa controlar.
+    pub fn shared_target(&self) -> Option<remote::Target> {
+        self.share().map(|s| s.source.target())
     }
 
-    /// Diz à sala se a sua tela pode ser controlada.
+    /// Diz à sala que a sua tela ou janela pode ser controlada.
     pub fn announce_control(&self) {
         if self.share().is_some()
             && let Some(room) = self.nexus_room()
         {
-            room.set_controllable(self.shared_monitor().is_some());
+            room.set_controllable(true);
         }
     }
 
