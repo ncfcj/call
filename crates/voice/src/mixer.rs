@@ -140,7 +140,7 @@ impl Music {
         #[allow(clippy::cast_precision_loss)]
         let step = 1.0 / SPLICE as f32;
         self.fade = (self.fade + if self.playing { step } else { -step }).clamp(0.0, 1.0);
-        if self.fade == 0.0 || self.samples.len() < 2 {
+        if self.fade == 0.0 {
             return [0.0; 2];
         }
         let volume = self.fade * self.gain;

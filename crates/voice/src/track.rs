@@ -42,11 +42,7 @@ impl TrackEncoder {
                 opus.encode(frame, PACKET_BYTES)
             }));
             match coded {
-                Ok(Ok(packet))
-                    if packet.len() == PACKET_BYTES && packet.first() == Some(&PACKET_TOC) =>
-                {
-                    self.packets.extend_from_slice(&packet);
-                }
+                Ok(Ok(packet)) if fits_the_track(&packet) => self.packets.extend(packet),
                 _ => return Err("o Opus não codificou um trecho da música".to_owned()),
             }
         }
@@ -60,6 +56,11 @@ impl TrackEncoder {
         self.push(&vec![0.0; missing])?;
         Ok(self.packets)
     }
+}
+
+/// Se o servidor aceita este pacote. Conferido aqui, o erro aparece antes de enviar a música.
+fn fits_the_track(packet: &[u8]) -> bool {
+    packet.len() == PACKET_BYTES && packet[0] == PACKET_TOC
 }
 
 /// Decodifica os pacotes de uma música, na ordem.
@@ -129,6 +130,15 @@ mod tests {
         let mut encoder = TrackEncoder::new();
         encoder.push(&noise).unwrap();
         assert_eq!(check_track(&encoder.finish().unwrap()), Ok(50));
+    }
+
+    #[test]
+    fn only_whole_packets_of_our_kind_fit_the_track() {
+        let mut packet = vec![0; PACKET_BYTES];
+        assert!(!fits_the_track(&packet), "outro tipo de Opus");
+        packet[0] = PACKET_TOC;
+        assert!(fits_the_track(&packet));
+        assert!(!fits_the_track(&packet[1..]) && !fits_the_track(&packet[..PACKET_BYTES - 1]));
     }
 
     #[test]
