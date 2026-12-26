@@ -22,6 +22,12 @@ Implementado no servidor na Fase 1. O client ainda não usa. Todas as rotas exig
 | `GET /channels/{id}/messages` | Membro | Histórico de um canal de texto (veja a paginação) |
 | `POST /channels/{id}/messages` | Membro | Grava uma mensagem num canal de texto. Responde 201 |
 
+Cada pessoa é dona de até 2 servidores (participar dos outros não conta), e cada servidor tem até 2
+canais de texto e 2 de voz, já contando os que nascem com ele. Passar do teto, inclusive ao
+transferir um servidor para quem já está nele, dá **409** com `code: "conflict"` e o número na
+mensagem. Os tetos vêm de `MAX_GUILDS_PER_OWNER` e `MAX_CHANNELS_PER_KIND`; baixar um deles não
+apaga o que já existe.
+
 Quem não é membro recebe **404**, e não 403, para não revelar que o servidor ou o canal existe.
 Um membro que tenta uma ação de dono recebe **403** com `code: "forbidden"`.
 

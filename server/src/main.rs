@@ -58,6 +58,7 @@ async fn serve() -> anyhow::Result<()> {
         config.message_ttl_days,
     );
     state.client_ip_header = config.client_ip_header.clone();
+    state.caps = config.caps;
     state.admin_logins = routes::known_admins(&state.db, &config.admin_logins).await?;
     if state.nexus.is_none() {
         tracing::warn!("sem NEXUS_URL e NEXUS_SEGREDO: o servidor sobe sem chamada de voz");

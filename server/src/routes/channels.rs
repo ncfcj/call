@@ -165,6 +165,30 @@ pub async fn create(
     guild_member(&state.db, guild, user).await?.require_owner()?;
     let name = clean_name(&req.name)?;
     state.limits.channel_create.check(user)?;
+
+    let mut tx = state.db.begin().await?;
+    // Trava o servidor: dois pedidos ao mesmo tempo contam um de cada vez, e não passam do teto.
+    sqlx::query("SELECT 1 FROM guilds WHERE id = $1 FOR UPDATE")
+        .bind(guild.0)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM channels WHERE guild_id = $1 AND kind = $2")
+            .bind(guild.0)
+            .bind(req.kind.as_str())
+            .fetch_one(&mut *tx)
+            .await?;
+    let max = state.caps.channels_per_kind;
+    if count >= i64::from(max) {
+        let kind = match req.kind {
+            ChannelKind::Text => "texto",
+            ChannelKind::Voice => "voz",
+        };
+        return Err(AppError::CapReached(format!(
+            "o servidor chegou ao limite de canais de {kind} ({max}); apague um para criar outro"
+        )));
+    }
     let row: ChannelRow = sqlx::query_as(
         "INSERT INTO channels (id, guild_id, name, kind, position)
          SELECT $1, $2, $3, $4, COALESCE(MAX(position) + 1, 0) FROM channels WHERE guild_id = $2
@@ -174,8 +198,9 @@ pub async fn create(
     .bind(guild.0)
     .bind(name)
     .bind(req.kind.as_str())
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row.try_into()?)))
 }
 

@@ -25,6 +25,9 @@ pub enum AppError {
     NotFound,
     #[error("{0}")]
     Conflict(&'static str),
+    /// Um dos tetos de [`crate::config::Caps`]; a mensagem diz qual, com o número.
+    #[error("{0}")]
+    CapReached(String),
     #[error("muitas tentativas; espere {retry_after} s e tente de novo")]
     RateLimited { retry_after: u128 },
     #[error(transparent)]
@@ -51,7 +54,7 @@ impl AppError {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
             Self::Forbidden(_) | Self::TimedOut(_) => (StatusCode::FORBIDDEN, ErrorCode::Forbidden),
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
-            Self::Conflict(_) => (StatusCode::CONFLICT, ErrorCode::Conflict),
+            Self::Conflict(_) | Self::CapReached(_) => (StatusCode::CONFLICT, ErrorCode::Conflict),
             Self::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, ErrorCode::RateLimited),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal),
         }

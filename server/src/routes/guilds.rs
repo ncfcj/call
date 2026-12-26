@@ -85,6 +85,24 @@ fn clean_name(raw: &str) -> AppResult<String> {
     Ok(name)
 }
 
+/// Se `user` já é dono do máximo de servidores. Trava a conta até o fim da transação: dois pedidos
+/// ao mesmo tempo contam um de cada vez, e não passam do teto.
+async fn owns_max_guilds(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user: UserId,
+    max: u32,
+) -> AppResult<bool> {
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(user.0)
+        .execute(&mut **tx)
+        .await?;
+    let owned: i64 = sqlx::query_scalar("SELECT count(*) FROM guilds WHERE owner_id = $1")
+        .bind(user.0)
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(owned >= i64::from(max))
+}
+
 /// `POST /guilds`: cria o servidor, põe o dono como membro e cria os canais padrão.
 pub async fn create(
     State(state): State<AppState>,
@@ -96,6 +114,12 @@ pub async fn create(
     let id = GuildId(Uuid::now_v7());
 
     let mut tx = state.db.begin().await?;
+    let max = state.caps.guilds_per_owner;
+    if owns_max_guilds(&mut tx, user, max).await? {
+        return Err(AppError::CapReached(format!(
+            "você chegou ao limite de servidores por pessoa ({max}); apague um para criar outro"
+        )));
+    }
     sqlx::query("INSERT INTO guilds (id, name, owner_id) VALUES ($1, $2, $3)")
         .bind(id.0)
         .bind(&name)
@@ -330,7 +354,8 @@ pub async fn update_moderation(
 }
 
 /// `PUT /guilds/{id}/owner`: passa o servidor para outro membro. Só o dono. Quem era dono fica
-/// como membro comum, e o novo dono deixa o cargo e o timeout que tinha.
+/// como membro comum, e o novo dono deixa o cargo e o timeout que tinha. O teto de servidores vale
+/// para quem recebe: sem isso, bastaria transferir para passar dele.
 pub async fn transfer(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
@@ -353,6 +378,12 @@ pub async fn transfer(
     .await?;
     if moved.rows_affected() == 0 {
         return Err(AppError::Validation("só um membro do servidor pode virar dono"));
+    }
+    let max = state.caps.guilds_per_owner;
+    if owns_max_guilds(&mut tx, target, max).await? {
+        return Err(AppError::CapReached(format!(
+            "essa pessoa chegou ao limite de servidores por pessoa ({max})"
+        )));
     }
     let row: GuildRow = sqlx::query_as(&format!(
         "UPDATE guilds SET owner_id = $2 WHERE id = $1 RETURNING {GUILD_COLUMNS}"

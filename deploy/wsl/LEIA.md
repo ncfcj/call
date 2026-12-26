@@ -479,6 +479,19 @@ echo 'ADMIN_LOGIN=SEU_LOGIN,OUTRO_LOGIN' >> ~/call-env/call.env
 Para tirar todos, rode só a primeira linha e o `atualizar.sh`. Um login que não é de nenhuma conta é
 ignorado, com um aviso no log do server.
 
+### 3.12 Os tetos de servidores e canais
+
+Cada pessoa é dona de até 2 servidores, e cada servidor tem até 2 canais de texto e 2 de voz. Para
+mudar, ponha os números no `call.env` e reinicie o server. No Ubuntu do servidor, com 5 de cada:
+
+```bash
+sed -i '/^MAX_GUILDS_PER_OWNER=/d; /^MAX_CHANNELS_PER_KIND=/d' ~/call-env/call.env
+printf 'MAX_GUILDS_PER_OWNER=5\nMAX_CHANNELS_PER_KIND=5\n' >> ~/call-env/call.env
+~/call/deploy/wsl/atualizar.sh
+```
+
+Baixar um número não apaga nada: quem já passou dele fica com o que tem e só não cria mais.
+
 ## 4. O backup do banco (issue 06)
 
 O banco mora no disco virtual do WSL: reinstalar a distro o apaga. Por isso, todo dia de madrugada,
