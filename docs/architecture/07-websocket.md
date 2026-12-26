@@ -57,6 +57,8 @@ Formato no fio: `{"t": "<TIPO>", "d": {...}}`.
 | `TYPING_START` | `guild_id`, `channel_id`, `user_id` | Alguém começou a digitar |
 | `PRESENCE_UPDATE` | `guild_id`, `user_id`, `status` | Alguém ficou `online` ou `offline` no servidor |
 | `FLASHBANG` | `id` | O administrador (`ADMIN_LOGIN`) jogou uma flashbang em você; a imagem vem de `GET /flashbangs/{id}` |
+| `MUSIC_UPDATE` | `guild_id`, `channel_id`, `player` | O player de uma sala mudou, com o estado inteiro; `null` quando acaba. O `SUBSCRIBED` traz os que já tocam, em `music` |
+| `GUILD_MUSIC_UPDATE` | `guild_id` | A biblioteca de músicas mudou: o app a pede de novo |
 | `ERROR` | `code`, `message` | Um evento do client foi recusado. A conexão continua aberta |
 
 O envio de mensagens é por REST, e não pelo WebSocket. A mensagem é gravada antes de ser

@@ -74,12 +74,26 @@ A sala da conversa privada só aceita os dois, e só com a chamada atendida. Qua
 vazia por 20 s (`EMPTY_ROOM_GRACE`), o server encerra a chamada (`CALL_ENDED`). Esvaziar por um
 instante (alguém caiu e voltou) não encerra.
 
+## Música na sala
+
+A música não passa pelo Nexus. O server guarda a biblioteca (`music_tracks`) e o player de cada sala, em
+memória (`server/src/music.rs`): a fila, o item atual e o ponto. Cada app baixa a faixa em pedaços de
+16 s e a soma à mistura da chamada, no ponto que o server contou.
+
+- **O ponto vai em milissegundos, e não numa hora,** porque o relógio de cada PC erra. O app conta a
+  partir da chegada do `MUSIC_UPDATE` e, a mais de 300 ms do ponto, pula para ele.
+- **O server só confere a forma do arquivo.** Quem envia já manda Opus de tamanho fixo por pacote
+  (`crates/proto/src/music.rs`), então o ponto da música e o byte saem um do outro.
+- **O fim de cada faixa é do server:** uma tarefa dorme até a próxima acabar e avança a fila. Numa sala
+  vazia, o player acaba. Se o server reinicia, as filas se perdem.
+
 ## No app desktop
 
 - `desktop/src/voice.rs`: a chamada (quem está, quem fala, mute, deaf, a tela e a câmera).
 - `desktop/src/nexus_voice.rs`: a sala do Nexus. Voz em Opus CELT de banda cheia a 128 kbps,
   com a cópia do quadro anterior a 64 kbps (~192 kbps por pessoa falando), microfone e saída
   pelo `cpal`, eco e ruído pelo `mic_cleaner.rs`.
+- `desktop/src/music.rs`: prepara o arquivo (converte e nivela o volume) e toca a faixa do player.
 - `desktop/src/capture.rs` e `screen.rs`: a tela pelo Windows Graphics Capture, convertida para
   NV12 e reduzida na GPU, e codificada em H.264 (`nexus-video`). Só a tela que você assiste
   desce: o app avisa o Nexus de qual é (`Assistir`).

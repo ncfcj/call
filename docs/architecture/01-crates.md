@@ -27,6 +27,7 @@ flowchart LR
     server --> proto
     api --> proto
     core --> proto
+    voice --> proto
     desktop --> api
     desktop --> core
     desktop --> voice
@@ -51,5 +52,5 @@ execução. O Nexus é outro repositório (`ncfcj/nexus`), num contêiner à par
 | `call-server` | `proto`, `axum`, `sqlx`, `tokio`, `argon2`, `jsonwebtoken` | `/health`, `/auth/*`, `/users/@me`, servidores, canais, convites e mensagens, WebSocket (`/ws`) e migrations |
 | `api-client` | `proto`, `reqwest`, `tokio-tungstenite` | Todas as rotas REST, refresh automático e o WebSocket |
 | `call-core` | `proto` | `MessageLog`, `Typing`, `Backoff` e `ConnState` |
-| `call-voice` | `call-core`, `nexus-cliente`, `ruopus`, `sonora` | A voz entre o dispositivo de som e o Nexus: eco e ruído, Opus, filas e mistura. É do app do PC e do Android |
+| `call-voice` | `proto`, `call-core`, `nexus-cliente`, `ruopus`, `sonora` | A voz entre o dispositivo de som e o Nexus: eco e ruído, Opus, filas, mistura e o codec das músicas. É do app do PC e do Android |
 | `call-mobile` | `api-client`, `call-core`, `call-voice`, `uniffi` | O miolo do app Android: sessão, conexão, chamadas e estado, entregues ao Kotlin |

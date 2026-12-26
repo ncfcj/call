@@ -42,7 +42,7 @@ sala e tira o volume próprio.
 
 | Fonte | Situação |
 | --- | --- |
-| Arquivos que os membros enviam (MP3, FLAC, WAV, OGG, M4A) | **Nesta entrega.** Viram a biblioteca do grupo |
+| Arquivos que os membros enviam (mp3, wav, ogg, opus, flac) | **Nesta entrega.** Viram a biblioteca do grupo |
 | Audius (catálogo aberto de artistas independentes, com API grátis) | A decidir: segunda etapa |
 | Rádios online, pelo Radio Browser (diretório aberto) | A decidir: segunda etapa |
 | Jamendo | Só para uso não comercial, sem guardar cópia e com crédito. Fica de reserva |
@@ -71,6 +71,7 @@ O app de quem envia decodifica o arquivo e manda um formato só: **Opus estéreo
 | Espaço de todos os grupos somados | 5.000 MB, em `MAX_MUSIC_MB` | Servidor, na transação do envio |
 | Título e artista | até 80 caracteres cada, numa linha | Servidor |
 | Envios | 100 de uma vez, depois um por minuto, por pessoa | Servidor (`RateLimit`) |
+| Tempo de cada envio | até 4 min | Servidor |
 | Envios ao mesmo tempo no servidor | 3 | Servidor (semáforo; o contêiner tem 256 MB) |
 | Quem envia | Qualquer membro, menos em timeout | Servidor (`access.rs`) |
 | Quem apaga da biblioteca | Quem enviou, o dono e os moderadores com "Gerenciar os áudios" | Servidor |
@@ -90,12 +91,13 @@ Um por sala, em memória no servidor: a fila, o item atual, tocando ou pausado, 
 | Adicionar | Põe no fim da fila. Com o player parado, começa a tocar a primeira das novas |
 | Tocar e pausar | Continua ou segura a posição, para todos |
 | Parar | Encerra e esvazia a fila |
-| Próxima e anterior | Muda de item. "Anterior" depois de 3 s volta ao começo da mesma música |
+| Próxima e anterior | Muda de item, se o atual ainda é o que a pessoa via: dois cliques juntos não pulam duas. "Anterior" depois de 3 s volta ao começo da mesma música |
 | Ir para um item, ir para um ponto | Clique na fila; barra de progresso |
 | Tirar da fila | Se era o atual, segue o próximo |
 | Embaralhar | Só o que ainda vai tocar |
 | Repetir | A fila inteira, em volta |
 
+- Cada música espera meio segundo para começar, o tempo de os apps baixarem o começo.
 - Quem decide que a música acabou é o relógio do servidor. Assim a fila anda igual para todos.
 - Acabou a fila sem repetir: o player some.
 - A sala ficou vazia: ao fim da música atual, o player some. Quem caiu e voltou continua de onde está.
@@ -135,6 +137,7 @@ Quem está sem som não ouve, como o resto da chamada.
 ## Fora desta entrega
 
 - Playlists salvas com nome, para tocar uma lista inteira outro dia.
+- Arquivos M4A (AAC), que o leitor do app ainda não abre.
 - Audius e rádios (dependem da decisão), YouTube e Spotify.
 - Ouvir no Android, que por ora ignora os eventos, e na chamada privada.
 - Renomear faixas, capa do álbum e votação para pular.
@@ -145,6 +148,13 @@ Quem está sem som não ouve, como o resto da chamada.
   codificar e decodificar uma faixa, ressincronizar.
 - Dois apps na mesma sala, com captura do som: os dois tocam, pausam e pulam juntos.
 - **À mão, no Windows:** dois PCs com caixa de som, para ver se a música não volta como eco.
+
+## O que já foi conferido
+
+Em 26/12/2026, dois apps no Linux da nuvem, na mesma máquina, com a saída de cada um gravada: ouvem a
+mesma música com até 31 ms de diferença, inclusive depois de pausar, pular, arrastar a barra e sair e
+voltar no meio. Um arquivo quebrado entre cinco não impediu os outros. **Falta** o Windows, e dois PCs em
+redes diferentes.
 
 ## Fontes
 
