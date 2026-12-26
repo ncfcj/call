@@ -1397,7 +1397,7 @@ impl Chat {
                     }
                     (Some(_), Err(err)) => {
                         self.call = None;
-                        self.notify(format!("Não consegui entrar na voz: {err}"));
+                        self.notify(format!("Não consegui entrar na chamada: {err}"));
                     }
                     // Saiu (ou trocou de canal) enquanto conectava.
                     (None, Ok(handle)) => return Task::perform(handle.close(), |()| Msg::Done),
@@ -3547,7 +3547,7 @@ impl Chat {
             layers.push(menu);
         }
         // Os avisos ficam no canto de cima, à direita, por cima de tudo (até dos diálogos): o erro e,
-        // embaixo dele, o verde.
+        // embaixo dele, o verde. Abaixo da faixa do título, para não cobrir o "Entrar na chamada".
         let mut toasts = Column::new().spacing(8).align_x(iced::Alignment::End);
         if let Some((notice, _)) = &self.notice {
             toasts = toasts.push(alert_card(notice));
@@ -3559,7 +3559,7 @@ impl Chat {
             container(toasts)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .padding(16)
+                .padding(iced::Padding::new(16.0).top(64))
                 .align_right(Length::Fill)
                 .align_top(Length::Fill)
                 .into(),
@@ -3662,10 +3662,10 @@ impl Chat {
             }
             if let Some(msg) = remove.clone() {
                 col = col.push(menu_entry(
-                    icon(HANGUP, 16.0, Some(theme::DANGER)),
+                    icon(HANGUP, 16.0, Some(theme::DANGER_TEXT)),
                     "Remover da chamada",
                     msg,
-                    Some(theme::DANGER),
+                    Some(theme::DANGER_TEXT),
                 ));
             }
             col.into()
@@ -3708,10 +3708,10 @@ impl Chat {
                     None,
                 ),
                 menu_entry(
-                    icon(SCREEN_OFF, 16.0, Some(theme::DANGER)),
+                    icon(SCREEN_OFF, 16.0, Some(theme::DANGER_TEXT)),
                     "Parar de transmitir",
                     Msg::StopShare,
-                    Some(theme::DANGER),
+                    Some(theme::DANGER_TEXT),
                 ),
             ]
             .spacing(2)
@@ -3772,16 +3772,16 @@ impl Chat {
                             icon(X_SQUARE, 16.0, None),
                             "Cancelar pedido",
                             Msg::CancelFriend(user),
-                            Some(theme::DANGER),
+                            Some(theme::DANGER_TEXT),
                         ));
                     }
                     for item in &items {
                         col = col.push(match item {
                             Item::Kick => menu_entry(
-                                icon(BOOT, 16.0, Some(theme::DANGER)),
+                                icon(BOOT, 16.0, Some(theme::DANGER_TEXT)),
                                 "Expulsar",
                                 Msg::MenuStep(MenuStep::ConfirmKick),
-                                Some(theme::DANGER),
+                                Some(theme::DANGER_TEXT),
                             ),
                             Item::Timeout => menu_entry(
                                 icon(CLOCK, 16.0, Some(iced::Color::WHITE)),
@@ -4107,7 +4107,7 @@ impl Chat {
             ConnState::Connected => ("Conectado".to_owned(), theme::ONLINE),
             ConnState::Connecting => ("Conectando...".to_owned(), theme::MUTED),
             ConnState::Reconnecting { in_secs } => {
-                (format!("Sem conexão. Tentando em {in_secs} s"), theme::DANGER)
+                (format!("Sem conexão. Tentando em {in_secs} s"), theme::DANGER_TEXT)
             }
         };
         let user =
@@ -4581,8 +4581,8 @@ impl Chat {
         let (label, color) = match call.status {
             voice::Status::Connecting => ("Conectando à voz...", theme::MUTED),
             voice::Status::Connected => ("Voz conectada", theme::ONLINE),
-            voice::Status::Reconnecting => ("Voz reconectando...", theme::DANGER),
-            voice::Status::NoUplink => ("Seu áudio não sai", theme::DANGER),
+            voice::Status::Reconnecting => ("Voz reconectando...", theme::DANGER_TEXT),
+            voice::Status::NoUplink => ("Seu áudio não sai", theme::DANGER_TEXT),
         };
         let name = match call.guild {
             Some(guild) => self
@@ -4605,7 +4605,7 @@ impl Chat {
             ("Desligar", Msg::EndCall)
         };
         // O tempo numa linha só dele: ao lado do estado não cabe na coluna mais estreita.
-        // O nome de um áudio pode não ter espaço onde quebrar, e passaria por baixo dos botões.
+        // O nome de um áudio pode não ter espaço onde quebrar, e passaria da coluna.
         let name = text(name).size(12).wrapping(text::Wrapping::WordOrGlyph);
         let mut info = column![text(label).size(12).color(color).font(bold()), name]
             .push(self.call_time(call.channel).map(time_text));
@@ -4624,10 +4624,9 @@ impl Chat {
         );
         let share = share_button(call.sharing(), call.can_share(), 32.0);
         let camera = camera_button(call.camera_on(), call.can_film(), 32.0);
-        row![go, camera, share, hang_up(msg, leave, 32.0)]
-            .spacing(6)
-            .align_y(iced::Alignment::Center)
-            .into()
+        // Os botões embaixo: ao lado deles, na coluna mais estreita, o "Voz reconectando..." não cabe.
+        let buttons = row![camera, share, hang_up(msg, leave, 32.0)].spacing(6);
+        column![go, buttons].spacing(8).into()
     }
 
     /// As Configurações: as abas das seções, a seção aberta e o botão de fechar.
@@ -4747,7 +4746,7 @@ impl Chat {
             .spacing(8)
             .align_y(iced::Alignment::Center)
         };
-        column![
+        let content = column![
             text("Chamadas").size(16).font(bold()),
             switch("Mostrar a chamada recebida por cima dos outros apps", a.call_on_top, |a, v| {
                 a.call_on_top = v;
@@ -4785,8 +4784,9 @@ impl Chat {
                 .on_press(Msg::PreviewMessageSound)
                 .style(theme::secondary_button),
         ]
-        .spacing(12)
-        .into()
+        .spacing(12);
+        // As opções não cabem na altura do diálogo; o espaço separa a barra de rolagem delas.
+        scrollable(content).spacing(12).into()
     }
 
     /// A aba Servidor: o nome, os botões que abrem a transferência (o dono) e a moderação (o
@@ -4958,17 +4958,17 @@ impl Chat {
             ));
             let leave = if owner { Msg::LeaveAsOwner(id) } else { Msg::Ask(Confirm::Leave(id)) };
             col = col.push(menu_entry(
-                icon(DOOR, 16.0, Some(theme::DANGER)),
+                icon(DOOR, 16.0, Some(theme::DANGER_TEXT)),
                 "Sair do servidor",
                 leave,
-                Some(theme::DANGER),
+                Some(theme::DANGER_TEXT),
             ));
             if owner {
                 col = col.push(menu_entry(
                     icon(X_SQUARE, 16.0, None),
                     "Excluir servidor",
                     Msg::Ask(Confirm::Delete(id)),
-                    Some(theme::DANGER),
+                    Some(theme::DANGER_TEXT),
                 ));
             }
             col.into()
@@ -5510,7 +5510,7 @@ impl Chat {
                         theme::ONLINE,
                         format!("Chamada finalizada com {}", name_of(self.me.id)),
                     ),
-                    _ => (PHONE, theme::DANGER, message.content.clone()),
+                    _ => (PHONE, theme::DANGER_TEXT, message.content.clone()),
                 };
                 list = list.push(
                     container(
@@ -5910,7 +5910,7 @@ impl Chat {
                         icon(X_SQUARE, 16.0, None),
                         "Desfazer amizade",
                         Msg::Ask(Confirm::Unfriend(user)),
-                        Some(theme::DANGER),
+                        Some(theme::DANGER_TEXT),
                     ));
                 }
                 Relation::Outgoing => {
@@ -5918,7 +5918,7 @@ impl Chat {
                         icon(X_SQUARE, 16.0, None),
                         "Cancelar pedido",
                         Msg::CancelFriend(user),
-                        Some(theme::DANGER),
+                        Some(theme::DANGER_TEXT),
                     ));
                 }
                 Relation::Incoming => {
@@ -5933,7 +5933,7 @@ impl Chat {
                             icon(X_SQUARE, 16.0, None),
                             "Recusar pedido",
                             Msg::CancelFriend(user),
-                            Some(theme::DANGER),
+                            Some(theme::DANGER_TEXT),
                         ));
                 }
                 Relation::None => {}
@@ -5942,7 +5942,7 @@ impl Chat {
         }))
     }
 
-    fn member_list(&self) -> Element<'_, Msg> {
+    fn member_list<'a>(&'a self) -> Element<'a, Msg> {
         let Some(guild) = self.selected_guild else { return column![].into() };
         let online = self.online.get(&guild);
         let (on, off): (Vec<&Member>, Vec<&Member>) = self
@@ -5951,12 +5951,13 @@ impl Chat {
             .map(|list| list.iter().partition(|m| online.is_some_and(|o| o.contains(&m.user.id))))
             .unwrap_or_default();
         let now = chrono::Utc::now();
-        let row_of = |member: &Member, is_online: bool| -> Element<'_, Msg> {
+        let row_of = |member: &'a Member, is_online: bool| -> Element<'a, Msg> {
             let ring = if is_online { theme::ONLINE } else { iced::Color::TRANSPARENT };
             let timeout = moderation::timed_out(member, now);
             let faded = timeout.is_some() || !is_online;
-            let name =
-                text(member.user.display_name.clone()).color_maybe(faded.then_some(theme::MUTED));
+            let name = member.user.display_name.as_str();
+            let color = faded.then_some(theme::MUTED);
+            let name = one_line(name.to_owned(), name, 16.0, Font::DEFAULT, color);
             let mut line = row![avatar(&member.user.display_name, ring), name].spacing(8);
             let badge = match (member.is_owner, member.role) {
                 (true, _) => Some("dono"),

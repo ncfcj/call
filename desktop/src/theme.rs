@@ -19,8 +19,12 @@ pub const MUTED: Color = color!(0xa3a9b2);
 pub const ONLINE: Color = color!(0x23a55a);
 /// O "Ligar" nos menus: verde claro, para se destacar das outras opções.
 pub const CALL: Color = color!(0x57d68d);
-/// O vermelho de texto e ícone (avisos, desligar). Com texto branco por cima, use `DANGER_FILL`.
+/// O vermelho das bolinhas e bordas. Em texto e ícone, use `DANGER_TEXT`; com texto branco por
+/// cima, `DANGER_FILL`.
 pub const DANGER: Color = color!(0xf23f43);
+/// O vermelho de texto e ícone (avisos, itens perigosos): passa de 4,5:1 em toda superfície. O
+/// mesmo `dangerText` do Android.
+pub const DANGER_TEXT: Color = color!(0xff8a8c);
 /// O fundo dos botões e selos vermelhos com texto branco: 4,5:1 ou mais com o branco.
 pub const DANGER_FILL: Color = color!(0xd22d39);
 const DANGER_FILL_HOVER: Color = color!(0xb8262f);
@@ -28,6 +32,9 @@ const DANGER_FILL_HOVER: Color = color!(0xb8262f);
 /// bolinhas fica mais claro, porque não leva texto.
 pub const SUCCESS_FILL: Color = color!(0x1a7f45);
 const SUCCESS_FILL_HOVER: Color = color!(0x166d3b);
+/// O fundo dos botões cinza. O do iced (`#878b94`) é claro demais para o texto branco: 3,4:1.
+const SECONDARY_FILL: Color = color!(0x4e5058);
+const SECONDARY_FILL_HOVER: Color = color!(0x5f626b);
 /// O texto e os ícones sobre um fundo cheio (botões verde, vermelho e cinza).
 pub const TEXT_ON_FILL: Color = Color::WHITE;
 /// Fundo da faixa de aviso.
@@ -40,10 +47,9 @@ pub const DIVIDER: Color = color!(0x3f4147);
 /// A dica do mouse: mais escura que tudo, com borda, para não se confundir com o fundo.
 pub const TOOLTIP: Color = color!(0x111214);
 
-/// Os botões com o texto branco, como no Discord (os do iced escurecem o texto no cinza e no
-/// vermelho).
+/// Os botões com o texto branco (os do iced escurecem o texto no cinza e no vermelho).
 pub fn secondary_button(theme: &Theme, status: button::Status) -> button::Style {
-    white(button::secondary(theme, status))
+    filled(button::secondary(theme, status), status, SECONDARY_FILL, SECONDARY_FILL_HOVER)
 }
 
 pub fn danger_button(theme: &Theme, status: button::Status) -> button::Style {
@@ -54,8 +60,8 @@ pub fn success_button(theme: &Theme, status: button::Status) -> button::Style {
     filled(button::success(theme, status), status, SUCCESS_FILL, SUCCESS_FILL_HOVER)
 }
 
-/// Troca o fundo do botão do iced (o `success` e o `danger` da paleta, claros demais para o texto
-/// branco) por um tom que passa no contraste; o mouse em cima escurece um pouco.
+/// Troca o fundo do botão do iced, claro demais para o texto branco, por um tom que passa no
+/// contraste, com outro para o mouse em cima.
 fn filled(
     style: button::Style,
     status: button::Status,
@@ -89,7 +95,8 @@ pub fn theme() -> Theme {
             primary: color!(0x5865f2),
             success: ONLINE,
             warning: color!(0xf0b232),
-            danger: DANGER,
+            // O `text::danger` do iced usa esta cor; os botões vermelhos têm o fundo próprio.
+            danger: DANGER_TEXT,
         },
     )
 }
@@ -124,15 +131,20 @@ mod tests {
     }
 
     #[test]
-    fn white_text_passes_on_filled_buttons() {
-        for (name, fill) in [
-            ("verde", SUCCESS_FILL),
-            ("verde com o mouse", SUCCESS_FILL_HOVER),
-            ("vermelho", DANGER_FILL),
-            ("vermelho com o mouse", DANGER_FILL_HOVER),
-        ] {
-            let ratio = contrast(TEXT_ON_FILL, fill);
-            assert!(ratio >= TEXT_MIN, "branco no botão {name}: {ratio:.2}:1");
+    fn text_passes_on_filled_buttons() {
+        type Style = fn(&Theme, button::Status) -> button::Style;
+        let styles: [(&str, Style); 3] =
+            [("verde", success_button), ("vermelho", danger_button), ("cinza", secondary_button)];
+        for (name, style) in styles {
+            for status in [button::Status::Active, button::Status::Hovered, button::Status::Pressed]
+            {
+                let button::Style { background, text_color, .. } = style(&theme(), status);
+                let Some(iced::Background::Color(fill)) = background else {
+                    panic!("botão {name} sem fundo liso")
+                };
+                let ratio = contrast(text_color, fill);
+                assert!(ratio >= TEXT_MIN, "texto no botão {name} ({status:?}): {ratio:.2}:1");
+            }
         }
     }
 
@@ -147,7 +159,12 @@ mod tests {
             ("painel de voz", PANEL_VOICE),
             ("seu painel", PANEL_USER),
         ];
-        for (color_name, color) in [("texto", TEXT), ("atenuado", MUTED)] {
+        for (color_name, color) in [
+            ("texto", TEXT),
+            ("atenuado", MUTED),
+            ("vermelho", DANGER_TEXT),
+            ("vermelho do iced", theme().palette().danger),
+        ] {
             for (surface_name, surface) in surfaces {
                 let ratio = contrast(color, surface);
                 assert!(ratio >= TEXT_MIN, "{color_name} sobre {surface_name}: {ratio:.2}:1");

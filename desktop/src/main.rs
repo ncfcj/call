@@ -877,8 +877,11 @@ fn update_bar<'a>(
         _ => (format!("Versão {} do Call: {}", found.version, fetch_status(state)), news.into()),
     };
     let label = text(label).width(Length::Fill);
-    let label =
-        if matches!(state.fetch, Fetch::Failed(_)) { label.color(theme::DANGER) } else { label };
+    let label = if matches!(state.fetch, Fetch::Failed(_)) {
+        label.color(theme::DANGER_TEXT)
+    } else {
+        label
+    };
     container(row![label, action].spacing(12).align_y(iced::Alignment::Center))
         .padding([6, 12])
         .width(Length::Fill)
@@ -921,7 +924,7 @@ fn auth_view(auth: &Auth) -> Element<'_, Message> {
         text("Call").size(32),
         row![tab("Entrar", Mode::Login), tab("Criar conta", Mode::Register)].spacing(8),
         fields,
-        button(text(submit).center())
+        button(text(submit).width(Length::Fill).center())
             .width(Length::Fill)
             .padding(10)
             .on_press_maybe((!auth.busy).then_some(Message::Submit)),

@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use api_client::ApiClient;
+use api_client::{ApiClient, ApiError};
 use call_voice::{Capture, Listener, Playback, RATE, SPEAKING_TICK, Sound};
 use cpal::{
     FromSample, SampleFormat, SizedSample,
@@ -428,7 +428,7 @@ pub async fn connect(
     identity: String,
     name: String,
 ) -> Result<Room, String> {
-    let token = api.nexus_token(channel).await.map_err(|err| err.to_string())?;
+    let token = api.nexus_token(channel).await.map_err(|err| refusal(&err))?;
     log::info!("voz nova: entrando na sala em {}", token.url);
     let options = Opcoes {
         url: token.url,
@@ -443,8 +443,11 @@ pub async fn connect(
     };
     let (client, avisos) = tokio::time::timeout(Duration::from_secs(20), Cliente::entrar(options))
         .await
-        .map_err(|_| "o servidor de voz não respondeu".to_owned())?
-        .map_err(|err| err.to_string())?;
+        .map_err(|_| UNREACHABLE.to_owned())?
+        .map_err(|err| {
+            log::warn!("voz nova: não entrei na sala ({err})");
+            UNREACHABLE.to_owned()
+        })?;
     let shared = Arc::new(Shared::default());
     shared.sound.mic_open.store(mic_open, Ordering::Relaxed);
     let audio = start_audio(&prefs, shared.sound.clone(), client.falante())?;
@@ -463,6 +466,22 @@ pub async fn connect(
         screen_turn: Arc::default(),
         camera_owner: AtomicU64::new(0),
     })
+}
+
+/// O que dizer quando o servidor de voz não atende; o detalhe técnico vai para o log.
+const UNREACHABLE: &str =
+    "o servidor de voz não respondeu. Confira sua internet e tente de novo em instantes.";
+
+/// Por que o servidor não deu o token: o motivo que ele escreveu para a pessoa (ex.: timeout) ou,
+/// se nem respondeu direito, o que fazer.
+fn refusal(err: &ApiError) -> String {
+    match err {
+        ApiError::Api { .. } => err.to_string(),
+        ApiError::Network(_) | ApiError::Status(_) => {
+            log::warn!("voz nova: não recebi o token da sala ({err})");
+            UNREACHABLE.to_owned()
+        }
+    }
 }
 
 /// Você passou a controlar `host`: o mouse sai por `controlador`, no ritmo do [`Guest::tick`].
@@ -797,4 +816,18 @@ where
             None,
         )
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proto::{ErrorCode, ErrorResponse};
+
+    #[test]
+    fn a_recusa_mostra_o_motivo_do_servidor_e_esconde_a_falha_tecnica() {
+        let message = "você está de timeout até 28/05/2026 20:26 (UTC)";
+        let body = ErrorResponse { code: ErrorCode::Forbidden, message: message.into() };
+        assert_eq!(refusal(&ApiError::Api { status: 403, body }), message);
+        assert_eq!(refusal(&ApiError::Status(502)), UNREACHABLE);
+    }
 }
