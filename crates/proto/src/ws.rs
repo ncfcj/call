@@ -63,7 +63,7 @@ pub enum ServerEvent {
         #[serde(default)]
         voice: Vec<VoiceState>,
     },
-    /// Alguém entrou, saiu ou trocou de canal de voz, ou mudou o mute ou o deaf.
+    /// Alguém entrou, saiu ou trocou de canal de voz, ou mudou o mute, o deaf ou a ausência.
     VoiceStateUpdate(VoiceState),
     /// Mensagem nova num canal de texto do servidor.
     MessageCreate(Message),
@@ -200,6 +200,9 @@ pub enum ClientEvent {
         /// Com a câmera ligada. Ausente num client antigo: não.
         #[serde(default)]
         camera: bool,
+        /// Ausente ("volto logo") há tantos milissegundos. `None`, ou um client antigo: presente.
+        #[serde(default)]
+        away_ms: Option<u64>,
     },
 }
 
@@ -252,13 +255,14 @@ mod tests {
                 muted: true,
                 deafened: false,
                 screen: false,
-                camera: false
+                camera: false,
+                away_ms: None,
             }
         );
         let json = r#"{"t":"VOICE_STATE_UPDATE","d":{"channel_id":null,"muted":false,"deafened":false,"screen":false,"camera":true}}"#;
         assert!(matches!(
             serde_json::from_str::<ClientEvent>(json).unwrap(),
-            ClientEvent::VoiceStateUpdate { camera: true, .. }
+            ClientEvent::VoiceStateUpdate { camera: true, away_ms: None, .. }
         ));
         // Um SUBSCRIBED de um servidor antigo, sem `voice`, ainda é lido.
         let json = r#"{"t":"SUBSCRIBED","d":{"guild_id":"00000000-0000-0000-0000-000000000000","online":[]}}"#;

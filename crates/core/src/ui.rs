@@ -57,6 +57,16 @@ pub fn call_time_label(elapsed_ms: u64) -> String {
     if hours > 0 { format!("{hours}:{mins:02}:{secs:02}") } else { format!("{mins:02}:{secs:02}") }
 }
 
+/// Há quanto tempo alguém está ausente: "Ausente", "Ausente há 5 min" ou, a partir de uma hora,
+/// "Ausente há 2 h".
+pub fn away_label(away_ms: u64) -> String {
+    match away_ms / 60_000 {
+        0 => "Ausente".to_owned(),
+        mins @ 1..60 => format!("Ausente há {mins} min"),
+        mins => format!("Ausente há {} h", mins / 60),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{Duration, TimeZone, Utc};
@@ -132,5 +142,14 @@ mod tests {
         assert_eq!(call_time_label(3_599_000), "59:59");
         assert_eq!(call_time_label(3_725_000), "1:02:05");
         assert_eq!(call_time_label(90_000_000), "25:00:00");
+    }
+
+    #[test]
+    fn away_counts_in_minutes_and_then_in_hours() {
+        assert_eq!(away_label(59_999), "Ausente");
+        assert_eq!(away_label(60_000), "Ausente há 1 min");
+        assert_eq!(away_label(3_599_999), "Ausente há 59 min");
+        assert_eq!(away_label(3_600_000), "Ausente há 1 h");
+        assert_eq!(away_label(7_300_000), "Ausente há 2 h");
     }
 }

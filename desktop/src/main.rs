@@ -3,6 +3,7 @@
 // Sem a janela do console no build de release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod away;
 mod camera;
 mod capture;
 mod chat;

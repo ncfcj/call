@@ -154,6 +154,8 @@ pub struct CallPerson {
     pub speaking: bool,
     pub muted: bool,
     pub deafened: bool,
+    /// Avisou que volta logo, ou o computador dela está parado.
+    pub away: bool,
     /// O volume da voz dela para você, de 0 a 200.
     pub volume: u32,
     /// Mostra a tela do computador.
