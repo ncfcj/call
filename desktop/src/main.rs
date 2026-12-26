@@ -47,8 +47,8 @@ use chat::Chat;
 use iced::{
     Element, Length, Size, Subscription, Task,
     widget::{
-        button, center, column, container, opaque, progress_bar, row, space, stack, text,
-        text_input,
+        Column, button, center, column, container, opaque, progress_bar, row, scrollable, space,
+        stack, text, text_input,
     },
 };
 use proto::{LoginRequest, RegisterRequest, User};
@@ -81,13 +81,19 @@ fn main() -> iced::Result {
     iced::application(boot, update, view)
         .title("Call")
         .theme(|_: &State| theme::theme())
+        .settings(iced::Settings {
+            fonts: theme::FONT_FILES.map(Into::into).to_vec(),
+            default_font: theme::BODY,
+            default_text_size: theme::TEXT_SIZE.into(),
+            ..iced::Settings::default()
+        })
         .subscription(subscription)
         // Fechar a janela passa pelo `update`: com a versão nova baixada, instala na saída.
         .exit_on_close_request(false)
         .window(iced::window::Settings {
-            size: Size::new(1100.0, 720.0),
-            // Abaixo disso as colunas fixas (72 + 240 + 240) espremem as mensagens e os diálogos
-            // (Configurações, 420×380) saem cortados (issue 08).
+            size: Size::new(1280.0, 720.0),
+            // Abaixo disso a lista e o painel ao lado espremem a sala e as mensagens, e os
+            // diálogos saem cortados (issue 08).
             min_size: Some(Size::new(960.0, 600.0)),
             icon: iced::window::icon::from_rgba(
                 include_bytes!("../assets/icon-64.rgba").to_vec(),
@@ -665,9 +671,9 @@ fn view(state: &State) -> Element<'_, Message> {
                 Some(err) => format!("Sem conexão com o servidor ({err}). Tentando de novo..."),
                 None => "Conectando ao servidor...".to_owned(),
             };
-            container(text(label).color(theme::MUTED)).center(Length::Fill).into()
+            container(text(label).color(theme::c().muted)).center(Length::Fill).into()
         }
-        Screen::Auth(auth) => container(auth_view(auth)).center(Length::Fill).into(),
+        Screen::Auth(auth) => auth_view(auth),
         Screen::Home(chat) => {
             let epoch = state.epoch;
             chat.view().map(move |msg| Message::Chat(epoch, msg))
@@ -685,7 +691,7 @@ fn view(state: &State) -> Element<'_, Message> {
         _ => return page,
     };
     let list: Element<'_, Message> = if notes.is_empty() {
-        text("Sem novidades registradas.").color(theme::MUTED).into()
+        text("Sem novidades registradas.").color(theme::c().muted).into()
     } else {
         notes_list(notes)
     };
@@ -694,7 +700,7 @@ fn view(state: &State) -> Element<'_, Message> {
             text!("Novidades da versão {version}").size(20).font(chat::bold()),
             list,
             row![
-                button("Ok").on_press(Message::Notes(None)),
+                button("Ok").on_press(Message::Notes(None)).style(theme::primary_button),
                 button("Changelog completo")
                     .on_press(Message::Changelog(version))
                     .style(theme::secondary_button),
@@ -782,23 +788,26 @@ fn update_screen<'a>(
                 let percent = progress.percent();
                 let bar = progress_bar(0.0..=100.0, percent.unwrap_or(0) as f32).girth(6).style(
                     |theme: &iced::Theme| progress_bar::Style {
-                        background: theme::SURFACE_HIGH.into(),
+                        background: theme::c().high.into(),
                         bar: theme.palette().primary.into(),
                         border: iced::Border { radius: 3.0.into(), ..iced::Border::default() },
                     },
                 );
                 let label = row![
-                    text("Baixando a versão nova").size(13).color(theme::MUTED).width(Length::Fill),
+                    text("Baixando a versão nova")
+                        .size(13)
+                        .color(theme::c().muted)
+                        .width(Length::Fill),
                     text(percent.map_or(String::new(), |p| format!("{p}%")))
                         .size(13)
-                        .color(theme::MUTED),
+                        .color(theme::c().muted),
                 ];
                 (column![label, bar].spacing(6).into(), None)
             }
             _ => (
                 text("Instalando; o Call abre de novo sozinho...")
                     .size(13)
-                    .color(theme::MUTED)
+                    .color(theme::c().muted)
                     .into(),
                 None,
             ),
@@ -808,14 +817,14 @@ fn update_screen<'a>(
             text("Atualizando o Call").size(20).font(chat::bold()),
             text!("Versão {} → {}", found.current_version, found.version)
                 .size(13)
-                .color(theme::MUTED),
+                .color(theme::c().muted),
         ]
         .spacing(4),
     ]
     .spacing(20);
     let notes = update::notes(found);
     if !notes.is_empty() {
-        let label = text("Novidades").size(13).font(chat::bold()).color(theme::MUTED);
+        let label = text("Novidades").size(13).font(chat::bold()).color(theme::c().muted);
         body = body.push(column![label, notes_list(notes)].spacing(8));
     }
     body = body.push(status);
@@ -828,17 +837,14 @@ fn update_screen<'a>(
 /// Um aviso de erro em bloco: o que houve, e embaixo, menor, o detalhe ou o que fazer.
 fn alert<'a>(title: impl text::IntoFragment<'a>, detail: String) -> Element<'a, Message> {
     container(
-        column![
-            text(title).font(chat::bold()),
-            text(detail).size(13).color(iced::color!(0xf0b4b5)),
-        ]
-        .spacing(4),
+        column![text(title).font(chat::bold()), text(detail).size(13).color(theme::c().muted),]
+            .spacing(4),
     )
     .padding([10, 12])
     .width(Length::Fill)
     .style(|_| container::Style {
-        background: Some(theme::DANGER_BG.into()),
-        border: iced::Border { color: theme::DANGER, width: 1.0, radius: 8.0.into() },
+        background: Some(theme::c().background.into()),
+        border: iced::Border { color: theme::c().danger, width: 1.0, radius: 8.0.into() },
         ..container::Style::default()
     })
     .into()
@@ -864,22 +870,28 @@ fn update_bar<'a>(
                 } else {
                     "Reiniciar para atualizar"
                 })
-                .on_press_maybe((!in_call).then_some(Message::Install(update::How::Quiet))),
+                .on_press_maybe((!in_call).then_some(Message::Install(update::How::Quiet)))
+                .style(theme::primary_button),
             ]
             .spacing(8)
             .into(),
         ),
         Fetch::Failed(_) => (
             fetch_status(state),
-            row![news, button("Tentar de novo").on_press(Message::Install(update::How::Quiet))]
-                .spacing(8)
-                .into(),
+            row![
+                news,
+                button("Tentar de novo")
+                    .on_press(Message::Install(update::How::Quiet))
+                    .style(theme::primary_button)
+            ]
+            .spacing(8)
+            .into(),
         ),
         _ => (format!("Versão {} do Call: {}", found.version, fetch_status(state)), news.into()),
     };
     let label = text(label).width(Length::Fill);
     let label = if matches!(state.fetch, Fetch::Failed(_)) {
-        label.color(theme::DANGER_TEXT)
+        label.color(theme::c().danger)
     } else {
         label
     };
@@ -887,27 +899,57 @@ fn update_bar<'a>(
         .padding([6, 12])
         .width(Length::Fill)
         .style(|_| container::Style {
-            background: Some(theme::SURFACE_CARD.into()),
+            background: Some(theme::c().panel.into()),
             ..container::Style::default()
         })
         .into()
 }
 
+/// O rótulo do campo que esconde o que se digita.
+const PASSWORD: &str = "Senha";
+
+/// A tela de entrada: à esquerda, o que é o Call; à direita, o formulário.
 fn auth_view(auth: &Auth) -> Element<'_, Message> {
-    let tab = |label, mode: Mode| {
-        let style = if auth.mode == mode { button::primary } else { theme::secondary_button };
-        button(label).on_press(Message::Mode(mode)).style(style)
-    };
-    let field = |placeholder, value, on_input: fn(String) -> Message| {
-        text_input(placeholder, value).on_input(on_input).on_submit(Message::Submit).padding(10)
+    let muted = theme::c().muted;
+    let words = column![
+        text("A sala está aberta.").size(44).line_height(1.1).font(theme::TITLE),
+        text("Voz, tela e conversa com a sua turma, sem precisar ligar para ninguém.")
+            .size(16)
+            .line_height(1.5)
+            .color(muted),
+    ]
+    .spacing(16)
+    .max_width(400);
+    let intro = container(column![
+        text("Call").size(28).font(theme::TITLE),
+        center(words).align_x(iced::Alignment::Start),
+        text!("Versão {}", env!("CARGO_PKG_VERSION")).size(12).color(muted),
+    ])
+    .padding(48)
+    .width(Length::FillPortion(2))
+    .height(Length::Fill)
+    .style(|_| container::Style {
+        background: Some(theme::c().panel.into()),
+        ..container::Style::default()
+    });
+
+    let field = |label, value, on_input: fn(String) -> Message| {
+        let input = text_input("", value)
+            .on_input(on_input)
+            .on_submit(Message::Submit)
+            .secure(label == PASSWORD)
+            .size(15)
+            .padding([12, 14])
+            .style(chat::field_style);
+        column![text(label).font(chat::bold()), input].spacing(6)
     };
     let form = &auth.form;
     let register = auth.mode == Mode::Register;
-    let mut fields = column![field("Login", &form.login, Message::Login)].spacing(10);
+    let mut fields = Column::new().spacing(16);
+    fields = fields.push(field("Login", &form.login, Message::Login));
     if register {
-        let hint = "Só você sabe o login. Os outros veem o nome de usuário.";
         fields = fields
-            .push(text(hint).size(13).color(theme::MUTED))
+            .push(text("Só você sabe o login. Os outros veem o nome de usuário.").color(muted))
             .push(field(
                 "Nome de usuário (o @ que os outros veem)",
                 &form.username,
@@ -915,30 +957,40 @@ fn auth_view(auth: &Auth) -> Element<'_, Message> {
             ))
             .push(field("Nome de exibição", &form.display_name, Message::DisplayName));
     }
-    fields = fields.push(field("Senha", &form.password, Message::Password).secure(true));
-    let submit = match (auth.busy, register) {
-        (true, _) => "Aguarde...",
-        (false, false) => "Entrar",
-        (false, true) => "Criar conta",
-    };
-    let mut body = column![
-        text("Call").size(32),
-        row![tab("Entrar", Mode::Login), tab("Criar conta", Mode::Register)].spacing(8),
-        fields,
-        button(text(submit).width(Length::Fill).center())
-            .width(Length::Fill)
-            .padding(10)
-            .on_press_maybe((!auth.busy).then_some(Message::Submit)),
-    ]
-    .spacing(16);
+    fields = fields.push(field(PASSWORD, &form.password, Message::Password));
     if let Some(error) = &auth.error {
-        body = body.push(text(error).style(text::danger));
+        let color = theme::c().danger;
+        fields = fields
+            .push(row![chat::icon(chat::ALERT, 18.0, color), text(error).color(color)].spacing(8));
     }
-    card(body)
-}
-
-fn card<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    container(content).padding(32).max_width(380).style(|_| chat::card_style()).into()
+    let (title, submit, question, other, mode) = if register {
+        ("Criar conta", "Criar conta", "Já tem conta?", "Entrar", Mode::Login)
+    } else {
+        ("Entrar", "Entrar", "Ainda não tem conta?", "Criar conta", Mode::Register)
+    };
+    let submit = if auth.busy { "Aguarde…" } else { submit };
+    let switch = button(text(other).font(chat::bold()).color(theme::c().accent_text))
+        .padding([4, 6])
+        .on_press(Message::Mode(mode))
+        .style(theme::ghost_button);
+    let body = column![
+        text(title).size(28).font(theme::TITLE),
+        fields,
+        button(text(submit).size(15).font(chat::bold()).center().width(Length::Fill))
+            .width(Length::Fill)
+            .padding([12, 14])
+            .on_press_maybe((!auth.busy).then_some(Message::Submit))
+            .style(theme::primary_button),
+        container(row![text(question).color(muted), switch].align_y(iced::Alignment::Center),)
+            .center_x(Length::Fill),
+    ]
+    .spacing(20)
+    .max_width(360);
+    // Criando conta numa janela baixa, os campos não cabem: rolam.
+    let form = container(scrollable(container(body).padding(24)))
+        .center_x(Length::FillPortion(3))
+        .center_y(Length::Fill);
+    row![intro, form].into()
 }
 
 #[cfg(test)]

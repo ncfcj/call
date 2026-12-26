@@ -1,110 +1,271 @@
-//! As cores e os estilos do app. O visual muda depois do MVP.
+//! As cores, as fontes e os estilos do app. Cada cor é um papel com um valor no tema escuro e
+//! outro no claro; as medidas estão em `.claude/skills/visual-e-usabilidade`.
 
-use iced::{Color, Theme, color, theme::Palette, widget::button};
+use std::{
+    sync::{
+        LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
-/// `--bg-0`: barra de servidores e painel do usuário.
-pub const SURFACE_DARK: Color = color!(0x1e1f22);
-/// `--bg-1`: cartões e lista de membros.
-pub const SURFACE_CARD: Color = color!(0x2b2d31);
-/// Menus e listas que abrem por cima: mais escuros que tudo atrás deles.
-pub const SURFACE_FLOAT: Color = color!(0x111214);
-/// O aviso curto (ex.: convite copiado): verde claro com o texto verde escuro.
-pub const TOAST_BG: Color = color!(0xc6f0d4);
-pub const TOAST_TEXT: Color = color!(0x0d3b20);
-/// `--bg-3`: a bolinha de quem está na voz.
-pub const SURFACE_HIGH: Color = color!(0x383a40);
-/// O texto atenuado: passa de 4,5:1 no fundo do chat e no realce (`SURFACE_HIGH`), até no selo
-/// de 11px.
-pub const MUTED: Color = color!(0xa3a9b2);
-pub const ONLINE: Color = color!(0x23a55a);
-/// O "Ligar" nos menus: verde claro, para se destacar das outras opções.
-pub const CALL: Color = color!(0x57d68d);
-/// O vermelho das bolinhas e bordas. Em texto e ícone, use `DANGER_TEXT`; com texto branco por
-/// cima, `DANGER_FILL`.
-pub const DANGER: Color = color!(0xf23f43);
-/// O vermelho de texto e ícone (avisos, itens perigosos): passa de 4,5:1 em toda superfície. O
-/// mesmo `dangerText` do Android.
-pub const DANGER_TEXT: Color = color!(0xff8a8c);
-/// O ícone e o texto de quem está ausente.
-pub const AWAY: Color = color!(0xf0b232);
-/// O fundo dos botões e selos vermelhos com texto branco: 4,5:1 ou mais com o branco.
-pub const DANGER_FILL: Color = color!(0xd22d39);
-const DANGER_FILL_HOVER: Color = color!(0xb8262f);
-/// O fundo dos botões verdes com texto branco (ex.: "Entrar na chamada"). O `ONLINE` das
-/// bolinhas fica mais claro, porque não leva texto.
-pub const SUCCESS_FILL: Color = color!(0x1a7f45);
-const SUCCESS_FILL_HOVER: Color = color!(0x166d3b);
-/// O fundo dos botões cinza. O do iced (`#878b94`) é claro demais para o texto branco: 3,4:1.
-const SECONDARY_FILL: Color = color!(0x4e5058);
-const SECONDARY_FILL_HOVER: Color = color!(0x5f626b);
-/// O texto e os ícones sobre um fundo cheio (botões verde, vermelho e cinza).
-pub const TEXT_ON_FILL: Color = Color::WHITE;
-/// Fundo da faixa de aviso.
-pub const DANGER_BG: Color = color!(0x5c1d1f);
-/// Embaixo da coluna: o painel de voz (verde bem escuro) e o seu painel, cada um com o seu tom,
-/// separados por uma linha, e a barra de servidores separada da coluna também.
-pub const PANEL_VOICE: Color = color!(0x1d2721);
-pub const PANEL_USER: Color = color!(0x232428);
-pub const DIVIDER: Color = color!(0x3f4147);
-/// A dica do mouse: mais escura que tudo, com borda, para não se confundir com o fundo.
-pub const TOOLTIP: Color = color!(0x111214);
+use iced::{
+    Border, Color, Font, Theme, color,
+    font::Weight,
+    theme::{Palette, palette::Extended, palette::Pair},
+    widget::{button, toggler},
+};
 
-/// Os botões com o texto branco (os do iced escurecem o texto no cinza e no vermelho).
-pub fn secondary_button(theme: &Theme, status: button::Status) -> button::Style {
-    filled(button::secondary(theme, status), status, SECONDARY_FILL, SECONDARY_FILL_HOVER)
+/// O tema escolhido em Configurações > Aparência.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    #[default]
+    Dark,
+    Light,
 }
 
-pub fn danger_button(theme: &Theme, status: button::Status) -> button::Style {
-    filled(button::danger(theme, status), status, DANGER_FILL, DANGER_FILL_HOVER)
+/// Quantas cores os avatares revezam.
+const PEOPLE: usize = 8;
+
+/// As cores de um tema, pelo papel.
+pub struct Colors {
+    /// O miolo da janela.
+    pub background: Color,
+    /// A lista da esquerda, os blocos da sala e os diálogos.
+    pub panel: Color,
+    /// Botões neutros, campos e a linha escolhida.
+    pub raised: Color,
+    /// O mouse em cima do que já é `raised`.
+    pub high: Color,
+    /// Menus, dicas e a faixa do nome sobre um bloco.
+    pub float: Color,
+    pub divider: Color,
+    /// A borda que mostra onde é o campo: 3:1.
+    pub field_border: Color,
+    pub text: Color,
+    pub muted: Color,
+    /// A ação principal da tela, com `on_accent` por cima.
+    pub accent: Color,
+    accent_hover: Color,
+    pub on_accent: Color,
+    /// O destaque em texto e no contorno do foco.
+    pub accent_text: Color,
+    /// Só para voz: quem está falando e o medidor do microfone.
+    pub speaking: Color,
+    /// O vermelho de texto, ícone e contorno.
+    pub danger: Color,
+    /// O fundo vermelho, com `on_danger` por cima.
+    pub danger_fill: Color,
+    danger_hover: Color,
+    pub on_danger: Color,
+    /// Ausente e os problemas de conexão.
+    pub warning: Color,
+    /// O fundo do avatar de cada pessoa, com texto branco.
+    people: [Color; PEOPLE],
 }
 
-pub fn success_button(theme: &Theme, status: button::Status) -> button::Style {
-    filled(button::success(theme, status), status, SUCCESS_FILL, SUCCESS_FILL_HOVER)
+const PEOPLE_COLORS: [Color; PEOPLE] = [
+    color!(0xa45859),
+    color!(0x9c622f),
+    color!(0x7a7424),
+    color!(0x3f7f4f),
+    color!(0x017f7f),
+    color!(0x2f77a4),
+    color!(0x6c68a9),
+    color!(0x925b8d),
+];
+
+/// Grafite e brasa.
+static DARK: Colors = Colors {
+    background: color!(0x171513),
+    panel: color!(0x1f1c19),
+    raised: color!(0x2a2622),
+    high: color!(0x36302b),
+    float: color!(0x0e0a08),
+    divider: color!(0x46413e),
+    field_border: color!(0x787069),
+    text: color!(0xede6dc),
+    muted: color!(0xa89f94),
+    accent: color!(0xe8743b),
+    accent_hover: color!(0xf08650),
+    on_accent: color!(0x1a0f08),
+    accent_text: color!(0xed7940),
+    speaking: color!(0x6fe79f),
+    danger: color!(0xff688d),
+    danger_fill: color!(0xc53760),
+    danger_hover: color!(0xad2e53),
+    on_danger: color!(0xfdf9f9),
+    warning: color!(0xe7bf57),
+    people: PEOPLE_COLORS,
+};
+
+/// Névoa e brasa.
+static LIGHT: Colors = Colors {
+    background: color!(0xf1f4f5),
+    panel: color!(0xe7eaeb),
+    raised: color!(0xdcdedf),
+    high: color!(0xcfd1d2),
+    float: color!(0xfbfcfc),
+    divider: color!(0xbbbebf),
+    field_border: color!(0x797d7d),
+    text: color!(0x191b1c),
+    muted: color!(0x555959),
+    accent: color!(0xba4f1f),
+    accent_hover: color!(0xa34517),
+    on_accent: color!(0xfdf9f8),
+    accent_text: color!(0x9b3700),
+    speaking: color!(0x05844b),
+    danger: color!(0x9c113f),
+    danger_fill: color!(0xc6375c),
+    danger_hover: color!(0xad2e4f),
+    on_danger: color!(0xfdf9f9),
+    warning: color!(0x6f5503),
+    people: PEOPLE_COLORS,
+};
+
+/// Global porque os estilos do iced são funções soltas, sem acesso ao estado do app. Só a escolha
+/// da pessoa muda.
+static IS_LIGHT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_look(look: Look) {
+    IS_LIGHT.store(look == Look::Light, Ordering::Relaxed);
 }
 
-/// Troca o fundo do botão do iced, claro demais para o texto branco, por um tom que passa no
-/// contraste, com outro para o mouse em cima.
-fn filled(
-    style: button::Style,
-    status: button::Status,
-    base: Color,
-    hover: Color,
-) -> button::Style {
-    let background = match status {
-        button::Status::Hovered => hover,
-        button::Status::Disabled => base.scale_alpha(0.5),
-        button::Status::Active | button::Status::Pressed => base,
+/// As cores do tema escolhido.
+pub fn c() -> &'static Colors {
+    if IS_LIGHT.load(Ordering::Relaxed) { &LIGHT } else { &DARK }
+}
+
+/// A cor do avatar de uma pessoa: a mesma em toda tela e em todo computador.
+pub fn person(id: proto::UserId) -> Color {
+    c().people[usize::from(id.0.as_bytes()[15]) % PEOPLE]
+}
+
+/// O raio dos cantos: o que é pequeno, os controles e os cartões.
+pub const RADIUS_SMALL: f32 = 4.0;
+pub const RADIUS: f32 = 8.0;
+pub const RADIUS_BIG: f32 = 12.0;
+
+/// Quanto o mouse espera parado até a dica aparecer.
+pub const TIP_DELAY: Duration = Duration::from_millis(500);
+
+/// O tamanho do texto da interface.
+pub const TEXT_SIZE: f32 = 14.0;
+
+/// As fontes embutidas; as licenças estão ao lado delas em `assets`.
+pub const FONT_FILES: [&[u8]; 2] =
+    [include_bytes!("../assets/atkinson.ttf"), include_bytes!("../assets/bricolage.ttf")];
+
+/// O texto do app: distingue bem I, l e 1.
+pub const BODY: Font = Font::with_name("Atkinson Hyperlegible Next");
+pub const BOLD: Font = Font { weight: Weight::Semibold, ..BODY };
+/// Os títulos.
+pub const TITLE: Font = Font { weight: Weight::Bold, ..Font::with_name("Bricolage Grotesque") };
+
+fn filled(status: button::Status, base: Color, hover: Color, text: Color) -> button::Style {
+    let (background, text_color) = match status {
+        button::Status::Hovered => (hover, text),
+        button::Status::Disabled => (base.scale_alpha(0.4), text.scale_alpha(0.6)),
+        button::Status::Active | button::Status::Pressed => (base, text),
     };
-    white(button::Style { background: Some(background.into()), ..style })
+    button::Style {
+        background: Some(background.into()),
+        text_color,
+        border: Border::default().rounded(RADIUS),
+        ..button::Style::default()
+    }
 }
 
-fn white(mut style: button::Style) -> button::Style {
-    style.text_color = Color { a: style.text_color.a, ..TEXT_ON_FILL };
-    style
+/// A ação principal: uma por tela.
+pub fn primary_button(_: &Theme, status: button::Status) -> button::Style {
+    filled(status, c().accent, c().accent_hover, c().on_accent)
 }
 
-/// O fundo do chat.
-pub const BACKGROUND: Color = color!(0x313338);
-/// O texto na cor cheia.
-pub const TEXT: Color = color!(0xdbdee1);
+pub fn secondary_button(_: &Theme, status: button::Status) -> button::Style {
+    filled(status, c().raised, c().high, c().text)
+}
+
+pub fn danger_button(_: &Theme, status: button::Status) -> button::Style {
+    filled(status, c().danger_fill, c().danger_hover, c().on_danger)
+}
+
+/// Um botão ligado (transmitindo, com a câmera no ar): o contrário das cores do neutro.
+pub fn on_button(_: &Theme, status: button::Status) -> button::Style {
+    filled(status, c().text, c().muted, c().background)
+}
+
+/// Mudo ou sem som: só o contorno vermelho, para não competir com o "Sair", que é cheio.
+pub fn off_button(_: &Theme, status: button::Status) -> button::Style {
+    button::Style {
+        border: Border { color: c().danger, width: 1.5, radius: RADIUS.into() },
+        ..filled(status, Color::TRANSPARENT, c().raised, c().danger)
+    }
+}
+
+/// Sem fundo até o mouse passar: as ações do cabeçalho e os itens de menu.
+pub fn ghost_button(_: &Theme, status: button::Status) -> button::Style {
+    filled(status, Color::TRANSPARENT, c().raised, c().text)
+}
+
+/// O interruptor: ligado, cheio na cor de destaque; desligado, só o contorno.
+pub fn switch(_: &Theme, status: toggler::Status) -> toggler::Style {
+    let on = match status {
+        toggler::Status::Active { is_toggled }
+        | toggler::Status::Hovered { is_toggled }
+        | toggler::Status::Disabled { is_toggled } => is_toggled,
+    };
+    let faded = if matches!(status, toggler::Status::Disabled { .. }) { 0.5 } else { 1.0 };
+    let (background, border, foreground) = if on {
+        (c().accent, c().accent, c().on_accent)
+    } else {
+        (Color::TRANSPARENT, c().field_border, c().muted)
+    };
+    toggler::Style {
+        background: background.scale_alpha(faded).into(),
+        background_border_width: 1.5,
+        background_border_color: border.scale_alpha(faded),
+        foreground: foreground.scale_alpha(faded).into(),
+        foreground_border_width: 0.0,
+        foreground_border_color: Color::TRANSPARENT,
+        text_color: None,
+        border_radius: None,
+        padding_ratio: 0.15,
+    }
+}
 
 pub fn theme() -> Theme {
-    Theme::custom(
-        "Call",
-        Palette {
-            background: BACKGROUND,
-            text: TEXT,
-            primary: color!(0x5865f2),
-            success: ONLINE,
-            warning: AWAY,
-            // O `text::danger` do iced usa esta cor; os botões vermelhos têm o fundo próprio.
-            danger: DANGER_TEXT,
-        },
-    )
+    static THEMES: LazyLock<[Theme; 2]> = LazyLock::new(|| [build(&DARK), build(&LIGHT)]);
+    THEMES[usize::from(IS_LIGHT.load(Ordering::Relaxed))].clone()
 }
 
-/// O contraste entre duas cores opacas, pela fórmula do WCAG 2 (de 1 a 21). Por ora só os testes
-/// usam; a `aparencia` vai usar para conferir os temas editados.
+fn build(colors: &'static Colors) -> Theme {
+    let palette = Palette {
+        background: colors.background,
+        text: colors.text,
+        primary: colors.accent,
+        success: colors.speaking,
+        warning: colors.warning,
+        danger: colors.danger,
+    };
+    // O iced escolhe sozinho a cor do texto sobre o destaque, e no mouse em cima ela reprova no
+    // contraste (3,95:1). Caixas, rádios e barras de rolagem usam estes tons.
+    Theme::custom_with_fn("Call", palette, |palette| {
+        let mut all = Extended::generate(palette);
+        let pair = |color, text| Pair { color, text };
+        all.primary.base = pair(colors.accent, colors.on_accent);
+        all.primary.strong = pair(colors.accent_hover, colors.on_accent);
+        all.primary.weak = pair(colors.high, colors.text);
+        all.background.weakest = pair(colors.background, colors.text);
+        all.background.weaker = pair(colors.panel, colors.text);
+        all.background.weak = pair(colors.raised, colors.text);
+        all.background.strong = pair(colors.field_border, colors.text);
+        all.background.strongest = pair(colors.field_border, colors.text);
+        all.secondary.base = pair(colors.muted, colors.background);
+        all
+    })
+}
+
+/// O contraste entre duas cores opacas, pela fórmula do WCAG 2 (de 1 a 21).
 #[cfg(test)]
 fn contrast(a: Color, b: Color) -> f32 {
     fn channel(c: f32) -> f32 {
@@ -121,58 +282,103 @@ fn contrast(a: Color, b: Color) -> f32 {
 mod tests {
     use super::*;
 
-    /// Texto normal: 4,5:1 (WCAG AA). Ícones e partes de controle: 3:1.
+    /// Texto normal (WCAG AA).
     const TEXT_MIN: f32 = 4.5;
+    /// Ícones e bordas que mostram onde é o controle.
+    const SHAPE_MIN: f32 = 3.0;
+
+    const THEMES: [(&str, &Colors); 2] = [("escuro", &DARK), ("claro", &LIGHT)];
+
+    fn assert_pairs(min: f32, pairs: &[(&str, Color, Color)], theme: &str) {
+        for (name, front, back) in pairs {
+            let ratio = contrast(*front, *back);
+            assert!(ratio >= min, "{theme}: {name}: {ratio:.2}:1");
+        }
+    }
 
     #[test]
     fn contrast_formula_matches_known_pairs() {
         assert!((contrast(Color::WHITE, Color::BLACK) - 21.0).abs() < 0.01);
-        assert!((contrast(TEXT, TEXT) - 1.0).abs() < 0.001);
+        assert!((contrast(DARK.text, DARK.text) - 1.0).abs() < 0.001);
         // O verde antigo dos botões reprovava: 3,18:1 com o branco.
-        assert!((contrast(TEXT_ON_FILL, color!(0x23a55a)) - 3.18).abs() < 0.01);
+        assert!((contrast(Color::WHITE, color!(0x23a55a)) - 3.18).abs() < 0.01);
     }
 
     #[test]
     fn text_passes_on_filled_buttons() {
-        type Style = fn(&Theme, button::Status) -> button::Style;
-        let styles: [(&str, Style); 3] =
-            [("verde", success_button), ("vermelho", danger_button), ("cinza", secondary_button)];
-        for (name, style) in styles {
-            for status in [button::Status::Active, button::Status::Hovered, button::Status::Pressed]
-            {
-                let button::Style { background, text_color, .. } = style(&theme(), status);
-                let Some(iced::Background::Color(fill)) = background else {
-                    panic!("botão {name} sem fundo liso")
-                };
-                let ratio = contrast(text_color, fill);
-                assert!(ratio >= TEXT_MIN, "texto no botão {name} ({status:?}): {ratio:.2}:1");
+        for (theme, c) in THEMES {
+            assert_pairs(
+                TEXT_MIN,
+                &[
+                    ("destaque", c.on_accent, c.accent),
+                    ("destaque com o mouse", c.on_accent, c.accent_hover),
+                    ("vermelho", c.on_danger, c.danger_fill),
+                    ("vermelho com o mouse", c.on_danger, c.danger_hover),
+                    ("ligado", c.background, c.text),
+                    ("ligado com o mouse", c.background, c.muted),
+                ],
+                theme,
+            );
+            for person in c.people {
+                assert_pairs(TEXT_MIN, &[("avatar", Color::WHITE, person)], theme);
             }
         }
     }
 
     #[test]
     fn text_passes_on_every_surface() {
-        let surfaces = [
-            ("fundo do chat", BACKGROUND),
-            ("cartão", SURFACE_CARD),
-            ("realce", SURFACE_HIGH),
-            ("barra escura", SURFACE_DARK),
-            ("menu", SURFACE_FLOAT),
-            ("painel de voz", PANEL_VOICE),
-            ("seu painel", PANEL_USER),
-        ];
-        for (color_name, color) in [
-            ("texto", TEXT),
-            ("atenuado", MUTED),
-            ("ausente", AWAY),
-            ("vermelho", DANGER_TEXT),
-            ("vermelho do iced", theme().palette().danger),
-        ] {
-            for (surface_name, surface) in surfaces {
-                let ratio = contrast(color, surface);
-                assert!(ratio >= TEXT_MIN, "{color_name} sobre {surface_name}: {ratio:.2}:1");
+        for (theme, c) in THEMES {
+            for surface in [c.background, c.panel, c.raised, c.float] {
+                assert_pairs(
+                    TEXT_MIN,
+                    &[
+                        ("texto", c.text, surface),
+                        ("atenuado", c.muted, surface),
+                        ("ausente", c.warning, surface),
+                        ("vermelho", c.danger, surface),
+                    ],
+                    theme,
+                );
+            }
+            assert_pairs(TEXT_MIN, &[("texto no realce", c.text, c.high)], theme);
+            for surface in [c.background, c.panel] {
+                assert_pairs(TEXT_MIN, &[("texto de destaque", c.accent_text, surface)], theme);
             }
         }
-        assert!(contrast(TOAST_TEXT, TOAST_BG) >= TEXT_MIN);
+    }
+
+    #[test]
+    fn shapes_pass_on_the_surfaces_they_use() {
+        for (theme, c) in THEMES {
+            for surface in [c.background, c.panel] {
+                assert_pairs(
+                    SHAPE_MIN,
+                    &[
+                        ("borda do campo", c.field_border, surface),
+                        ("foco", c.accent_text, surface),
+                        ("quem fala", c.speaking, surface),
+                        ("interruptor ligado", c.accent, surface),
+                    ],
+                    theme,
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_iced_widgets_keep_readable_text_on_the_accent() {
+        for (theme, c) in THEMES {
+            let all = build(if theme == "escuro" { &DARK } else { &LIGHT });
+            let primary = all.extended_palette().primary;
+            assert_pairs(
+                TEXT_MIN,
+                &[
+                    ("base", primary.base.text, primary.base.color),
+                    ("com o mouse", primary.strong.text, primary.strong.color),
+                    ("seleção", c.text, primary.weak.color),
+                ],
+                theme,
+            );
+        }
     }
 }
