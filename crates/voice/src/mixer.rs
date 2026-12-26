@@ -53,6 +53,7 @@ pub struct Mixer {
     screen: HashMap<ParticipanteId, Queue<2>>,
     pub screen_gains: HashMap<ParticipanteId, f32>,
     pub board: Board,
+    pub music: Music,
     /// Quanto o limitador tira do volume agora: 0 não mexe.
     cut: f32,
 }
@@ -90,6 +91,60 @@ impl Board {
             }
         }
         sum * self.gain
+    }
+}
+
+/// A música da sala: o trecho já decodificado, em estéreo intercalado. Quem a enche conta o ponto da
+/// faixa pelo que ainda falta tocar daqui.
+pub struct Music {
+    samples: VecDeque<f32>,
+    playing: bool,
+    /// De 0 a 1: sobe ao tocar e desce ao pausar, para não estalar.
+    fade: f32,
+    pub gain: f32,
+}
+
+impl Default for Music {
+    fn default() -> Self {
+        Self { samples: VecDeque::new(), playing: false, fade: 0.0, gain: 1.0 }
+    }
+}
+
+impl Music {
+    /// Quanto falta tocar do que já chegou, em ms.
+    pub fn queued_ms(&self) -> usize {
+        self.samples.len() / 2 * 1000 / RATE as usize
+    }
+
+    /// Toca, a partir de onde a fila está.
+    pub fn play(&mut self) {
+        self.playing = true;
+    }
+
+    /// Para, sem perder a fila.
+    pub fn pause(&mut self) {
+        self.playing = false;
+    }
+
+    /// Esquece a fila: o que vier é de outro ponto ou de outra faixa.
+    pub fn clear(&mut self) {
+        self.samples.clear();
+        self.fade = 0.0;
+    }
+
+    pub fn push(&mut self, samples: &[f32]) {
+        self.samples.extend(samples);
+    }
+
+    fn next(&mut self) -> [f32; 2] {
+        #[allow(clippy::cast_precision_loss)]
+        let step = 1.0 / SPLICE as f32;
+        self.fade = (self.fade + if self.playing { step } else { -step }).clamp(0.0, 1.0);
+        if self.fade == 0.0 || self.samples.len() < 2 {
+            return [0.0; 2];
+        }
+        let volume = self.fade * self.gain;
+        std::array::from_fn(|_| self.samples.pop_front().unwrap_or_default() * volume)
     }
 }
 
@@ -245,7 +300,8 @@ impl Mixer {
         self.screen.entry(from).or_insert_with(|| Queue::new(PREFILL)).push(samples);
     }
 
-    /// O próximo par (esquerda, direita) da mistura: a voz no meio e o som da tela em estéreo.
+    /// O próximo par (esquerda, direita) da mistura: a voz no meio, e o som da tela e a música em
+    /// estéreo.
     pub fn next_stereo(&mut self) -> (f32, f32) {
         let (mut left, mut right) = (0.0, 0.0);
         for (id, (queue, _)) in &mut self.queues {
@@ -263,7 +319,8 @@ impl Mixer {
             }
         }
         let board = self.board.next();
-        self.limit(left + board, right + board)
+        let [l, r] = self.music.next();
+        self.limit(left + board + l, right + board + r)
     }
 
     /// Abaixa tudo por um instante quando a soma passa do máximo (um jogo alto e alguém falando), em
@@ -437,6 +494,39 @@ mod tests {
         assert!((board.next() - 0.07).abs() < 1e-6, "o que acabou é que dá o lugar");
         board.play([0.08; 2].into());
         assert!((board.next() - 0.14).abs() < 1e-6, "saiu o de 0,01");
+    }
+
+    #[test]
+    fn the_music_fades_in_and_out_and_a_pause_keeps_the_queue() {
+        let mut mixer = Mixer::default();
+        mixer.music.push(&[0.4, -0.2].repeat(RATE as usize / 10));
+        assert_eq!(mixer.music.queued_ms(), 100);
+        assert_eq!(mixer.next_stereo(), (0.0, 0.0), "ainda não mandaram tocar");
+        assert_eq!(mixer.music.queued_ms(), 100);
+
+        mixer.music.gain = 0.5;
+        mixer.music.play();
+        let (first, _) = mixer.next_stereo();
+        assert!(first > 0.0 && first < 0.001, "começa baixinho: {first}");
+        for _ in 1..FRAME {
+            mixer.next_stereo();
+        }
+        let (l, r) = mixer.next_stereo();
+        assert!((l - 0.2).abs() < 1e-6 && (r + 0.1).abs() < 1e-6, "{l} {r}");
+
+        mixer.music.pause();
+        assert!(mixer.next_stereo().0 > 0.19, "não corta de uma vez");
+        for _ in 0..FRAME {
+            mixer.next_stereo();
+        }
+        let left = mixer.music.queued_ms();
+        assert!((68..=70).contains(&left), "20 ms tocando e 10 parando: {left}");
+        assert_eq!(mixer.next_stereo(), (0.0, 0.0));
+        assert_eq!(mixer.music.queued_ms(), left);
+
+        mixer.music.play();
+        mixer.music.clear();
+        assert_eq!((mixer.next_stereo(), mixer.music.queued_ms()), ((0.0, 0.0), 0));
     }
 
     #[test]

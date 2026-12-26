@@ -31,7 +31,7 @@ use crate::{
 };
 
 /// O prazo de um envio. Sem ele, uma conexão parada prenderia uma das vagas de envio.
-const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(240);
 
 #[derive(sqlx::FromRow)]
 struct TrackRow {

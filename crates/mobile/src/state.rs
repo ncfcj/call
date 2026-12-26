@@ -181,7 +181,7 @@ impl State {
                     }
                 }
             }
-            ServerEvent::Subscribed { guild_id, online, voice } => {
+            ServerEvent::Subscribed { guild_id, online, voice, .. } => {
                 self.online.insert(guild_id, online.into_iter().collect());
                 self.voice.insert(guild_id, voice.iter().map(|v| (v.user_id, *v)).collect());
                 for state in &voice {
@@ -267,11 +267,13 @@ impl State {
             ServerEvent::CallEnded { channel_id, reason } => {
                 return self.on_ended(channel_id, reason);
             }
-            // O quadro de áudios ainda não tem tela no Android. O servidor recusar um evento não muda a
-            // tela.
+            // O quadro de áudios e a música ainda não têm tela no Android. O servidor recusar um evento
+            // não muda a tela.
             ServerEvent::Flashbang { .. }
             | ServerEvent::SoundPlay { .. }
             | ServerEvent::GuildSoundsUpdate { .. }
+            | ServerEvent::MusicUpdate { .. }
+            | ServerEvent::GuildMusicUpdate { .. }
             | ServerEvent::HeartbeatAck
             | ServerEvent::Error { .. } => {}
         }

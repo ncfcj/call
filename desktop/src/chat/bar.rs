@@ -131,7 +131,15 @@ impl Chat {
                         .filter(|p| call.speaking.contains(&p.identity))
                         .map(|p| p.name.as_str())
                         .collect();
-                    speaking_label(&names, narrow).map(|label| line(WAVE, label, c.speaking))
+                    let room = if narrow { 110.0 } else { 220.0 };
+                    let measure = |s: &str| text_width(s, theme::TEXT_SIZE, bold());
+                    let music = || {
+                        let title = self.music.now_playing(call.channel)?;
+                        Some(line(MUSIC, ellipsize(title, room, measure).0, c.muted))
+                    };
+                    speaking_label(&names, narrow)
+                        .map(|label| line(WAVE, label, c.speaking))
+                        .or_else(music)
                 }
             },
         });
@@ -177,7 +185,8 @@ impl Chat {
         }
     }
 
-    /// Microfone, som, câmera, tela e, na sala de um grupo, o quadro de áudios e o "Volto logo".
+    /// Microfone, som, câmera, tela e, na sala de um grupo, o quadro de áudios, a música e o "Volto
+    /// logo".
     /// Os mesmos na barra e na tela cheia.
     pub(super) fn call_buttons(&self, call: &Call) -> iced::widget::Row<'_, Msg> {
         let controls = self.controls;
@@ -213,9 +222,11 @@ impl Chat {
             ),
         ]
         .spacing(6);
-        // Uma conversa privada não é de grupo nenhum, e a ausência e o quadro são.
+        // Uma conversa privada não é de grupo nenhum, e a ausência, o quadro e a música são.
         if call.guild.is_some() {
             let board = Msg::Board(BoardMsg::Open);
+            let music = Msg::Music(MusicMsg::Open);
+            let playing = self.music.has_player(call.channel);
             let away = if controls.away {
                 "Voltar"
             } else {
@@ -223,6 +234,7 @@ impl Chat {
             };
             buttons = buttons
                 .push(icon_button(SOUNDBOARD, "Quadro de áudios", Some(board), Tone::Neutral))
+                .push(icon_button(MUSIC, "Música", Some(music), on(playing)))
                 .push(icon_button(MUG, away, ready.then_some(Msg::ToggleAway), on(controls.away)));
         }
         buttons

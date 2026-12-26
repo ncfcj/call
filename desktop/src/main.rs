@@ -3,6 +3,7 @@
 // Sem a janela do console no build de release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio_file;
 mod away;
 mod camera;
 mod capture;
@@ -19,6 +20,7 @@ mod loopback;
 mod memory;
 mod mic_test;
 mod moderation;
+mod music;
 mod nexus_screen;
 mod nexus_voice;
 mod pace;

@@ -13,10 +13,10 @@ use proto::{
     AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
     CreateInviteRequest, CreateMessageRequest, Dm, ErrorResponse, FlashId, FriendRequest, Guild,
     GuildId, GuildSound, HealthResponse, Invite, LoginRequest, MarkReadRequest, Member, Message,
-    MessageId, MessagesQuery, MySounds, OpenDmRequest, ReadState, RegisterRequest, Relationship,
-    RenameSoundRequest, Role, SetRoleRequest, SoundId, SoundKind, TimeoutDuration, TimeoutRequest,
-    TransferOwnershipRequest, UpdateModerationRequest, User, UserId, VoiceTokenResponse,
-    WsTicketResponse,
+    MessageId, MessagesQuery, MusicCommand, MusicTrack, MySounds, OpenDmRequest, ReadState,
+    RegisterRequest, Relationship, RenameSoundRequest, Role, SetRoleRequest, SoundId, SoundKind,
+    TimeoutDuration, TimeoutRequest, TrackId, TransferOwnershipRequest, UpdateModerationRequest,
+    User, UserId, VoiceTokenResponse, WsTicketResponse,
 };
 use reqwest::{Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
@@ -48,11 +48,15 @@ type SessionWatcher = Arc<dyn Fn(Option<String>) + Send + Sync>;
 /// meio de um pedido o deixa esperando para sempre.
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// Num envio, a espera da resposta conta desde o começo do corpo: uma música de 10 min (9,6 MB)
+/// precisa de folga numa internet lenta.
+const UPLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 #[derive(Clone)]
 pub struct ApiClient {
     base_url: String,
     http: reqwest::Client,
+    uploads: reqwest::Client,
     token: Arc<Mutex<Option<String>>>,
     /// Um refresh por vez: dois com o mesmo cookie fazem o servidor recusar o segundo, e a sessão
     /// cairia sem motivo quando o access token vence com vários pedidos no ar.
@@ -72,19 +76,23 @@ impl ApiClient {
     pub fn new(base_url: impl Into<String>) -> Self {
         let base_url = base_url.into().trim_end_matches('/').to_owned();
         let cookies = Arc::new(reqwest::cookie::Jar::default());
-        let http = reqwest::Client::builder()
-            .cookie_provider(cookies.clone())
-            .connect_timeout(CONNECT_TIMEOUT)
-            .read_timeout(READ_TIMEOUT);
-        #[cfg(target_os = "android")]
-        let http = http.tls_certs_only(
-            webpki_root_certs::TLS_SERVER_ROOT_CERTS
-                .iter()
-                .filter_map(|der| reqwest::Certificate::from_der(der).ok()),
-        );
+        let client = |read_timeout| {
+            let http = reqwest::Client::builder()
+                .cookie_provider(cookies.clone())
+                .connect_timeout(CONNECT_TIMEOUT)
+                .read_timeout(read_timeout);
+            #[cfg(target_os = "android")]
+            let http = http.tls_certs_only(
+                webpki_root_certs::TLS_SERVER_ROOT_CERTS
+                    .iter()
+                    .filter_map(|der| reqwest::Certificate::from_der(der).ok()),
+            );
+            http.build().expect("cliente HTTP com a configuração padrão")
+        };
         Self {
             base_url,
-            http: http.build().expect("cliente HTTP com a configuração padrão"),
+            http: client(READ_TIMEOUT),
+            uploads: client(UPLOAD_TIMEOUT),
             token: Arc::default(),
             refreshing: Arc::default(),
             cookies,
@@ -166,7 +174,7 @@ impl ApiClient {
         checked(req.send().await?).await
     }
 
-    /// Como o [`Self::send`], com o corpo bruto (o PCM de um som).
+    /// Como o [`Self::send`], com o corpo bruto (o PCM de um som, uma música).
     async fn send_bytes(
         &self,
         method: Method,
@@ -174,7 +182,7 @@ impl ApiClient {
         body: Vec<u8>,
     ) -> ApiResult<reqwest::Response> {
         self.retrying(|| {
-            let mut req = self.request(method.clone(), path);
+            let mut req = self.uploads.request(method.clone(), format!("{}{path}", self.base_url));
             if let Some(token) = self.token() {
                 req = req.bearer_auth(token);
             }
@@ -380,6 +388,52 @@ impl ApiClient {
     pub async fn play_guild_sound(&self, guild: GuildId, sound: SoundId) -> ApiResult<()> {
         let path = format!("/guilds/{guild}/sounds/{sound}/play");
         self.send(Method::POST, &path, None::<&()>).await.map(drop)
+    }
+
+    // --- Música na sala -----------------------------------------------------------------------
+
+    /// `GET /guilds/{id}/music`: as faixas da biblioteca, em ordem alfabética.
+    pub async fn music(&self, guild: GuildId) -> ApiResult<Vec<MusicTrack>> {
+        self.get(&format!("/guilds/{guild}/music")).await
+    }
+
+    /// `POST /guilds/{id}/music?title=&artist=`: `track` no formato de `proto::music`.
+    pub async fn add_music(
+        &self,
+        guild: GuildId,
+        title: &str,
+        artist: Option<&str>,
+        track: Vec<u8>,
+    ) -> ApiResult<MusicTrack> {
+        let mut path = format!("/guilds/{guild}/music?title={}", encode(title));
+        if let Some(artist) = artist {
+            path = format!("{path}&artist={}", encode(artist));
+        }
+        Ok(self.send_bytes(Method::POST, &path, track).await?.json().await?)
+    }
+
+    /// `DELETE /guilds/{id}/music/{faixa}`
+    pub async fn delete_music(&self, guild: GuildId, track: TrackId) -> ApiResult<()> {
+        let path = format!("/guilds/{guild}/music/{track}");
+        self.send(Method::DELETE, &path, None::<&()>).await.map(drop)
+    }
+
+    /// `GET /guilds/{id}/music/{faixa}?from=`: um pedaço da faixa, a partir do pacote `from`.
+    pub async fn music_chunk(
+        &self,
+        guild: GuildId,
+        track: TrackId,
+        from: u32,
+    ) -> ApiResult<Vec<u8>> {
+        let path = format!("/guilds/{guild}/music/{track}?from={from}");
+        let resp = self.send(Method::GET, &path, None::<&()>).await?;
+        Ok(resp.bytes().await?.to_vec())
+    }
+
+    /// `POST /guilds/{id}/music/player`: manda no player da sala em que você está.
+    pub async fn music_command(&self, guild: GuildId, command: &MusicCommand) -> ApiResult<()> {
+        let path = format!("/guilds/{guild}/music/player");
+        self.send(Method::POST, &path, Some(command)).await.map(drop)
     }
 
     // --- Convites, membros e o servidor -------------------------------------------------------

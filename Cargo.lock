@@ -951,6 +951,7 @@ dependencies = [
  "log",
  "nexus-cliente",
  "nnnoiseless",
+ "proto",
  "rubato",
  "ruopus",
  "sonora",

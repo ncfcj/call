@@ -418,6 +418,8 @@ pub fn stream_volume_key(identity: &str) -> String {
 
 /// O volume do quadro de áudios no mesmo mapa; só ele para em 100%.
 pub const BOARD_VOLUME_KEY: &str = "quadro";
+/// Idem, a da música da sala.
+pub const MUSIC_VOLUME_KEY: &str = "musica";
 
 /// O ganho aplicado no áudio da pessoa: 1.0 é o original.
 pub fn gain(volumes: &Volumes, identity: &str) -> f64 {
