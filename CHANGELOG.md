@@ -9,6 +9,8 @@ existir.
 
 - Música na sala: o botão Música, na barra da chamada, abre um player que toca para todos na sala, com fila, pausa, pular, voltar, embaralhar e repetir. As músicas vêm dos arquivos que vocês adicionam ao grupo (mp3, wav, ogg, opus ou flac, de até 10 minutos), e o volume é só seu.
 - Controle remoto de uma janela só: dá para pedir e oferecer o controle também quando a pessoa transmite só uma janela. O mouse e o teclado valem nela e no que ela abre, e não chegam aos outros programas.
+- Atualizar quando quiser: em Configurações > Sobre, um botão procura a versão nova, baixa, instala e abre o Call de novo. Durante uma chamada, ele só baixa, e o Call não reinicia.
+- Ao escolher o que transmitir, a maior qualidade continua já marcada, e agora mostra a resolução de verdade (1440p, 4K) no lugar de "Máxima".
 
 ## 0.32.1
 

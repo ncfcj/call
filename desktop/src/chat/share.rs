@@ -280,7 +280,7 @@ impl SharePicker {
         let mut sizes = row![].spacing(4);
         for height in heights(self.size()) {
             let best = height == QUALITIES[0].height;
-            let label = if best { "Máxima".to_owned() } else { format!("{height}p") };
+            let label = if best { best_label(self.size()) } else { format!("{height}p") };
             let quality = with_height(self.quality, height);
             sizes = sizes.push(option(label, height == self.quality.height, Some(quality)));
         }
@@ -362,6 +362,20 @@ fn heights(source: Option<(u32, u32)>) -> Vec<u32> {
     out
 }
 
+/// O nome da maior resolução para uma fonte de tamanho `source`: a que vai ao ar de fato. Uma tela
+/// 16:9 comum tem nome curto ("1440p"); as outras telas e as janelas mostram a largura e a altura.
+fn best_label(source: Option<(u32, u32)>) -> String {
+    let Some(source) = source else {
+        // Ainda não medida (uma janela minimizada, por exemplo).
+        return "Até 4K".to_owned();
+    };
+    match QUALITIES[0].size(source) {
+        (3840, 2160) => "4K".to_owned(),
+        (w, h) if QUALITIES.iter().any(|q| q.height == h && h * 16 / 9 == w) => format!("{h}p"),
+        (w, h) => format!("{w} × {h}"),
+    }
+}
+
 /// `quality` com outra altura, no mesmo fps se essa altura o tem.
 fn with_height(quality: Quality, height: u32) -> Quality {
     let asked = Quality { height, ..quality };
@@ -441,6 +455,25 @@ mod tests {
         assert_eq!(neighbor(3, Some(2), true), Some(2));
         assert_eq!(neighbor(3, Some(1), false), Some(0));
         assert_eq!(neighbor(3, Some(0), false), Some(0));
+    }
+
+    #[test]
+    fn the_best_size_is_named_by_what_goes_on_air() {
+        let cases = [
+            (Some((3840, 2160)), "4K"),
+            (Some((2560, 1440)), "1440p"),
+            (Some((1920, 1080)), "1080p"),
+            (Some((1920, 1200)), "1920 × 1200"),
+            (Some((3440, 1440)), "3440 × 1440"),
+            (Some((801, 613)), "800 × 612"),
+            // Maior que o 4K: o que vai ao ar é a imagem reduzida.
+            (Some((7680, 4320)), "4K"),
+            (Some((5120, 1440)), "3840 × 1080"),
+            (None, "Até 4K"),
+        ];
+        for (source, label) in cases {
+            assert_eq!(best_label(source), label, "{source:?}");
+        }
     }
 
     #[test]
