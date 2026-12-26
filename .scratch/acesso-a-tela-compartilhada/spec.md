@@ -15,7 +15,7 @@ está assistindo (o **convidado**). O host autoriza cada vez e corta quando quis
 
 ## Como a pessoa usa
 
-1. O host compartilha uma **tela inteira**, no canal de voz ou na chamada privada.
+1. O host compartilha uma **tela inteira** ou uma **janela** (ver "Só uma janela"), no canal de voz ou na chamada privada.
 2. O convidado assiste e clica em **Pedir controle**, na barra da tela assistida.
 3. O host vê "Bia quer controlar o seu computador", com o que isso permite, e escolhe **Permitir**
    ou **Recusar**. Sem resposta em 30 s, vale como recusa. O host também pode oferecer o controle
@@ -35,7 +35,7 @@ Uma pessoa controla por vez. Um pedido com outra pessoa no controle avisa que es
 | --- | --- |
 | **Primeira versão** | Pedir, permitir e cortar; mouse (mover, clicar, arrastar, rolar) e teclado; a faixa e o atalho do host; aviso nas janelas que não dá para controlar |
 | **Segunda versão** | Área de transferência de texto; cursor desenhado no convidado, sem o atraso do vídeo |
-| **Fora, sem data** | Acesso sem ninguém no host, transferência de arquivos, controlar o UAC e a tela de bloqueio, controlar só uma janela, gamepad (é o `jogo-remoto`) |
+| **Fora, sem data** | Acesso sem ninguém no host, transferência de arquivos, controlar o UAC e a tela de bloqueio, gamepad (é o `jogo-remoto`) |
 
 ## Regras de segurança
 
@@ -117,11 +117,32 @@ símbolos trocam; mandar o caractere fica para depois, se incomodar.
 Alt+Tab e a tecla Windows só chegam ao outro computador com um gancho de teclado no convidado. Ele
 existe só enquanto o convidado controla e a janela do Call está em foco.
 
-### Só tela inteira
+### Só uma janela
 
-O rascunho anterior previa prender os comandos a uma janela. O mouse até dá para limitar; o teclado
-não: Alt+Tab ou a tecla Windows saem da janela na hora. Prometer essa barreira seria falso. Ao
-compartilhar uma janela, o botão explica: "para dar o controle, compartilhe a tela inteira".
+Pedido do Nilton em 26/12/2026. A primeira versão só aceitava a tela inteira, porque Alt+Tab e a tecla
+Windows sairiam da janela na hora. Quem aplica os comandos é o app do host, então ele mesmo os barra:
+
+- **O que é da janela:** ela, as que ela abriu (os diálogos têm dono) e os menus dela. Outra janela do
+  mesmo programa não é: transmitir uma pasta não entrega as outras, nem a barra de tarefas, que são do
+  mesmo programa.
+- **Mouse.** A posição na imagem vira um ponto da janela, onde ela estiver. Clique e rolagem só valem
+  se o que está naquele ponto for dela. O convidado a vê inteira mesmo coberta, então o clique dele a
+  traz para a frente antes; se está minimizada, ele a restaura.
+- **Arrastar a janela.** Enquanto há um botão apertado, a conta usa o lugar de quando ele desceu: a
+  janela anda junto do ponteiro, e a conta com o lugar novo a faria fugir.
+- **Teclado.** Só com a janela em primeiro plano, conferido a cada tecla. Não passam a tecla Windows,
+  Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc nem as teclas que abrem programas ou desligam o PC. O
+  menu de atalhos do convidado avisa que só vale com a tela inteira.
+- **O que isso não é.** Não é uma cerca em volta do programa: pelo diálogo de abrir arquivo, por uma
+  pasta ou por um terminal dá para chegar a quase tudo. A pergunta ao host diz isso.
+- **Programas de administrador.** A pergunta não oferece; se a janela for de um, a faixa oferece
+  Liberar no primeiro clique.
+- **Menus e diálogos na imagem.** São janelas à parte, e a captura de uma janela só não os mostrava. Do
+  Windows 11 24H2 em diante o app pede ao Windows para incluí-los. Medido num Windows Server 2025 em
+  26/12/2026: a imagem não muda de tamanho nem de lugar, e o que sai da borda da janela é cortado. O
+  mouse também não alcança o que está fora. Em Windows mais antigos eles funcionam, mas não aparecem.
+
+Nada muda no Nexus: um app antigo já consegue pedir o controle da janela de quem tem a versão nova.
 
 ### Onde mexe
 
@@ -247,4 +268,3 @@ não usa.
 - Os atalhos (Ctrl+Alt+Shift+F11 corta, Ctrl+Alt+Shift+Q solta o teclado). O corte era F12, mas
   [o Windows reserva essa tecla para depuradores](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-registerhotkey).
 - A pausa de 1 s quando o host mexe, ou os dois usarem ao mesmo tempo.
-- Só tela inteira.
