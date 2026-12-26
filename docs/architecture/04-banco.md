@@ -49,7 +49,7 @@ erDiagram
         UUID user_id FK
         UUID family_id "uma família por login"
         BYTEA token_hash UK "SHA-256 do token"
-        TIMESTAMPTZ expires_at "30 dias"
+        TIMESTAMPTZ expires_at "365 dias parado"
         TIMESTAMPTZ used_at "preenchido na rotação"
         TIMESTAMPTZ revoked_at "logout ou reuso"
         TIMESTAMPTZ created_at

@@ -267,7 +267,7 @@ ouvido: as duas janelas usam o mesmo microfone.
 | `POST /nexus/avisos` | assinatura do Nexus | Entrou e saiu das salas; vira `VOICE_STATE_UPDATE` no WebSocket e encerra a chamada privada que ficou vazia por 20 s |
 
 O access token (JWT, 15 min) vai no corpo da resposta e é enviado como
-`Authorization: Bearer`. O refresh token (30 dias) fica num cookie `HttpOnly` com `Path=/auth`.
+`Authorization: Bearer`. O refresh token (vale 365 dias a partir do último uso) fica num cookie `HttpOnly` com `Path=/auth`.
 Erros respondem `{"code": "...", "message": "..."}`, com os códigos de `proto::ErrorCode`.
 Quem não é membro de um servidor recebe 404 nas rotas dele. Os detalhes estão em
 `docs/architecture/06-servidores.md` e `docs/architecture/07-websocket.md`.

@@ -1,6 +1,6 @@
 # E-mail na conta, código por e-mail no login e sessões que não caem sozinhas
 
-Status: ready-for-agent (triada em 09/12/2026; a issue 01 tem passos do Nilton)
+Status: ready-for-agent (triada em 09/12/2026; em andamento desde 26/12, veja o fim dos Comments)
 Prioridade: alta (41; urgente e importante) — segurança da conta, e você pediu alta
 Depende de: o ADR 0004 do envio de e-mail (issue 01 abaixo) e uma conta num serviço de envio.
 Vai junto de: `nome-exibido/spec.md` (o cadastro e a aba Conta), `perfil/spec.md` (a aba Conta),
@@ -508,3 +508,16 @@ Nilton que podem andar em paralelo.
 
 Os demais números marcados como [palpite] (validade e tentativas do código, limites, janela de
 reuso de 2 min) ficam como estão até alguma medição ou reclamação pedir outros.
+
+**Revisão antes de programar (26/12/2026).** O que mudou no Call desde a triagem, e o que muda aqui:
+
+1. **Web:** foi removida (PR 204). A issue 07 passa a ser as telas do **app Android**, que cadastra e
+   entra pela mesma API.
+2. **Envio:** a API HTTPS do Resend no lugar do SMTP. O servidor já tem o `reqwest`, então não entra
+   dependência nova, e nada depende da porta 587. Trocar de serviço é trocar uma função.
+3. **Segredos:** só a `RESEND_API_KEY` é nova. O HMAC dos códigos deriva do `JWT_SECRET` com um
+   rótulo próprio, como o do sucessor do refresh token. Sem a chave, o servidor sobe e tudo funciona
+   como antes, sem e-mail: publicar o servidor não depende da conta no Resend.
+4. **Limite por conta no login:** já existe desde o PR 206 (10, depois 1 a cada 30 s). Fica ele.
+5. **Issue 02 (sessões):** feita, com 365 dias parado, a faxina e o cofre do Windows gravado antes de
+   a sessão nova ser usada. A janela de 2 min saiu em 23/12. A lista de sessões vai com a aba Conta.

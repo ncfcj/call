@@ -4,8 +4,11 @@ Implementada no servidor na Fase 1. O client ainda não usa.
 
 - **Access token:** JWT HS256 válido por 15 min, com `sub` = id do usuário e `sid` = a sessão. Vai no corpo da
   resposta e volta como `Authorization: Bearer`.
-- **Refresh token:** 256 bits aleatórios, válido por 30 dias, num cookie `HttpOnly`, `SameSite=Lax`
-  e `Path=/auth`. O banco guarda só o SHA-256 dele.
+- **Refresh token:** 256 bits aleatórios, válido por 365 dias a partir do último uso, num cookie `HttpOnly`, `SameSite=Lax`
+  e `Path=/auth`. O banco guarda só o SHA-256 dele. Os apps gravam cada cookie novo antes de usar a
+  sessão que veio com ele (`ApiClient::on_session_change`).
+- **Fim da sessão:** só ao sair da conta, no reuso de um token (roubo) ou com 365 dias sem abrir o
+  app. O `retention.rs` apaga os tokens que há mais de 30 dias não servem para nada.
 - **Senha:** Argon2id, executado fora do runtime async (`spawn_blocking`).
 
 ## Módulos do servidor
@@ -120,13 +123,15 @@ sequenceDiagram
     participant DB as Postgres
 
     C->>A: POST /auth/refresh (Cookie: refresh_token)
-    A->>DB: SELECT ... WHERE token_hash FOR UPDATE
-    alt não existe, revogado ou expirado
+    A->>DB: tranca a família e lê o token
+    alt não existe ou expirado
         A-->>C: 401 unauthorized
-    else já usado há menos de 10 s
-        Note over A: corrida entre duas abas: 401 sem revogar<br/>e sem apagar o cookie novo
-        A-->>C: 401 unauthorized
-    else já usado há mais de 10 s
+    else usado, e o sucessor ainda não: a resposta se perdeu
+        Note over A: até 2 min, devolve o mesmo sucessor;<br/>depois, revoga o sucessor e emite outro
+        A-->>C: 200 {access_token, ...}<br/>Set-Cookie: refresh_token=sucessor
+    else usado há menos de 2 min, com o sucessor também usado
+        A-->>C: 401 unauthorized, sem revogar
+    else revogado, ou usado há mais tempo com o sucessor também usado
         Note over A,DB: token velho voltou: possível roubo
         A->>DB: UPDATE revoked_at em toda a família
         A-->>C: 401 unauthorized
@@ -144,8 +149,8 @@ stateDiagram-v2
     [*] --> Ativo: login, cadastro ou rotação
     Ativo --> Usado: refresh (emite o próximo)
     Ativo --> Revogado: logout ou reuso na família
-    Ativo --> Expirado: 30 dias
-    Usado --> Revogado: reapresentado depois de 10 s
+    Ativo --> Expirado: 365 dias
+    Usado --> Revogado: reapresentado depois de 2 min, com o sucessor já usado
     Revogado --> [*]
     Expirado --> [*]
 ```

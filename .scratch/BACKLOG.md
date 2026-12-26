@@ -25,14 +25,11 @@ confirmar ou trocar.
 | # | O quê | Onde | Por que aqui |
 | --- | --- | --- | --- |
 | 43 | Tela em tempo real: tirar o atraso de mais de 1 s de quem assiste | `atraso-da-tela/spec.md` | Você pediu em 21/12, e o controle remoto (25) depende disso. Em seis issues, começando por medir o atraso no app; ready-for-agent |
-| 17 | Chamada de vídeo: câmera nos canais de voz e na chamada privada | `chamada-de-video/spec.md` | O foco que você pediu em 09/12. Em quatro issues; a 01 (captura) está em andamento. O limite de câmeras por sala espera a subida de casa |
-| 40 | O som dos outros apps abaixa na chamada com outra pessoa | `desktop-ajustes/issues/14` | Bug que quem usa sente em toda chamada a dois. needs-info: espera as linhas "Ducking:" do log.txt de quem reportou |
-| 38 | Monitor externo do `/health`, com alerta | `servidor-em-casa/issues/07` | O servidor roda no PC de casa e hoje ninguém avisa se ele cair. needs-info: falta você escolher o serviço |
-| 41 | E-mail na conta, código por e-mail na entrada e sessões que não caem sozinhas | `email-e-2fa/spec.md` | Segurança da conta, e você pediu alta. ready-for-agent; ordem: 02 (sessões), 01 (Resend e DNS, com você), 03 a 07 |
-| 14 | `/health` conferindo o LiveKit | Plano de MVP, Fase 3 | Sem isso, o monitor do 38 não vê a voz caída; é pequeno [palpite] |
+| 17 | Chamada de vídeo: câmera nos canais de voz e na chamada privada | `chamada-de-video/spec.md` | O foco que você pediu em 09/12. Em quatro issues; a 01 (captura) está em andamento |
+| 41 | E-mail na conta, código por e-mail na entrada e sessões que não caem sozinhas | `email-e-2fa/spec.md` | Segurança da conta, e você pediu alta. Em andamento desde 26/12: a 02 (sessões) feita; falta a 01 (Resend e DNS, com você) e 03 a 07 |
+| 14 | `/health` conferindo o LiveKit | Plano de MVP, Fase 3 | Sem isso, o `/health` não vê a voz caída; é pequeno [palpite] |
 | 28 | Refatoração visual: as suas escolhas (tema, ordem na tela, fontes, "servidor" ou "grupo", HTML) | `refatoracao-visual/spec.md` | São decisões, não código, e travam a Fase 6 (15), o 29 e a aparência (23). needs-info [palpite] |
 | 29 | Visual dos canais: contraste e textos (issue 2 da proposta) | `visual-dos-canais/spec.md` | Texto que hoje reprova no contraste (botão verde a 3,18:1); pequena e não espera a paleta [palpite] |
-| 5 | Teste de aceite com cinco pessoas por 30 min (5c) | Plano de MVP, Fase 5 | Com o servidor em casa, é o que mostra se a subida aguenta; o limite de câmeras do vídeo (17) precisa desse número. Fora do código; com você |
 
 ## 2. Importante, não urgente (Média)
 
@@ -70,7 +67,7 @@ confirmar ou trocar.
 | # | O quê | Onde | Por que aqui |
 | --- | --- | --- | --- |
 | 18 | Compartilhamento de tela: perfis, miniaturas e atalho | `compartilhamento-de-tela/issues/03` | A tela já funciona; são extras. needs-triage. O som do computador (02) foi pedido em 26/12 e está pronto, à espera do teste entre dois PCs |
-| 27 | Métricas, alertas e painel; trocar o `chrono` | Plano de MVP, Fase 3 e "Pendências conhecidas" | O 38 cobre o alerta que importa; o painel da voz (Grafana) já existe no PC |
+| 27 | Métricas, alertas e painel; trocar o `chrono` | Plano de MVP, Fase 3 e "Pendências conhecidas" | O painel da voz (Grafana) já existe no PC |
 | 39 | Observabilidade com o Elastic | `servidor-em-casa/issues/11` | Os logs já saíram pelo Loki (24 h, LEIA.md 7.7); restam os alertas e as métricas do banco e do PC. needs-triage |
 | 19 | Mensagens de voz | `mensagens-de-voz/spec.md` | Depende do armazenamento e dos anexos (10 e 33) |
 | 35 | Chamada privada direta (P2P) | `chamada-p2p/spec.md` | Com o LiveKit em casa, a chamada a dois já não custa nada a mais; o ganho é privacidade. needs-triage |
@@ -83,6 +80,11 @@ confirmar ou trocar.
 
 Esperando você: o amigo sem áudio (issue 06 de `desktop-ajustes`) esperava o
 `%APPDATA%\Call\log.txt` dele.
+
+## Descartados
+
+- Pelo Nilton, em 26/12/2026: o monitor externo do `/health` (38), o teste de aceite com cinco
+  pessoas (5) e o som dos outros apps que abaixa na chamada (40).
 
 ## Feito
 

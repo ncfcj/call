@@ -1,7 +1,7 @@
 # O som dos outros apps ainda abaixa na chamada com outra pessoa
 
-Status: needs-info
-Prioridade: alta (40; urgente e importante) — bug que quem usa sente em toda chamada a dois; travado no log.txt de quem reportou
+Status: wontfix (descartada pelo Nilton em 26/12/2026)
+Prioridade: nenhuma (40; era alta) — bug que quem usa sente em toda chamada a dois; travado no log.txt de quem reportou
 
 O exe de teste com a categoria trocada não resolveu para quem reportou (08/12). A 0.23.2 entra com a
 troca e com o diagnóstico abaixo; falta o log de quem reportou para fechar a causa.

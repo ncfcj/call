@@ -210,7 +210,6 @@ enum Message {
     /// Tab (`false`) ou Shift+Tab (`true`) na tela de entrada: o iced não move o foco sozinho.
     Tab(bool),
     Authed(Result<User, String>),
-    LoggedOut,
     /// Mensagem do chat da sessão `epoch`; as de uma sessão anterior são descartadas.
     Chat(u64, chat::Msg),
     /// Hora de procurar uma versão nova (a cada 6 h, com o app aberto).
@@ -279,8 +278,6 @@ struct State {
     screen: Screen,
     /// Conta os logins, para separar as tarefas de uma sessão das da anterior.
     epoch: u64,
-    /// O cookie que está no cofre, para só regravar quando o refresh o trocar.
-    saved: Option<String>,
     /// Release nova, se houver, e o download do instalador dela.
     update: Option<Box<cargo_packager_updater::Update>>,
     fetch: Fetch,
@@ -307,6 +304,10 @@ fn boot() -> (State, Task<Message>) {
     } else {
         session::load(api.base_url())
     };
+    // Cada cookie novo vai para o cofre antes de a sessão nova ser usada: se o app fechar logo em
+    // seguida, a próxima abertura não chega com um cookie que o servidor já trocou.
+    let vault = api.base_url().to_owned();
+    api.on_session_change(move |cookie| session::save(&vault, cookie.as_deref()));
     let task = match &saved {
         Some(cookie) => {
             api.restore_refresh_cookie(cookie);
@@ -320,7 +321,6 @@ fn boot() -> (State, Task<Message>) {
         api,
         screen: Screen::Booting(None),
         epoch: 0,
-        saved,
         update: None,
         fetch: Fetch::Idle,
         search: Search::Idle,
@@ -387,13 +387,12 @@ const RESTORE_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn update(state: &mut State, message: Message) -> Task<Message> {
     match message {
-        Message::Booted(None, Some(error)) if state.saved.is_some() => {
+        Message::Booted(None, Some(error)) if state.api.refresh_cookie().is_some() => {
             state.screen = Screen::Booting(Some(error));
             return Task::perform(tokio::time::sleep(RESTORE_RETRY), |()| Message::Restore);
         }
         Message::Restore => return restore(&state.api),
         Message::Booted(user, error) => {
-            sync_session(state);
             return match user {
                 Some(user) => start_chat(state, user),
                 None => {
@@ -403,7 +402,6 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
             };
         }
         Message::Authed(Ok(user)) => {
-            sync_session(state);
             return start_chat(state, user);
         }
         Message::Authed(Err(message)) => {
@@ -416,14 +414,12 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
             // Sai já do cofre e da tela: se o app fechar antes de a API responder, a sessão não
             // volta na próxima abertura.
             session::save(state.api.base_url(), None);
-            state.saved = None;
             let hang_up = leave_voice(state);
             state.screen = Screen::Auth(Auth::new(None));
             let api = state.api.clone();
-            let logout = Task::perform(async move { api.logout().await }, |_| Message::LoggedOut);
+            let logout = Task::future(async move { api.logout().await }).discard();
             return Task::batch([hang_up, logout]);
         }
-        Message::LoggedOut => sync_session(state),
         Message::Tab(back) => {
             return if back {
                 iced::widget::operation::focus_previous()
@@ -531,7 +527,6 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
                 state.screen =
                     Screen::Auth(Auth::new(Some("Sua sessão expirou. Entre de novo.".into())));
             }
-            sync_session(state);
             return task;
         }
         other => {
@@ -662,15 +657,6 @@ fn close_key(event: iced::keyboard::Event) -> Option<Message> {
 
 /// De quanto em quanto tempo, com o app aberto, procura uma versão nova.
 const UPDATE_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
-
-/// O cookie muda a cada refresh e some no logout; o cofre acompanha.
-fn sync_session(state: &mut State) {
-    let cookie = state.api.refresh_cookie();
-    if cookie != state.saved {
-        session::save(state.api.base_url(), cookie.as_deref());
-        state.saved = cookie;
-    }
-}
 
 fn edit_auth(api: &ApiClient, auth: &mut Auth, message: Message) -> Task<Message> {
     let form = &mut auth.form;
@@ -1180,7 +1166,6 @@ mod tests {
             api: ApiClient::new("http://localhost"),
             screen: Screen::Booting(None),
             epoch: 0,
-            saved: None,
             update: None,
             fetch: Fetch::Idle,
             search: Search::Idle,

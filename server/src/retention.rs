@@ -1,5 +1,5 @@
-//! Retenção: apaga de vez as mensagens mais velhas que `MESSAGE_TTL_DAYS` e os convites que não
-//! dão mais entrada.
+//! Retenção: apaga de vez as mensagens mais velhas que `MESSAGE_TTL_DAYS`, os convites que não
+//! dão mais entrada e os refresh tokens que não valem mais.
 
 use std::time::Duration;
 
@@ -24,6 +24,10 @@ pub async fn run(db: PgPool, ttl_days: u32) {
         match purge_invites(&db).await {
             Ok(deleted) => tracing::info!(deleted, "expurgo de convites"),
             Err(err) => tracing::error!(error = ?err, "falha no expurgo de convites"),
+        }
+        match purge_refresh_tokens(&db).await {
+            Ok(deleted) => tracing::info!(deleted, "expurgo de refresh tokens"),
+            Err(err) => tracing::error!(error = ?err, "falha no expurgo de refresh tokens"),
         }
     }
 }
@@ -56,6 +60,27 @@ pub async fn purge_invites(db: &PgPool) -> sqlx::Result<u64> {
         .execute(db)
         .await
         .map(|r| r.rows_affected())
+}
+
+/// Apaga os refresh tokens que há mais de 30 dias não servem para nada. Devolve quantos apagou.
+///
+/// Ficam os que ainda decidem algo quando voltam (ver `auth::refresh`): o último usado da família,
+/// que pode não ter recebido o sucessor, e o revogado de uma família viva, que denuncia o roubo.
+pub async fn purge_refresh_tokens(db: &PgPool) -> sqlx::Result<u64> {
+    sqlx::query(
+        "DELETE FROM refresh_tokens t
+         WHERE t.expires_at <= now() - interval '30 days'
+            OR (t.revoked_at IS NULL AND EXISTS (
+                    SELECT 1 FROM refresh_tokens later
+                    WHERE later.family_id = t.family_id AND later.used_at > t.used_at
+                      AND later.used_at <= now() - interval '30 days'))
+            OR (t.revoked_at <= now() - interval '30 days' AND NOT EXISTS (
+                    SELECT 1 FROM refresh_tokens live
+                    WHERE live.family_id = t.family_id AND live.revoked_at IS NULL))",
+    )
+    .execute(db)
+    .await
+    .map(|r| r.rows_affected())
 }
 
 /// Menor UUIDv7 possível em `at`: os 48 bits mais altos são o tempo em milissegundos.

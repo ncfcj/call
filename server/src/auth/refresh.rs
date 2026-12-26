@@ -23,7 +23,8 @@ use uuid::Uuid;
 
 use crate::error::{AppError, AppResult};
 
-pub const REFRESH_TTL_DAYS: i64 = 30;
+/// Quanto uma sessão pode ficar parada: cada uso renova o prazo, e não há limite absoluto.
+pub const REFRESH_TTL_DAYS: i64 = 365;
 
 /// Janela em que reapresentar um token recém-usado devolve o mesmo sucessor, em vez de outro.
 /// Cobre o pedido repetido e duas abas pedindo refresh ao mesmo tempo com o mesmo cookie.
