@@ -1,6 +1,11 @@
 # Refatoração visual: um visual próprio, longe do Discord
 
-Status: needs-info (direção a discutir com o Nilton: tema, ordem na tela, fontes e vocabulário)
+Status: ready-for-human (visual do app do Windows aplicado; falta conferir no Windows)
+
+**Decidido pelo Nilton em 25/12/2026:** tema A corrigido ("Grafite e brasa", com o claro "Névoa e
+brasa"), lista única com a chamada na barra de cima, "grupo" e "sala" na tela, Bricolage e Atkinson,
+salas antes dos canais. A conversa da sala abre ao lado, "Entrar mudo" tem botão próprio e a lista de
+membros começa fechada. O HTML nos perfis (seção 5) e as cores do Android ficam para depois.
 Prioridade: alta (28; urgente e importante) — são decisões suas, não código, e travam a Fase 6, a `visual-dos-canais` e a `aparencia` [palpite]
 Depende de: nada para decidir. Para implementar, a issue 01 da `visual-dos-canais` (tokens no
 `theme.rs`) vem antes

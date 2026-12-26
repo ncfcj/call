@@ -1,6 +1,6 @@
 # 16. O visual do Call
 
-Retrato de 24/12/2026, tirado do código (0.29.0) e das specs em `.scratch/`. **Confira antes de usar**: se divergir,
+Retrato de 26/12/2026, tirado do código (0.32.0) e das specs em `.scratch/`. **Confira antes de usar**: se divergir,
 o repositório vale. Repositório público: nada de captura com dados de pessoas.
 
 ## Onde está cada coisa
@@ -8,9 +8,9 @@ o repositório vale. Repositório público: nada de captura com dados de pessoas
 | Assunto | Lugar |
 |---|---|
 | Cores do desktop e teste de contraste | `desktop/src/theme.rs` |
-| Telas do desktop | `desktop/src/chat.rs` (a maior parte), `main.rs`, `friends.rs`, `moderation.rs` |
-| Peças do desktop | `heading`, `tip`, `labeled`, `avatar_sized`, `pill`, `one_line`, `field_style`, `menu_at`, em `chat.rs` |
-| Ícones do desktop | `desktop/assets/*.svg` |
+| Telas do desktop | `desktop/src/chat/`: `list.rs` (lista), `bar.rs` (barra de cima), `room.rs` (sala e tela assistida), `messages.rs` (conversa e membros), `people.rs` (amigos). Configurações e diálogos em `chat.rs`; entrada em `main.rs` |
+| Peças do desktop | `desktop/src/chat/pieces.rs`: `icon_button`, `action`, `avatar`, `page_header`, `switch_row`, `tip`, `scroll`, `menu_entry`, `dialog_card` |
+| Ícones do desktop | `desktop/assets/*.svg`, do Lucide com traço 1,75 |
 | Cores e tema do Android | `android/app/src/main/java/br/com/callserver/app/Theme.kt` |
 | Peças do Android | `Parts.kt`: `Line`, `Avatar`, `GlyphButton`, `FillButton`, `Screen`, `Empty`, `Confirm` |
 | Direção visual | `.scratch/refatoracao-visual/spec.md` |
@@ -25,20 +25,14 @@ o repositório vale. Repositório público: nada de captura com dados de pessoas
 - Escala de espaço 4, 8, 12, 16, 24; de raio 4, 8, 12; de texto 11 a 18 (spec dos canais).
 - Mensagens do chat usam a largura toda.
 - Nada anima com o app parado.
+- **O visual do desktop** (25/12/2026): paleta Grafite e brasa, com o claro Névoa e brasa; Bricolage nos títulos e
+  Atkinson no texto; lista única, com as salas antes dos canais; a chamada na barra de cima; pessoa em quadrado
+  arredondado; "grupo" e "sala" na tela (no código seguem `Guild` e `Voice`).
 - No Android, visual simples no início, com cada função bem-feita.
 
-## Em aberto (escolha do Nilton; não decida sozinho)
+## Em aberto
 
-| Escolha | Opções | Recomendação da spec |
-|---|---|---|
-| Tema | A grafite e brasa, B petróleo e lima, C papel | A, com um claro disponível |
-| Ordem na tela | quatro colunas, abas, árvore com barra em cima, barra embaixo | árvore com barra em cima |
-| Fontes | Bricolage e Atkinson; Space Grotesk e Plex; Fraunces e Source | Bricolage e Atkinson |
-| Nomes | "servidor" ou "grupo"; "canal de voz" ou "sala" | grupo e sala |
-| Voz antes do texto na lista | sim ou não | sim |
-
-Até a escolha, **trabalhe com os tokens de hoje** e não espalhe valores novos. Mudança pequena não antecipa a
-identidade.
+O Android ainda usa as cores e os nomes antigos. Só o Nilton decide quando ele acompanha o desktop.
 
 ## O que a pesquisa muda nas specs
 
@@ -47,32 +41,20 @@ identidade.
    repetido de telas geradas (regra 65 do Hallmark). A "Névoa e brasa" usa um cinza quase neutro.
 3. **Avatar quadrado:** a spec diz que o círculo é marca do Discord. Hoje ele usa círculo para pessoas e quadrado
    arredondado para servidores. Pessoa em quadrado ainda afasta; servidor em quadrado, não.
-4. **Fonte variável funciona** no motor de texto do iced ([11](11-iced.md)): a spec supunha que não. Um arquivo de
-   114 KB cobre todos os pesos da Atkinson.
+4. **Fonte variável não serve no app**: o iced acha o peso normal, mas o negrito cai na fonte do sistema (visto na
+   tela em 26/12/2026). Embutimos um arquivo por peso, de 48 a 90 KB, gerado com o `fontTools`.
 5. **Licença:** Bricolage, Space Grotesk e Fraunces são OFL, conferido. Plex e Source têm nome reservado, o que
    atrapalha o subconjunto.
 
-## Achados medidos no código de hoje
+## Limites conhecidos
 
-| Achado | Número | Onde |
-|---|---|---|
-| "Voz reconectando..." e "Seu áudio não sai": vermelho em 12 px | 4,08:1, pede 4,5 | `voice_panel`, `DANGER` sobre `PANEL_VOICE` |
-| "Sem conexão. Tentando em..." no painel da pessoa | 4,11:1 | `DANGER` sobre `PANEL_USER` |
-| Borda de foco do campo, sobre os fundos em volta | 2,74:1 no fundo do chat; 2,99:1 no cartão. Pede 3 | `field_style`, destaque `#5865f2` |
-| O teste de contraste não cobre `DANGER` como texto | | `theme.rs`, `text_passes_on_every_surface` |
-| Branco e preto soltos | mais de 40 usos | `chat.rs` |
-| Dica sem atraso | aparece no instante em que o mouse passa | `tip` |
-| Botões sem foco pelo teclado | limite do iced | todo o desktop |
-
-São justamente os avisos que precisam ser lidos. Um vermelho mais claro só para **texto**, como o Android já tem
-(`dangerText`, `#ff8a8c`), resolve os dois primeiros. Nada disso foi corrigido junto com esta skill.
-
-O Android usa as mesmas cores do desktop, copiadas à mão nos dois arquivos: mudou um, mude o outro.
+- Os botões do desktop não recebem foco pelo teclado: limite do iced.
+- O contraste das cores do desktop, nos dois temas, é conferido pelos testes de `theme.rs`.
 
 ## Ao mexer na interface do Call
 
 1. Leia a spec da área. Muitas telas já têm uma.
-2. Use as peças da tabela de cima. O `chat.rs` já tem quase todas.
-3. Mudou cor compartilhada? Desktop **e** Android.
+2. Use as peças da tabela de cima.
+3. Cor nova do desktop entra nos dois temas de `theme.rs`.
 4. Novidade visível entra no `CHANGELOG.md`.
 5. Vocabulário na tela em português; os nomes no código seguem os de lá.

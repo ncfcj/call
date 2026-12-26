@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use call_core::{InputKind, InputMode};
 use proto::{ChannelId, MessageId};
 
+use crate::theme::Look;
 use crate::voice::{NoiseMode, Prefs, VOLUME_MAX, Volumes};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -38,6 +39,8 @@ pub struct Settings {
     /// `noise=off|standard|advanced`: o cancelamento de ruído do microfone. Sem a linha, o
     /// Avançado.
     pub noise: NoiseMode,
+    /// `look=light`: o tema claro. Sem a linha, o escuro.
+    pub look: Look,
 }
 
 /// As teclas globais que atendem e recusam enquanto uma chamada toca para você, como "F9".
@@ -166,6 +169,7 @@ fn parse(text: &str) -> Settings {
             "noise" => {
                 settings.noise = value.as_deref().and_then(NoiseMode::decode).unwrap_or_default();
             }
+            "look" if value.as_deref() == Some("light") => settings.look = Look::Light,
             _ => {}
         }
     }
@@ -197,6 +201,7 @@ fn format(settings: &Settings) -> String {
         line("call_accept", &settings.call_keys.accept),
         line("call_decline", &settings.call_keys.decline),
         line("noise", &Some(settings.noise.encode().to_owned())),
+        if settings.look == Look::Light { "look=light\n".to_owned() } else { String::new() },
     ]
     .concat();
     for (user, volume) in &settings.volumes {
@@ -235,12 +240,14 @@ mod tests {
             ringtone: Some("minha música.mp3".into()),
             call_keys: CallKeys { accept: Some("F9".into()), decline: None },
             noise: NoiseMode::Standard,
+            look: Look::Light,
         };
         assert_eq!(parse(&format(&settings)), settings);
         // A linha `voz=` (de quando o LiveKit era opcional) não quebra nada: some na próxima gravação.
         assert_eq!(parse("voz=livekit"), Settings::default());
         assert!(!format(&parse("voz=livekit")).contains("voz="));
         assert_eq!(parse("").alerts, Alerts::default(), "sem a linha, o aviso fica ligado");
+        assert_eq!(parse("").look, Look::Dark, "sem a linha, o tema escuro");
         assert_eq!(parse("").noise, NoiseMode::Advanced, "sem a linha, o Avançado");
         assert_eq!(parse("").ringtone, None, "sem a linha, o toque padrão");
         assert_eq!(ringtone_file("Minha.Música.MP3").as_deref(), Some("toque.mp3"));

@@ -1,5 +1,5 @@
 //! As telas do quadro de áudios: o painel da chamada, que toca para todos no canal, e a seção em
-//! Configurações > Servidor, que adiciona, renomeia e apaga.
+//! Configurações > Grupo, que adiciona, renomeia e apaga.
 
 use iced::widget::column;
 use proto::{
@@ -349,13 +349,15 @@ impl Chat {
         .into()
     }
 
-    /// O painel da chamada, logo acima do botão que o abriu.
+    /// O painel da chamada: embaixo do botão da barra, ou acima do que fica no pé da tela cheia.
     pub(super) fn board_panel(&self) -> Option<Element<'_, Msg>> {
         let at = self.board.panel?;
         let guild = self.call.as_ref()?.guild?;
         let left =
             (at.x - PANEL_WIDTH / 2.0).clamp(8.0, (self.window.width - PANEL_WIDTH).max(8.0));
-        let bottom = (self.window.height - at.y + 32.0).max(8.0);
+        let below = at.y < self.window.height / 2.0;
+        let (top, bottom) =
+            if below { (at.y + 32.0, 8.0) } else { (8.0, self.window.height - at.y + 32.0) };
         let card = container(self.board_body(guild))
             .padding(12)
             .width(PANEL_WIDTH)
@@ -364,8 +366,8 @@ impl Chat {
             container(opaque(card))
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .align_y(iced::Alignment::End)
-                .padding(iced::Padding { top: 8.0, left, bottom, right: 0.0 })
+                .align_y(if below { iced::Alignment::Start } else { iced::Alignment::End })
+                .padding(iced::Padding { top, left, bottom, right: 0.0 })
                 .into(),
         )
     }
@@ -373,16 +375,7 @@ impl Chat {
     fn board_body(&self, guild: GuildId) -> Element<'_, Msg> {
         let header = row![
             text("Quadro de áudios").size(14).font(bold()).width(Length::Fill),
-            tip(
-                button(center(icon(X, 12.0, Some(theme::TEXT))))
-                    .width(28)
-                    .height(28)
-                    .padding(0)
-                    .on_press(Msg::CloseMenu)
-                    .style(button::text),
-                "Fechar",
-                tooltip::Position::Top,
-            ),
+            icon_button(X, "Fechar", Some(Msg::CloseMenu), Tone::Ghost),
         ]
         .align_y(iced::Alignment::Center);
         let timeout = self.my_timeout(guild);
@@ -391,22 +384,22 @@ impl Chat {
         } else if self.controls.deafened {
             Some("Ative o som para usar o quadro".to_owned())
         } else if !self.call.as_ref().is_some_and(Call::can_share) {
-            Some("Conectando à voz...".to_owned())
+            Some("Conectando à voz…".to_owned())
         } else {
             None
         };
         let ready = blocked.is_none() && !self.board.resting;
         let mut col = column![header].spacing(8);
         if let Some(why) = blocked {
-            col = col.push(text(why).size(12).color(theme::MUTED));
+            col = col.push(text(why).size(12).color(theme::c().muted));
         }
         col = col.push(match self.board_list(guild) {
-            Ok([]) => text("Nenhum áudio ainda.").size(13).color(theme::MUTED).into(),
+            Ok([]) => text("Nenhum áudio ainda.").size(13).color(theme::c().muted).into(),
             Ok(sounds) => sound_grid(guild, sounds, ready),
             Err(state) => state,
         });
         col = col.push(
-            row![text("Volume para mim").size(12).color(theme::MUTED), self.board_volume()]
+            row![text("Volume para mim").size(12).color(theme::c().muted), self.board_volume()]
                 .spacing(12)
                 .align_y(iced::Alignment::Center),
         );
@@ -430,7 +423,7 @@ impl Chat {
         match self.board.lists.get(&guild) {
             Some(List::Ready(sounds)) => Ok(sounds),
             Some(List::Loading) | None => {
-                Err(text("Carregando os áudios…").size(13).color(theme::MUTED).into())
+                Err(text("Carregando os áudios…").size(13).color(theme::c().muted).into())
             }
             Some(List::Failed(err)) => Err(row![
                 text!("A lista não carregou: {err}").size(13).width(Length::Fill),
@@ -442,29 +435,32 @@ impl Chat {
         }
     }
 
-    /// A seção em Configurações > Servidor.
+    /// A seção em Configurações > Grupo.
     pub(super) fn board_settings<'a>(&'a self, guild: &'a Guild) -> Element<'a, Msg> {
         let id = guild.id;
         let sounds = match self.board_list(id) {
             Ok(sounds) => sounds,
-            Err(state) => return column![heading("Quadro de áudios"), state].spacing(8).into(),
+            Err(state) => {
+                return column![settings_title("Quadro de áudios"), state].spacing(8).into();
+            }
         };
         let allowed = self.my_timeout(id).is_none();
         let full = sounds.len() >= MAX_SOUNDS;
         let free = allowed && !self.board.busy;
         let mut col = column![
-            heading("Quadro de áudios"),
+            settings_title("Quadro de áudios"),
             text!(
-                "Sons curtos que qualquer membro toca para todos no canal de voz. De até {MAX_SECS} \
+                "Sons curtos que qualquer membro toca para todos na sala. De até {MAX_SECS} \
                  segundos, em mp3, wav, ogg, opus ou flac."
             )
             .size(12)
-            .color(theme::MUTED),
+            .color(theme::c().muted),
             row![
                 text!("{} de {MAX_SOUNDS}", sounds.len()).size(13).width(Length::Fill),
-                button(text("Adicionar áudio…").size(13)).padding([6, 12]).on_press_maybe(
-                    (free && !full).then_some(Msg::Board(BoardMsg::Pick(id)))
-                ),
+                button(text("Adicionar áudio…").size(13))
+                    .padding([6, 12])
+                    .on_press_maybe((free && !full).then_some(Msg::Board(BoardMsg::Pick(id))))
+                    .style(theme::primary_button),
             ]
             .align_y(iced::Alignment::Center),
         ]
@@ -501,8 +497,8 @@ impl Chat {
             );
             let mut line = row![
                 column![
-                    one_line(sound.name.clone(), &sound.name, 14.0, Font::DEFAULT, None),
-                    text(by).size(12).color(theme::MUTED).wrapping(text::Wrapping::None),
+                    one_line(sound.name.clone(), &sound.name, 14.0, theme::BODY, None),
+                    text(by).size(12).color(theme::c().muted).wrapping(text::Wrapping::None),
                 ]
                 .width(Length::Fill)
                 .clip(true),
@@ -520,7 +516,7 @@ impl Chat {
             col = col.push(line);
         }
         if sounds.is_empty() {
-            col = col.push(text("Nenhum áudio ainda.").size(13).color(theme::MUTED));
+            col = col.push(text("Nenhum áudio ainda.").size(13).color(theme::c().muted));
         }
         col.into()
     }
@@ -535,11 +531,10 @@ impl Chat {
                     small_button("Ouvir", Some(Msg::Board(BoardMsg::DraftListen))),
                     space().width(Length::Fill),
                     small_button("Cancelar", Some(Msg::Board(BoardMsg::Cancel))),
-                    button(
-                        text(if self.board.busy { "Enviando..." } else { "Adicionar" }).size(13)
-                    )
-                    .padding([6, 12])
-                    .on_press_maybe(self.savable(name).then_some(send)),
+                    button(text(if self.board.busy { "Enviando…" } else { "Adicionar" }).size(13))
+                        .padding([6, 12])
+                        .on_press_maybe(self.savable(name).then_some(send))
+                        .style(theme::primary_button),
                 ]
                 .spacing(8),
             ]
@@ -577,7 +572,7 @@ fn sound_grid(guild: GuildId, sounds: &[GuildSound], ready: bool) -> Element<'_,
         let mut cells = row![].spacing(8);
         for sound in line {
             cells = cells.push(
-                button(one_line(sound.name.clone(), &sound.name, 13.0, Font::DEFAULT, None))
+                button(one_line(sound.name.clone(), &sound.name, 13.0, theme::BODY, None))
                     .width(Length::FillPortion(1))
                     .padding([8, 10])
                     .on_press_maybe(ready.then_some(Msg::Board(BoardMsg::Play(guild, sound.id))))
@@ -589,13 +584,13 @@ fn sound_grid(guild: GuildId, sounds: &[GuildSound], ready: bool) -> Element<'_,
         }
         cells.into()
     });
-    container(scrollable(Column::with_children(rows).spacing(8)).spacing(8)).max_height(280).into()
+    container(scroll(Column::with_children(rows).spacing(8)).spacing(8)).max_height(280).into()
 }
 
 fn full_notice<'a>() -> Element<'a, Msg> {
     text!("{MAX_SOUNDS} de {MAX_SOUNDS}: apague um para adicionar outro")
         .size(12)
-        .color(theme::MUTED)
+        .color(theme::c().muted)
         .into()
 }
 
@@ -606,14 +601,6 @@ fn name_field<'a>(name: &'a str, edit: fn(String) -> BoardMsg, done: Msg) -> Ele
         .on_submit_maybe(clean_name(name).is_ok().then_some(done))
         .padding([8, 12])
         .style(field_style)
-        .into()
-}
-
-fn small_button(label: &str, msg: Option<Msg>) -> Element<'_, Msg> {
-    button(text(label).size(13))
-        .padding([6, 12])
-        .on_press_maybe(msg)
-        .style(theme::secondary_button)
         .into()
 }
 
