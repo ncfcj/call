@@ -376,6 +376,10 @@ mod wgc {
             let _ = session.SetIsCursorCaptureEnabled(cursor);
             // Sem a borda amarela, quando o Windows deixa (o `loopback::borderless` pediu).
             let _ = session.SetIsBorderRequired(false);
+            if window {
+                // Os menus e os diálogos da janela também aparecem (do Windows 11 24H2 em diante).
+                let _ = session.SetIncludeSecondaryWindows(true);
+            }
             let closed = Arc::new(AtomicBool::new(false));
             let bell = Arc::<Bell>::default();
             let (flag, end) = (closed.clone(), bell.clone());

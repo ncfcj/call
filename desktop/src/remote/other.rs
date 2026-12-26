@@ -7,7 +7,7 @@ use std::{
 
 use nexus_cliente::{Acao, Botao, Posicao};
 
-use super::{Grant, Guest, Input, Key, Shared, Under};
+use super::{Focus, Grant, Guest, Input, Key, Shared, Target, Under};
 
 const ONLY_WINDOWS: &str = "o controle remoto só funciona no Windows";
 
@@ -16,7 +16,7 @@ pub struct Strip;
 impl Strip {
     pub fn open(
         _label: String,
-        _monitor: u64,
+        _target: Target,
         _shared: Arc<Shared>,
         _cut: Box<dyn Fn() + Send>,
         _release: Option<Box<dyn Fn() + Send>>,
@@ -51,7 +51,7 @@ pub fn help(_pipe: &str, _app: u32) -> Result<(), String> {
 pub struct Pc;
 
 impl Pc {
-    pub fn new(_monitor: u64, _app: u32) -> Self {
+    pub fn new(_target: Target, _app: u32) -> Self {
         Self
     }
 
@@ -60,11 +60,15 @@ impl Pc {
 }
 
 impl Input for Pc {
+    fn uncover(&mut self, _at: Posicao) {}
     fn under(&self, _at: Posicao) -> Under {
-        Under::Call
+        Under::Blocked
     }
-    fn call_focused(&self) -> bool {
-        true
+    fn moves_shared(&self, _at: Posicao) -> bool {
+        false
+    }
+    fn focus(&self) -> Focus {
+        Focus::Blocked
     }
     fn out_of_reach(&self, _at: Option<Posicao>) -> bool {
         false
