@@ -45,7 +45,8 @@ transmite. O preço é um clique a mais que a C.
 - O texto do som muda com a escolha. Janela: "Só o som deste programa". Tela: "Todos os programas, até os
   avisos. A chamada não." Não existe som de um monitor só: é o do computador inteiro.
 - Windows anterior ao 10 versão 2004: a caixa fica desligada e diz por quê.
-- Qualidade: "Máxima", a da fonte, continua sendo a padrão. As outras alturas de `screen::QUALITIES` só
+- Qualidade: a maior, a da fonte, já vem escolhida, com a resolução que vai ao ar no lugar de "Máxima"
+  (pedido de 26/12): "1440p", "4K" ou, fora do 16:9 e nas janelas, "1920 × 1200". Sem medida ainda, "Até 4K". As outras alturas de `screen::QUALITIES` só
   aparecem quando mudam a imagem dessa fonte. O 480p só existe a 30 quadros por segundo.
 - A tela principal já vem escolhida; trocando, vem o que está no ar. O botão diz "Trocar para esta", e a atual segue até a nova abrir.
 - Enter transmite, Esc fecha, setas mudam a escolha na lista. Os botões do iced não
