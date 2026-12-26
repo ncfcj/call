@@ -1,7 +1,6 @@
 # Call
 
-O Call é um app de conversa por texto e voz para grupos de amigos, no estilo do Discord. Ele é
-feito para Windows, e cada pessoa entra com a própria conta.
+O Call é um app de conversa por texto e voz para grupos de amigos, no estilo do Discord.
 
 ## O que dá para fazer
 
