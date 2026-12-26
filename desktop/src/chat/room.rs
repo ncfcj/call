@@ -451,7 +451,7 @@ impl Chat {
             buttons = buttons.push(match ask {
                 Ask::Unavailable => icon_button(
                     POINTER,
-                    "Para dar o controle, a pessoa precisa transmitir a tela inteira",
+                    "Esta transmissão não aceita controle",
                     None,
                     Tone::Neutral,
                 ),

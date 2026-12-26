@@ -142,6 +142,13 @@ mod tests {
     }
 
     #[test]
+    fn a_packet_the_server_would_refuse_stops_the_track() {
+        let mut encoder = TrackEncoder::new();
+        encoder.opus.set_bandwidth(ruopus::Bandwidth::WideBand);
+        assert!(encoder.push(&[0.0; TRACK_FRAME]).is_err());
+    }
+
+    #[test]
     fn a_broken_packet_is_silence_of_the_same_length() {
         assert_eq!(TrackDecoder::new().decode(&[]), vec![0.0; TRACK_FRAME]);
     }

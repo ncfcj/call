@@ -8,6 +8,7 @@ existir.
 ## 0.33.0
 
 - Música na sala: o botão Música, na barra da chamada, abre um player que toca para todos na sala, com fila, pausa, pular, voltar, embaralhar e repetir. As músicas vêm dos arquivos que vocês adicionam ao grupo (mp3, wav, ogg, opus ou flac, de até 10 minutos), e o volume é só seu.
+- Controle remoto de uma janela só: dá para pedir e oferecer o controle também quando a pessoa transmite só uma janela. O mouse e o teclado valem nela e no que ela abre, e não chegam aos outros programas.
 
 ## 0.32.1
 
