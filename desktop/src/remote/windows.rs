@@ -48,16 +48,19 @@ use windows::{
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
                 SetThreadDpiAwarenessContext,
             },
-            Input::KeyboardAndMouse::{
-                INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-                KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC_EX,
-                MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOUSE_EVENT_FLAGS,
-                MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
-                MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE,
-                MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK,
-                MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyW,
-                RegisterHotKey, SendInput, UnregisterHotKey, VIRTUAL_KEY, VK_F11, VK_NUMLOCK,
-                VK_PACKET, VK_PAUSE, VK_RSHIFT,
+            Input::{
+                KeyboardAndMouse::{
+                    INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+                    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC_EX,
+                    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOUSE_EVENT_FLAGS,
+                    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN,
+                    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
+                    MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+                    MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
+                    MOUSEINPUT, MapVirtualKeyW, RegisterHotKey, SendInput, UnregisterHotKey,
+                    VIRTUAL_KEY, VK_F11, VK_NUMLOCK, VK_PACKET, VK_PAUSE, VK_RSHIFT,
+                },
+                RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices,
             },
             WindowsAndMessaging::{
                 CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
@@ -79,6 +82,8 @@ use windows::{
     },
     core::{PCWSTR, w},
 };
+
+use crate::ptt;
 
 use super::{Admin, CUT_KEYS, Guest, Input, Key, Pixels, Shared, Under, absolute, pixel};
 
@@ -110,6 +115,26 @@ fn monitor_info(monitor: u64) -> Option<MONITORINFO> {
 
 fn pixels(r: RECT) -> Pixels {
     Pixels { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top }
+}
+
+/// O mouse e o teclado crus, na numeração do USB.
+const RAW_INPUT: [u16; 2] = [2, 6];
+
+/// Faz os ganchos deste processo valerem também com a janela dele em foco. Um processo que
+/// registra o teclado cru (raw input) deixa de receber o próprio `WH_KEYBOARD_LL` enquanto está em
+/// primeiro plano, e o winit registra o mouse e o teclado ao abrir. O iced não usa nada disso: as
+/// teclas e os cliques do app chegam pelas mensagens comuns da janela.
+fn drop_raw_input() {
+    let devices = RAW_INPUT.map(|usage| RAWINPUTDEVICE {
+        usUsagePage: 1,
+        usUsage: usage,
+        dwFlags: RIDEV_REMOVE,
+        ..RAWINPUTDEVICE::default()
+    });
+    let size = u32::try_from(size_of::<RAWINPUTDEVICE>()).unwrap_or(0);
+    if let Err(err) = unsafe { RegisterRawInputDevices(&devices, size) } {
+        log::warn!("controle remoto: o teclado cru segue registrado ({err})");
+    }
 }
 
 // --- O mouse -------------------------------------------------------------------------------------
@@ -485,6 +510,7 @@ fn open_window(monitor: u64) -> Result<(HWND, [HHOOK; 2]), String> {
             let _ = DestroyWindow(window);
             return Err(format!("outro programa já usa o atalho {CUT_KEYS}, que corta o controle"));
         }
+        drop_raw_input();
         let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(host_mouse), Some(module), 0);
         let keys = SetWindowsHookExW(WH_KEYBOARD_LL, Some(host_keys), Some(module), 0);
         let hooks = match (mouse, keys) {
@@ -624,6 +650,7 @@ fn keyboard_thread(guest: Weak<Guest>, opened: &mpsc::Sender<Result<u32, String>
     GUEST.with(|g| {
         let _ = g.set(guest);
     });
+    drop_raw_input();
     let hook = unsafe {
         GetModuleHandleW(None)
             .and_then(|m| SetWindowsHookExW(WH_KEYBOARD_LL, Some(guest_keys), Some(m.into()), 0))
@@ -681,6 +708,11 @@ fn catch_key(guest: &Guest, event: &KBDLLHOOKSTRUCT) -> bool {
     if vk == VK_PACKET {
         return false;
     }
+    let down = !event.flags.contains(LLKHF_UP);
+    // O Push-to-Talk segue abrindo o microfone daqui.
+    if down && ptt::is_hotkey(event.vkCode) {
+        return false;
+    }
     let mut key = Key {
         code: u16::try_from(event.scanCode & 0xFF).unwrap_or(0),
         extended: event.flags.contains(LLKHF_EXTENDED),
@@ -697,7 +729,7 @@ fn catch_key(guest: &Guest, event: &KBDLLHOOKSTRUCT) -> bool {
             return false;
         }
     }
-    guest.key(key, !event.flags.contains(LLKHF_UP), focused, Instant::now())
+    guest.key(key, down, focused, Instant::now())
 }
 
 /// O botão "Parar", à direita da faixa.
@@ -856,7 +888,7 @@ mod tests {
         LUA_TOKEN, PSID, RevertToSelf, SID_AND_ATTRIBUTES, SecurityImpersonation,
         SetTokenInformation, TOKEN_ALL_ACCESS, WinMediumLabelSid,
     };
-    use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_DEVNOTIFY, RegisterRawInputDevices};
+    use windows::Win32::UI::Input::RIDEV_DEVNOTIFY;
     use windows::Win32::UI::WindowsAndMessaging::{
         HWND_MESSAGE, PM_REMOVE, PeekMessageW, WINDOW_STYLE, WM_KEYDOWN, WS_VISIBLE,
     };
@@ -981,7 +1013,7 @@ mod tests {
         let _one = ONE_STRIP.lock();
         let front = window(WS_POPUP | WS_VISIBLE, None);
         let sink = window(WINDOW_STYLE(0), Some(HWND_MESSAGE));
-        let raw = [2, 6].map(|usage| RAWINPUTDEVICE {
+        let raw = RAW_INPUT.map(|usage| RAWINPUTDEVICE {
             usUsagePage: 1,
             usUsage: usage,
             dwFlags: RIDEV_DEVNOTIFY,
@@ -1010,11 +1042,23 @@ mod tests {
         guest.set_typing(true, Instant::now());
         press(Key::D);
         assert_eq!(typed_here(Duration::from_millis(300)), 0, "a tecla não age aqui");
-        let sent: Vec<_> = sent.try_iter().collect();
+        let keys: Vec<_> = sent.try_iter().collect();
         assert_eq!(
-            sent,
+            keys,
             [super::super::key_action(Key::D, true), super::super::key_action(Key::D, false)]
         );
+
+        // O Push-to-Talk (F9, código 0x43) abre o microfone daqui, e não vai.
+        let talk = ptt::Ptt::new(global_hotkey::hotkey::Code::F9).expect("o atalho");
+        press(Key::plain(0x43));
+        typed_here(Duration::from_millis(300));
+        assert_eq!(sent.try_iter().count(), 0, "o Push-to-Talk fica aqui");
+        let talked = global_hotkey::GlobalHotKeyEvent::receiver().try_recv();
+        assert_eq!(talked.map(|e| e.id).ok(), Some(talk.id()));
+        drop(talk);
+        press(Key::plain(0x43));
+        typed_here(Duration::from_millis(300));
+        assert_eq!(sent.try_iter().count(), 2, "sem o Push-to-Talk, a tecla vai");
 
         pc.key(Key::D, true);
         pc.key(Key::D, false);

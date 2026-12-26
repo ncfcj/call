@@ -215,6 +215,33 @@ O UAC e a tela de bloqueio continuam fora: ficam numa área separada do Windows,
 computador responde. Para abrir algo como administrador sem o UAC, o convidado usa o Gerenciador de
 Tarefas (Executar nova tarefa, com privilégios de administrador).
 
+## Pedido do Nilton (26/12/2026): o que se digita sai na tela controlada
+
+**O defeito.** O teclado existe desde a primeira versão, mas não chegava ao outro computador. O
+winit, que abre a janela do Call, registra o teclado cru (raw input) do processo, e o Windows
+[deixa de chamar o gancho de teclado de um processo assim](https://stackoverflow.com/questions/13128692)
+enquanto a janela dele está em foco: justo quando a pessoa digita sobre a imagem. A borda ficava
+verde e nada ia; só o menu de atalhos funcionava, porque não passa pelo gancho. No host, pelo mesmo
+motivo, mexer no mouse ou no teclado com o Call em foco não pausava o convidado.
+
+**A correção.** Ao abrir os ganchos, o Call tira o registro do teclado e do mouse crus, que o iced
+não usa.
+
+**Como fica para quem usa:**
+
+- Clicar na imagem leva o teclado junto, com a borda verde. Letras, acentos, atalhos, Alt+Tab e a
+  tecla Windows agem no computador controlado, e nada neste.
+- Clicar fora da imagem, ou Ctrl+Alt+Shift+Q, traz o teclado de volta. Trocar de janela para o envio
+  e solta o que estava apertado.
+- O Push-to-Talk e as teclas de atender e recusar chamada continuam valendo neste computador, e não
+  vão para o outro: dá para falar enquanto controla.
+- O teclado não vai sozinho quando o controle começa: quem estava escrevendo no chat mandaria o
+  texto para o outro computador.
+
+**Aceite.** O teste `what_is_typed_over_the_call_goes_to_the_other_computer`, num Windows de verdade
+(`controle-windows.yml`), falha sem a correção. Entre dois computadores, a parte 5 do
+`scripts/teste-controle-remoto.ps1`.
+
 ## Propostas que ele ainda pode mudar
 
 - Os atalhos (Ctrl+Alt+Shift+F11 corta, Ctrl+Alt+Shift+Q solta o teclado). O corte era F12, mas

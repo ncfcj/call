@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.32.1
+
+- Controle remoto: o que você digita depois de clicar na imagem sai no computador controlado, com acentos e atalhos. O Push-to-Talk continua valendo no seu.
+
 ## 0.32.0
 
 - Volto logo: na chamada de um servidor, o botão da caneca fecha o seu microfone e mostra a todos que você está ausente, e há quanto tempo. Clique de novo, ou ligue o microfone, para voltar.
