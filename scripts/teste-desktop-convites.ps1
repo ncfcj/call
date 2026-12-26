@@ -1,4 +1,4 @@
-﻿# Teste dos convites gerados no app desktop (convites 01): o botão Convite, o diálogo de uso
+﻿# Teste dos convites gerados no app desktop (convites 01): o botão Convidar, o diálogo de uso
 # único ou com prazo, e quem vê o botão.
 #
 # Uso (com `docker compose up -d` e `cargo run -p call-server` em outro terminal):
@@ -46,11 +46,11 @@ Write-Host "O app abriu na janela 'Call' (veja na barra de tarefas se ficou atr�
 $sufixo = Get-Random -Maximum 99999
 foreach ($nome in "rui", "lia", "caio", "dona") { New-User "$nome$sufixo" | Out-Null }
 
-Write-Host "1. No app, entre com a sua conta e crie um servidor (o + na barra)." -ForegroundColor Cyan
-Confirm-Step "a barra de canais mostra o botão 'Convite' ao lado do nome do servidor, e não mostra mais o código fixo"
+Write-Host "1. No app, entre com a sua conta e crie um grupo ('Criar ou entrar num grupo', no fim da lista)." -ForegroundColor Cyan
+Confirm-Step "'Convidar' aparece no topo do canal de texto, no topo da sala e no menu do botão direito no nome do grupo"
 
 Write-Host ""
-Write-Host "2. Clique em 'Convite'. Deixe 'Uso único' e clique em 'Gerar convite'. Depois, 'Copiar'." -ForegroundColor Cyan
+Write-Host "2. Clique em 'Convidar'. Deixe 'Uso único' e clique em 'Gerar convite'. Depois, 'Copiar'." -ForegroundColor Cyan
 Confirm-Step "o diálogo mostra o código, 'Uso único · vale até ...', e o 'Copiar' deu o aviso verde"
 $codigo = Read-Host "Cole o código"
 Test-Step "o rui entra com o convite de uso único (200)" ((Join-Convite "rui$sufixo" $codigo) -eq 200)
@@ -75,13 +75,13 @@ $convite = (Invoke-Api POST "/guilds/$($outro.id)/invites" @{ expires_in = "1h";
 Write-Host "   Entre pelo + com este convite (gerado pela dona):"
 Write-Host "   $convite" -ForegroundColor Yellow
 Read-Host "Enter quando estiver nele" | Out-Null
-Confirm-Step "no servidor da dona, a barra de canais não mostra o botão 'Convite'"
+Confirm-Step "no grupo da dona, 'Convidar' não aparece no canal, na sala nem no menu do botão direito"
 Read-Host "Enter para a dona te nomear moderador" | Out-Null
 $dona = Get-Token "dona$sufixo"
 $voce = @(@((Invoke-Api GET "/guilds/$($outro.id)/members" $null $dona).Body) | Where-Object { $_.user.id -ne $outro.owner_id })
 $r = Invoke-Api PUT "/guilds/$($outro.id)/members/$($voce[0].user.id)/role" @{ role = "moderator" } $dona
 Test-Step "a dona te nomeia moderador (200)" ($r.Status -eq 200) "(status $($r.Status))"
-Confirm-Step "o botão 'Convite' apareceu sozinho, e gerar um convite lá funciona"
+Confirm-Step "o botão 'Convidar' apareceu sozinho, e gerar um convite lá funciona"
 
 Invoke-Api DELETE "/guilds/$($outro.id)" $null (Get-Token "dona$sufixo") | Out-Null
 
