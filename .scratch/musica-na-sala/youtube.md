@@ -54,8 +54,8 @@ link ─ app pede o título ao YouTube (oEmbed) ─ AddVideo ─▶ servidor (fi
 ## Como conferir
 
 - Testes automáticos: links, comandos, duração, avisos entre a página e o app.
-- `.github/workflows/youtube-windows.yml`: num Windows, o vídeo de demonstração do YouTube toca e conta a
-  duração.
+- `.github/workflows/youtube-windows.yml`: num Windows do GitHub, o player abre e aceita o app. Tocar ele
+  não toca ali, nem no Edge comum: o YouTube pede para provar que não é um robô (visto em 26/12/2026).
 - **À mão, dois PCs com Windows:** eco com caixa de som; anúncio num dos dois; clicar no vídeo; fechar e abrir
   a janela; compartilhar a tela inteira com som enquanto o vídeo toca.
 

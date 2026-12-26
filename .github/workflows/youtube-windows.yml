@@ -1,5 +1,7 @@
 # O player do YouTube de verdade, no WebView2 de um Windows. Só quando ele muda, para não gastar um
-# Windows em todo PR. Não bloqueia: o ci-ok não depende dele, e o YouTube pode recusar a máquina.
+# Windows em todo PR. Não bloqueia: o ci-ok não depende dele. O YouTube
+# não toca nas máquinas do GitHub ("confirme que você não é um robô"): aqui se confere que o player
+# abre e aceita o app. Tocar mesmo, só num PC.
 name: YouTube no Windows
 
 on:
@@ -31,7 +33,3 @@ jobs:
           chave: ${{ secrets.NEXUS_SSH }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: "cargo test --locked -p call-desktop --bin call-desktop youtube:: -- --include-ignored --test-threads=1"
-      - if: failure()
-        run: |
-          npm install --prefix .github playwright-core
-          node .github/youtube-controle.cjs
