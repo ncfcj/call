@@ -20,30 +20,30 @@ use cargo_packager_updater::{
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIxMjQ5RTlFNjg3OTBEMUIKUldRYkRYbG9ucDRrc1lzRllrekdmM0lHN3VoaUxUL3dDOHJVZVdZbURXYXNRWWtCeTh4UVdHT1oK";
 const ENDPOINT: &str = "https://github.com/ncfcj/call/releases/latest/download/latest.json";
 
-/// A release nova, se houver. Sem rede ou sem release, `None` (só fica no log).
-pub async fn check() -> Option<Update> {
+/// A release nova, se houver. Sem rede ou sem release publicada, o erro.
+pub async fn check() -> Result<Option<Box<Update>>, String> {
     // `CALL_UPDATE_URL` troca o `latest.json` (o teste aponta para um local) e liga a procura
     // também no build de desenvolvimento, que sem ela não se atualiza.
     let endpoint = std::env::var("CALL_UPDATE_URL").ok();
     if cfg!(debug_assertions) && endpoint.is_none() {
-        return None;
+        return Ok(None);
     }
     tokio::task::spawn_blocking(move || {
+        let endpoint = endpoint.as_deref().unwrap_or(ENDPOINT);
         let config = Config {
-            endpoints: vec![endpoint.as_deref().unwrap_or(ENDPOINT).parse().ok()?],
+            endpoints: vec![endpoint.parse().map_err(|err| format!("{endpoint}: {err}"))?],
             pubkey: PUBKEY.to_owned(),
             // O modo do instalador é escolhido na hora de instalar (`install`).
             windows: None,
         };
-        let current = env!("CARGO_PKG_VERSION").parse().ok()?;
+        let current =
+            env!("CARGO_PKG_VERSION").parse::<Version>().map_err(|err| err.to_string())?;
         check_update(current, config)
-            .inspect_err(|err| log::warn!("atualização: não consegui conferir ({err})"))
-            .ok()
-            .flatten()
+            .map(|found| found.map(Box::new))
+            .map_err(|err| err.to_string())
     })
     .await
-    .ok()
-    .flatten()
+    .map_err(|err| err.to_string())?
 }
 
 /// Como o instalador roda.

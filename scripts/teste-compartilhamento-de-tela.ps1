@@ -55,7 +55,7 @@ Write-Host "1. Entre com $ana na primeira janela e com $bia na segunda (senha: s
 Write-Host "   Nas duas, abra o servidor 'Tela $sufixo'. Na $ana, clique no canal de voz 'Geral'. A $bia fica fora da voz."
 Read-Host "Enter quando estiver assim" | Out-Null
 Write-Host "   Na $ana, clique no monitor verde."
-Confirm-Step "a janela 'Transmitir' abre com a tela principal escolhida, a imagem dela ao vivo, 'Máxima' e '60' marcados e o som já marcado"
+Confirm-Step "a janela 'Transmitir' abre com a tela principal escolhida, a imagem dela ao vivo, a resolução da sua tela (por exemplo, '1440p') e '60' marcados e o som já marcado"
 Write-Host "   Escolha a Tela 1 e clique em 'Transmitir com som'."
 
 Write-Host ""
