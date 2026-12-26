@@ -177,6 +177,8 @@ fn shuffling_moves_only_what_is_still_to_play() {
     assert_eq!(after.iter().collect::<HashSet<_>>().len(), 40, "nenhuma some nem repete");
     p.jump(p.items[38].id, t0);
     assert_eq!(p.shuffle(), Outcome::Same, "só falta uma");
+    p.jump(p.items[37].id, t0);
+    assert_eq!(p.shuffle(), Outcome::Changed, "faltam duas");
 }
 
 #[test]
