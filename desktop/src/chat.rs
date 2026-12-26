@@ -928,6 +928,7 @@ impl Chat {
         let windowed = self.set_fullscreen(self.fullscreen);
         let feeds = self.follow_screens();
         let task = Task::batch([task, self.sync_read(), windowed, feeds]);
+        self.sync_video_volume();
         let messages = self
             .selected_channel
             .and_then(|c| self.logs.get(&c))

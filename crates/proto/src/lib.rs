@@ -33,7 +33,7 @@ pub use ids::{ChannelId, FlashId, GuildId, MessageId, SoundId, TrackId, UserId};
 pub use message::{
     CreateMessageRequest, MarkReadRequest, Message, MessageKind, MessagesQuery, ReadState,
 };
-pub use music::{MusicCommand, MusicPlayer, MusicTrack, QueueItem};
+pub use music::{MusicCommand, MusicPlayer, MusicTrack, QueueItem, Video};
 pub use sound::{MySound, MySounds, SoundKind, UserSounds};
 pub use soundboard::{GuildSound, RenameSoundRequest};
 pub use voice::{VoiceState, VoiceTokenResponse};

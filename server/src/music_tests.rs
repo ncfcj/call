@@ -17,7 +17,10 @@ fn track(n: u128) -> TrackId {
 
 /// Faixas de 10 s, com estes números.
 fn tracks(numbers: &[u128]) -> Vec<NewItem> {
-    numbers.iter().map(|n| NewItem { track_id: track(*n), duration_ms: 10_000 }).collect()
+    numbers
+        .iter()
+        .map(|n| NewItem { track_id: track(*n), duration_ms: 10_000, video: None })
+        .collect()
 }
 
 /// Um player que começou a tocar `numbers` em `t0`; os ids dos itens começam em 1.
@@ -254,4 +257,26 @@ fn each_guild_only_touches_its_own_rooms() {
     players.add(&hub, other, room, ana(), &tracks(&[7]));
     players.clear_guild(other);
     assert_eq!(current(&players, other), None);
+}
+
+#[test]
+fn a_video_runs_until_the_length_an_app_tells() {
+    let t0 = Instant::now();
+    let video = Video { id: "aB3-_678901".into(), title: "Clipe".into() };
+    let mut p = Player::new(&[NewItem::video(video.clone())], ana(), t0).unwrap();
+    p.add(&tracks(&[7]), ana());
+    let far = Duration::from_millis(u64::from(VIDEO_MAX_MS));
+    assert_eq!(p.snapshot(t0).items[0].video, Some(video));
+    assert_eq!(p.ends_at(), Some(t0 + LEAD + far), "ninguém abriu ainda");
+
+    assert_eq!(p.video_length(2, 9_000), Outcome::Same, "não é o atual");
+    assert_eq!(p.video_length(1, 0), Outcome::Same);
+    assert_eq!(p.video_length(1, 15_000), Outcome::Changed, "a de um anúncio");
+    assert_eq!(p.video_length(1, 200_000), Outcome::Changed);
+    assert_eq!(p.video_length(1, 200_000), Outcome::Same);
+    assert_eq!(p.video_length(1, 15_000), Outcome::Same, "a maior fica");
+    assert_eq!(p.ends_at(), Some(t0 + LEAD + SEC * 200));
+
+    p.next(1, t0);
+    assert_eq!(p.video_length(2, 99_000), Outcome::Same, "a faixa tem a duração do arquivo");
 }

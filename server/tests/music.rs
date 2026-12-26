@@ -14,7 +14,7 @@ use common::{invite_path, register, router, state};
 use http_body_util::BodyExt;
 use proto::{
     ChannelId, GuildId, MusicCommand, MusicPlayer, MusicTrack, RoomMusic, ServerEvent, TrackId,
-    UserId,
+    UserId, Video,
     music::{CHUNK_PACKETS, MAX_PACKETS, MAX_TRACKS, PACKET_BYTES, PACKET_TOC},
 };
 use serde_json::{Value, json};
@@ -381,6 +381,30 @@ async fn whoever_is_in_the_room_controls_the_player(db: PgPool) {
     assert_eq!(s.player().unwrap().items.len(), 2);
     s.ok(&s.ana, MusicCommand::Stop).await;
     assert_eq!(s.player(), None);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn a_video_enters_the_queue_and_gets_its_length(db: PgPool) {
+    let s = setup(db).await;
+    s.enter(&s.ana);
+    let video = |id: &str, title: &str| MusicCommand::AddVideo {
+        video: Video { id: id.into(), title: title.into() },
+    };
+    for bad in [video("aB3-_67890'", "Clipe"), video("curto", "Clipe"), video("aB3-_678901", " ")] {
+        assert_eq!(s.command(&s.ana, &bad).await, StatusCode::UNPROCESSABLE_ENTITY, "{bad:?}");
+    }
+    assert!(s.player().is_none());
+
+    s.ok(&s.ana, video("aB3-_678901", " Clipe ")).await;
+    let item = s.player().unwrap().items.remove(0);
+    assert_eq!(item.video, Some(Video { id: "aB3-_678901".into(), title: "Clipe".into() }));
+    s.ok(&s.ana, MusicCommand::VideoLength { item: item.id, duration_ms: 200_000 }).await;
+    assert_eq!(s.player().unwrap().items[0].duration_ms, 200_000);
+
+    let track = s.add(&s.bia, "a", 50).await.id;
+    s.ok(&s.ana, MusicCommand::Add { tracks: vec![track; 99] }).await;
+    let full = s.command(&s.ana, &video("aB3-_678901", "Clipe")).await;
+    assert_eq!(full, StatusCode::CONFLICT);
 }
 
 #[sqlx::test(migrations = "../migrations")]

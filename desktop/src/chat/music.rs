@@ -6,8 +6,8 @@ use std::{collections::VecDeque, path::PathBuf};
 use call_voice::Sound;
 use iced::widget::column;
 use proto::{
-    MusicCommand, MusicPlayer, MusicTrack, QueueItem, RoomMusic, TrackId,
-    music::{MAX_MINUTES, MAX_QUEUE, MAX_TRACKS},
+    MusicCommand, MusicPlayer, MusicTrack, QueueItem, RoomMusic, TrackId, Video,
+    music::{MAX_MINUTES, MAX_QUEUE, MAX_TRACKS, VIDEO_MAX_MS, video_id},
 };
 use tokio::sync::watch;
 
@@ -15,12 +15,13 @@ use super::{board::List, *};
 use crate::{
     music::{self, Now},
     voice::MUSIC_VOLUME_KEY,
+    youtube::{self, Show, Viewer},
 };
 
 const PANEL_WIDTH: f32 = 440.0;
 /// O que o painel ocupa fora da lista, para o rodapé caber na janela menor: o que está sempre lá, o
 /// que toca, o andamento do envio e os envios que falharam.
-const PANEL_REST: f32 = 246.0;
+const PANEL_REST: f32 = 290.0;
 const NOW_PLAYING_HEIGHT: f32 = 178.0;
 const UPLOADS_HEIGHT: f32 = 38.0;
 const FAILED_HEIGHT: f32 = 64.0;
@@ -51,6 +52,15 @@ pub enum MusicMsg {
     StopUploads,
     HideUploads,
     Deleted(Res<()>),
+    /// O campo do link do YouTube.
+    Link(String),
+    AddLink,
+    /// O YouTube disse o título do vídeo, ou por que ele não serve.
+    Titled(Result<Video, String>),
+    /// O que aconteceu na janela do vídeo.
+    Video(youtube::Event),
+    /// Abre de novo a janela que a pessoa fechou.
+    OpenVideo,
 }
 
 /// Por que uma música não foi para a biblioteca.
@@ -88,12 +98,24 @@ impl Drop for Playing {
     }
 }
 
+/// A janela do vídeo atual.
+struct Watching {
+    viewer: Viewer,
+    _events: iced::task::Handle,
+}
+
 pub(super) struct Music {
     /// As bibliotecas já pedidas.
     lists: HashMap<GuildId, List<MusicTrack>>,
     /// O player de cada sala, e quando o aviso dele chegou.
     rooms: HashMap<ChannelId, (GuildId, MusicPlayer, Instant)>,
     playing: Option<Playing>,
+    watching: Option<Watching>,
+    /// A pessoa fechou a janela do vídeo: os próximos não a abrem sozinhos, até a fila acabar.
+    video_closed: bool,
+    link: String,
+    /// Esperando o YouTube dizer o título do link.
+    asking_title: bool,
     pub(super) panel: Option<Point>,
     tab: Tab,
     search: String,
@@ -108,6 +130,10 @@ impl Default for Music {
             lists: HashMap::new(),
             rooms: HashMap::new(),
             playing: None,
+            watching: None,
+            video_closed: false,
+            link: String::new(),
+            asking_title: false,
             panel: None,
             tab: Tab::Queue,
             search: String::new(),
@@ -127,6 +153,13 @@ impl Music {
         self.track(guild, track).map_or("Música", |t| t.title.as_str())
     }
 
+    fn item_title<'a>(&'a self, guild: GuildId, item: &'a QueueItem) -> &'a str {
+        match &item.video {
+            Some(video) => &video.title,
+            None => self.title(guild, item.track_id),
+        }
+    }
+
     /// O player da sala `channel` e o item atual dele.
     fn current(&self, channel: ChannelId) -> Option<(&MusicPlayer, &QueueItem)> {
         let (_, player, _) = self.rooms.get(&channel)?;
@@ -137,7 +170,7 @@ impl Music {
     pub(super) fn now_playing(&self, channel: ChannelId) -> Option<&str> {
         let (guild, ..) = self.rooms.get(&channel)?;
         let (player, item) = self.current(channel)?;
-        player.playing.then(|| self.title(*guild, item.track_id))
+        player.playing.then(|| self.item_title(*guild, item))
     }
 
     pub(super) fn has_player(&self, channel: ChannelId) -> bool {
@@ -228,8 +261,48 @@ impl Chat {
                 }
             }
             MusicMsg::HideUploads => self.music.uploads = None,
+            MusicMsg::Link(link) => self.music.link = link,
+            MusicMsg::AddLink => {
+                let Some(id) = video_id(&self.music.link).map(str::to_owned) else {
+                    return Task::none();
+                };
+                self.music.asking_title = true;
+                return Task::perform(video(id), |res| Msg::Music(MusicMsg::Titled(res)));
+            }
+            MusicMsg::Titled(res) => {
+                self.music.asking_title = false;
+                match res {
+                    Ok(video) => {
+                        self.music.link.clear();
+                        self.music.tab = Tab::Queue;
+                        return self.music_command(MusicCommand::AddVideo { video });
+                    }
+                    Err(why) => self.notify(why),
+                }
+            }
+            MusicMsg::Video(event) => match event {
+                youtube::Event::Length { item, duration_ms } => {
+                    return self.music_command(MusicCommand::VideoLength { item, duration_ms });
+                }
+                youtube::Event::Pause => return self.music_command(MusicCommand::Pause),
+                youtube::Event::Play => return self.music_command(MusicCommand::Play),
+                youtube::Event::Closed => self.close_video(),
+                youtube::Event::Failed(why) => {
+                    self.close_video();
+                    self.notify(why);
+                }
+            },
+            MusicMsg::OpenVideo => {
+                self.music.video_closed = false;
+                return self.sync_music();
+            }
         }
         Task::none()
+    }
+
+    fn close_video(&mut self) {
+        self.music.watching = None;
+        self.music.video_closed = true;
     }
 
     fn music_command(&self, command: MusicCommand) -> Task<Msg> {
@@ -336,8 +409,15 @@ impl Chat {
         });
         let Some((sound, guild, now)) = wanted else {
             self.music.playing = None;
+            self.music.watching = None;
+            self.music.video_closed = false;
             return Task::none();
         };
+        if now.video.is_some() {
+            self.music.playing = None;
+            return self.sync_video(now);
+        }
+        self.music.watching = None;
         if let Some(playing) = &self.music.playing
             && Arc::ptr_eq(&playing.sound, &sound)
         {
@@ -353,6 +433,35 @@ impl Chat {
         let (task, handle) = Task::perform(run, |()| Msg::Done).abortable();
         self.music.playing = Some(Playing { sound, now: sender, _task: handle.abort_on_drop() });
         task
+    }
+
+    /// Mostra o vídeo de `now` na janela dele, abrindo-a se preciso.
+    fn sync_video(&mut self, now: Now) -> Task<Msg> {
+        if self.music.video_closed {
+            return Task::none();
+        }
+        if let Some(watching) = &self.music.watching {
+            watching.viewer.update(|show| show.now = now);
+            return Task::none();
+        }
+        let (viewer, events) = Viewer::open(Show { now, volume: self.video_volume() });
+        let (task, handle) =
+            Task::run(events, |event| Msg::Music(MusicMsg::Video(event))).abortable();
+        self.music.watching = Some(Watching { viewer, _events: handle.abort_on_drop() });
+        task
+    }
+
+    fn video_volume(&self) -> u8 {
+        let volume = self.volumes.get(MUSIC_VOLUME_KEY).copied().unwrap_or(100);
+        if self.controls.deafened { 0 } else { u8::try_from(volume).unwrap_or(100).min(100) }
+    }
+
+    /// Leva para a janela do vídeo o volume da música, que muda por vários caminhos.
+    pub(super) fn sync_video_volume(&self) {
+        if let Some(watching) = &self.music.watching {
+            let volume = self.video_volume();
+            watching.viewer.update(|show| show.volume = volume);
+        }
     }
 
     pub(super) fn music_volume(&self) -> Element<'_, Msg> {
@@ -395,6 +504,7 @@ impl Chat {
         {
             col = col.push(self.now_playing_card(guild, player, &now, free));
         }
+        col = col.push(self.link_field(free));
         let count = queue.map_or(0, |(player, _)| player.items.len());
         let tracks = match self.music.lists.get(&guild) {
             Some(List::Ready(tracks)) => tracks.len(),
@@ -422,6 +532,24 @@ impl Chat {
         col.push(self.uploads_line(guild)).into()
     }
 
+    /// Onde se cola um link do YouTube.
+    fn link_field(&self, free: bool) -> Element<'_, Msg> {
+        let ready = free && !self.music.asking_title && video_id(&self.music.link).is_some();
+        let add = ready.then_some(Msg::Music(MusicMsg::AddLink));
+        let label = if self.music.asking_title { "Procurando…" } else { "Adicionar" };
+        row![
+            text_input("Cole o link de um vídeo do YouTube", &self.music.link)
+                .on_input(|link| Msg::Music(MusicMsg::Link(link)))
+                .on_submit_maybe(add.clone())
+                .padding([8, 12])
+                .style(field_style),
+            small_button(label, add),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center)
+        .into()
+    }
+
     /// O que toca: o nome, a barra de progresso, os controles e o seu volume.
     fn now_playing_card<'a>(
         &'a self,
@@ -431,7 +559,10 @@ impl Chat {
         free: bool,
     ) -> Element<'a, Msg> {
         let muted = theme::c().muted;
-        let title = self.music.title(guild, now.track);
+        let title = match &now.video {
+            Some(video) => video.title.clone(),
+            None => self.music.title(guild, now.track).to_owned(),
+        };
         let artist = self.music.track(guild, now.track).and_then(|t| t.artist.as_deref());
         let duration = u32::try_from(now.duration_ms).unwrap_or(0);
         let position = self
@@ -474,9 +605,12 @@ impl Chat {
             icon_button(STOP, "Parar e esvaziar a fila", command(MusicCommand::Stop), Tone::Off),
         ]
         .spacing(6);
-        let time = |ms| text(clock(ms)).size(12).color(muted).width(36);
+        // Quanto o vídeo dura, só o player dele sabe, depois de abrir.
+        let opening = duration == VIDEO_MAX_MS;
+        let end = if opening { "…".to_owned() } else { clock(duration) };
+        let time = |label: String| text(label).size(12).color(muted).width(36);
         // Sem poder mandar, a barra só mostra.
-        let progress: Element<'_, Msg> = match free {
+        let progress: Element<'_, Msg> = match free && !opening {
             true => slider(0..=duration, position, |v| Msg::Music(MusicMsg::Dragged(v)))
                 .on_release(Msg::Music(MusicMsg::Dropped))
                 .step(1000_u32)
@@ -487,18 +621,23 @@ impl Chat {
                 .into(),
         };
         container(
-            column![one_line(title.to_owned(), title, 16.0, bold(), None),]
+            column![one_line(title.clone(), title, 16.0, bold(), None),]
                 .push(
                     artist.map(|name| {
                         one_line(name.to_owned(), name, 13.0, theme::BODY, Some(muted))
                     }),
                 )
                 .push(
-                    row![time(position), progress, time(duration)]
+                    row![time(clock(position)), progress, time(end)]
                         .spacing(8)
                         .align_y(iced::Alignment::Center),
                 )
                 .push(container(controls).center_x(Length::Fill))
+                .push(
+                    (now.video.is_some() && self.music.video_closed).then(|| {
+                        small_button("Abrir o vídeo", Some(Msg::Music(MusicMsg::OpenVideo)))
+                    }),
+                )
                 .push(
                     row![text("Volume para mim").size(12).color(muted), self.music_volume()]
                         .spacing(12)
@@ -519,20 +658,21 @@ impl Chat {
     ) -> Element<'a, Msg> {
         let muted = theme::c().muted;
         let Some(player) = player else {
-            return text("Nada tocando. Escolha em Músicas do grupo, e todos na sala ouvem.")
+            return text("Nada tocando. Cole um link acima ou escolha em Músicas do grupo, e todos na sala ouvem.")
                 .size(13)
                 .color(muted)
                 .into();
         };
         let current = player.items.iter().position(|item| item.id == player.current).unwrap_or(0);
         let rows = player.items.iter().enumerate().map(|(n, item)| {
-            let title = self.music.title(guild, item.track_id);
+            let title = self.music.item_title(guild, item);
             let color = if n < current { muted } else { theme::c().text };
-            let who = format!(
-                "{} · pedida por {}",
-                clock(item.duration_ms),
-                self.display_name(guild, item.user_id)
-            );
+            let length = match (&item.video, item.duration_ms) {
+                (Some(_), VIDEO_MAX_MS) => "YouTube".to_owned(),
+                (Some(_), ms) => format!("YouTube · {}", clock(ms)),
+                (None, ms) => clock(ms),
+            };
+            let who = format!("{length} · pedida por {}", self.display_name(guild, item.user_id));
             let words = song(title, color, who);
             let jump = MusicCommand::Jump { item: item.id };
             let entry = button(words)
@@ -714,6 +854,20 @@ impl Chat {
     }
 }
 
+/// O vídeo `id`, com o título que o YouTube conta.
+async fn video(id: String) -> Result<Video, String> {
+    let title = ApiClient::video_title(api_client::YOUTUBE, &id).await.map_err(|err| {
+        log::warn!("youtube: o título não veio ({err})");
+        match err {
+            ApiError::Status(401 | 403) => "Esse vídeo não pode tocar fora do YouTube.",
+            ApiError::Status(400 | 404) => "Esse vídeo não existe ou é privado.",
+            _ => "O YouTube não respondeu. Tente de novo.",
+        }
+    })?;
+    let title = music::tag(&title).unwrap_or_else(|| "Vídeo do YouTube".to_owned());
+    Ok(Video { id, title })
+}
+
 /// O título de uma música e, embaixo, os detalhes dela.
 fn song<'a>(title: &'a str, color: iced::Color, details: String) -> Element<'a, Msg> {
     column![
@@ -771,7 +925,7 @@ mod tests {
 
     fn room(channel_id: ChannelId, playing: bool) -> RoomMusic {
         let user_id = UserId(Uuid::from_u128(9));
-        let item = QueueItem { id: 4, track_id: SONG, duration_ms: 187_000, user_id };
+        let item = QueueItem { id: 4, track_id: SONG, duration_ms: 187_000, user_id, video: None };
         let player =
             MusicPlayer { items: vec![item], current: 4, playing, position_ms: 0, repeat: false };
         RoomMusic { channel_id, player: Some(player) }
@@ -834,6 +988,46 @@ mod tests {
         assert_eq!(state(&chat), (None, 1, 2, 0));
         let _ = chat.on_music(MusicMsg::HideUploads);
         assert!(chat.music.uploads.is_none());
+    }
+
+    #[test]
+    fn a_link_becomes_a_video_in_the_queue() {
+        let mut chat = chat();
+        let _ = chat.on_music(MusicMsg::Link("https://exemplo.net/x".into()));
+        assert_eq!(chat.on_music(MusicMsg::AddLink).units(), 0, "não é do YouTube");
+        let _ = chat.on_music(MusicMsg::Link("https://youtu.be/aB3-_678901".into()));
+        assert_eq!(chat.on_music(MusicMsg::AddLink).units(), 1);
+        assert!(chat.music.asking_title);
+        let _ = chat.on_music(MusicMsg::Titled(Err("Esse vídeo não existe.".into())));
+        assert!(!chat.music.asking_title && !chat.music.link.is_empty(), "dá para corrigir");
+        let video = Video { id: "aB3-_678901".into(), title: "Clipe".into() };
+        assert_eq!(chat.on_music(MusicMsg::Titled(Ok(video.clone()))).units(), 1);
+        assert!(chat.music.link.is_empty());
+
+        let mut state = room(CHANNEL, true);
+        state.player.as_mut().unwrap().items[0].video = Some(video);
+        let _ = chat.player_changed(GUILD, state);
+        assert_eq!(chat.music.now_playing(CHANNEL), Some("Clipe"));
+    }
+
+    #[test]
+    fn a_closed_video_stays_closed_until_asked_or_until_the_queue_ends() {
+        let mut chat = chat();
+        let _ = chat.on_music(MusicMsg::Video(youtube::Event::Closed));
+        assert!(chat.music.video_closed);
+        let player = room(CHANNEL, true).player.unwrap();
+        let now = Now::new(&player, Instant::now()).unwrap();
+        assert_eq!(chat.sync_video(now.clone()).units(), 0);
+        assert!(chat.music.watching.is_none());
+        chat.music.video_closed = false;
+        assert_eq!(chat.sync_video(now.clone()).units(), 1);
+        assert!(chat.music.watching.is_some());
+        assert_eq!(chat.sync_video(now).units(), 0, "a mesma janela");
+
+        let _ = chat.on_music(MusicMsg::Video(youtube::Event::Closed));
+        assert!(chat.music.watching.is_none());
+        let _ = chat.sync_music();
+        assert!(!chat.music.video_closed, "a fila acabou");
     }
 
     #[test]

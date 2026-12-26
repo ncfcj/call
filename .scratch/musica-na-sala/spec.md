@@ -43,10 +43,10 @@ sala e tira o volume próprio.
 | Fonte | Situação |
 | --- | --- |
 | Arquivos que os membros enviam (mp3, wav, ogg, opus, flac) | **Nesta entrega.** Viram a biblioteca do grupo |
-| Audius (catálogo aberto de artistas independentes, com API grátis) | A decidir: segunda etapa |
-| Rádios online, pelo Radio Browser (diretório aberto) | A decidir: segunda etapa |
+| Audius (catálogo aberto de artistas independentes, com API grátis) | Reserva, se o YouTube não der certo |
+| Rádios online, pelo Radio Browser (diretório aberto) | Reserva, se o YouTube não der certo |
 | Jamendo | Só para uso não comercial, sem guardar cópia e com crédito. Fica de reserva |
-| YouTube | Os termos proíbem separar o áudio do vídeo e tocar em segundo plano; foi o que fechou o Rythm em 2021. Não recomendado |
+| YouTube, no player oficial | **Escolhido pelo Nilton em 26/12/2026.** Protótipo em `youtube.md`. Tirar só o áudio os termos proíbem; foi o que fechou o Rythm em 2021 |
 | Spotify, Deezer, Apple Music | Os termos proíbem tocar uma conta para várias pessoas. Fora |
 
 Quem envia responde pelo direito de usar o arquivo. A biblioteca só aparece para os membros do grupo.
@@ -138,7 +138,7 @@ Quem está sem som não ouve, como o resto da chamada.
 
 - Playlists salvas com nome, para tocar uma lista inteira outro dia.
 - Arquivos M4A (AAC), que o leitor do app ainda não abre.
-- Audius e rádios (dependem da decisão), YouTube e Spotify.
+- Audius e rádios, YouTube (`youtube.md`) e Spotify.
 - Ouvir no Android, que por ora ignora os eventos, e na chamada privada.
 - Renomear faixas, capa do álbum e votação para pular.
 
