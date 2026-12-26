@@ -25,6 +25,7 @@ use crate::{
     loopback::{self, Sound},
     nexus_screen,
     pace::Pace,
+    remote::Target,
     turn::Turn,
     video::{Frame, Tap},
 };
@@ -51,6 +52,11 @@ pub struct Source {
 }
 
 impl Source {
+    /// O que o controle remoto alcança com ela no ar.
+    pub fn target(&self) -> Target {
+        if self.window { Target::Window(self.id) } else { Target::Monitor(self.id) }
+    }
+
     /// Como aparece numa lista: o nome e, embaixo, o tamanho da tela ou o programa da janela, que
     /// costuma vir no fim do título ("notas.txt - Bloco de Notas").
     pub fn label(&self) -> (&str, Option<String>) {

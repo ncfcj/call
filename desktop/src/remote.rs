@@ -242,7 +242,7 @@ impl Control {
                 self.asked = None;
                 self.controlling = Some(person(id));
                 Some(format!(
-                    "Você está controlando o computador de {}. Clique na imagem para usar também o teclado.",
+                    "Você está controlando a tela de {}. Clique na imagem para usar também o teclado.",
                     name(id)
                 ))
             }
@@ -330,16 +330,16 @@ pub struct Pixels {
     pub height: i32,
 }
 
-/// O pixel de `at` no `monitor` compartilhado. Nunca sai dele.
+/// O pixel de `at` na `area` compartilhada: o monitor ou a janela. Nunca sai dela.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn pixel(at: Posicao, monitor: Pixels) -> (i32, i32) {
+pub fn pixel(at: Posicao, area: Pixels) -> (i32, i32) {
     let along = |v: u16, start: i32, size: i32| {
         let last = i64::from(size.max(1) - 1);
         let max = i64::from(u16::MAX);
         let offset = (i64::from(v) * last + max / 2) / max;
         start + i32::try_from(offset).unwrap_or(0)
     };
-    (along(at.x, monitor.x, monitor.width), along(at.y, monitor.y, monitor.height))
+    (along(at.x, area.x, area.width), along(at.y, area.y, area.height))
 }
 
 /// O pixel na medida do `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK`: de 0 a 65535 na área de
@@ -392,6 +392,20 @@ impl Key {
 
     fn win(self) -> bool {
         self.extended && matches!(self.code, 0x5B | 0x5C)
+    }
+
+    /// O código cabe nos 7 bits de uma tecla de verdade. O resto o Windows poderia ler como outra
+    /// tecla, e as regras abaixo não a reconheceriam.
+    fn real(self) -> bool {
+        (1..0x80).contains(&self.code)
+    }
+
+    /// Das estendidas, as que agem dentro de um programa: Enter e `/` do teclado numérico, Ctrl e
+    /// Alt da direita, as setas e as vizinhas delas, e a de menu. As outras abrem programas (a
+    /// calculadora, o e-mail), mexem no som ou desligam o computador.
+    fn stays_inside(self) -> bool {
+        !self.extended
+            || matches!(self.code, 0x1C | 0x1D | 0x35 | 0x38 | 0x47..=0x49 | 0x4B | 0x4D | 0x4F..=0x53 | 0x5D)
     }
 }
 
@@ -630,6 +644,15 @@ impl Guest {
 
 // --- O host --------------------------------------------------------------------------------------
 
+/// O que está no ar e pode ser controlado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// A tela inteira (o `HMONITOR`): o convidado usa o computador todo.
+    Monitor(u64),
+    /// Uma janela (o `HWND`): o mouse e o teclado só valem nela e nas que ela abre.
+    Window(u64),
+}
+
 fn key_action(key: Key, down: bool) -> Acao {
     Acao::Tecla { codigo: key.code, estendida: key.extended, apertada: down }
 }
@@ -642,15 +665,34 @@ pub enum Under {
     /// A moldura da janela do Call: a barra de título, as bordas, minimizar e maximizar. Dá para
     /// tirar a janela da frente, sem mexer no que há dentro.
     Frame,
-    /// O conteúdo do Call, o X dele ou a faixa do controle.
+    /// Fora do alcance: o conteúdo do Call, o X dele, a faixa do controle ou, com só uma janela no
+    /// ar, tudo o que não é dela.
+    Blocked,
+}
+
+/// Quem recebe as teclas agora.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// Um programa qualquer, com a tela inteira no ar.
+    Other,
+    /// O Call, com a tela inteira no ar.
     Call,
+    /// A janela compartilhada, ou uma que ela abriu.
+    Shared,
+    /// Outra janela, com só uma no ar.
+    Blocked,
 }
 
 /// O mouse e o teclado do computador, para o [`Injector`]. No Windows, o `SendInput`.
 pub trait Input {
+    /// O convidado vai clicar ou rolar em `at`: com só uma janela no ar, ela vem para a frente das
+    /// que a cobrem. Ele a vê inteira, e não sabe que está coberta.
+    fn uncover(&mut self, at: Posicao);
     fn under(&self, at: Posicao) -> Under;
-    /// O Call está em primeiro plano: as teclas iriam para ele.
-    fn call_focused(&self) -> bool;
+    /// Um arrasto que começa em `at` move ou redimensiona a janela compartilhada.
+    fn moves_shared(&self, at: Posicao) -> bool;
+    fn focus(&self) -> Focus;
     /// A janela em `at` (`None`: a que recebe as teclas) é de um programa com mais permissão que
     /// este: o Windows ignora o que vai para ela, sem dizer.
     fn out_of_reach(&self, at: Option<Posicao>) -> bool;
@@ -666,8 +708,9 @@ struct Injector<M: Input> {
     mouse: M,
     held: Vec<Botao>,
     keys: Vec<Key>,
-    /// O arrasto começou na moldura do Call: a janela está sendo movida.
-    moving_call: bool,
+    /// O arrasto começou na moldura do Call ou da janela compartilhada: ela está sendo movida, e
+    /// pode ainda não ter chegado aonde o ponteiro está.
+    moving: bool,
     /// Uma ação foi para uma janela fora do alcance.
     lost: bool,
     heard: Instant,
@@ -675,29 +718,33 @@ struct Injector<M: Input> {
 
 impl<M: Input> Injector<M> {
     fn new(mouse: M, now: Instant) -> Self {
-        Self {
-            mouse,
-            held: Vec::new(),
-            keys: Vec::new(),
-            moving_call: false,
-            lost: false,
-            heard: now,
-        }
+        Self { mouse, held: Vec::new(), keys: Vec::new(), moving: false, lost: false, heard: now }
     }
 
     fn allowed(&self, at: Posicao) -> bool {
-        self.moving_call || self.mouse.under(at) != Under::Call
+        self.moving || self.mouse.under(at) != Under::Blocked
     }
 
     /// Com o Call em primeiro plano, só passa o que leva para fora dele: a tecla Windows,
-    /// Alt+Tab, Ctrl+Esc e Ctrl+Shift+Esc.
+    /// Alt+Tab, Ctrl+Esc e Ctrl+Shift+Esc. Com só uma janela no ar é o contrário: as teclas são só
+    /// para ela, e o que levaria para fora não passa.
     fn key_allowed(&self, key: Key) -> bool {
-        if !self.mouse.call_focused() || key.ctrl() || key.alt() || key.shift() || key.win() {
-            return true;
-        }
         let any = |is: fn(Key) -> bool| self.keys.iter().any(|k| is(*k));
         let (ctrl, alt, win) = (any(Key::ctrl), any(Key::alt), any(Key::win));
-        !win && ((key == Key::TAB && alt && !ctrl) || (key == Key::ESC && ctrl && !alt))
+        match self.mouse.focus() {
+            _ if !key.real() => false,
+            Focus::Other => true,
+            Focus::Call if key.ctrl() || key.alt() || key.shift() || key.win() => true,
+            Focus::Call => {
+                !win && ((key == Key::TAB && alt && !ctrl) || (key == Key::ESC && ctrl && !alt))
+            }
+            Focus::Shared => {
+                let switches = (key.code == Key::TAB.code && alt)
+                    || (key.code == Key::ESC.code && (ctrl || alt));
+                !switches && key.stays_inside()
+            }
+            Focus::Blocked => false,
+        }
     }
 
     /// `host_moved`: há quanto tempo o host mexeu no mouse dele.
@@ -719,11 +766,16 @@ impl<M: Input> Injector<M> {
                 if self.held.contains(&botao) {
                     return;
                 }
+                let first = self.held.is_empty();
+                if first {
+                    self.mouse.uncover(posicao);
+                }
                 let under = self.mouse.under(posicao);
                 // Na moldura, só o esquerdo: o direito abre o menu com "Fechar".
                 let frame = under == Under::Frame && botao == Botao::Esquerdo;
-                if under == Under::Other || (frame && self.held.is_empty()) {
-                    self.moving_call = frame;
+                if under == Under::Other || (frame && first) {
+                    let left = botao == Botao::Esquerdo;
+                    self.moving = frame || (first && left && self.mouse.moves_shared(posicao));
                     self.lost |= self.mouse.out_of_reach(Some(posicao));
                     self.held.push(botao);
                     self.mouse.button(botao, true, Some(posicao));
@@ -734,10 +786,13 @@ impl<M: Input> Injector<M> {
                     self.held.retain(|b| *b != botao);
                     let free = self.allowed(posicao) && !self.enters_frame(posicao);
                     self.mouse.button(botao, false, free.then_some(posicao));
-                    self.moving_call &= !self.held.is_empty();
+                    self.moving &= !self.held.is_empty();
                 }
             }
             Acao::Rolar { horizontal, vertical, posicao } => {
+                if self.held.is_empty() {
+                    self.mouse.uncover(posicao);
+                }
                 if self.mouse.under(posicao) == Under::Other {
                     self.lost |= self.mouse.out_of_reach(Some(posicao));
                     self.mouse.scroll(horizontal, vertical, posicao);
@@ -763,7 +818,7 @@ impl<M: Input> Injector<M> {
 
     /// Um arrasto de fora chegando à moldura do Call.
     fn enters_frame(&self, at: Posicao) -> bool {
-        !self.moving_call && self.mouse.under(at) == Under::Frame
+        !self.moving && self.mouse.under(at) == Under::Frame
     }
 
     /// Sem sinal do convidado com algo apertado, ou o host mexeu: solta tudo.
@@ -778,7 +833,7 @@ impl<M: Input> Injector<M> {
         for button in std::mem::take(&mut self.held) {
             self.mouse.button(button, false, None);
         }
-        self.moving_call = false;
+        self.moving = false;
         for key in std::mem::take(&mut self.keys).into_iter().rev() {
             self.mouse.key(key, false);
         }
@@ -896,8 +951,7 @@ pub struct Host {
 pub struct Grant {
     pub guest: ParticipanteId,
     pub name: String,
-    /// O monitor compartilhado (o `HMONITOR`).
-    pub monitor: u64,
+    pub target: Target,
     /// Alcança também os programas de administrador.
     pub admin: bool,
 }
@@ -917,7 +971,7 @@ impl Host {
         if !grant.admin {
             let app = std::process::id();
             let release = Some(Box::new(on_release) as Box<dyn Fn() + Send>);
-            return Self::start(grant.guest, &grant.name, grant.monitor, app, on_cut, release);
+            return Self::start(grant.guest, &grant.name, grant.target, app, on_cut, release);
         }
         Self::elevated(grant, || Ok(()), on_cut)
     }
@@ -932,7 +986,7 @@ impl Host {
     ) -> Result<Self, String> {
         Self::elevated(grant, ready, on_cut).inspect_err(|_| {
             // O clique em Liberar deixou a faixa em primeiro plano.
-            platform::Pc::new(grant.monitor, std::process::id()).leave_call();
+            platform::Pc::new(grant.target, std::process::id()).leave_call();
         })
     }
 
@@ -947,8 +1001,8 @@ impl Host {
         Ok(Self { guest: grant.guest, actions, shared: end, strip: None, thread: Some(thread) })
     }
 
-    /// Abre a faixa "`name` está controlando" no `monitor` compartilhado, registra o atalho e
-    /// deixa `guest` mexer no mouse. `on_cut` roda na thread da faixa quando a pessoa corta; nada
+    /// Abre a faixa "`name` está controlando" no monitor do `target`, registra o atalho e deixa
+    /// `guest` mexer no mouse. `on_cut` roda na thread da faixa quando a pessoa corta; nada
     /// mais é aplicado a partir dali, com ou sem rede.
     ///
     /// `app` é o processo do Call, que o convidado não pode tocar. Sem `release`, a faixa não
@@ -957,7 +1011,7 @@ impl Host {
     pub fn start(
         guest: ParticipanteId,
         name: &str,
-        monitor: u64,
+        target: Target,
         app: u32,
         on_cut: impl Fn() + Send + 'static,
         release: Option<Box<dyn Fn() + Send>>,
@@ -973,9 +1027,12 @@ impl Host {
                 on_cut();
             }
         };
-        let label = format!("{name} está controlando o seu computador");
-        let strip = platform::Strip::open(label, monitor, shared.clone(), Box::new(cut), release)?;
-        let mouse = platform::Pc::new(monitor, app);
+        let label = match target {
+            Target::Monitor(_) => format!("{name} está controlando o seu computador"),
+            Target::Window(_) => format!("{name} está controlando a sua janela"),
+        };
+        let strip = platform::Strip::open(label, target, shared.clone(), Box::new(cut), release)?;
+        let mouse = platform::Pc::new(target, app);
         mouse.leave_call();
         let state = shared.clone();
         let thread = std::thread::Builder::new()
@@ -1229,12 +1286,25 @@ mod tests {
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [down]);
     }
 
-    /// Anota o que faria. No alto da tela há uma janela do Call, com a moldura; o `bool` diz se
-    /// ela está em primeiro plano.
-    #[derive(Clone, Default)]
-    struct Fake(Arc<Mutex<Vec<String>>>, bool);
+    /// Anota o que faria. Com a tela inteira no ar, no alto dela há uma janela do Call, com a
+    /// moldura. Com só uma janela (`Focus::Shared` ou `Focus::Blocked`), a moldura é a dela, e
+    /// abaixo está outro programa.
+    #[derive(Clone)]
+    struct Fake(Arc<Mutex<Vec<String>>>, Focus);
+
+    impl Default for Fake {
+        fn default() -> Self {
+            Self::new(Focus::Other)
+        }
+    }
 
     impl Fake {
+        fn new(focus: Focus) -> Self {
+            Self(Arc::default(), focus)
+        }
+        fn window_only(&self) -> bool {
+            matches!(self.1, Focus::Shared | Focus::Blocked)
+        }
         fn done(&self) -> Vec<String> {
             std::mem::take(&mut self.0.lock().unwrap())
         }
@@ -1244,14 +1314,24 @@ mod tests {
     }
 
     impl Input for Fake {
+        fn uncover(&mut self, _: Posicao) {
+            if self.window_only() {
+                self.note("descobre".into());
+            }
+        }
         fn under(&self, at: Posicao) -> Under {
             match at.y {
+                0..100 if self.window_only() => Under::Other,
+                _ if self.window_only() => Under::Blocked,
                 0..10 => Under::Frame,
-                10..100 => Under::Call,
+                10..100 => Under::Blocked,
                 _ => Under::Other,
             }
         }
-        fn call_focused(&self) -> bool {
+        fn moves_shared(&self, at: Posicao) -> bool {
+            self.window_only() && at.y < 10
+        }
+        fn focus(&self) -> Focus {
             self.1
         }
         fn out_of_reach(&self, at: Option<Posicao>) -> bool {
@@ -1341,7 +1421,7 @@ mod tests {
 
     #[test]
     fn with_the_call_in_front_only_the_way_out_works() {
-        let (fake, now) = (Fake(Arc::default(), true), Instant::now());
+        let (fake, now) = (Fake::new(Focus::Call), Instant::now());
         let mut i = Injector::new(fake.clone(), now);
         keys(&mut i, &[Key::Q], now);
         keys(&mut i, &[Key::ALT, Key::plain(0x3E)], now); // Alt+F4
@@ -1351,6 +1431,84 @@ mod tests {
         assert_eq!(fake.done(), ["+ 1d", "+ 2a", "+ 1", "- 1", "- 2a", "- 1d"]);
         keys(&mut i, Shortcut::SwitchWindow.keys(), now);
         assert_eq!(fake.done(), ["+ 38", "+ f", "- f", "- 38"]);
+    }
+
+    #[test]
+    fn with_one_window_shared_the_mouse_stays_in_it() {
+        let (fake, now) = (Fake::new(Focus::Shared), Instant::now());
+        let mut i = Injector::new(fake.clone(), now);
+        i.apply(press(true, pos(0, 200)), now, None);
+        i.apply(press(false, pos(0, 200)), now, None);
+        i.apply(Acao::Rolar { horizontal: 0, vertical: 120, posicao: pos(0, 200) }, now, None);
+        assert_eq!(fake.done(), ["descobre", "descobre"], "outro programa não recebe nada");
+        // Um arrasto para outro programa solta onde estava, e não traz a janela de novo.
+        i.apply(press(true, pos(0, 50)), now, None);
+        i.apply(Acao::Mover(pos(0, 60)), now, None);
+        i.apply(Acao::Mover(pos(0, 200)), now, None);
+        i.apply(press(false, pos(0, 200)), now, None);
+        assert_eq!(fake.done(), ["descobre", "aperta Some(50)", "vai 60", "solta None"]);
+    }
+
+    #[test]
+    fn the_shared_window_follows_the_drag_of_its_title() {
+        let (fake, now) = (Fake::new(Focus::Shared), Instant::now());
+        let mut i = Injector::new(fake.clone(), now);
+        i.apply(press(true, pos(0, 5)), now, None);
+        i.apply(Acao::Mover(pos(0, 200)), now, None);
+        i.apply(press(false, pos(0, 210)), now, None);
+        assert_eq!(fake.done(), ["descobre", "aperta Some(5)", "vai 200", "solta Some(210)"]);
+        // Com o botão direito, a moldura abre um menu: não é mover.
+        let right = |down, at| Acao::Botao { botao: Botao::Direito, apertado: down, posicao: at };
+        i.apply(right(true, pos(0, 5)), now, None);
+        i.apply(right(false, pos(0, 200)), now, None);
+        assert_eq!(fake.done(), ["descobre", "aperta Some(5)", "solta None"]);
+    }
+
+    #[test]
+    fn with_one_window_shared_the_keys_that_leave_it_do_not_work() {
+        let (fake, now) = (Fake::new(Focus::Shared), Instant::now());
+        let mut i = Injector::new(fake.clone(), now);
+        keys(&mut i, &[Key::CTRL, Key::D], now);
+        assert_eq!(fake.done(), ["+ 1d", "+ 20", "- 20", "- 1d"]);
+        for shortcut in Shortcut::ALL {
+            keys(&mut i, shortcut.keys(), now);
+        }
+        let ways_out: Vec<_> = fake.done().into_iter().filter(|k| k.starts_with('+')).collect();
+        // Sobram o Ctrl+Shift, o Alt e o D, sem o que os torna um atalho do Windows.
+        assert_eq!(ways_out, ["+ 1d", "+ 2a", "+ 38", "+ 20"]);
+        // Alt+Esc troca de janela; o Tab segurado antes do Alt vira Alt+Tab ao repetir.
+        keys(&mut i, &[Key::ALT, Key::ESC], now);
+        assert_eq!(fake.done(), ["+ 38", "- 38"]);
+        i.apply(key_action(Key::TAB, true), now, None);
+        i.apply(key_action(Key::ALT, true), now, None);
+        i.apply(key_action(Key::TAB, true), now, None);
+        assert_eq!(fake.done(), ["+ f", "+ 38"]);
+        i.release();
+        fake.done();
+        // As setas e o Delete ficam; a tecla da calculadora e a de desligar, não.
+        let extended = |code| Key { code, extended: true };
+        for code in [0x48, 0x53, 0x21, 0x5E] {
+            keys(&mut i, &[extended(code)], now);
+        }
+        assert_eq!(fake.done(), ["+ 48", "- 48", "+ 53", "- 53"]);
+    }
+
+    #[test]
+    fn with_one_window_shared_no_key_goes_to_another() {
+        let (fake, now) = (Fake::new(Focus::Blocked), Instant::now());
+        let mut i = Injector::new(fake.clone(), now);
+        keys(&mut i, &[Key::CTRL, Key::D], now);
+        assert!(fake.done().is_empty());
+    }
+
+    #[test]
+    fn a_code_that_is_no_key_is_dropped() {
+        for focus in [Focus::Other, Focus::Call, Focus::Shared] {
+            let (fake, now) = (Fake::new(focus), Instant::now());
+            let mut i = Injector::new(fake.clone(), now);
+            keys(&mut i, &[Key::plain(0xE05B), Key::plain(0x15B), Key::plain(0)], now);
+            assert!(fake.done().is_empty(), "{focus:?}");
+        }
     }
 
     #[test]

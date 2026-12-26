@@ -52,7 +52,7 @@ use windows::{
 };
 
 use super::{
-    super::{ADMIN_ARG, Grant, Host, Shared},
+    super::{ADMIN_ARG, Grant, Host, Shared, Target},
     monitor_info, process_of,
 };
 
@@ -107,14 +107,9 @@ fn lead(
     let mut to_helper = connect(to_helper, helper, deadline)?;
     let mut from_helper = connect(from_helper, helper, deadline)?;
 
-    let area = monitor_info(grant.monitor)
-        .ok_or("o monitor compartilhado não está mais ligado")?
-        .rcMonitor;
+    let target = write_target(grant.target)?;
     ready()?;
-    let header = format!(
-        "{} {} {} {} {} {}",
-        grant.guest.0, area.left, area.top, area.right, area.bottom, grant.name
-    );
+    let header = format!("{} {target} {}", grant.guest.0, grant.name);
     write_block(&mut to_helper, header.as_bytes()).map_err(text)?;
 
     let mut answer = [0];
@@ -242,11 +237,11 @@ pub fn help(pipe: &str, app: u32) -> Result<(), String> {
     let mut to_app = open(OpenOptions::new().write(true), &format!("{pipe}-volta"), app)?;
     let header = read_block(&mut from_app).map_err(text)?;
     let (cut_tx, cut_rx) = channel();
-    let host = read_header(&header).and_then(|(guest, monitor, name)| {
+    let host = read_header(&header).and_then(|(guest, target, name)| {
         let on_cut = move || {
             let _ = cut_tx.send(());
         };
-        Host::start(guest, &name, monitor, app, on_cut, None)
+        Host::start(guest, &name, target, app, on_cut, None)
     });
     let host = match host {
         Ok(host) => host,
@@ -302,23 +297,45 @@ fn image_of(process: u32) -> Result<String, String> {
     Ok(String::from_utf16_lossy(&path[..len as usize]))
 }
 
-/// Quem controla, o monitor e o nome. O monitor vai pela posição: o `HMONITOR` é do processo.
-fn read_header(header: &[u8]) -> Result<(ParticipanteId, u64, String), String> {
+/// Quem controla, o quê e o nome.
+fn read_header(header: &[u8]) -> Result<(ParticipanteId, Target, String), String> {
     let bad = || "o Call mandou um pedido que o ajudante não entende".to_owned();
     let header = std::str::from_utf8(header).map_err(|_| bad())?;
-    let mut parts = header.splitn(6, ' ');
+    let mut parts = header.splitn(3, ' ');
     let guest = parts.next().and_then(|v| v.parse().ok()).ok_or_else(bad)?;
-    let mut side = || parts.next().and_then(|v| v.parse::<i32>().ok()).ok_or_else(bad);
-    let area = RECT { left: side()?, top: side()?, right: side()?, bottom: side()? };
+    let target = parts.next().ok_or_else(bad)?;
     let name = parts.next().ok_or_else(bad)?.to_owned();
+    if let Some(window) = target.strip_prefix(WINDOW) {
+        let window = window.parse().map_err(|_| bad())?;
+        return Ok((ParticipanteId(guest), Target::Window(window), name));
+    }
+    let mut sides = target.split(',').map(str::parse::<i32>);
+    let mut side = || sides.next().and_then(Result::ok).ok_or_else(bad);
+    let area = RECT { left: side()?, top: side()?, right: side()?, bottom: side()? };
     let monitor = unsafe { MonitorFromRect(&raw const area, MONITOR_DEFAULTTONULL) };
     if monitor.is_invalid() {
-        return Err("o monitor compartilhado não está mais ligado".into());
+        return Err(MONITOR_OFF.into());
     }
-    Ok((ParticipanteId(guest), monitor.0 as u64, name))
+    Ok((ParticipanteId(guest), Target::Monitor(monitor.0 as u64), name))
 }
 
 // --- O formato -----------------------------------------------------------------------------------
+
+/// O que vem antes do número de uma janela, no lugar da posição de um monitor.
+const WINDOW: &str = "janela:";
+const MONITOR_OFF: &str = "o monitor compartilhado não está mais ligado";
+
+/// O que está no ar, para o ajudante. O número da janela vale em todo processo; o do monitor é só
+/// deste, e ele vai pela posição.
+fn write_target(target: Target) -> Result<String, String> {
+    match target {
+        Target::Monitor(monitor) => {
+            let area = monitor_info(monitor).ok_or(MONITOR_OFF)?.rcMonitor;
+            Ok(format!("{},{},{},{}", area.left, area.top, area.right, area.bottom))
+        }
+        Target::Window(window) => Ok(format!("{WINDOW}{window}")),
+    }
+}
 
 /// Um bloco: o tamanho em 2 bytes e o conteúdo.
 fn write_block(pipe: &mut File, bytes: &[u8]) -> io::Result<()> {
@@ -368,7 +385,7 @@ mod tests {
         let grant = Grant {
             guest: ParticipanteId(7),
             name: "Bia da Silva".into(),
-            monitor: monitor.0 as u64,
+            target: Target::Monitor(monitor.0 as u64),
             admin: true,
         };
         let (actions, inbox) = channel();
