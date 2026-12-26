@@ -105,10 +105,9 @@ animação termina.
 - Carregue com `.font(include_bytes!(...))` na aplicação e defina `.default_font(Font::with_name("..."))`. O
   nome é o da **família dentro do arquivo**, não o do arquivo. Nome errado cai na fonte do sistema sem avisar.
 - Peso: `Font { weight: font::Weight::Semibold, ..Font::with_name("...") }`.
-- **Fonte variável:** no `cosmic-text` 0.15, que o iced usa, o eixo de peso funciona. Testado: a Atkinson
-  Hyperlegible Next variável (um arquivo de 114 KB) saiu diferente em 400, 600 e 700, na largura e na tinta. Só
-  o peso é controlado; largura e tamanho ótico ficam no padrão do arquivo. O teste foi no `cosmic-text`, sem a
-  janela do iced: confirme na tela antes de adotar.
+- **Fonte variável não:** no app do Call, com o iced 0.14, a Atkinson variável saiu certa só no peso normal; o
+  negrito caiu na fonte do sistema (visto na tela em 26/12/2026). Um teste direto no `cosmic-text`, sem o iced,
+  tinha passado. Embuta um arquivo por peso.
 - Emoji e outros alfabetos caem na fonte do sistema. Teste uma mensagem com emoji.
 
 ## Desempenho do desenho
