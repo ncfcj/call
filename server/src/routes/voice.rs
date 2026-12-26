@@ -191,6 +191,24 @@ pub async fn sync_presence(state: &AppState) -> anyhow::Result<()> {
         tracing::info!(?notice, "a lista de voz não batia com a do Nexus");
         handle_notice(state, notice).await?;
     }
+    remove_non_members(state).await?;
+    Ok(())
+}
+
+/// Reconfere a adesão: quem o Nexus e nós temos na mesma sala, mas que já não é membro do servidor
+/// ou está de timeout, sai da sala do Nexus. O `presence_diff` nunca pega este caso (as duas listas
+/// batem), e sem isto um lugar que escapou da remoção na saída ficaria para sempre.
+pub async fn remove_non_members(state: &AppState) -> anyhow::Result<()> {
+    for (channel, user, _) in state.rooms_presence.snapshot() {
+        if let Some(guild) = voice_channel_guild(state, channel).await?
+            && !may_join(state, guild, user).await?
+        {
+            tracing::info!(%channel, %user, "na sala do Nexus sem ser membro: tirando");
+            if let Err(err) = state.rooms.remove(channel, user).await {
+                tracing::warn!(error = %err, %channel, %user, "não tirou da sala do Nexus");
+            }
+        }
+    }
     Ok(())
 }
 
@@ -294,6 +312,36 @@ pub fn remove_from_room(state: &AppState, channel: ChannelId, user: UserId) {
             tracing::warn!(error = %err, %channel, %user, "não tirou da sala do Nexus");
         }
     });
+}
+
+/// Tira `user` de toda sala de voz de `guild` em que o Nexus ainda o mostra, e espera a remoção.
+///
+/// Use em qualquer saída do servidor (botão, expulsão, timeout), não só na expulsão: a remoção se
+/// guia pela sala do Nexus ([`Rooms`]), não pela lista visível, porque a pessoa pode ter sumido da
+/// lista (outro aparelho, ou um canal declarado de outro servidor) e continuar ouvindo na sala.
+pub async fn remove_from_guild_rooms(state: &AppState, guild: GuildId, user: UserId) {
+    let channels = state.rooms_presence.channels_of(user);
+    if channels.is_empty() {
+        return;
+    }
+    let voice: Vec<Uuid> = match sqlx::query_scalar(
+        "SELECT id FROM channels WHERE guild_id = $1 AND kind = 'voice'",
+    )
+    .bind(guild.0)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(ids) => ids,
+        Err(err) => {
+            tracing::warn!(%err, %guild, %user, "não listou os canais de voz para tirar da sala");
+            return;
+        }
+    };
+    for channel in channels.into_iter().filter(|c| voice.contains(&c.0)) {
+        if let Err(err) = state.rooms.remove(channel, user).await {
+            tracing::warn!(error = %err, %channel, %user, "não tirou da sala do Nexus");
+        }
+    }
 }
 
 /// Ainda é membro do servidor e não está de timeout.

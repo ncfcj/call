@@ -56,10 +56,19 @@ impl<K: Eq + Hash> RateLimit<K> {
         full_at.insert(key, at);
         Ok(())
     }
+
+    /// Zera o saldo de `key`. Para o login: um acerto limpa a conta, então tentar a senha errada
+    /// não tranca quem sabe a senha, e as tentativas só se acumulam contra quem erra.
+    pub fn clear(&self, key: &K) {
+        self.full_at.lock().unwrap().remove(key);
+    }
 }
 
 pub struct Limits {
     pub login: RateLimit<IpAddr>,
+    /// Tentativas de login na mesma conta, de qualquer IP: sem isto, quem tem muitos IPs testa
+    /// senhas de uma conta-alvo sem travar. Um acerto zera o saldo (ver [`RateLimit::clear`]).
+    pub login_account: RateLimit<String>,
     pub register: RateLimit<IpAddr>,
     pub refresh: RateLimit<IpAddr>,
     /// Sinalizações abertas com o Nexus, que só conferem o token na primeira mensagem.
@@ -93,6 +102,7 @@ impl Default for Limits {
         let secs = Duration::from_secs;
         Self {
             login: RateLimit::new(10, secs(6)),
+            login_account: RateLimit::new(10, secs(30)),
             register: RateLimit::new(10, secs(30)),
             refresh: RateLimit::new(30, secs(2)),
             // Folga para uma casa inteira: com a sinalização caída, cada app tenta a cada 2 s.
@@ -184,6 +194,21 @@ mod tests {
             limit.check_at("a", t0 + SEC * 100).unwrap();
         }
         retry_after(limit.check_at("a", t0 + SEC * 100));
+    }
+
+    #[test]
+    fn clearing_a_key_restores_the_full_burst() {
+        let limit = RateLimit::new(3, SEC * 2);
+        let t0 = Instant::now();
+        for _ in 0..3 {
+            limit.check_at("a", t0).unwrap();
+        }
+        retry_after(limit.check_at("a", t0)); // esgotado
+        limit.clear(&"a"); // um acerto
+        for _ in 0..3 {
+            limit.check_at("a", t0).unwrap(); // o burst voltou inteiro
+        }
+        retry_after(limit.check_at("a", t0));
     }
 
     #[test]

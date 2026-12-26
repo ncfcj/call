@@ -38,12 +38,19 @@ async fn token(app: &Router, name: &str) -> String {
 async fn public_routes_are_limited_per_ip(db: PgPool) {
     let app = app(db);
     // O login gasta Argon2 (mais de 6 s no total reporiam o saldo), por isso fica com a folga.
+    // O quarto campo é o corpo do pedido de outro IP: igual, menos no login, que tem também um
+    // limite por conta — de outro IP, só não é afetado quem usa outra conta.
     let cases = [
-        ("/auth/register", 10, json!({"username": "", "display_name": "", "password": ""})),
-        ("/auth/refresh", 30, Value::Null),
-        ("/auth/login", 10, json!({"login": "ninguem", "password": "x"})),
+        ("/auth/register", 10, json!({"username": "", "display_name": "", "password": ""}), None),
+        ("/auth/refresh", 30, Value::Null, None),
+        (
+            "/auth/login",
+            10,
+            json!({"login": "ninguem", "password": "x"}),
+            Some(json!({"login": "outra-conta", "password": "x"})),
+        ),
     ];
-    for (uri, burst, body) in cases {
+    for (uri, burst, body, other_body) in cases {
         let mut seen = Vec::new();
         // Sobra de 5: o saldo pode repor alguma enquanto o teste roda.
         for _ in 0..burst + 5 {
@@ -59,7 +66,8 @@ async fn public_routes_are_limited_per_ip(db: PgPool) {
         assert!((1..=30).contains(&wait), "{uri}: {wait}");
         assert_eq!(json_of(refused).await["code"], "rate_limited");
 
-        let other = raw(&app, "POST", uri, "203.0.113.2", body.to_string()).await;
+        let other_body = other_body.unwrap_or(body);
+        let other = raw(&app, "POST", uri, "203.0.113.2", other_body.to_string()).await;
         assert_ne!(other.status(), StatusCode::TOO_MANY_REQUESTS, "{uri}: outro IP não é afetado");
     }
 }
@@ -193,4 +201,40 @@ async fn nexus_signaling_is_limited_per_ip(db: PgPool) {
     }
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(connect("203.0.113.2").await, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// Tentativa de senha na mesma conta é limitada mesmo trocando de IP (palpite distribuído).
+#[sqlx::test(migrations = "../migrations")]
+async fn login_is_limited_per_account_across_ips(db: PgPool) {
+    let app = app(db);
+    register(&app, "zoe").await; // login = login_zoe, senha = senha-forte-1
+    let errada = json!({"login": "login_zoe", "password": "errada"}).to_string();
+    // Dez tentativas, cada uma de um IP diferente: o limite por IP nunca dispara.
+    for n in 1..=10 {
+        let r = raw(&app, "POST", "/auth/login", &format!("10.0.0.{n}"), errada.clone()).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED, "tentativa {n}");
+    }
+    // A 11ª, de mais um IP novo, bate no limite da conta.
+    let r = raw(&app, "POST", "/auth/login", "10.0.0.11", errada).await;
+    assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS, "o limite por conta segurou");
+}
+
+/// Acertar a senha zera o limite da conta: errar antes não tranca quem sabe a senha.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_correct_login_clears_the_account_limit(db: PgPool) {
+    let app = app(db);
+    register(&app, "ivo").await;
+    let errada = json!({"login": "login_ivo", "password": "errada"}).to_string();
+    let certa = json!({"login": "login_ivo", "password": "senha-forte-1"}).to_string();
+    // Nove erros (restaria um do burst de dez), cada um de um IP diferente.
+    for n in 1..=9 {
+        let r = raw(&app, "POST", "/auth/login", &format!("10.1.0.{n}"), errada.clone()).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED, "erro {n}");
+    }
+    // O acerto passa e zera o saldo da conta.
+    let r = raw(&app, "POST", "/auth/login", "10.1.0.50", certa).await;
+    assert_eq!(r.status(), StatusCode::OK, "o acerto passa");
+    // Com o saldo zerado, erra de novo e ainda recebe 401, não 429: o burst voltou.
+    let r = raw(&app, "POST", "/auth/login", "10.1.0.51", errada).await;
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED, "o acerto limpou o limite da conta");
 }

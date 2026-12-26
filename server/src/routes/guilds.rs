@@ -5,8 +5,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use proto::{
-    ChannelKind, CreateGuildRequest, CreateInviteRequest, Guild, GuildId, Invite, Member,
-    Moderation, Role, ServerEvent, SetRoleRequest, TimeoutDuration, TimeoutRequest,
+    ChannelId, ChannelKind, CreateGuildRequest, CreateInviteRequest, Guild, GuildId, Invite,
+    Member, Moderation, Role, ServerEvent, SetRoleRequest, TimeoutDuration, TimeoutRequest,
     TransferOwnershipRequest, UpdateGuildRequest, UpdateModerationRequest, User, UserId,
     guild::{clean_invite_note, validate_guild_name, validate_max_uses},
 };
@@ -192,11 +192,22 @@ pub async fn delete(
     Path(id): Path<GuildId>,
 ) -> AppResult<StatusCode> {
     guild_member(&state.db, id, user).await?.require_owner()?;
+    // Quem está nas salas de voz deste servidor, pela verdade do Nexus, antes de apagar os canais.
+    let voice: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM channels WHERE guild_id = $1 AND kind = 'voice'")
+            .bind(id.0)
+            .fetch_all(&state.db)
+            .await?;
     sqlx::query("DELETE FROM guilds WHERE id = $1").bind(id.0).execute(&state.db).await?;
     // O aviso sai antes de o hub esquecer o servidor, para chegar a quem está nele.
     state.hub.publish(id, &ServerEvent::GuildDelete { guild_id: id }, None);
     state.hub.remove_guild(id);
     state.voice_states.clear_guild(id);
+    for channel in voice.into_iter().map(ChannelId) {
+        for target in state.rooms_presence.users_in(channel) {
+            super::voice::remove_from_room(&state, channel, target);
+        }
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -364,9 +375,8 @@ pub async fn set_timeout(
     Json(req): Json<TimeoutRequest>,
 ) -> AppResult<Json<Member>> {
     let member = timeout(&state, user, id, target, Some(req.duration)).await?;
-    if let Some(channel) = state.voice_states.channel_of(id, target) {
-        super::voice::remove_from_room(&state, channel, target);
-    }
+    super::voice::remove_from_guild_rooms(&state, id, target).await;
+    super::voice::publish_voice(&state, state.voice_states.remove_member(id, target));
     Ok(Json(member))
 }
 
@@ -458,7 +468,7 @@ pub async fn leave(
         .bind(user.0)
         .execute(&state.db)
         .await?;
-    member_removed(&state, id, user, false);
+    member_removed(&state, id, user, false).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -483,13 +493,16 @@ pub async fn kick(
     }
     log_action(&mut tx, id, user, Some(target), "kick", None).await?;
     tx.commit().await?;
-    member_removed(&state, id, target, true);
+    member_removed(&state, id, target, true).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Tira a pessoa do hub e da voz e avisa o servidor. Quem foi expulso recebe o aviso antes de
 /// sair do hub, para o app dele tirar o servidor da lista; quem saiu pelo botão, não.
-fn member_removed(state: &AppState, guild: GuildId, user: UserId, kicked: bool) {
+///
+/// Tira da sala do Nexus em toda saída (botão ou expulsão): sem isso, quem sai pelo botão continua
+/// na sala, ouvindo e falando, invisível e sem ninguém poder removê-lo.
+async fn member_removed(state: &AppState, guild: GuildId, user: UserId, kicked: bool) {
     let event = ServerEvent::GuildMemberRemove { guild_id: guild, user_id: user };
     if kicked {
         state.hub.publish(guild, &event, None);
@@ -498,9 +511,7 @@ fn member_removed(state: &AppState, guild: GuildId, user: UserId, kicked: bool) 
         state.hub.remove_member(guild, user);
         state.hub.publish(guild, &event, None);
     }
-    if kicked && let Some(channel) = state.voice_states.channel_of(guild, user) {
-        super::voice::remove_from_room(state, channel, user);
-    }
+    super::voice::remove_from_guild_rooms(state, guild, user).await;
     super::voice::publish_voice(state, state.voice_states.remove_member(guild, user));
 }
 

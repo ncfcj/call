@@ -105,10 +105,13 @@ pub async fn login(
     Json(req): Json<LoginRequest>,
 ) -> AppResult<AuthReply> {
     state.limits.login.check(ip)?;
+    let login = normalize_username(&req.login);
+    // Por conta também: quem tem muitos IPs não testa senhas de uma conta sem travar.
+    state.limits.login_account.check(login.clone())?;
     let row: Option<LoginRow> = sqlx::query_as(
         "SELECT id, username, display_name, password_hash FROM users WHERE login = $1",
     )
-    .bind(normalize_username(&req.login))
+    .bind(&login)
     .fetch_optional(&state.db)
     .await?;
 
@@ -119,6 +122,8 @@ pub async fn login(
         tracing::warn!(%ip, "login recusado");
         return Err(AppError::InvalidCredentials);
     }
+    // Acertou: zera o limite da conta, para erros anteriores não travarem quem sabe a senha.
+    state.limits.login_account.clear(&login);
     let row = row.ok_or(AppError::InvalidCredentials)?;
     let user = User { id: UserId(row.id), username: row.username, display_name: row.display_name };
     open_session(&state, jar, user).await

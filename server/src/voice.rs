@@ -69,6 +69,20 @@ impl Rooms {
         !self.inner.lock().unwrap().contains_key(&channel)
     }
 
+    /// As salas em que `user` está, segundo o Nexus. É por elas, e não pela lista visível, que se
+    /// tira quem saiu do servidor: a lista visível pode ter perdido o lugar (outro aparelho ou um
+    /// canal declarado de outro servidor), mas a sala do Nexus é onde a pessoa ainda ouve e fala.
+    pub fn channels_of(&self, user: UserId) -> Vec<ChannelId> {
+        let inner = self.inner.lock().unwrap();
+        inner.iter().filter(|(_, room)| room.contains_key(&user)).map(|(c, _)| *c).collect()
+    }
+
+    /// Quem está na sala de `channel`, segundo o Nexus.
+    pub fn users_in(&self, channel: ChannelId) -> Vec<UserId> {
+        let inner = self.inner.lock().unwrap();
+        inner.get(&channel).map_or_else(Vec::new, |room| room.keys().copied().collect())
+    }
+
     /// Todas as conexões, para comparar com a lista do Nexus.
     pub fn snapshot(&self) -> Vec<(ChannelId, UserId, u64)> {
         let inner = self.inner.lock().unwrap();
