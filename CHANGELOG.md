@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.32.2
+
+- Ao escolher o que transmitir, a maior qualidade continua já marcada, e agora mostra a resolução de verdade (1440p, 4K) no lugar de "Máxima".
+
 ## 0.32.1
 
 - Controle remoto: o que você digita depois de clicar na imagem sai no computador controlado, com acentos e atalhos. O Push-to-Talk continua valendo no seu.
