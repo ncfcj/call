@@ -57,6 +57,8 @@ Write-Host "   Aperte Ctrl+Shift+Esc. Depois, feche e mande o mesmo pelo menu do
 Confirm-Step "o Gerenciador de Tarefas abriu no host nas duas vezes"
 Write-Host "   Aperte Ctrl+Alt+Shift+Q e digite no chat do Call do convidado."
 Confirm-Step "o texto saiu no chat do convidado, e não no host"
+Write-Host "   No convidado, ligue o Push-to-Talk (F8), clique na imagem e segure F8 falando."
+Confirm-Step "o host ouviu a fala, e o F8 não agiu nele"
 Write-Host "   No host, clique em Parar."
 
 Write-Host ""
