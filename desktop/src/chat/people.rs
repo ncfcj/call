@@ -54,7 +54,7 @@ impl Chat {
             action(PERSON_PLUS, "Adicionar amigo", Some(Msg::FriendDialog(true)), Tone::Primary);
         column![
             page_header(CHAT, "Conversas", add),
-            scrollable(container(body).center_x(Length::Fill)).height(Length::Fill),
+            scroll(container(body).center_x(Length::Fill)).height(Length::Fill),
         ]
         .into()
     }
@@ -103,7 +103,7 @@ impl Chat {
             });
         match (unread, last, self.room_of(user.id)) {
             (true, Some(last), _) | (false, Some(last), None) => last,
-            (_, _, Some(room)) => format!("Na sala {room}"),
+            (_, _, Some(room)) => format!("Em {room}"),
             (_, None, None) => format!("@{}", user.username),
         }
     }

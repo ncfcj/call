@@ -189,7 +189,7 @@ impl Chat {
         };
         column![
             // Ancorado embaixo: mensagem nova aparece, e carregar as antigas não pula a leitura.
-            scrollable(list).anchor_bottom().height(Length::Fill).width(Length::Fill),
+            scroll(list).anchor_bottom().height(Length::Fill).width(Length::Fill),
             container(text(typing_label(&typing).unwrap_or_default()).size(12).color(muted))
                 .padding([0.0, margin])
                 .height(18),
@@ -227,7 +227,7 @@ impl Chat {
                 col = col.push(self.member_row(guild, member, is_online));
             }
         }
-        container(scrollable(col))
+        container(scroll(col))
             .width(MEMBERS_WIDTH)
             .height(Length::Fill)
             .style(|_| panel(theme::c().panel))

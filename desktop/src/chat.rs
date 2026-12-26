@@ -760,7 +760,6 @@ impl Chat {
         let saved = settings::load();
         voice::set_input_mode(saved.input_mode);
         voice::set_noise_mode(saved.noise);
-        theme::set_look(saved.look);
         log::info!("voz: modo de entrada {}", saved.input_mode.encode());
         // A tecla salva é registrada de novo; se outro programa a pegou, fica sem PTT.
         let ptt = (saved.input_mode.kind == InputKind::PushToTalk)
@@ -4090,7 +4089,7 @@ impl Chat {
             )
         };
         let roles = restriction_table(
-            "CARGO",
+            "Cargo",
             vec![
                 row_of("Membros".into(), RestrictionTarget::Role(Role::Member)),
                 row_of("Moderadores".into(), RestrictionTarget::Role(Role::Moderator)),
@@ -4107,7 +4106,7 @@ impl Chat {
             let empty = text("Ninguém além do dono.").size(12).color(theme::c().muted);
             people.push(container(empty).padding([6, 12]).into());
         }
-        let people = restriction_table("PESSOA", people);
+        let people = restriction_table("Pessoa", people);
         container(
             column![
                 text!("Restrições de # {name}").size(20).font(theme::TITLE),
@@ -4115,7 +4114,7 @@ impl Chat {
                     .size(12)
                     .color(theme::c().muted),
                 roles,
-                scrollable(people).height(Length::Fill),
+                scroll(people).height(Length::Fill),
                 row![
                     button("Salvar")
                         .on_press_maybe((!dialog.busy).then_some(Msg::SaveRestrictions))
@@ -4222,7 +4221,7 @@ impl Chat {
             .width(Length::Fill)
             .padding([12, 14])
             .on_press(Msg::Look(look))
-            .style(move |theme, status| row_button(theme, status, selected))
+            .style(move |theme, status| choice_button(theme, status, selected))
         };
         column![
             settings_title("Tema"),
@@ -4320,7 +4319,7 @@ impl Chat {
                 .color(theme::c().muted),
         ]
         .spacing(4);
-        scrollable(content).width(Length::Fill).spacing(12).into()
+        scroll(content).width(Length::Fill).spacing(12).into()
     }
 
     /// A aba Grupo: o nome, os botões que abrem a transferência (o dono) e a moderação (o
@@ -4359,7 +4358,7 @@ impl Chat {
             .push(space().height(8))
             .push(ending)
             .spacing(12);
-        scrollable(content).width(Length::Fill).spacing(12).into()
+        scroll(content).width(Length::Fill).spacing(12).into()
     }
 
     /// Os membros de `guild` (menos o dono) cujo nome bate com a busca.
@@ -4452,7 +4451,7 @@ impl Chat {
                 row![
                     space().width(Length::Fill),
                     button("Fechar")
-                        .padding([6, 14])
+                        .padding([8, 14])
                         .on_press(Msg::CloseModeration)
                         .style(theme::secondary_button),
                 ],
@@ -4506,7 +4505,7 @@ impl Chat {
             .width(Length::Fill)
             .padding([10, 12])
             .on_press(Msg::InviteMode(single))
-            .style(move |theme, status| row_button(theme, status, selected))
+            .style(move |theme, status| choice_button(theme, status, selected))
         };
         let mut col = column![
             text!("Convidar para {name}").size(20).font(theme::TITLE),
@@ -4559,7 +4558,7 @@ impl Chat {
             .spacing(6),
         );
         col = col.push(
-            button(text(if d.busy { "Gerando..." } else { "Gerar convite" }).size(14))
+            button(text(if d.busy { "Gerando…" } else { "Gerar convite" }).size(14))
                 .padding([8, 18])
                 .on_press_maybe((!d.busy).then_some(Msg::CreateInvite))
                 .style(theme::primary_button),
@@ -4571,7 +4570,7 @@ impl Chat {
                     .style(theme::secondary_button),
                 space().width(Length::Fill),
                 button("Fechar")
-                    .padding([6, 14])
+.padding([8, 14])
                     .on_press(Msg::CloseInvite)
                     .style(theme::secondary_button),
             ]))
@@ -4621,7 +4620,7 @@ impl Chat {
                 row![
                     space().width(Length::Fill),
                     button("Cancelar")
-                        .padding([6, 14])
+                        .padding([8, 14])
                         .on_press(Msg::CloseTransfer)
                         .style(theme::secondary_button),
                     button(action)
@@ -4744,9 +4743,12 @@ impl Chat {
                 Element::from(text("Tudo o que o microfone capta vai para a chamada.").size(13))
             }
             InputKind::Voice => column![
-                checkbox(mode.auto)
-                    .label("Ajustar automaticamente pelo ruído de fundo")
-                    .on_toggle(Msg::Auto),
+                switch_row(
+                    "Ajustar automaticamente pelo ruído de fundo",
+                    None,
+                    mode.auto,
+                    Some(Msg::Auto),
+                ),
                 text!("Sensibilidade: {} dB", mode.threshold_db).size(13),
                 self.mic_meter(),
                 slider(-100..=0, mode.threshold_db, Msg::Threshold).on_release(Msg::ThresholdSaved),
@@ -4762,7 +4764,7 @@ impl Chat {
                     None => "Escolha uma tecla: até lá, o microfone fica fechado.".to_owned(),
                 })
                 .width(Length::Fill),
-                button(if self.capturing_key { "Aperte uma tecla..." } else { "Escolher tecla" })
+                button(if self.capturing_key { "Aperte uma tecla…" } else { "Escolher tecla" })
                     .on_press(Msg::PttCapture).style(theme::secondary_button),
             ]
             .spacing(8)
@@ -4836,7 +4838,7 @@ impl Chat {
         // Um pouco mais estreito que a aba, com um respiro antes da barra de rolagem.
         .max_width(600);
         // A barra de rolagem fica ao lado dos campos, não por cima deles.
-        scrollable(content).spacing(12).into()
+        scroll(content).spacing(12).into()
     }
 
     /// Os seus sons de entrada e saída: o que os outros ouvem quando você entra ou sai de uma
@@ -4846,7 +4848,7 @@ impl Chat {
             let mine = self.my_sounds.get(kind);
             let custom = mine.is_some();
             let current = if self.sound_busy == Some(kind) {
-                "enviando..."
+                "enviando…"
             } else {
                 mine.map_or("Padrão", |s| s.name.as_str())
             };
@@ -4960,7 +4962,7 @@ impl Chat {
                 row![
                     space().width(Length::Fill),
                     button("Cancelar")
-                        .padding([6, 14])
+                        .padding([8, 14])
                         .on_press(Msg::Dialog(false))
                         .style(theme::secondary_button),
                 ],
@@ -4996,11 +4998,11 @@ impl Chat {
             row![
                 space().width(Length::Fill),
                 button("Cancelar")
-                    .padding([6, 14])
+                    .padding([8, 14])
                     .on_press(Msg::FriendDialog(false))
                     .style(theme::secondary_button),
                 button("Enviar pedido")
-                    .padding([6, 14])
+                    .padding([8, 14])
                     .on_press_maybe(send)
                     .style(theme::primary_button),
             ]
@@ -5114,7 +5116,7 @@ fn share_dialog<'a>(picker: &'a SharePicker) -> Element<'a, Msg> {
     let shown: Vec<&screen::Source> =
         picker.sources.iter().filter(|s| s.window == picker.windows).collect();
     let body: Element<'_, Msg> = if !picker.loaded {
-        container(text("Procurando telas e janelas...").size(13).color(theme::c().muted))
+        container(text("Procurando telas e janelas…").size(13).color(theme::c().muted))
             .padding(14)
             .into()
     } else if shown.is_empty() {
@@ -5128,11 +5130,15 @@ fn share_dialog<'a>(picker: &'a SharePicker) -> Element<'a, Msg> {
             cards.extend((line.len()..COLS).map(|_| space().width(Length::FillPortion(1)).into()));
             grid = grid.push(iced::widget::Row::with_children(cards).spacing(8));
         }
-        scrollable(grid).into()
+        scroll(grid).into()
     };
     let mut bottom = row![
         text("Qualidade").size(13),
-        pick_list(screen::QUALITIES, Some(picker.quality), Msg::ShareQuality).text_size(13),
+        pick_list(screen::QUALITIES, Some(picker.quality), Msg::ShareQuality)
+            .text_size(13)
+            .padding([6, 10])
+            .style(dropdown)
+            .menu_style(dropdown_menu),
     ]
     .spacing(12)
     .align_y(iced::Alignment::Center);
@@ -5145,7 +5151,7 @@ fn share_dialog<'a>(picker: &'a SharePicker) -> Element<'a, Msg> {
     }
     bottom = bottom.push(space().width(Length::Fill)).push(
         button("Cancelar")
-            .padding([6, 14])
+            .padding([8, 14])
             .on_press(Msg::SharePicker(false))
             .style(theme::secondary_button),
     );
@@ -5194,11 +5200,11 @@ fn quality_dialog<'a>(now: screen::Quality, source: Option<(u32, u32)>) -> Eleme
         column![
             text("Qualidade da transmissão").size(20).font(theme::TITLE),
             text(hint).size(13).color(theme::c().muted),
-            scrollable(list).height(Length::Fill),
+            scroll(list).height(Length::Fill),
             row![
                 space().width(Length::Fill),
                 button("Cancelar")
-                    .padding([6, 14])
+                    .padding([8, 14])
                     .on_press(Msg::QualityDialog(false))
                     .style(theme::secondary_button),
             ],
@@ -5234,9 +5240,9 @@ fn watch_entry<'a>(msg: Msg) -> Element<'a, Msg> {
     menu_entry(SCREEN, "Assistir à transmissão", msg, false)
 }
 
-/// "Flashbang...", no menu de uma pessoa, só para o administrador do Call.
+/// "Flashbang…", no menu de uma pessoa, só para o administrador do Call.
 fn flash_entry<'a>(user: UserId) -> Element<'a, Msg> {
-    menu_entry(FLASH, "Flashbang...", Msg::Flash(user), false)
+    menu_entry(FLASH, "Flashbang…", Msg::Flash(user), false)
 }
 
 /// O que um convite gerado aceita e até quando, numa linha.
@@ -5300,8 +5306,8 @@ fn restriction_table<'a>(title: &'a str, rows: Vec<Element<'a, Msg>>) -> Element
     let header = container(
         row![
             text(title).font(bold()).width(Length::Fill),
-            column("NÃO ESCREVE"),
-            column("NÃO MODIFICA"),
+            column("Não escreve"),
+            column("Não modifica"),
         ]
         .padding([6, 12]),
     )
@@ -5325,7 +5331,7 @@ fn member_rows(any: bool, rows: Vec<Element<'_, Msg>>) -> Element<'_, Msg> {
         let why = if any { "Ninguém com esse nome." } else { "Ninguém além do dono no grupo." };
         container(text(why).size(13).color(theme::c().muted)).padding(14).into()
     } else {
-        scrollable(Column::with_children(rows).spacing(2).padding(6)).into()
+        scroll(Column::with_children(rows).spacing(2).padding(6)).into()
     };
     container(body).width(Length::Fill).height(Length::Fill).style(|_| section_style()).into()
 }
@@ -5582,7 +5588,7 @@ fn created_invites_dialog(d: &InviteDialog) -> Element<'_, Msg> {
         col = col.push(
             column![
                 heading("Convites ativos"),
-                container(scrollable(Column::with_children(rows)))
+                container(scroll(Column::with_children(rows)))
                     .max_height(170.0)
                     .style(|_| section_style()),
             ]
@@ -5595,9 +5601,9 @@ fn created_invites_dialog(d: &InviteDialog) -> Element<'_, Msg> {
         };
         let head = row![
             cell("CÓDIGO".into(), 100.0, Some(theme::c().muted)),
-            cell("VENCIMENTO".into(), 150.0, Some(theme::c().muted)),
-            cell("RESTAM".into(), 90.0, Some(theme::c().muted)),
-            text("OBSERVAÇÃO").size(12).color(theme::c().muted),
+            cell("Vencimento".into(), 150.0, Some(theme::c().muted)),
+            cell("Restam".into(), 90.0, Some(theme::c().muted)),
+            text("Observação").size(12).color(theme::c().muted),
         ]
         .padding([6, 12]);
         let rows = d.history.iter().map(|invite| {
@@ -5617,7 +5623,7 @@ fn created_invites_dialog(d: &InviteDialog) -> Element<'_, Msg> {
                 heading("Histórico (30 dias)"),
                 container(column![
                     head,
-                    scrollable(Column::with_children(rows)).height(Length::Shrink)
+                    scroll(Column::with_children(rows)).height(Length::Shrink)
                 ])
                 .max_height(220.0)
                 .style(|_| section_style()),
@@ -5628,7 +5634,7 @@ fn created_invites_dialog(d: &InviteDialog) -> Element<'_, Msg> {
     container(col.push(row![
             space().width(Length::Fill),
             button("Fechar")
-                .padding([6, 14])
+.padding([8, 14])
                 .on_press(Msg::InviteList(false))
                 .style(theme::secondary_button),
         ]))
@@ -5700,14 +5706,14 @@ mod tests {
 
     #[test]
     fn long_names_end_in_ellipsis() {
-        // Cada caractere com 10 px, os "..." inclusive.
+        // Cada caractere com 10 px, o "…" inclusive.
         let width = |s: &str| s.chars().count() as f32 * 10.0;
         let name = "aaaaaaaabbbbbbbbbbbbbbcccccccccc";
-        assert_eq!(super::ellipsize(name, 170.0, width), ("aaaaaaaabbbbbb...".to_owned(), true));
+        assert_eq!(super::ellipsize(name, 150.0, width), ("aaaaaaaabbbbbb…".to_owned(), true));
         assert_eq!(super::ellipsize("ana", 30.0, width), ("ana".to_owned(), false));
-        // Não sobra espaço antes do "...", e nem um caractere cabe: só os pontos.
-        assert_eq!(super::ellipsize("ana maria", 60.0, width), ("ana...".to_owned(), true));
-        assert_eq!(super::ellipsize("joão", 20.0, width), ("...".to_owned(), true));
+        // Não sobra espaço antes do "…", e nem um caractere cabe: só ele.
+        assert_eq!(super::ellipsize("ana maria", 50.0, width), ("ana…".to_owned(), true));
+        assert_eq!(super::ellipsize("joão", 10.0, width), ("…".to_owned(), true));
     }
 
     use super::*;

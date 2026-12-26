@@ -199,11 +199,13 @@ impl Chat {
         let faces = iced::widget::Row::with_children(faces)
             .push((extra > 0).then(|| text!("+{extra}").color(theme::c().muted)))
             .spacing(12)
-            .align_y(iced::Alignment::Center);
-        let words =
-            column![text(title).size(28).font(theme::TITLE), text(line).color(theme::c().muted),]
-                .spacing(4)
-                .align_x(iced::Alignment::Center);
+            .align_y(iced::Alignment::Center)
+            .wrap()
+            .align_x(iced::alignment::Horizontal::Center);
+        let words = column![text(title).size(28).font(theme::TITLE)]
+            .push((!line.is_empty()).then(|| text(line).color(theme::c().muted)))
+            .spacing(4)
+            .align_x(iced::Alignment::Center);
         let free = timeout.is_none();
         let enter = |glyph, label, msg, tone: Tone, ink| {
             button(
@@ -234,11 +236,11 @@ impl Chat {
         if let Some((picture, strip)) = self.watched_screen().or_else(|| self.zoomed_camera_view())
         {
             let thumbs = seats.into_iter().map(|seat| self.tile(seat, call, THUMB));
-            let thumbs = scrollable(iced::widget::Row::with_children(thumbs).spacing(8)).direction(
-                scrollable::Direction::Horizontal(
+            let thumbs = scrollable(iced::widget::Row::with_children(thumbs).spacing(8))
+                .direction(scrollable::Direction::Horizontal(
                     scrollable::Scrollbar::new().width(6).scroller_width(6).spacing(4),
-                ),
-            );
+                ))
+                .style(theme::scroll_style);
             return column![picture, strip, thumbs].spacing(GAP).padding(16).into();
         }
         let filming = seats.iter().any(|s| self.tile_picture(s, call).is_some());

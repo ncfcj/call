@@ -219,7 +219,7 @@ pub(super) fn switch_row<'a>(
         .into()
 }
 
-/// Um texto numa linha só, do tamanho do espaço que sobrar: sem espaço, termina em "..." e
+/// Um texto numa linha só, do tamanho do espaço que sobrar: sem espaço, termina em "…" e
 /// mostra `full` na dica do mouse.
 pub(super) fn one_line<'a>(
     shown: String,
@@ -260,13 +260,13 @@ pub(super) fn text_width(content: &str, size: f32, font: Font) -> f32 {
     .min_width()
 }
 
-/// O maior começo de `name` que, com "...", cabe em `room` (pela medida `width`). Diz se cortou.
+/// O maior começo de `name` que, com "…", cabe em `room` (pela medida `width`). Diz se cortou.
 pub(super) fn ellipsize(name: &str, room: f32, width: impl Fn(&str) -> f32) -> (String, bool) {
     if width(name) <= room {
         return (name.to_owned(), false);
     }
     let chars: Vec<char> = name.chars().collect();
-    let cut = |n: usize| format!("{}...", chars[..n].iter().collect::<String>().trim_end());
+    let cut = |n: usize| format!("{}…", chars[..n].iter().collect::<String>().trim_end());
     // Busca binária: o maior n que ainda cabe.
     let (mut low, mut high) = (0, chars.len());
     while low < high {
@@ -372,6 +372,19 @@ pub(super) fn row_button(_: &iced::Theme, status: button::Status, selected: bool
         },
         ..button::Style::default()
     }
+}
+
+/// Uma de poucas opções lado a lado: a que não foi escolhida também tem borda.
+pub(super) fn choice_button(
+    theme: &iced::Theme,
+    status: button::Status,
+    selected: bool,
+) -> button::Style {
+    let mut style = row_button(theme, status, selected);
+    if !selected {
+        style.border.color = theme::c().field_border;
+    }
+    style
 }
 
 pub fn card_style() -> container::Style {
@@ -635,4 +648,10 @@ pub(super) fn setting<'a>(
 /// O título de um grupo de ajustes.
 pub(super) fn settings_title<'a>(label: &'a str) -> Element<'a, Msg> {
     container(text(label).font(bold())).padding(iced::Padding::ZERO.top(16).bottom(4)).into()
+}
+
+/// O que rola, com a barra fina e discreta em todas as telas.
+pub fn scroll<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> scrollable::Scrollable<'a, M> {
+    let bar = scrollable::Scrollbar::new().width(6).scroller_width(6).margin(1);
+    scrollable(content).direction(scrollable::Direction::Vertical(bar)).style(theme::scroll_style)
 }

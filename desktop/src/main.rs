@@ -47,8 +47,8 @@ use chat::Chat;
 use iced::{
     Element, Length, Size, Subscription, Task,
     widget::{
-        Column, button, center, column, container, opaque, progress_bar, row, scrollable, space,
-        stack, text, text_input,
+        Column, button, center, column, container, opaque, progress_bar, row, space, stack, text,
+        text_input,
     },
 };
 use proto::{LoginRequest, RegisterRequest, User};
@@ -272,6 +272,7 @@ struct State {
 }
 
 fn boot() -> (State, Task<Message>) {
+    theme::set_look(settings::load().look);
     let url = std::env::var("CALL_API_URL").unwrap_or_else(|_| DEFAULT_API_URL.to_owned());
     let api = ApiClient::new(url);
     // Só no endereço de produção: com o CALL_API_URL, a sessão é a daquele endereço e pronto.
@@ -668,8 +669,8 @@ fn view(state: &State) -> Element<'_, Message> {
     let content = match &state.screen {
         Screen::Booting(error) => {
             let label = match error {
-                Some(err) => format!("Sem conexão com o servidor ({err}). Tentando de novo..."),
-                None => "Conectando ao servidor...".to_owned(),
+                Some(err) => format!("Sem conexão com o servidor ({err}). Tentando de novo…"),
+                None => "Conectando ao servidor…".to_owned(),
             };
             container(text(label).color(theme::c().muted)).center(Length::Fill).into()
         }
@@ -738,12 +739,12 @@ fn fetch_status(state: &State) -> String {
     match &state.fetch {
         Fetch::Downloading(progress) => match progress.percent() {
             Some(percent) => format!("Baixando... {percent}%"),
-            None => "Baixando...".to_owned(),
+            None => "Baixando…".to_owned(),
         },
         Fetch::Ready(_) if state.install_when_ready.is_some() => {
-            "Instalando; o Call abre de novo sozinho...".to_owned()
+            "Instalando; o Call abre de novo sozinho…".to_owned()
         }
-        Fetch::Idle => "Baixando...".to_owned(),
+        Fetch::Idle => "Baixando…".to_owned(),
         Fetch::Ready(_) => "Pronta para instalar.".to_owned(),
         Fetch::Failed(err) => format!("A atualização falhou: {err}"),
     }
@@ -805,7 +806,7 @@ fn update_screen<'a>(
                 (column![label, bar].spacing(6).into(), None)
             }
             _ => (
-                text("Instalando; o Call abre de novo sozinho...")
+                text("Instalando; o Call abre de novo sozinho…")
                     .size(13)
                     .color(theme::c().muted)
                     .into(),
@@ -987,8 +988,8 @@ fn auth_view(auth: &Auth) -> Element<'_, Message> {
     .spacing(20)
     .max_width(360);
     // Criando conta numa janela baixa, os campos não cabem: rolam.
-    let form = container(scrollable(container(body).padding(24)))
-        .center_x(Length::FillPortion(3))
+    let form = container(chat::scroll(container(body).padding(24).center_x(Length::Fill)))
+        .width(Length::FillPortion(3))
         .center_y(Length::Fill);
     row![intro, form].into()
 }

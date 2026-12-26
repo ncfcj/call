@@ -83,7 +83,7 @@ impl Chat {
             .on_press(Msg::Dialog(true))
             .style(theme::ghost_button),
         );
-        container(column![scrollable(list).height(Length::Fill), divider(), self.me_row()])
+        container(column![scroll(list).height(Length::Fill), divider(), self.me_row()])
             .width(self.side_width)
             .height(Length::Fill)
             .style(|_| panel(theme::c().panel))

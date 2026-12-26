@@ -13,7 +13,7 @@ use iced::{
     Border, Color, Font, Theme, color,
     font::Weight,
     theme::{Palette, palette::Extended, palette::Pair},
-    widget::{button, toggler},
+    widget::{button, scrollable, toggler},
 };
 
 /// O tema escolhido em Configurações > Aparência.
@@ -153,8 +153,13 @@ pub const TIP_DELAY: Duration = Duration::from_millis(500);
 pub const TEXT_SIZE: f32 = 14.0;
 
 /// As fontes embutidas; as licenças estão ao lado delas em `assets`.
-pub const FONT_FILES: [&[u8]; 2] =
-    [include_bytes!("../assets/atkinson.ttf"), include_bytes!("../assets/bricolage.ttf")];
+///
+/// Um arquivo por peso: com a fonte variável, o iced não acha o negrito e cai na do sistema.
+pub const FONT_FILES: [&[u8]; 3] = [
+    include_bytes!("../assets/atkinson-regular.ttf"),
+    include_bytes!("../assets/atkinson-semibold.ttf"),
+    include_bytes!("../assets/bricolage-bold.ttf"),
+];
 
 /// O texto do app: distingue bem I, l e 1.
 pub const BODY: Font = Font::with_name("Atkinson Hyperlegible Next");
@@ -266,6 +271,32 @@ fn build(colors: &'static Colors) -> Theme {
 }
 
 /// O contraste entre duas cores opacas, pela fórmula do WCAG 2 (de 1 a 21).
+/// A barra de rolagem: sem trilho, e mais forte com o mouse em cima.
+pub fn scroll_style(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let active = !matches!(
+        status,
+        scrollable::Status::Active { .. }
+            | scrollable::Status::Hovered {
+                is_vertical_scrollbar_hovered: false,
+                is_horizontal_scrollbar_hovered: false,
+                ..
+            }
+    );
+    let rail = scrollable::Rail {
+        background: None,
+        border: Border::default(),
+        scroller: scrollable::Scroller {
+            background: c().muted.scale_alpha(if active { 0.8 } else { 0.35 }).into(),
+            border: Border::default().rounded(3),
+        },
+    };
+    scrollable::Style {
+        vertical_rail: rail,
+        horizontal_rail: rail,
+        ..scrollable::default(theme, status)
+    }
+}
+
 #[cfg(test)]
 fn contrast(a: Color, b: Color) -> f32 {
     fn channel(c: f32) -> f32 {
