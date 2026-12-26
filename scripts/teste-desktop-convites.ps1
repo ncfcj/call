@@ -47,7 +47,7 @@ $sufixo = Get-Random -Maximum 99999
 foreach ($nome in "rui", "lia", "caio", "dona") { New-User "$nome$sufixo" | Out-Null }
 
 Write-Host "1. No app, entre com a sua conta e crie um grupo ('Criar ou entrar num grupo', no fim da lista)." -ForegroundColor Cyan
-Confirm-Step "'Convidar' aparece no topo do canal de texto, no topo da sala e no menu do botão direito no nome do grupo"
+Confirm-Step "há um + ao lado do nome do grupo que abre o convite, e 'Convidar' aparece no topo do canal de texto, no topo da sala e no menu do botão direito no nome do grupo"
 
 Write-Host ""
 Write-Host "2. Clique em 'Convidar'. Deixe 'Uso único' e clique em 'Gerar convite'. Depois, 'Copiar'." -ForegroundColor Cyan
@@ -75,7 +75,7 @@ $convite = (Invoke-Api POST "/guilds/$($outro.id)/invites" @{ expires_in = "1h";
 Write-Host "   Entre pelo + com este convite (gerado pela dona):"
 Write-Host "   $convite" -ForegroundColor Yellow
 Read-Host "Enter quando estiver nele" | Out-Null
-Confirm-Step "no grupo da dona, 'Convidar' não aparece no canal, na sala nem no menu do botão direito"
+Confirm-Step "no grupo da dona, não há + ao lado do nome, e 'Convidar' não aparece no canal, na sala nem no menu do botão direito"
 Read-Host "Enter para a dona te nomear moderador" | Out-Null
 $dona = Get-Token "dona$sufixo"
 $voce = @(@((Invoke-Api GET "/guilds/$($outro.id)/members" $null $dona).Body) | Where-Object { $_.user.id -ne $outro.owner_id })

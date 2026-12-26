@@ -977,9 +977,14 @@ impl Chat {
                     self.send_ws(ClientEvent::Subscribe { guild_id: guild.id });
                 }
                 // Os canais de todos: sem eles, uma mensagem de um servidor ainda não aberto não
-                // tem como ser reconhecida (nem marca o ícone dele).
-                let mut tasks: Vec<_> =
-                    self.guilds.iter().skip(1).map(|g| self.load_channels(g.id)).collect();
+                // tem como ser reconhecida (nem marca o ícone dele). E os membros: é deles que vem o
+                // seu cargo, que decide se o grupo mostra o "+" de convidar.
+                let mut tasks: Vec<_> = self
+                    .guilds
+                    .iter()
+                    .skip(1)
+                    .flat_map(|g| [self.load_channels(g.id), self.load_members(g.id)])
+                    .collect();
                 if let Some(first) = self.guilds.first() {
                     tasks.push(self.select_guild(first.id));
                 }
@@ -1262,10 +1267,6 @@ impl Chat {
                 self.member_menu = None;
                 self.channel_menu = None;
                 self.guild_menu = Some((guild, self.cursor));
-                // Num grupo ainda não aberto, o seu cargo vem da lista de membros.
-                if !self.members.contains_key(&guild) {
-                    return self.load_members(guild);
-                }
             }
             Msg::ServerSettings(guild) => {
                 let _ = self.handle(Msg::CloseMenu);

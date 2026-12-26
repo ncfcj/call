@@ -113,13 +113,15 @@ impl Chat {
         let marked = unread && !open;
         let color = if open || marked { theme::c().text } else { theme::c().muted };
         let font = if open || marked { bold() } else { theme::BODY };
+        let invites = self.can_invite(guild.id);
         let header = row![
             icon(if open { DOWN } else { RIGHT }, 16.0, color),
             one_line(guild.name.clone(), &guild.name, theme::TEXT_SIZE, font, Some(color)),
         ]
         .push(marked.then(unread_dot))
+        .push(invites.then(|| add_button("Convidar", Msg::OpenInvite(guild.id))))
         .spacing(6)
-        .padding(iced::Padding::ZERO.left(5).right(8));
+        .padding(iced::Padding::ZERO.left(5).right(if invites { 4 } else { 8 }));
         let header = list_row(header, 36.0, false, Msg::ToggleGuild(guild.id));
         let header = mouse_area(header).on_right_press(Msg::GuildMenu(guild.id));
         let mut col = column![header];
@@ -352,23 +354,25 @@ fn list_row<'a>(
         .into()
 }
 
+/// O "+" pequeno no fim de uma linha da lista.
+fn add_button<'a>(label: &'a str, msg: Msg) -> Element<'a, Msg> {
+    tip(
+        button(center(icon(PLUS, 14.0, theme::c().muted)))
+            .width(24)
+            .height(24)
+            .padding(0)
+            .on_press(msg)
+            .style(theme::ghost_button),
+        label,
+        tooltip::Position::Right,
+    )
+}
+
 /// "Salas" ou "Canais", com o "+" para quem pode criar.
 fn section_title<'a>(label: &'a str, create: &'a str, msg: Option<Msg>) -> Element<'a, Msg> {
-    let add = msg.map(|msg| {
-        tip(
-            button(center(icon(PLUS, 14.0, theme::c().muted)))
-                .width(24)
-                .height(24)
-                .padding(0)
-                .on_press(msg)
-                .style(theme::ghost_button),
-            create,
-            tooltip::Position::Right,
-        )
-    });
     container(
         row![text(label).size(12).color(theme::c().muted).width(Length::Fill)]
-            .push(add)
+            .push(msg.map(|msg| add_button(create, msg)))
             .align_y(iced::Alignment::Center),
     )
     .padding(iced::Padding::ZERO.left(22).right(4))

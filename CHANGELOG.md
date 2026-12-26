@@ -7,7 +7,7 @@ existir.
 
 ## 0.32.1
 
-- Convidar ficou mais fácil de achar: além da página da sala, o botão aparece no topo dos canais de texto e no menu do botão direito no nome do grupo, para o dono e os moderadores.
+- Convidar ficou mais fácil de achar: além da página da sala, há um + ao lado do nome do grupo e o botão no topo dos canais de texto e no menu do botão direito do grupo, para o dono e os moderadores.
 
 ## 0.32.0
 
