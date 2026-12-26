@@ -12,13 +12,14 @@ use std::sync::Arc;
 
 struct Harness {
     app: Router,
+    state: call_server::state::AppState,
     rooms: Arc<FakeRooms>,
 }
 
 fn harness(db: PgPool) -> Harness {
     // `state_with_rooms` já dá o Nexus de mentira (grava as remoções) e a sala sem tolerância.
     let (state, rooms) = common::state_with_rooms(db);
-    Harness { app: common::router(state), rooms }
+    Harness { app: common::router(state.clone()), state, rooms }
 }
 
 fn ids(reply: &common::Reply) -> (String, String) {
@@ -112,4 +113,30 @@ async fn apagar_o_servidor_tira_todos_da_sala(db: PgPool) {
         h.rooms.removed().iter().any(|(c, u)| c == &voice && u == &bia),
         "apagar o servidor tira bia da sala do Nexus"
     );
+}
+
+/// A reconferência periódica (`remove_non_members`) tira da sala do Nexus quem já não é membro do
+/// servidor, e deixa quem é. Cobre o laço do `sync_presence`, que o Nexus de verdade alimenta.
+#[sqlx::test(migrations = "../migrations")]
+async fn a_reconferencia_tira_quem_nao_e_mais_membro(db: PgPool) {
+    let h = harness(db);
+    let (ana_t, ana) = ids(&register(&h.app, "ana").await);
+    let (_eve_t, eve) = ids(&register(&h.app, "eve").await); // registrada, mas não entra no servidor
+    let guild = call(&h.app, "POST", "/guilds", Some(json!({"name": "Clube"})), Some(&ana_t), None)
+        .await
+        .body;
+    let voice = voice_channel(&h.app, &ana_t, &guild).await;
+    let ch = proto::ChannelId(voice.parse().unwrap());
+    // Semeia os dois na sala do Nexus: a dona (membro) e eve (não-membro).
+    h.state.rooms_presence.joined(ch, proto::UserId(ana.parse().unwrap()), 1);
+    h.state.rooms_presence.joined(ch, proto::UserId(eve.parse().unwrap()), 2);
+
+    call_server::routes::remove_non_members(&h.state).await.unwrap();
+
+    let removed = h.rooms.removed();
+    assert!(
+        removed.iter().any(|(c, u)| c == &voice && u == &eve),
+        "tira o não-membro: {removed:?}"
+    );
+    assert!(!removed.iter().any(|(_, u)| u == &ana), "não tira a dona, que é membro: {removed:?}");
 }

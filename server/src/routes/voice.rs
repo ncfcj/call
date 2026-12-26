@@ -191,15 +191,22 @@ pub async fn sync_presence(state: &AppState) -> anyhow::Result<()> {
         tracing::info!(?notice, "a lista de voz não batia com a do Nexus");
         handle_notice(state, notice).await?;
     }
-    // Reconfere a adesão: quem o Nexus e nós temos na mesma sala, mas que já não é membro do
-    // servidor ou está de timeout, sai. O diff acima nunca pega este caso (as duas listas batem),
-    // e sem isto um lugar que escapou da remoção na saída ficaria para sempre.
+    remove_non_members(state).await?;
+    Ok(())
+}
+
+/// Reconfere a adesão: quem o Nexus e nós temos na mesma sala, mas que já não é membro do servidor
+/// ou está de timeout, sai da sala do Nexus. O `presence_diff` nunca pega este caso (as duas listas
+/// batem), e sem isto um lugar que escapou da remoção na saída ficaria para sempre.
+pub async fn remove_non_members(state: &AppState) -> anyhow::Result<()> {
     for (channel, user, _) in state.rooms_presence.snapshot() {
         if let Some(guild) = voice_channel_guild(state, channel).await?
             && !may_join(state, guild, user).await?
         {
             tracing::info!(%channel, %user, "na sala do Nexus sem ser membro: tirando");
-            remove_from_room(state, channel, user);
+            if let Err(err) = state.rooms.remove(channel, user).await {
+                tracing::warn!(error = %err, %channel, %user, "não tirou da sala do Nexus");
+            }
         }
     }
     Ok(())
