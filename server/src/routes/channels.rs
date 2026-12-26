@@ -238,6 +238,7 @@ pub async fn delete(
         super::voice::remove_from_room(&state, channel, user);
     }
     super::voice::publish_voice(&state, state.voice_states.clear_channel(channel));
+    state.players.clear_channel(channel);
     Ok(StatusCode::NO_CONTENT)
 }
 

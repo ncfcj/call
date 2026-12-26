@@ -5,7 +5,7 @@ use sentry::integrations::tracing::{ErrorLayer, LogLayer, SpanLayer};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::{EnvFilter, filter::LevelFilter, prelude::*};
 
-use call_server::{config::Config, migrations, retention, routes, state::AppState, trace};
+use call_server::{config::Config, migrations, music, retention, routes, state::AppState, trace};
 
 fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
@@ -64,6 +64,7 @@ async fn serve() -> anyhow::Result<()> {
         tracing::warn!("sem NEXUS_URL e NEXUS_SEGREDO: o servidor sobe sem chamada de voz");
     }
     routes::spawn_presence_sync(state.clone());
+    music::spawn(state.clone());
     let app = routes::router(state).layer(trace::layer());
 
     // Um listener por endereço, todos com o mesmo app (o mesmo estado e o mesmo hub).

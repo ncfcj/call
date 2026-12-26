@@ -227,6 +227,7 @@ pub async fn delete(
     state.hub.publish(id, &ServerEvent::GuildDelete { guild_id: id }, None);
     state.hub.remove_guild(id);
     state.voice_states.clear_guild(id);
+    state.players.clear_guild(id);
     for channel in voice.into_iter().map(ChannelId) {
         for target in state.rooms_presence.users_in(channel) {
             super::voice::remove_from_room(&state, channel, target);

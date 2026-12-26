@@ -147,11 +147,11 @@ pub async fn get(
     .bind(user.0)
     .fetch_optional(&state.db)
     .await?;
-    Ok(pcm_response(pcm.ok_or(AppError::NotFound)?))
+    Ok(audio_response(pcm.ok_or(AppError::NotFound)?))
 }
 
-/// O PCM de um som, que nunca muda para o mesmo id.
-pub(super) fn pcm_response(pcm: Vec<u8>) -> Response {
+/// O áudio de um som ou de uma música, que nunca muda para o mesmo endereço.
+pub(super) fn audio_response(audio: Vec<u8>) -> Response {
     let headers = [
         (header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")),
         (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
@@ -163,7 +163,7 @@ pub(super) fn pcm_response(pcm: Vec<u8>) -> Response {
             HeaderValue::from_static("same-origin"),
         ),
     ];
-    (headers, pcm).into_response()
+    (headers, audio).into_response()
 }
 
 /// Leva o pico a [`PEAK`] e limita a energia a [`MAX_RMS`].

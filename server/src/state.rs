@@ -2,12 +2,14 @@ use std::{sync::Arc, time::Duration};
 
 use axum::http::HeaderName;
 use sqlx::PgPool;
+use tokio::sync::Semaphore;
 
 use crate::{
     auth::{jwt::JwtKeys, refresh::SuccessorKey},
     calls::Calls,
     config::Caps,
     limit::Limits,
+    music::Players,
     nexus::Nexus,
     routes::Flashbangs,
     voice::{NoRooms, RoomAdmin, Rooms},
@@ -18,6 +20,9 @@ use crate::{
 /// Quanto a sala de uma chamada privada pode ficar vazia antes de a chamada acabar: o tempo de o
 /// app entrar de novo depois de a internet piscar.
 pub const EMPTY_ROOM_GRACE: Duration = Duration::from_secs(20);
+
+/// Quantas músicas o servidor recebe ao mesmo tempo: cada uma ocupa até 9,6 MB de memória.
+const MUSIC_UPLOADS: usize = 3;
 
 /// Estado compartilhado entre os handlers. Clonar é barato (tudo pesado está atrás de `Arc`).
 #[derive(Clone)]
@@ -40,8 +45,12 @@ pub struct AppState {
     pub voice_states: Arc<VoiceStates>,
     /// Chamadas privadas tocando ou atendidas.
     pub calls: Arc<Calls>,
+    /// O player de música de cada canal de voz.
+    pub players: Arc<Players>,
+    /// As vagas de envio de música.
+    pub music_uploads: Arc<Semaphore>,
     pub limits: Arc<Limits>,
-    /// Quantos servidores e canais cada pessoa pode ter.
+    /// Quantos servidores e canais cada pessoa pode ter, e o espaço das músicas.
     pub caps: Caps,
     /// Header com o IP do client, escrito por um proxy na frente (ver `limit.rs`).
     pub client_ip_header: Option<HeaderName>,
@@ -77,6 +86,8 @@ impl AppState {
             empty_room_grace: EMPTY_ROOM_GRACE,
             voice_states: Arc::new(VoiceStates::new()),
             calls: Arc::default(),
+            players: Arc::default(),
+            music_uploads: Arc::new(Semaphore::new(MUSIC_UPLOADS)),
             limits: Arc::default(),
             caps: Caps::default(),
             client_ip_header: None,

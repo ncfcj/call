@@ -262,6 +262,11 @@ impl VoiceStates {
         inner.seats.get(&user).filter(|seat| seat.guild == guild).map(|seat| seat.channel)
     }
 
+    /// Há alguém em `channel`?
+    pub fn occupied(&self, channel: ChannelId) -> bool {
+        self.inner.lock().unwrap().seats.values().any(|seat| seat.channel == channel)
+    }
+
     /// `user` saiu do servidor (`guild`): se estava na voz dele, sai.
     pub fn remove_member(&self, guild: GuildId, user: UserId) -> Option<VoiceState> {
         let mut inner = self.inner.lock().unwrap();

@@ -26,7 +26,7 @@ pub struct Config {
     pub caps: Caps,
 }
 
-/// Quanto cada pessoa pode ter. Baixar um teto não apaga nada: quem já passou dele fica com o que
+/// Quanto cada pessoa pode ter, e quanto espaço há para todos. Baixar um teto não apaga nada: quem já passou dele fica com o que
 /// tem e só não cria mais.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Caps {
@@ -34,11 +34,13 @@ pub struct Caps {
     pub guilds_per_owner: u32,
     /// Canais de cada tipo (texto e voz, contados à parte) em cada servidor.
     pub channels_per_kind: u32,
+    /// O espaço das músicas de todos os servidores somadas, em MB.
+    pub music_mb: u32,
 }
 
 impl Default for Caps {
     fn default() -> Self {
-        Self { guilds_per_owner: 2, channels_per_kind: 2 }
+        Self { guilds_per_owner: 2, channels_per_kind: 2, music_mb: 5000 }
     }
 }
 
@@ -121,6 +123,7 @@ impl Config {
         let caps = Caps {
             guilds_per_owner: cap("MAX_GUILDS_PER_OWNER", defaults.guilds_per_owner)?,
             channels_per_kind: cap("MAX_CHANNELS_PER_KIND", defaults.channels_per_kind)?,
+            music_mb: cap("MAX_MUSIC_MB", defaults.music_mb)?,
         };
 
         Ok(Self {
@@ -193,6 +196,7 @@ mod tests {
             ("MESSAGE_TTL_DAYS", "", "entre 1 e 36500"),
             ("MAX_GUILDS_PER_OWNER", "dois", "MAX_GUILDS_PER_OWNER deve ser um número"),
             ("MAX_CHANNELS_PER_KIND", "-1", "MAX_CHANNELS_PER_KIND deve ser um número"),
+            ("MAX_MUSIC_MB", "muito", "MAX_MUSIC_MB deve ser um número"),
             ("NEXUS_URL", "wss://nexus.exemplo/rtc", "juntos"),
             ("NEXUS_SEGREDO", "segredo-do-nexus-com-mais-de-32-bytes", "juntos"),
         ];
@@ -259,12 +263,18 @@ mod tests {
     }
 
     #[test]
-    fn caps_are_two_by_default_and_each_has_its_variable() {
+    fn caps_have_defaults_and_each_has_its_variable() {
         let mut v = base();
-        assert_eq!(load(&v).unwrap().caps, Caps { guilds_per_owner: 2, channels_per_kind: 2 });
+        assert_eq!(load(&v).unwrap().caps, Caps::default());
+        assert_eq!(
+            Caps::default(),
+            Caps { guilds_per_owner: 2, channels_per_kind: 2, music_mb: 5000 }
+        );
         v.insert("MAX_GUILDS_PER_OWNER", "5".into());
         v.insert("MAX_CHANNELS_PER_KIND", "7".into());
-        assert_eq!(load(&v).unwrap().caps, Caps { guilds_per_owner: 5, channels_per_kind: 7 });
+        v.insert("MAX_MUSIC_MB", "90".into());
+        let caps = Caps { guilds_per_owner: 5, channels_per_kind: 7, music_mb: 90 };
+        assert_eq!(load(&v).unwrap().caps, caps);
     }
 
     #[test]

@@ -102,7 +102,7 @@ async fn logged_in_routes_are_limited_per_user(db: PgPool) {
 async fn creating_guilds_channels_and_invites_is_limited_per_user(db: PgPool) {
     // Sem os tetos de quantidade no caminho, só o de velocidade.
     let mut state = state(db);
-    state.caps = Caps { guilds_per_owner: 100, channels_per_kind: 100 };
+    state.caps = Caps { guilds_per_owner: 100, channels_per_kind: 100, ..Caps::default() };
     let app = router(state);
     let ana = token(&app, "ana").await;
     let bia = token(&app, "bia").await;
@@ -308,7 +308,7 @@ async fn each_owner_has_a_cap_of_guilds_and_channels(db: PgPool) {
 
     // Teto baixado: quem já passou dele fica com o que tem, e só não cria mais.
     let mut state = state(db);
-    state.caps = Caps { guilds_per_owner: 1, channels_per_kind: 1 };
+    state.caps = Caps { guilds_per_owner: 1, channels_per_kind: 1, ..Caps::default() };
     let lower = router(state);
     let r = call(&lower, "POST", "/guilds", Some(guild), Some(&ana), None).await;
     assert_eq!(r.status, StatusCode::CONFLICT);

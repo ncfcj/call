@@ -93,6 +93,10 @@ pub struct Limits {
     pub guild_sound: RateLimit<UserId>,
     /// Tocar um som do quadro: um a cada [`PLAY_EVERY_SECS`].
     pub sound_play: RateLimit<UserId>,
+    /// Enviar uma música: a biblioteca inteira de uma vez, e depois uma por minuto.
+    pub music_track: RateLimit<UserId>,
+    /// Mandar no player de música.
+    pub music_command: RateLimit<UserId>,
     /// Flashbangs em cada pessoa (a chave é quem recebe): uma a cada 20 s.
     pub flashbang: RateLimit<UserId>,
 }
@@ -119,6 +123,8 @@ impl Default for Limits {
             user_sound: RateLimit::new(10, secs(360)),
             guild_sound: RateLimit::new(10, secs(360)),
             sound_play: RateLimit::new(1, secs(PLAY_EVERY_SECS)),
+            music_track: RateLimit::new(100, secs(60)),
+            music_command: RateLimit::new(20, Duration::from_millis(500)),
             flashbang: RateLimit::new(1, secs(20)),
         }
     }

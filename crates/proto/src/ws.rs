@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 
 use crate::{
     CallEndReason, ChannelId, ErrorCode, FlashId, Guild, GuildId, Member, Message, MessageId,
-    Relationship, Role, SoundId, User, UserId, VoiceState,
+    MusicPlayer, Relationship, Role, SoundId, User, UserId, VoiceState,
 };
 
 /// Resposta de `POST /ws/ticket`.
@@ -36,6 +36,13 @@ pub enum PresenceStatus {
     Offline,
 }
 
+/// O player de música de um canal de voz; `None` quando não há mais nenhum.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomMusic {
+    pub channel_id: ChannelId,
+    pub player: Option<MusicPlayer>,
+}
+
 /// Eventos enviados pelo servidor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", content = "d", rename_all = "SCREAMING_SNAKE_CASE")]
@@ -56,12 +63,14 @@ pub enum ServerEvent {
     HeartbeatAck,
     /// Resposta a `SUBSCRIBE`: a partir daqui chegam os eventos do servidor. `online` lista
     /// quem tem uma conexão inscrita nele agora, incluindo você; `voice`, quem está em cada
-    /// canal de voz.
+    /// canal de voz; `music`, os players de música que já existem nele.
     Subscribed {
         guild_id: GuildId,
         online: Vec<UserId>,
         #[serde(default)]
         voice: Vec<VoiceState>,
+        #[serde(default)]
+        music: Vec<RoomMusic>,
     },
     /// Alguém entrou, saiu ou trocou de canal de voz, ou mudou o mute, o deaf ou a ausência.
     VoiceStateUpdate(VoiceState),
@@ -166,6 +175,16 @@ pub enum ServerEvent {
     GuildSoundsUpdate {
         guild_id: GuildId,
     },
+    /// O player de música de uma sala mudou, ou acabou (`player: None`). Clients antigos ignoram.
+    MusicUpdate {
+        guild_id: GuildId,
+        #[serde(flatten)]
+        room: RoomMusic,
+    },
+    /// A biblioteca de músicas do servidor mudou: peça a lista de novo. Clients antigos ignoram.
+    GuildMusicUpdate {
+        guild_id: GuildId,
+    },
     /// Um evento do client foi recusado. A conexão continua aberta.
     Error {
         code: ErrorCode,
@@ -264,11 +283,11 @@ mod tests {
             serde_json::from_str::<ClientEvent>(json).unwrap(),
             ClientEvent::VoiceStateUpdate { camera: true, away_ms: None, .. }
         ));
-        // Um SUBSCRIBED de um servidor antigo, sem `voice`, ainda é lido.
+        // Um SUBSCRIBED de um servidor antigo, sem `voice` nem `music`, ainda é lido.
         let json = r#"{"t":"SUBSCRIBED","d":{"guild_id":"00000000-0000-0000-0000-000000000000","online":[]}}"#;
         assert!(matches!(
             serde_json::from_str::<ServerEvent>(json).unwrap(),
-            ServerEvent::Subscribed { voice, .. } if voice.is_empty()
+            ServerEvent::Subscribed { voice, music, .. } if voice.is_empty() && music.is_empty()
         ));
     }
 

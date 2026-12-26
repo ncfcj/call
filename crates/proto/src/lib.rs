@@ -12,6 +12,7 @@ pub mod guild;
 pub mod health;
 pub mod ids;
 pub mod message;
+pub mod music;
 pub mod sound;
 pub mod soundboard;
 pub mod voice;
@@ -28,11 +29,12 @@ pub use guild::{
     UpdateChannelRequest, UpdateGuildRequest, UpdateModerationRequest,
 };
 pub use health::{HealthResponse, HealthStatus};
-pub use ids::{ChannelId, FlashId, GuildId, MessageId, SoundId, UserId};
+pub use ids::{ChannelId, FlashId, GuildId, MessageId, SoundId, TrackId, UserId};
 pub use message::{
     CreateMessageRequest, MarkReadRequest, Message, MessageKind, MessagesQuery, ReadState,
 };
+pub use music::{MusicCommand, MusicPlayer, MusicTrack, QueueItem};
 pub use sound::{MySound, MySounds, SoundKind, UserSounds};
 pub use soundboard::{GuildSound, RenameSoundRequest};
 pub use voice::{VoiceState, VoiceTokenResponse};
-pub use ws::{ClientEvent, PresenceStatus, ServerEvent, WsQuery, WsTicketResponse};
+pub use ws::{ClientEvent, PresenceStatus, RoomMusic, ServerEvent, WsQuery, WsTicketResponse};
