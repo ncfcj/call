@@ -14,14 +14,22 @@ use std::time::Instant;
 
 use crate::i420::I420;
 
-/// Uma tela ou uma janela que dá para capturar: o id e o título.
+/// Uma janela que dá para capturar: o id e o título.
 pub type Target = (u64, String);
 
+/// Uma tela que dá para capturar.
+pub struct Monitor {
+    pub id: u64,
+    /// `None`: o Windows não respondeu.
+    pub size: Option<(u32, u32)>,
+    pub primary: bool,
+}
+
 #[cfg(windows)]
-pub use wgc::{Capturer, hurry, list};
+pub use wgc::{Capturer, hurry, minimized, monitors, windows};
 
 #[cfg(not(windows))]
-pub use other::{Capturer, hurry, list};
+pub use other::{Capturer, hurry, minimized, monitors, windows};
 
 /// O que o [`Capturer::grab`] fez.
 #[cfg_attr(not(windows), allow(dead_code, reason = "fora do Windows nada é capturado"))]
@@ -41,14 +49,22 @@ mod other {
 
     use nexus_video::Textura;
 
-    use super::{Grab, I420, Target};
+    use super::{Grab, I420, Monitor, Target};
 
     /// Só o Windows precisa de cuidado.
     pub fn hurry() {}
 
     /// Fora do Windows não há o que capturar.
-    pub fn list(_window: bool) -> Vec<Target> {
+    pub fn monitors() -> Vec<Monitor> {
         Vec::new()
+    }
+
+    pub fn windows() -> Vec<Target> {
+        Vec::new()
+    }
+
+    pub fn minimized(_id: u64) -> bool {
+        false
     }
 
     pub struct Capturer;
@@ -129,7 +145,7 @@ mod wgc {
                     },
                     DXGI_ERROR_WAS_STILL_DRAWING, IDXGIDevice,
                 },
-                Gdi::{EnumDisplayMonitors, HDC, HMONITOR},
+                Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
             },
             System::{
                 Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
@@ -150,33 +166,44 @@ mod wgc {
             },
             UI::WindowsAndMessaging::{
                 EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetWindowLongW,
-                GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
-                WS_EX_TOOLWINDOW,
+                GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+                IsWindowVisible, MONITORINFOF_PRIMARY, WS_EX_TOOLWINDOW,
             },
         },
     };
     use windows_core::{BOOL, IInspectable, Interface};
 
-    use super::{Grab, I420, Target};
+    use super::{Grab, I420, Monitor, Target};
 
-    /// As telas (na ordem do Windows) ou as janelas abertas com título, sem as do próprio app.
-    pub fn list(window: bool) -> Vec<Target> {
-        if window { windows() } else { monitors() }
-    }
-
-    fn monitors() -> Vec<Target> {
+    /// As telas, na ordem do Windows.
+    pub fn monitors() -> Vec<Monitor> {
         unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, out: LPARAM) -> BOOL {
-            let out = unsafe { &mut *(out.0 as *mut Vec<Target>) };
-            out.push((m.0 as u64, String::new()));
+            let out = unsafe { &mut *(out.0 as *mut Vec<Monitor>) };
+            let mut info =
+                MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..MONITORINFO::default() };
+            let known = unsafe { GetMonitorInfoW(m, &raw mut info) }.as_bool();
+            let area = info.rcMonitor;
+            out.push(Monitor {
+                id: m.0 as u64,
+                size: known
+                    .then_some(((area.right - area.left) as u32, (area.bottom - area.top) as u32)),
+                primary: known && info.dwFlags & MONITORINFOF_PRIMARY != 0,
+            });
             TRUE
         }
-        let mut out: Vec<Target> = Vec::new();
+        let mut out: Vec<Monitor> = Vec::new();
         let ptr = LPARAM(std::ptr::from_mut(&mut out) as isize);
         let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), ptr) };
         out
     }
 
-    fn windows() -> Vec<Target> {
+    /// A janela `id` está minimizada: não manda quadros.
+    pub fn minimized(id: u64) -> bool {
+        unsafe { IsIconic(HWND(id as *mut _)) }.as_bool()
+    }
+
+    /// As janelas abertas com título, sem as do próprio app.
+    pub fn windows() -> Vec<Target> {
         unsafe extern "system" fn each(hwnd: HWND, out: LPARAM) -> BOOL {
             let out = unsafe { &mut *(out.0 as *mut Vec<Target>) };
             if let Some(title) = unsafe { capturable(hwnd) } {

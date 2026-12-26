@@ -8,7 +8,7 @@ o repositório vale. Repositório público: nada de captura com dados de pessoas
 | Assunto | Lugar |
 |---|---|
 | Cores do desktop e teste de contraste | `desktop/src/theme.rs` |
-| Telas do desktop | `desktop/src/chat/`: `list.rs` (lista), `bar.rs` (barra de cima), `room.rs` (sala e tela assistida), `messages.rs` (conversa e membros), `people.rs` (amigos). Configurações e diálogos em `chat.rs`; entrada em `main.rs` |
+| Telas do desktop | `desktop/src/chat/`: `list.rs` (lista), `bar.rs` (barra de cima), `room.rs` (sala e tela assistida), `messages.rs` (conversa e membros), `people.rs` (amigos), `share.rs` (escolher o que transmitir). Configurações e diálogos em `chat.rs`; entrada em `main.rs` |
 | Peças do desktop | `desktop/src/chat/pieces.rs`: `icon_button`, `action`, `avatar`, `page_header`, `switch_row`, `tip`, `scroll`, `menu_entry`, `dialog_card` |
 | Ícones do desktop | `desktop/assets/*.svg`, do Lucide com traço 1,75 |
 | Cores e tema do Android | `android/app/src/main/java/br/com/callserver/app/Theme.kt` |

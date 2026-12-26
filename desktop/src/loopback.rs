@@ -60,6 +60,20 @@ fn process_of(_id: u64) -> Option<u32> {
     None
 }
 
+/// Este Windows sabe capturar o som de um processo: o 10 versão 2004 (build 19041) ou mais novo.
+#[cfg(windows)]
+pub fn supported() -> bool {
+    use windows::Foundation::Metadata::ApiInformation;
+    // A versão 10 deste contrato é a do build 19041.
+    let contract = windows::core::h!("Windows.Foundation.UniversalApiContract");
+    ApiInformation::IsApiContractPresentByMajor(contract, 10).unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+pub fn supported() -> bool {
+    false
+}
+
 /// Captura `sound` e entrega cada pedaço (amostras intercaladas) a `push`, até `stop`
 /// virar `true`. Erra se o Windows não abrir a captura.
 #[cfg(windows)]

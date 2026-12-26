@@ -55,8 +55,8 @@ Write-Host "1. Entre com $ana na primeira janela e com $bia na segunda (senha: s
 Write-Host "   Nas duas, abra o servidor 'Tela $sufixo'. Na $ana, clique no canal de voz 'Geral'. A $bia fica fora da voz."
 Read-Host "Enter quando estiver assim" | Out-Null
 Write-Host "   Na $ana, clique no monitor verde."
-Confirm-Step "embaixo do diálogo há 'Qualidade' com '4K 60fps' escolhido, e a lista vai até '480p 30fps'"
-Write-Host "   Deixe em 4K 60fps e clique na Tela 1."
+Confirm-Step "a janela 'Transmitir' abre com a tela principal escolhida, a imagem dela ao vivo, 'Máxima' e '60' marcados e o som já marcado"
+Write-Host "   Escolha a Tela 1 e clique em 'Transmitir com som'."
 
 Write-Host ""
 Write-Host "2. Assistir pelo menu, de fora da voz (o que falhou na rodada anterior)." -ForegroundColor Cyan
@@ -70,8 +70,8 @@ Confirm-Step "abre um menu com 'Sua transmissão', a qualidade de agora (4K 60fp
 Write-Host "   Clique em 'Qualidade da transmissão' e escolha '720p 30fps'."
 Confirm-Step "na $bia, a tela continua sozinha (pode piscar uma vez) e fica visivelmente menos nítida"
 Write-Host "   Abra um vídeo com som no navegador. Na $ana, monitor vermelho, 'Mudar o que transmite'."
-Confirm-Step "o diálogo abre com a qualidade em '720p 30fps'"
-Write-Host "   Aba 'Janelas', marque 'Compartilhar também o som da janela' e escolha o navegador."
+Confirm-Step "a janela abre com a Tela 1 escolhida, '720p' e '30' marcados, e o botão diz 'Trocar para esta'"
+Write-Host "   Escolha o navegador na lista de janelas, confira que 'Com o som da janela' está marcado e clique em 'Trocar para esta'."
 Confirm-Step "na $bia, a tela virou o navegador sozinha, com o som do vídeo, sem parar de assistir"
 
 Write-Host ""
@@ -85,11 +85,23 @@ Write-Host "   Volte a transmissão para 100% e feche o menu."
 Write-Host ""
 Write-Host "4b. A tela inteira com som." -ForegroundColor Cyan
 Write-Host "   As duas janelas são programas diferentes para o Windows: aqui, o que a $bia toca entra no som da tela."
-Write-Host "   Deixe as duas mudas. Na $ana, monitor vermelho, 'Mudar o que transmite', aba 'Telas'."
-Confirm-Step "a caixa agora diz 'Compartilhar também o som do computador'"
-Write-Host "   Marque a caixa, escolha a Tela 1 e toque um vídeo no navegador."
+Write-Host "   Deixe as duas mudas. Na $ana, monitor vermelho, 'Mudar o que transmite', e escolha a Tela 1."
+Confirm-Step "a caixa agora diz 'Com o som do computador'"
+Write-Host "   Deixe a caixa marcada, clique em 'Trocar para esta' e toque um vídeo no navegador."
 Confirm-Step "na $bia, chegam a tela inteira e o som do vídeo"
 Write-Host "   Fora deste teste, com dois PCs e fone: quem assiste fala e confere que não ouve a própria voz de volta."
+
+Write-Host ""
+Write-Host "4c. A janela de escolher." -ForegroundColor Cyan
+Write-Host "   Abra o Bloco de Notas e a Calculadora, e minimize a Calculadora. Na $ana, 'Mudar o que transmite'."
+Write-Host "   Escolha o Bloco de Notas e digite nele com a janela do Call à vista."
+Confirm-Step "a imagem grande acompanha o que você digita, e a $bia continua vendo a tela de antes"
+Write-Host "   Escolha a Calculadora, espere o aviso e abra a Calculadora."
+Confirm-Step "aparece 'Esta janela está minimizada', e a imagem surge sozinha quando ela abre"
+Write-Host "   Com a Calculadora escolhida, feche a Calculadora."
+Confirm-Step "aparece 'Não deu para abrir a imagem', e o botão fica apagado"
+Write-Host "   Use as setas para cima e para baixo, depois Esc."
+Confirm-Step "a escolha anda pela lista, e o Esc fecha sem mudar o que está no ar"
 
 Write-Host ""
 Write-Host "5. A tela cheia." -ForegroundColor Cyan
