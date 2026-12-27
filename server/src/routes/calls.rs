@@ -6,7 +6,7 @@ use axum::{
 };
 use proto::{ChannelId, ServerEvent, UserId};
 
-use super::friends::are_friends;
+use super::{friends::are_friends, voice::remove_from_room};
 use crate::{
     access::{MessagePlace, message_place},
     auth::AuthUser,
@@ -89,6 +89,14 @@ pub async fn end(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Avisa os dois que a chamada foi atendida e tira cada um da outra sala em que estiver: uma voz
+/// por vez. O app já sai da dele, mas só onde a pessoa ligou ou atendeu; em outra janela ou outro
+/// aparelho, ela ficaria nas duas.
 fn accepted(state: &AppState, channel: ChannelId, a: UserId, b: UserId) {
+    for user in [a, b] {
+        for other in state.rooms_presence.channels_of(user).into_iter().filter(|c| *c != channel) {
+            remove_from_room(state, other, user);
+        }
+    }
     state.hub.send_to(&[a, b], &ServerEvent::CallAccepted { channel_id: channel });
 }
