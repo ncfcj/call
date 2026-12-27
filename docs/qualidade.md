@@ -58,6 +58,7 @@ Os arquivos que ficam de fora estão em `.cargo/mutants.toml`, cada um com o mot
 | RUSTSEC-2023-0071 (`rsa`) | Vem do `jsonwebtoken`, mas o projeto só usa HMAC (HS256); o código RSA nunca roda |
 | RUSTSEC-2026-0387 (`crypto-bigint`) | Idem, para ECDSA (p256/p384) |
 | RUSTSEC-2026-0543 (`chrono` sem manutenção) | Vem também do `sqlx`; migrar só o nosso código não o remove |
+| RUSTSEC-2026-0724 (`zbus`) | Só entra no desktop compilado para Linux, que não é publicado; sem correção no zbus 5, que o iced e o keyring pedem |
 
 O **Dependabot** (`.github/dependabot.yml`) abre PRs semanais com as atualizações do Cargo e
 das Actions, e eles passam pelos mesmos portões.
