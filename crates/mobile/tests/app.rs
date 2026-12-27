@@ -6,7 +6,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
     time::{Duration, Instant},
 };
@@ -104,10 +104,13 @@ static PASSWORD: LazyLock<String> = LazyLock::new(|| uuid::Uuid::now_v7().to_str
 struct Phone {
     session: Mutex<Option<String>>,
     notices: Mutex<Vec<String>>,
+    changes: AtomicUsize,
 }
 
 impl Watcher for Phone {
-    fn changed(&self) {}
+    fn changed(&self) {
+        self.changes.fetch_add(1, SeqCst);
+    }
     fn call_changed(&self) {}
     fn notice(&self, text: String) {
         self.notices.lock().unwrap().push(text);
@@ -627,8 +630,10 @@ async fn an_account_without_email_asks_for_one_before_opening(db: PgPool) {
     ana.until("pedir o e-mail", |a| a.stage() == Stage::Email).await;
     let sent = ana.app.change_email("ana@exemplo.com".into(), String::new()).await.unwrap();
     let code = inbox.code("ana@exemplo.com").await;
+    let before = ana.phone.changes.load(SeqCst);
     ana.app.verify_email(sent.challenge, code).await.unwrap();
     assert_eq!(ana.app.stage(), Stage::Home);
+    assert!(ana.phone.changes.load(SeqCst) > before, "a tela fica sabendo");
 }
 
 #[sqlx::test(migrator = "MIGRATIONS")]

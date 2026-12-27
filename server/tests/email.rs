@@ -172,11 +172,17 @@ async fn of_two_pending_signups_the_first_to_confirm_wins(db: PgPool) {
     };
     let first = pending("ana", "ana@exemplo.com").await;
     let same_name = pending("ana", "bia@exemplo.com").await;
+    let mut form = signup_body("bia", "lia@exemplo.com");
+    form["login"] = json!("login_ana");
+    let same_login = post(&app, "/auth/register", form).await.body["challenge"].clone();
+    let same_login = (same_login, inbox.code("lia@exemplo.com").await);
     let same_email = pending("caio", "Ana@exemplo.com").await;
 
     assert_eq!(verify(&app, &first.0, &first.1).await.status, StatusCode::OK);
     let r = verify(&app, &same_name.0, &same_name.1).await;
     assert_eq!((r.status, &r.body["code"]), (StatusCode::CONFLICT, &json!("username_taken")));
+    let r = verify(&app, &same_login.0, &same_login.1).await;
+    assert_eq!((r.status, &r.body["code"]), (StatusCode::CONFLICT, &json!("conflict")));
     assert_invalid_code(&verify(&app, &same_email.0, &same_email.1).await);
     assert_eq!(users(&db).await, 1);
 }
@@ -438,6 +444,8 @@ async fn the_longest_email_enters(db: PgPool) {
     let r = post(&app, "/auth/register", signup_body("ana", &email)).await;
     verify(&app, &r.body["challenge"], &inbox.code(&email).await).await;
     assert_eq!(enter(&app, &email, PASSWORD).await.status, StatusCode::ACCEPTED);
+    let forgot = post(&app, "/auth/password/forgot", json!({"login": email})).await;
+    assert_eq!(forgot.status, StatusCode::ACCEPTED);
 }
 
 /// O app com o e-mail ligado, uma conta e duas sessões dela.
