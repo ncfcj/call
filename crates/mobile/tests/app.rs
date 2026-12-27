@@ -630,7 +630,12 @@ async fn an_account_without_email_asks_for_one_before_opening(db: PgPool) {
     ana.until("pedir o e-mail", |a| a.stage() == Stage::Email).await;
     let sent = ana.app.change_email("ana@exemplo.com".into(), String::new()).await.unwrap();
     let code = inbox.code("ana@exemplo.com").await;
-    let before = ana.phone.changes.load(SeqCst);
+    // Os avisos da conexão, que se abre junto, não contam.
+    let mut before = usize::MAX;
+    while before != ana.phone.changes.load(SeqCst) {
+        before = ana.phone.changes.load(SeqCst);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
     ana.app.verify_email(sent.challenge, code).await.unwrap();
     assert_eq!(ana.app.stage(), Stage::Home);
     assert!(ana.phone.changes.load(SeqCst) > before, "a tela fica sabendo");
