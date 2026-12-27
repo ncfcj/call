@@ -11,11 +11,7 @@ atualizar.
 - Dá para entrar com o e-mail ou com o login, e trocar a senha esquecida com um código.
 - Em Você > Conta: troque a senha e o e-mail, e veja em quais aparelhos a conta está aberta, para sair de qualquer um deles.
 - O Call não tira mais você da conta sozinho: só depois de um ano sem abrir o app.
-
-## 0.3.1
-
-- O viva-voz volta a funcionar da segunda chamada em diante: antes, só a primeira depois de abrir o app deixava trocar entre alto-falante, ouvido e fone.
-- Desligar pelo aviso da chamada, fora do app, encerra a chamada e tira o aviso. Antes ele ficava na tela e o botão não respondia mais.
+- Nas chamadas, trocar entre alto-falante, ouvido e fone e desligar pelo aviso, fora do app, voltam a funcionar sempre. Antes, só na primeira chamada depois de abrir o app.
 
 ## 0.3.0
 
