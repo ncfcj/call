@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -10,13 +10,17 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use call_server::{
-    auth::code::{self, Purpose},
+    auth::{
+        code::{self, Purpose},
+        refresh::{self, Ending},
+    },
     error::AppError,
     mail::Mail,
     retention::purge_codes,
     state::AppState,
 };
 use common::{Inbox, Reply, call, register, router, state, state_with_mail};
+use proto::UserId;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -556,6 +560,31 @@ async fn changing_the_password_ends_the_other_sessions(db: PgPool) {
     assert!(is_alive(&app, &here).await);
     assert!(!is_alive(&app, &there).await);
     assert_eq!(enter(&app, "login_ana", "senha-nova-1").await.status, StatusCode::ACCEPTED);
+}
+
+/// Sem a espera, o token que a renovação está criando escaparia do encerramento.
+#[sqlx::test(migrations = "../migrations")]
+async fn ending_a_session_waits_for_a_renewal_in_progress(db: PgPool) {
+    let app = router(state(db.clone()));
+    register(&app, "ana").await;
+    let (user, session): (uuid::Uuid, uuid::Uuid) =
+        sqlx::query_as("SELECT user_id, family_id FROM refresh_tokens")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let mut renewal = db.begin().await.unwrap();
+    // A mesma tranca do `refresh::rotate`.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(session)
+        .execute(&mut *renewal)
+        .await
+        .unwrap();
+    let mut tx = db.begin().await.unwrap();
+    let mut ending = Box::pin(refresh::end(&mut tx, UserId(user), Ending::All));
+    let waited = tokio::time::timeout(Duration::from_millis(300), &mut ending).await;
+    assert!(waited.is_err(), "encerrou no meio da renovação");
+    renewal.commit().await.unwrap();
+    assert_eq!(ending.await.unwrap(), [session]);
 }
 
 #[sqlx::test(migrations = "../migrations")]
