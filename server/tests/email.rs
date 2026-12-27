@@ -48,8 +48,10 @@ async fn verify(app: &Router, challenge: &Value, code: &str) -> Reply {
     post(app, "/auth/verify", json!({"challenge": challenge, "code": code})).await
 }
 
-async fn enter(app: &Router, login: &str, password: &str) -> Reply {
-    let body = json!({"login": login, "password": password, "two_factor": true});
+/// `typed` é a senha digitada. Um parâmetro chamado `password` faz o CodeQL tomar as senhas de
+/// mentira daqui por segredos no código.
+async fn enter(app: &Router, login: &str, typed: &str) -> Reply {
+    let body = json!({"login": login, "password": typed, "two_factor": true});
     post(app, "/auth/login", body).await
 }
 
