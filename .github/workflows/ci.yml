@@ -129,6 +129,11 @@ jobs:
   mutation:
     runs-on: ${{ vars.RUNNER_CASA == 'sim' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","casa"]') || 'ubuntu-latest' }}
     timeout-minutes: 90
+    # Num PR, quatro máquinas dividem os mutantes: um PR grande não cabe no tempo de uma só.
+    strategy:
+      fail-fast: false
+      matrix:
+        parte: ${{ fromJSON(github.event_name == 'pull_request' && '[0, 1, 2, 3]' || '[0]') }}
     services:
       postgres:
         # Espelho do Google da imagem oficial: o Docker Hub (429) e o da AWS ("Data limit exceeded")
@@ -167,7 +172,8 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git diff origin/${{ github.base_ref }}...HEAD > pr.diff
-          cargo mutants --workspace --in-diff pr.diff --no-shuffle -j 2 --timeout 300
+          cargo mutants --workspace --in-diff pr.diff --no-shuffle -j 2 --timeout 300 \
+            --shard ${{ matrix.parte }}/4 --sharding round-robin
       - name: Sobreviventes
         if: failure()
         run: |
@@ -181,7 +187,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: mutants
+          name: mutants-${{ matrix.parte }}
           path: mutants.out
           if-no-files-found: ignore
 

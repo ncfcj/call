@@ -1,11 +1,17 @@
-use std::{net::SocketAddr, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use sentry::integrations::tracing::{ErrorLayer, LogLayer, SpanLayer};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::{EnvFilter, filter::LevelFilter, prelude::*};
 
-use call_server::{config::Config, migrations, music, retention, routes, state::AppState, trace};
+use call_server::{
+    config::{Config, MailConfig},
+    mail::{LogMailer, Resend},
+    migrations, music, retention, routes,
+    state::AppState,
+    trace,
+};
 
 fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
@@ -59,6 +65,16 @@ async fn serve() -> anyhow::Result<()> {
     );
     state.client_ip_header = config.client_ip_header.clone();
     state.caps = config.caps;
+    state.mailer = match config.mail {
+        Some(MailConfig::Resend { key, from }) => Some(Arc::new(Resend::new(key, from))),
+        Some(MailConfig::Log) => Some(Arc::new(LogMailer)),
+        None => {
+            tracing::warn!(
+                "sem RESEND_API_KEY: as contas ficam sem e-mail e sem código na entrada"
+            );
+            None
+        }
+    };
     state.admin_logins = routes::known_admins(&state.db, &config.admin_logins).await?;
     if state.nexus.is_none() {
         tracing::warn!("sem NEXUS_URL e NEXUS_SEGREDO: o servidor sobe sem chamada de voz");

@@ -1,10 +1,12 @@
 //! O app inteiro, sem a tela, contra o servidor do Call de verdade numa porta livre.
 
 use std::{
+    collections::HashMap,
     net::SocketAddr,
+    pin::Pin,
     sync::{
         Arc, LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
     },
     time::{Duration, Instant},
 };
@@ -20,7 +22,11 @@ use call_mobile::{
     app::{AppError, CallApp, Watcher},
     view::{Connection, Delivery, Stage},
 };
-use call_server::{routes, state::AppState};
+use call_server::{
+    mail::{Mail, Mailer},
+    routes,
+    state::AppState,
+};
 use proto::{ChannelKind, CreateChannelRequest, CreateInviteRequest, InviteDuration, LoginRequest};
 use sqlx::PgPool;
 use tempfile::TempDir;
@@ -80,7 +86,11 @@ impl Server {
     /// A conta de `name`, por fora do app (como o PC dela).
     async fn desktop(&self, name: &str) -> ApiClient {
         let api = ApiClient::new(self.url());
-        let login = LoginRequest { login: format!("login_{name}"), password: PASSWORD.clone() };
+        let login = LoginRequest {
+            login: format!("login_{name}"),
+            password: PASSWORD.clone(),
+            two_factor: false,
+        };
         api.login(&login).await.unwrap();
         api
     }
@@ -94,10 +104,13 @@ static PASSWORD: LazyLock<String> = LazyLock::new(|| uuid::Uuid::now_v7().to_str
 struct Phone {
     session: Mutex<Option<String>>,
     notices: Mutex<Vec<String>>,
+    changes: AtomicUsize,
 }
 
 impl Watcher for Phone {
-    fn changed(&self) {}
+    fn changed(&self) {
+        self.changes.fetch_add(1, SeqCst);
+    }
     fn call_changed(&self) {}
     fn notice(&self, text: String) {
         self.notices.lock().unwrap().push(text);
@@ -121,7 +134,7 @@ impl Device {
     fn open(server: &Server, dir: TempDir, phone: Arc<Phone>) -> Self {
         let session = phone.session.lock().unwrap().clone();
         let path = dir.path().to_str().unwrap().to_owned();
-        let app = CallApp::new(server.url(), path, session, phone.clone());
+        let app = CallApp::new(server.url(), path, "Celular".into(), session, phone.clone());
         Self { app, phone, dir }
     }
 
@@ -135,7 +148,12 @@ impl Device {
         let device = Self::new(server);
         let login = format!("login_{name}");
         let shown = name.to_uppercase();
-        device.app.register(login, name.into(), shown, PASSWORD.clone()).await.unwrap();
+        let entered = device
+            .app
+            .register(login, name.into(), shown, String::new(), PASSWORD.clone())
+            .await
+            .unwrap();
+        assert_eq!(entered, None, "sem envio de e-mail, a conta abre na hora");
         device.online().await;
         device
     }
@@ -516,4 +534,156 @@ async fn coming_to_the_front_tries_again_at_once(db: PgPool) {
     ana.app.front();
     ana.online().await;
     assert!(start.elapsed() < Duration::from_millis(1500), "não esperou: {:?}", start.elapsed());
+}
+
+/// O envio de e-mail de mentira: o último código de cada endereço.
+#[derive(Default)]
+struct Inbox(Mutex<HashMap<String, String>>);
+
+impl Mailer for Inbox {
+    fn send(
+        &self,
+        _id: uuid::Uuid,
+        to: &str,
+        mail: &Mail,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> {
+        if let Mail::SignupCode(code)
+        | Mail::LoginCode(code)
+        | Mail::EmailCode(code)
+        | Mail::ResetCode(code) = mail
+        {
+            self.0.lock().unwrap().insert(to.to_owned(), code.clone());
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Inbox {
+    /// Tira o código de `to`. O envio é em segundo plano, então espera por ele.
+    async fn code(&self, to: &str) -> String {
+        let start = Instant::now();
+        loop {
+            if let Some(code) = self.0.lock().unwrap().remove(to) {
+                return code;
+            }
+            assert!(start.elapsed() < Duration::from_secs(8), "nenhum código para {to}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+async fn server_with_mail(db: PgPool) -> (Server, Arc<Inbox>) {
+    let inbox = Arc::<Inbox>::default();
+    let mailer = inbox.clone();
+    let any = "127.0.0.1:0".parse().unwrap();
+    (Server::with(db, any, |state| state.mailer = Some(mailer)).await, inbox)
+}
+
+#[sqlx::test(migrator = "MIGRATIONS")]
+async fn the_code_from_the_email_creates_and_opens_the_account(db: PgPool) {
+    let (server, inbox) = server_with_mail(db).await;
+    let email = "ana@exemplo.com";
+    let ana = Device::new(&server);
+    let sent = ana
+        .app
+        .register("login_ana".into(), "ana".into(), "Ana".into(), email.into(), PASSWORD.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sent.email.as_deref(), Some("an***@ex***.com"));
+    assert_eq!((sent.digits, sent.resend_secs), (6, 60));
+    assert_eq!(ana.app.stage(), Stage::Entrance);
+    let code = inbox.code(email).await;
+    ana.app.verify(sent.challenge, code).await.unwrap();
+    assert_eq!(ana.app.stage(), Stage::Home);
+    ana.online().await;
+
+    // Entrar de novo também pede um código.
+    ana.app.logout().await;
+    let sent = ana.app.login(email.into(), PASSWORD.clone()).await.unwrap().unwrap();
+    let code = inbox.code(email).await;
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    ana.app.verify(sent.challenge.clone(), wrong.into()).await.unwrap_err();
+    let soon = ana.app.resend_code(sent.challenge.clone()).await.unwrap_err();
+    assert!(text(&soon).contains("muitas"), "{soon}");
+    assert_eq!(ana.app.stage(), Stage::Entrance);
+    ana.app.verify(sent.challenge, code).await.unwrap();
+    assert_eq!(ana.app.stage(), Stage::Home);
+
+    let page = ana.app.account().await.unwrap();
+    assert_eq!(page.email.as_deref(), Some("an***@ex***.com"));
+    assert_eq!(page.sessions.len(), 1);
+    assert_eq!(page.sessions[0].device, "Celular");
+    assert_eq!(page.sessions[0].used, "Usado agora");
+    assert!(page.sessions[0].current);
+}
+
+#[sqlx::test(migrator = "MIGRATIONS")]
+async fn an_account_without_email_asks_for_one_before_opening(db: PgPool) {
+    let old = Server::start(db.clone()).await;
+    let ana = Device::registered(&old, "ana").await;
+    ana.app.back();
+    let (server, inbox) = server_with_mail(db).await;
+
+    // A sessão continua valendo, e a tela que aparece é a do e-mail.
+    let ana = ana.reopen(&server);
+    ana.until("pedir o e-mail", |a| a.stage() == Stage::Email).await;
+    let sent = ana.app.change_email("ana@exemplo.com".into(), String::new()).await.unwrap();
+    let code = inbox.code("ana@exemplo.com").await;
+    // Os avisos da conexão, que se abre junto, não contam.
+    let mut before = usize::MAX;
+    while before != ana.phone.changes.load(SeqCst) {
+        before = ana.phone.changes.load(SeqCst);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    ana.app.verify_email(sent.challenge, code).await.unwrap();
+    assert_eq!(ana.app.stage(), Stage::Home);
+    assert!(ana.phone.changes.load(SeqCst) > before, "a tela fica sabendo");
+}
+
+#[sqlx::test(migrator = "MIGRATIONS")]
+async fn a_forgotten_password_is_changed_by_the_email(db: PgPool) {
+    let (server, inbox) = server_with_mail(db).await;
+    let email = "ana@exemplo.com";
+    let ana = Device::new(&server);
+    let form = ("login_ana".into(), "ana".into(), "Ana".into(), email.into(), PASSWORD.clone());
+    let sent = ana.app.register(form.0, form.1, form.2, form.3, form.4).await.unwrap().unwrap();
+    ana.app.verify(sent.challenge, inbox.code(email).await).await.unwrap();
+
+    let other = Device::new(&server);
+    let sent = other.app.forgot_password("login_ana".into()).await.unwrap();
+    assert_eq!((sent.email, sent.digits), (None, 8));
+    let new = uuid::Uuid::now_v7().to_string();
+    let code = inbox.code(email).await;
+    other.app.reset_password(sent.challenge, code, new.clone()).await.unwrap();
+    assert_eq!(other.app.stage(), Stage::Home);
+    ana.until("sair da conta", |a| a.stage() == Stage::Entrance).await;
+
+    // A senha nova vale: com ela, dá para trocar por outra.
+    other.app.change_password(PASSWORD.clone(), new.clone()).await.unwrap_err();
+    other.app.change_password(new, PASSWORD.clone()).await.unwrap();
+}
+
+#[sqlx::test(migrator = "MIGRATIONS")]
+async fn another_device_is_ended_from_here(db: PgPool) {
+    let server = Server::start(db).await;
+    let ana = Device::registered(&server, "ana").await;
+    let signed = async || {
+        let device = Device::new(&server);
+        device.app.login("login_ana".into(), PASSWORD.clone()).await.unwrap();
+        device.online().await;
+        device
+    };
+    let [second, third] = [signed().await, signed().await];
+    let page = ana.app.account().await.unwrap();
+    assert_eq!(page.email, None);
+    assert_eq!(page.sessions.len(), 3);
+    assert!(page.sessions[0].current);
+    // As outras vêm da usada há menos tempo em diante.
+    ana.app.end_session(page.sessions[1].id.clone()).await.unwrap();
+    third.until("sair da conta", |a| a.stage() == Stage::Entrance).await;
+    assert_eq!(second.app.stage(), Stage::Home);
+    ana.app.end_other_sessions().await.unwrap();
+    second.until("sair da conta", |a| a.stage() == Stage::Entrance).await;
+    assert_eq!(ana.app.account().await.unwrap().sessions.len(), 1);
 }

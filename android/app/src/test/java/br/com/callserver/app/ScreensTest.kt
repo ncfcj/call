@@ -4,7 +4,9 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -75,7 +77,7 @@ class ScreensTest {
         app.refuse = "login ou senha incorretos"
         start()
         ui.onAllNodesWithText("Entrar")[1].assertIsNotEnabled()
-        field("Login").performTextInput("nilo")
+        field("Login ou e-mail").performTextInput("nilo")
         field("Senha").performTextInput("segredo123")
         ui.onAllNodesWithText("Entrar")[1].performClick()
         ui.onNodeWithText("Login ou senha incorretos").assertIsDisplayed()
@@ -124,17 +126,120 @@ class ScreensTest {
     }
 
     @Test
-    fun `cadastrar pede os quatro campos`() {
+    fun `cadastrar pede os cinco campos`() {
         app.stageNow = Stage.ENTRANCE
         start()
         tap("Criar conta")
         field("Login").performTextInput("nilo")
         field("Nome de usuário").performTextInput("nilo.x")
         field("Nome de exibição").performTextInput("Nilo")
+        field("E-mail").performTextInput("nilo@exemplo.com")
         field("Senha").performTextInput("segredo123")
         ui.onAllNodesWithText("Criar conta")[1].performClick()
         ui.waitForIdle()
-        assertEquals(listOf("cadastrar nilo nilo.x Nilo segredo123"), app.did)
+        assertEquals(listOf("cadastrar nilo nilo.x Nilo nilo@exemplo.com segredo123"), app.did)
+    }
+
+    @Test
+    fun `o codigo se manda sozinho no ultimo numero, e um errado sai do campo`() {
+        app.stageNow = Stage.ENTRANCE
+        app.codeNow = code()
+        start()
+        field("Login ou e-mail").performTextInput("nilo")
+        field("Senha").performTextInput("segredo123")
+        ui.onAllNodesWithText("Entrar")[1].performClick()
+        ui.onNodeWithText("ni***@ex***.com", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Mandar outro código em", substring = true).assertIsNotEnabled()
+        app.did.clear()
+        field("Código").performTextInput("12345")
+        assertEquals(emptyList<String>(), app.did)
+        app.refuse = "código errado"
+        field("Código").performTextInput("6")
+        ui.waitForIdle()
+        assertEquals(listOf("código d 123456"), app.did)
+        ui.onNodeWithText("Código errado").assertIsDisplayed()
+        field("Código").assertIsFocused()
+        app.refuse = null
+        field("Código").performTextInput("654321")
+        ui.waitForIdle()
+        assertEquals("código d 654321", app.did.last())
+        back()
+        ui.onNodeWithText("nilo").assertIsDisplayed()
+    }
+
+    @Test
+    fun `outro codigo so depois da espera`() {
+        app.stageNow = Stage.ENTRANCE
+        app.codeNow = code(wait = 0u)
+        start()
+        field("Login ou e-mail").performTextInput("nilo")
+        field("Senha").performTextInput("segredo123")
+        ui.onAllNodesWithText("Entrar")[1].performClick()
+        ui.waitForIdle()
+        tap("Mandar outro código")
+        ui.waitForIdle()
+        assertEquals("outro código d", app.did.last())
+    }
+
+    @Test
+    fun `a senha esquecida se troca com o codigo e a senha nova`() {
+        app.stageNow = Stage.ENTRANCE
+        start()
+        tap("Esqueci a senha")
+        field("Login ou e-mail").performTextInput("nilo")
+        tap("Mandar o código")
+        ui.onNodeWithText("Se a conta existir", substring = true).assertIsDisplayed()
+        field("Código").performTextInput("12345678")
+        field("Senha nova").performTextInput("segredo456")
+        tap("Trocar a senha e entrar")
+        ui.waitForIdle()
+        assertEquals(listOf("esqueci nilo", "senha esquecida d 12345678 segredo456"), app.did)
+    }
+
+    @Test
+    fun `sem e-mail na conta, o app pede um antes de abrir`() {
+        app.stageNow = Stage.EMAIL
+        start()
+        field("E-mail").performTextInput("nilo@exemplo.com")
+        tap("Mandar o código")
+        field("Código").performTextInput("123456")
+        ui.waitForIdle()
+        assertEquals(
+            listOf("trocar e-mail nilo@exemplo.com ", "confirmar e-mail d 123456"), app.did,
+        )
+        tap("Corrigir o e-mail")
+        tap("Sair da conta")
+        ui.waitForIdle()
+        assertEquals("sair", app.did.last())
+    }
+
+    @Test
+    fun `na conta se troca o e-mail e a senha, e se encerram os outros aparelhos`() {
+        start()
+        tap("Você")
+        tap("Conta")
+        ui.onNodeWithText("Este aparelho").assertIsDisplayed()
+        ui.onNodeWithText("Usado há 3 dias").assertIsDisplayed()
+        ui.onAllNodesWithText("Encerrar")[0].performClick()
+        tap("Encerrar todos os outros")
+        ui.waitForIdle()
+        assertEquals(listOf("encerrar s2", "encerrar os outros"), app.did.takeLast(2))
+
+        tap("Senha")
+        field("Senha atual").performTextInput("segredo123")
+        field("Senha nova").performTextInput("segredo456")
+        ui.onNode(hasText("Trocar a senha") and hasClickAction()).performClick()
+        ui.waitForIdle()
+        assertEquals("trocar senha segredo123 segredo456", app.did.last())
+
+        tap("E-mail")
+        field("E-mail").performTextInput("novo@exemplo.com")
+        field("Senha atual").performTextInput("segredo456")
+        tap("Mandar o código")
+        field("Código").performTextInput("123456")
+        ui.waitForIdle()
+        assertEquals("confirmar e-mail d 123456", app.did.last())
+        ui.onNodeWithText("Aparelhos com a conta aberta").assertIsDisplayed()
     }
 
     @Test
@@ -329,10 +434,10 @@ class ScreensTest {
     fun `sem servidor, o miolo de verdade explica o que houve`() {
         val dir = kotlin.io.path.createTempDirectory().toFile()
         val real = Store(testVault()) { session, watcher ->
-            CallApp("http://127.0.0.1:1", dir.path, session, watcher)
+            CallApp("http://127.0.0.1:1", dir.path, "Celular", session, watcher)
         }
         ui.setContent { CallUi(real, PhoneLine(ui.activity, real.app)) }
-        field("Login").performTextInput("nilo")
+        field("Login ou e-mail").performTextInput("nilo")
         field("Senha").performTextInput("segredo123")
         ui.onAllNodesWithText("Entrar")[1].performClick()
         ui.waitUntil(20_000) {

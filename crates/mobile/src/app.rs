@@ -9,10 +9,10 @@ use std::{
     time::Duration,
 };
 
-use api_client::{ApiClient, ApiError};
+use api_client::{ApiClient, ApiError, Entry};
 use chrono::Utc;
 use proto::{
-    ChannelId, ClientEvent, GuildId, LoginRequest, MessagesQuery, RegisterRequest, User, UserId,
+    ChannelId, ClientEvent, CodeSent, GuildId, MessagesQuery, UserId,
     message::{MESSAGES_PAGE_MAX, validate_message_content},
 };
 use tokio::{
@@ -67,7 +67,7 @@ pub enum AppError {
     Refused { text: String },
 }
 
-type AppResult<T> = Result<T, AppError>;
+pub(crate) type AppResult<T> = Result<T, AppError>;
 
 fn refused(text: impl Into<String>) -> AppError {
     AppError::Refused { text: text.into() }
@@ -85,8 +85,8 @@ fn explain(err: &ApiError) -> AppError {
 
 /// Uma conta aberta. Sair e entrar de novo cria outra; o que ainda estava no ar na antiga não
 /// mexe na nova.
-struct Session {
-    api: ApiClient,
+pub(crate) struct Session {
+    pub(crate) api: ApiClient,
     state: Mutex<State>,
     commands: mpsc::UnboundedSender<Command>,
     ended: AtomicBool,
@@ -98,8 +98,10 @@ struct Session {
     awake: AtomicBool,
 }
 
-struct Core {
+pub(crate) struct Core {
     url: String,
+    /// O nome deste celular na lista de aparelhos da conta.
+    device: String,
     dir: PathBuf,
     watcher: Arc<dyn Watcher>,
     session: Mutex<Option<Arc<Session>>>,
@@ -116,7 +118,7 @@ impl Core {
 
     /// Um cliente novo, que entrega cada cookie a quem o guarda.
     fn api(&self) -> ApiClient {
-        let api = ApiClient::new(self.url.clone());
+        let api = ApiClient::new(self.url.clone()).with_device(&self.device);
         let watcher = self.watcher.clone();
         api.on_session_change(move |cookie| watcher.keep_session(cookie));
         api
@@ -159,6 +161,10 @@ impl Core {
         self.watcher.changed();
         self.watcher.call_changed();
         true
+    }
+
+    pub(crate) fn changed(&self) {
+        self.watcher.changed();
     }
 
     /// Muda o estado, avisa a tela e faz o que a mudança pediu.
@@ -481,7 +487,7 @@ pub struct CallApp {
 
 impl CallApp {
     /// Faz `f` com a sessão aberta, no runtime do Rust. O Kotlin espera sem prender a tela.
-    async fn act<T, F>(
+    pub(crate) async fn act<T, F>(
         &self,
         f: impl FnOnce(Arc<Core>, Arc<Session>) -> F + Send + 'static,
     ) -> AppResult<T>
@@ -537,18 +543,39 @@ impl CallApp {
         }
     }
 
-    async fn enter<F>(&self, f: impl FnOnce(ApiClient) -> F + Send + 'static) -> AppResult<()>
+    /// Abre a conta com a resposta de `f`, ou devolve o código que falta.
+    pub(crate) async fn enter<F>(
+        &self,
+        f: impl FnOnce(ApiClient) -> F + Send + 'static,
+    ) -> AppResult<Option<CodeSent>>
     where
-        F: Future<Output = Result<User, ApiError>> + Send + 'static,
+        F: Future<Output = Result<Entry, ApiError>> + Send + 'static,
     {
         let core = self.core.clone();
         on_runtime(async move {
             let api = core.api();
-            let me = f(api.clone()).await.map_err(|err| explain(&err))?;
-            core.start(api, State { me: Some(me), ..State::default() });
-            Ok(())
+            match f(api.clone()).await.map_err(|err| explain(&err))? {
+                Entry::Open(me) => {
+                    core.start(api, State { me: Some(me), ..State::default() });
+                    Ok(None)
+                }
+                Entry::Code(sent) => Ok(Some(sent)),
+            }
         })
         .await
+    }
+
+    /// Um pedido que não depende de uma conta aberta.
+    pub(crate) async fn outside<T, F>(
+        &self,
+        f: impl FnOnce(ApiClient) -> F + Send + 'static,
+    ) -> AppResult<T>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, ApiError>> + Send + 'static,
+    {
+        let api = self.core.api();
+        on_runtime(async move { f(api).await.map_err(|err| explain(&err)) }).await
     }
 }
 
@@ -564,7 +591,7 @@ fn id<T: From<uuid::Uuid>>(text: &str) -> Option<T> {
     uuid::Uuid::parse_str(text).ok().map(T::from)
 }
 
-fn known<T: From<uuid::Uuid>>(text: &str) -> AppResult<T> {
+pub(crate) fn known<T: From<uuid::Uuid>>(text: &str) -> AppResult<T> {
     id(text).ok_or_else(|| refused("Isso não existe mais."))
 }
 
@@ -575,12 +602,13 @@ fn outgoing_id(message: &str) -> Option<u64> {
 
 #[uniffi::export]
 impl CallApp {
-    /// `dir` é uma pasta privada do app; `session`, o que o [`Watcher::keep_session`] guardou por
+    /// `dir` é uma pasta privada do app; `device`, o nome do celular; `session`, o que o [`Watcher::keep_session`] guardou por
     /// último. Com uma sessão, o app já abre com o que estava no celular e conecta sozinho.
     #[uniffi::constructor]
     pub fn new(
         url: String,
         dir: String,
+        device: String,
         session: Option<String>,
         watcher: Arc<dyn Watcher>,
     ) -> Arc<Self> {
@@ -592,6 +620,7 @@ impl CallApp {
         );
         let core = Arc::new(Core {
             url,
+            device,
             dir: dir.into(),
             watcher,
             session: Mutex::default(),
@@ -615,6 +644,7 @@ impl CallApp {
         match self.core.session() {
             None => Stage::Entrance,
             Some(session) if lock(&session.state).me.is_none() => Stage::Opening,
+            Some(session) if session.api.email_required() => Stage::Email,
             Some(_) => Stage::Home,
         }
     }
@@ -632,21 +662,6 @@ impl CallApp {
     }
 
     // --- Conta ------------------------------------------------------------------------------
-
-    pub async fn login(&self, login: String, password: String) -> AppResult<()> {
-        self.enter(|api| async move { api.login(&LoginRequest { login, password }).await }).await
-    }
-
-    pub async fn register(
-        &self,
-        login: String,
-        username: String,
-        display_name: String,
-        password: String,
-    ) -> AppResult<()> {
-        let form = RegisterRequest { login, username, display_name, password };
-        self.enter(|api| async move { api.register(&form).await }).await
-    }
 
     /// Sai da conta. Sem rede, sai do mesmo jeito: o que importa é o celular ficar sem ela.
     pub async fn logout(&self) {

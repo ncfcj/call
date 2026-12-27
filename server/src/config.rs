@@ -3,6 +3,8 @@ use std::net::SocketAddr;
 use anyhow::{Context, bail};
 use axum::http::HeaderName;
 
+use crate::mail::DEFAULT_FROM;
+
 /// Configuração lida das variáveis de ambiente (ou do `.env` em desenvolvimento).
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -24,6 +26,16 @@ pub struct Config {
     /// Os logins dos administradores do Call, já normalizados. Vazia, ninguém é.
     pub admin_logins: Vec<String>,
     pub caps: Caps,
+    /// O envio de e-mail. Sem ele, ninguém digita código, e a conta não tem e-mail.
+    pub mail: Option<MailConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MailConfig {
+    /// `EMAIL_MODE=log`: o código sai no log. Só em desenvolvimento.
+    Log,
+    /// `RESEND_API_KEY`, e `EMAIL_FROM` para outro remetente.
+    Resend { key: String, from: String },
 }
 
 /// Quanto cada pessoa pode ter, e quanto espaço há para todos. Baixar um teto não apaga nada: quem já passou dele fica com o que
@@ -126,6 +138,22 @@ impl Config {
             music_mb: cap("MAX_MUSIC_MB", defaults.music_mb)?,
         };
 
+        // Uma linha sem valor conta como ausente: o servidor sobe sem e-mail em vez de não subir.
+        let filled = |name: &str| var(name).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        let mail = match (filled("EMAIL_MODE").as_deref(), filled("RESEND_API_KEY")) {
+            (None, None) => None,
+            (None, Some(key)) => {
+                let from = filled("EMAIL_FROM").unwrap_or_else(|| DEFAULT_FROM.to_owned());
+                Some(MailConfig::Resend { key, from })
+            }
+            (Some("log"), None) if !cookie_secure => Some(MailConfig::Log),
+            (Some("log"), None) => {
+                bail!("EMAIL_MODE=log mostra os códigos no log: só com COOKIE_SECURE=false")
+            }
+            (Some("log"), Some(_)) => bail!("use EMAIL_MODE=log ou RESEND_API_KEY, não os dois"),
+            (Some(other), _) => bail!("EMAIL_MODE só aceita log, não {other:?}"),
+        };
+
         Ok(Self {
             database_url,
             bind_addrs,
@@ -136,6 +164,7 @@ impl Config {
             client_ip_header,
             admin_logins,
             caps,
+            mail,
         })
     }
 }
@@ -252,6 +281,32 @@ mod tests {
         assert!(admins(" , ").is_empty(), "vazio é ninguém");
         assert_eq!(admins(" Ana.Login "), ["ana.login"]);
         assert_eq!(admins("ana, Bia ,,caio"), ["ana", "bia", "caio"]);
+    }
+
+    #[test]
+    fn mail_is_off_until_there_is_a_key_and_the_log_is_only_for_development() {
+        let mail = |vars: &[(&'static str, &str)]| {
+            let mut v = base();
+            v.extend(vars.iter().map(|(name, value)| (*name, (*value).to_owned())));
+            load(&v).map(|c| c.mail).map_err(|err| format!("{err:#}"))
+        };
+        assert_eq!(mail(&[]), Ok(None));
+        assert_eq!(mail(&[("RESEND_API_KEY", " ")]), Ok(None), "a linha sem valor");
+        let resend =
+            |from: &str| Ok(Some(MailConfig::Resend { key: "re_x".into(), from: from.into() }));
+        assert_eq!(mail(&[("RESEND_API_KEY", " re_x ")]), resend(DEFAULT_FROM));
+        assert_eq!(mail(&[("RESEND_API_KEY", "re_x"), ("EMAIL_FROM", "a@b.co")]), resend("a@b.co"));
+
+        let dev = ("COOKIE_SECURE", "false");
+        assert_eq!(mail(&[("EMAIL_MODE", "log"), dev]), Ok(Some(MailConfig::Log)));
+        for (vars, expected) in [
+            (vec![("EMAIL_MODE", "log")], "COOKIE_SECURE=false"),
+            (vec![("EMAIL_MODE", "log"), dev, ("RESEND_API_KEY", "re_x")], "não os dois"),
+            (vec![("EMAIL_MODE", "smtp"), dev], "só aceita log"),
+        ] {
+            let err = mail(&vars).unwrap_err();
+            assert!(err.contains(expected), "{vars:?}: {err}");
+        }
     }
 
     #[test]

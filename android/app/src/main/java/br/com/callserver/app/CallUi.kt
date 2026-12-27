@@ -76,6 +76,7 @@ class Nav(tab: Int = 0, screens: List<String> = emptyList()) {
 
     fun addFriend() = push(ADD_FRIEND)
     fun join() = push(JOIN)
+    fun account() = push(ACCOUNT)
 
     fun back() {
         if (screens.isEmpty()) index = 0 else screens.removeAt(screens.lastIndex)
@@ -92,6 +93,7 @@ class Nav(tab: Int = 0, screens: List<String> = emptyList()) {
         const val MEMBERS = "membros/"
         const val ADD_FRIEND = "adicionar"
         const val JOIN = "convite"
+        const val ACCOUNT = "conta"
         const val CALL = "chamada"
 
         val Saver = listSaver<Nav, Any>(
@@ -114,6 +116,7 @@ fun CallUi(store: Store, line: PhoneLine) = CallTheme {
             when (stage) {
                 Stage.ENTRANCE -> Outside(store) { EntranceScreen(store) }
                 Stage.OPENING -> Outside(store) { OpeningScreen(store) }
+                Stage.EMAIL -> Outside(store) { EmailScreen(store) }
                 Stage.HOME -> HomeScreens(store, line)
             }
             // Acima das abas e da caixa de mensagem.
@@ -186,6 +189,7 @@ private fun TopScreen(
         top == null -> TabScreen(store, nav, home)
         top == Nav.ADD_FRIEND -> AddFriendScreen(store, nav)
         top == Nav.JOIN -> JoinScreen(store, nav)
+        top == Nav.ACCOUNT -> AccountScreen(store, nav)
         top == Nav.CALL -> CallScreen(store, line, nav)
         top.startsWith(Nav.CHAT) -> ChatScreen(store, nav, top.removePrefix(Nav.CHAT), home) {
             join {

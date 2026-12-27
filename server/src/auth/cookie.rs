@@ -40,7 +40,7 @@ mod tests {
         assert_eq!(c.http_only(), Some(true), "o JavaScript não lê");
         assert_eq!(c.secure(), Some(true));
         assert_eq!(c.same_site(), Some(SameSite::Lax));
-        assert_eq!(c.max_age(), Some(Duration::days(30)));
+        assert_eq!(c.max_age(), Some(Duration::days(365)));
         assert_eq!(read_refresh(&jar).as_deref(), Some("abc"));
     }
 

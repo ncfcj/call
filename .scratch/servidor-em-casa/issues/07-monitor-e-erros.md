@@ -1,7 +1,7 @@
 # Monitor do /health e destino dos erros
 
-Status: needs-info
-Prioridade: alta (38; urgente e importante) — o servidor roda no PC de casa e hoje ninguém avisa se ele cair; falta só escolher o serviço
+Status: wontfix (descartada pelo Nilton em 26/12/2026)
+Prioridade: nenhuma (38; era alta) — o servidor roda no PC de casa e hoje ninguém avisa se ele cair; falta só escolher o serviço
 Tipo: configuração (painéis externos) e documentação
 Blocked by: 05
 

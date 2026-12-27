@@ -1,6 +1,7 @@
 //! Regras de tela sem a tela: o que os apps mostram, em funções puras.
 
-use proto::Message;
+use chrono::{DateTime, Utc};
+use proto::{Message, auth::CODE_RESEND_SECS};
 
 /// Até duas iniciais em maiúsculas, para o ícone do servidor ("Amigos da Ana" vira "AD").
 pub fn initials(name: &str) -> String {
@@ -64,6 +65,27 @@ pub fn away_label(away_ms: u64) -> String {
         0 => "Ausente".to_owned(),
         mins @ 1..60 => format!("Ausente há {mins} min"),
         mins => format!("Ausente há {} h", mins / 60),
+    }
+}
+
+/// O que serve do código digitado ou colado: só os algarismos, até `len`.
+pub fn clean_code(typed: &str, len: usize) -> String {
+    typed.chars().filter(char::is_ascii_digit).take(len).collect()
+}
+
+/// Quantos segundos faltam para poder pedir outro código, `since_secs` depois do último.
+pub fn resend_wait(since_secs: u64) -> Option<u64> {
+    CODE_RESEND_SECS.checked_sub(since_secs).filter(|left| *left > 0)
+}
+
+/// Quando uma sessão foi usada: "Usado agora", "Usado há 5 min", "há 3 h" ou "há 2 dias".
+pub fn last_used_label(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    match (now - at).num_minutes() {
+        ..1 => "Usado agora".to_owned(),
+        mins @ 1..60 => format!("Usado há {mins} min"),
+        mins @ 60..1440 => format!("Usado há {} h", mins / 60),
+        1440..2880 => "Usado há 1 dia".to_owned(),
+        mins => format!("Usado há {} dias", mins / 1440),
     }
 }
 
@@ -151,5 +173,36 @@ mod tests {
         assert_eq!(away_label(3_599_999), "Ausente há 59 min");
         assert_eq!(away_label(3_600_000), "Ausente há 1 h");
         assert_eq!(away_label(7_300_000), "Ausente há 2 h");
+    }
+
+    #[test]
+    fn code_keeps_only_the_digits_that_fit() {
+        assert_eq!(clean_code(" 123 456\n", 6), "123456");
+        assert_eq!(clean_code("12a34", 6), "1234");
+        assert_eq!(clean_code("1234567", 6), "123456");
+    }
+
+    #[test]
+    fn another_code_only_after_a_minute() {
+        assert_eq!(resend_wait(0), Some(60));
+        assert_eq!(resend_wait(59), Some(1));
+        assert_eq!(resend_wait(60), None);
+        assert_eq!(resend_wait(300), None);
+    }
+
+    #[test]
+    fn last_use_in_the_largest_unit() {
+        let now = Utc::now();
+        let label = |mins| last_used_label(now - chrono::Duration::minutes(mins), now);
+        // O relógio do PC pode estar atrás do relógio do servidor.
+        assert_eq!(label(-5), "Usado agora");
+        assert_eq!(label(0), "Usado agora");
+        assert_eq!(label(1), "Usado há 1 min");
+        assert_eq!(label(59), "Usado há 59 min");
+        assert_eq!(label(60), "Usado há 1 h");
+        assert_eq!(label(1439), "Usado há 23 h");
+        assert_eq!(label(1440), "Usado há 1 dia");
+        assert_eq!(label(2879), "Usado há 1 dia");
+        assert_eq!(label(2880), "Usado há 2 dias");
     }
 }

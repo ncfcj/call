@@ -70,6 +70,17 @@ pub struct Limits {
     /// senhas de uma conta-alvo sem travar. Um acerto zera o saldo (ver [`RateLimit::clear`]).
     pub login_account: RateLimit<String>,
     pub register: RateLimit<IpAddr>,
+    /// Conferir um código do e-mail ou pedir outro.
+    pub code: RateLimit<IpAddr>,
+    /// E-mails que qualquer um faz o servidor mandar, sem conta: cadastro e senha esquecida.
+    pub code_ip: RateLimit<IpAddr>,
+    /// Os mesmos, por endereço digitado, para ninguém encher a caixa de outra pessoa.
+    pub code_address: RateLimit<String>,
+    /// Os mesmos, somando todo mundo: o plano grátis manda 100 e-mails por dia, e o cadastro não
+    /// pode gastar os de quem quer entrar.
+    pub code_anonymous: RateLimit<()>,
+    /// Códigos para entrar e para confirmar o e-mail, por conta.
+    pub code_account: RateLimit<String>,
     pub refresh: RateLimit<IpAddr>,
     /// Sinalizações abertas com o Nexus, que só conferem o token na primeira mensagem.
     pub nexus_rtc: RateLimit<IpAddr>,
@@ -108,6 +119,12 @@ impl Default for Limits {
             login: RateLimit::new(10, secs(6)),
             login_account: RateLimit::new(10, secs(30)),
             register: RateLimit::new(10, secs(30)),
+            code: RateLimit::new(20, secs(3)),
+            code_ip: RateLimit::new(8, secs(3600)),
+            code_address: RateLimit::new(3, secs(7200)),
+            code_anonymous: RateLimit::new(30, secs(2700)),
+            // Com a senha certa, um ladrão tem 5 palpites por código: o intervalo segura o total.
+            code_account: RateLimit::new(5, secs(1800)),
             refresh: RateLimit::new(30, secs(2)),
             // Folga para uma casa inteira: com a sinalização caída, cada app tenta a cada 2 s.
             nexus_rtc: RateLimit::new(60, Duration::from_millis(500)),

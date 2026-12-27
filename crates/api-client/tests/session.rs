@@ -10,15 +10,18 @@ use std::{
     },
 };
 
-use api_client::{ApiClient, ApiError};
+use api_client::{ApiClient, ApiError, Entry};
 use axum::{
     Json, Router,
     extract::State,
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
-use proto::{LoginRequest, User, UserId};
+use proto::{
+    ChangeEmailRequest, CodeSent, LoginRequest, ResetPasswordRequest, User, UserId,
+    VerifyCodeRequest, auth::DEVICE_HEADER,
+};
 use serde_json::json;
 
 /// O que a API falsa viu e como deve responder ao refresh.
@@ -31,6 +34,15 @@ struct Fake {
     seen_auth: Mutex<Vec<Option<String>>>,
     /// `Cookie` de cada refresh.
     seen_cookie: Mutex<Vec<Option<String>>>,
+    /// O nome do aparelho em cada pedido: o caminho e o cabeçalho.
+    seen_device: Mutex<Vec<(&'static str, Option<String>)>>,
+}
+
+impl Fake {
+    fn saw_device(&self, path: &'static str, headers: &HeaderMap) {
+        let name = headers.get(DEVICE_HEADER).map(|v| String::from_utf8(v.as_bytes().into()));
+        self.seen_device.lock().unwrap().push((path, name.transpose().unwrap()));
+    }
 }
 
 type Shared = Arc<Fake>;
@@ -46,7 +58,38 @@ fn unauthorized() -> Response {
         .into_response()
 }
 
-async fn login() -> Response {
+/// Com `two_factor`, a senha certa manda o código, como numa conta com e-mail.
+async fn login(
+    State(fake): State<Shared>,
+    headers: HeaderMap,
+    Json(req): Json<LoginRequest>,
+) -> Response {
+    fake.saw_device("login", &headers);
+    if req.two_factor { (StatusCode::ACCEPTED, Json(sent())).into_response() } else { session() }
+}
+
+fn sent() -> CodeSent {
+    CodeSent { challenge: uuid::Uuid::from_u128(7), email_hint: Some("an***@ex***.com".into()) }
+}
+
+/// O código certo é "123456", e a conta ainda não tem e-mail.
+async fn verify(Json(req): Json<VerifyCodeRequest>) -> Response {
+    assert_eq!(req.challenge, sent().challenge);
+    if req.code != "123456" {
+        let body = json!({"code": "invalid_code", "message": "código errado"});
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(body)).into_response();
+    }
+    let mut body = auth_body("novo");
+    body["email_required"] = json!(true);
+    ([(header::SET_COOKIE, "refresh_token=r2; Path=/auth")], Json(body)).into_response()
+}
+
+async fn change_email(Json(req): Json<ChangeEmailRequest>) -> Response {
+    assert_eq!(req.email, "ana@exemplo.com");
+    (StatusCode::ACCEPTED, Json(sent())).into_response()
+}
+
+fn session() -> Response {
     // "velho" faz o papel de um access token já vencido.
     let cookie = "refresh_token=r1; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=3600";
     ([(header::SET_COOKIE, cookie)], Json(auth_body("velho"))).into_response()
@@ -72,6 +115,7 @@ async fn refresh(State(fake): State<Shared>, headers: HeaderMap) -> Response {
 /// Só aceita o token "novo".
 async fn guilds(State(fake): State<Shared>, headers: HeaderMap) -> Response {
     let auth = headers.get(header::AUTHORIZATION).map(|v| v.to_str().unwrap().to_owned());
+    fake.saw_device("guilds", &headers);
     fake.seen_auth.lock().unwrap().push(auth.clone());
     if auth.as_deref() == Some("Bearer novo") {
         Json(json!([])).into_response()
@@ -84,6 +128,10 @@ async fn start() -> (ApiClient, Shared) {
     let fake = Shared::default();
     let app = Router::new()
         .route("/auth/login", post(login))
+        .route("/auth/verify", post(verify))
+        .route("/auth/password/reset", post(async || session()))
+        .route("/users/@me/email", put(change_email))
+        .route("/users/@me/email/verify", post(async || Json(json!({"email": "ana@exemplo.com"}))))
         .route("/auth/refresh", post(refresh))
         .route("/auth/logout", post(logout))
         .route("/users/@me/guilds", get(guilds))
@@ -113,8 +161,68 @@ async fn refresh_cookie_survives_a_new_client() {
 }
 
 async fn sign_in(api: &ApiClient) {
-    let req = LoginRequest { login: "ana".into(), password: "senha-forte-1".into() };
-    assert_eq!(api.login(&req).await.unwrap().username, "ana");
+    match api.login(&password(false)).await.unwrap() {
+        Entry::Open(user) => assert_eq!(user.username, "ana"),
+        code @ Entry::Code(_) => panic!("esperava a sessão, veio {code:?}"),
+    }
+}
+
+fn password(two_factor: bool) -> LoginRequest {
+    LoginRequest { login: "ana".into(), password: "senha-forte-1".into(), two_factor }
+}
+
+#[tokio::test]
+async fn the_code_opens_the_session_the_password_did_not() {
+    let (api, _fake) = start().await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    api.on_session_change(move |cookie| log.lock().unwrap().push(cookie));
+
+    assert_eq!(api.login(&password(true)).await.unwrap(), Entry::Code(sent()));
+    assert!(!api.signed_in());
+    assert!(seen.lock().unwrap().is_empty(), "sem sessão, nada para guardar");
+
+    let challenge = sent().challenge;
+    let wrong = VerifyCodeRequest { challenge, code: "000000".into() };
+    assert_eq!(api.verify(&wrong).await.unwrap_err().to_string(), "código errado");
+    assert!(!api.signed_in());
+
+    let right = VerifyCodeRequest { challenge, code: "123456".into() };
+    assert_eq!(api.verify(&right).await.unwrap().username, "ana");
+    assert!(api.signed_in());
+    assert_eq!(*seen.lock().unwrap(), [Some("refresh_token=r2".to_owned())]);
+
+    // A resposta disse que falta o e-mail, até a pessoa confirmar um.
+    assert!(api.email_required());
+    let change = ChangeEmailRequest { email: "ana@exemplo.com".into(), password: String::new() };
+    assert_eq!(api.change_email(&change).await.unwrap(), sent());
+    assert!(api.email_required());
+    let account = api.verify_email(&right).await.unwrap();
+    assert_eq!(account.email.as_deref(), Some("ana@exemplo.com"));
+    assert!(!api.email_required());
+}
+
+#[tokio::test]
+async fn a_new_password_opens_the_session() {
+    let (api, _fake) = start().await;
+    let req = ResetPasswordRequest {
+        challenge: sent().challenge,
+        code: "12345678".into(),
+        password: "senha-forte-2".into(),
+    };
+    assert_eq!(api.reset_password(&req).await.unwrap().username, "ana");
+    assert_eq!(api.refresh_cookie().as_deref(), Some("refresh_token=r1"));
+    assert!(!api.email_required());
+}
+
+#[tokio::test]
+async fn the_device_name_goes_only_with_the_session() {
+    let (api, fake) = start().await;
+    let api = api.with_device("PC do João");
+    sign_in(&api).await;
+    let _ = api.my_guilds().await;
+    let seen = fake.seen_device.lock().unwrap().clone();
+    assert_eq!(seen[..2], [("login", Some("PC do João".to_owned())), ("guilds", None)]);
 }
 
 #[tokio::test]

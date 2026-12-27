@@ -7,7 +7,41 @@ pub enum Stage {
     Entrance,
     /// Há uma sessão salva, mas nada guardado para mostrar ainda.
     Opening,
+    /// A conta está aberta, e falta confirmar um e-mail para usar o app.
+    Email,
     Home,
+}
+
+/// Um código foi para o e-mail, e a tela o pede.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CodeRequest {
+    /// Devolva com o código.
+    pub challenge: String,
+    /// O endereço, com o meio escondido. Ausente quando dizê-lo revelaria se a conta existe.
+    pub email: Option<String>,
+    pub digits: u32,
+    /// Quanto esperar para pedir outro.
+    pub resend_secs: u32,
+}
+
+/// O que só você vê da sua conta.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AccountPage {
+    /// Com o meio escondido. Ausente se o servidor não manda e-mails.
+    pub email: Option<String>,
+    /// Este aparelho vem primeiro.
+    pub sessions: Vec<OpenSession>,
+}
+
+/// Um aparelho com a conta aberta.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OpenSession {
+    pub id: String,
+    pub device: String,
+    /// "Usado há 3 dias".
+    pub used: String,
+    /// É este aparelho.
+    pub current: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

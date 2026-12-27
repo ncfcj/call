@@ -7,19 +7,25 @@
 
 pub mod ws;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use proto::{
-    AuthResponse, Channel, ChannelId, ChannelRestriction, CreateChannelRequest, CreateGuildRequest,
-    CreateInviteRequest, CreateMessageRequest, Dm, ErrorResponse, FlashId, FriendRequest, Guild,
+    Account, AuthResponse, ChangeEmailRequest, ChangePasswordRequest, Channel, ChannelId,
+    ChannelRestriction, CodeSent, CreateChannelRequest, CreateGuildRequest, CreateInviteRequest,
+    CreateMessageRequest, Dm, ErrorResponse, FlashId, ForgotPasswordRequest, FriendRequest, Guild,
     GuildId, GuildSound, HealthResponse, Invite, LoginRequest, MarkReadRequest, Member, Message,
     MessageId, MessagesQuery, MusicCommand, MusicTrack, MySounds, OpenDmRequest, ReadState,
-    RegisterRequest, Relationship, RenameSoundRequest, Role, SetRoleRequest, SoundId, SoundKind,
-    TimeoutDuration, TimeoutRequest, TrackId, TransferOwnershipRequest, UpdateModerationRequest,
-    User, UserId, VoiceTokenResponse, WsTicketResponse,
+    RegisterRequest, Relationship, RenameSoundRequest, ResendCodeRequest, ResetPasswordRequest,
+    Role, Session, SetRoleRequest, SoundId, SoundKind, TimeoutDuration, TimeoutRequest, TrackId,
+    TransferOwnershipRequest, UpdateModerationRequest, User, UserId, VerifyCodeRequest,
+    VoiceTokenResponse, WsTicketResponse, auth::DEVICE_HEADER,
 };
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, StatusCode, header::HeaderValue};
 use serde::{Serialize, de::DeserializeOwned};
+use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -40,6 +46,15 @@ impl ApiError {
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
+
+/// O que a senha (ou o cadastro) rendeu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// A sessão está aberta.
+    Open(User),
+    /// Falta o código que foi para o e-mail: [`ApiClient::verify`].
+    Code(CodeSent),
+}
 
 /// Avisado a cada troca do cookie de refresh (ver [`ApiClient::on_session_change`]).
 type SessionWatcher = Arc<dyn Fn(Option<String>) + Send + Sync>;
@@ -66,6 +81,8 @@ pub struct ApiClient {
     refreshing: Arc<futures::lock::Mutex<()>>,
     cookies: Arc<reqwest::cookie::Jar>,
     session_watcher: Arc<Mutex<Option<SessionWatcher>>>,
+    email_required: Arc<AtomicBool>,
+    device: Option<HeaderValue>,
 }
 
 /// Só o endereço: o token e os cookies não vão para nenhum log.
@@ -100,7 +117,16 @@ impl ApiClient {
             refreshing: Arc::default(),
             cookies,
             session_watcher: Arc::default(),
+            email_required: Arc::default(),
+            device: None,
         }
+    }
+
+    /// O nome deste aparelho, que a pessoa vê na lista de sessões da conta.
+    #[must_use]
+    pub fn with_device(mut self, name: &str) -> Self {
+        self.device = HeaderValue::from_bytes(name.as_bytes()).ok();
+        self
     }
 
     fn auth_url(&self) -> Option<reqwest::Url> {
@@ -157,7 +183,11 @@ impl ApiClient {
     }
 
     fn request(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
-        self.http.request(method, format!("{}{path}", self.base_url))
+        let req = self.http.request(method, format!("{}{path}", self.base_url));
+        match &self.device {
+            Some(device) if path.starts_with("/auth/") => req.header(DEVICE_HEADER, device),
+            _ => req,
+        }
     }
 
     /// Envia e devolve a resposta bruta. Erros HTTP viram `ApiError::Api`.
@@ -247,40 +277,72 @@ impl ApiClient {
 
     // --- Autenticação -----------------------------------------------------------------------
 
-    fn open_session(&self, auth: AuthResponse) -> User {
+    /// Guarda a sessão da resposta e avisa do cookie novo.
+    async fn open_session(&self, resp: reqwest::Response) -> ApiResult<User> {
+        self.session_changed();
+        let auth: AuthResponse = resp.json().await?;
         self.set_token(Some(auth.access_token));
-        auth.user
+        self.email_required.store(auth.email_required, Ordering::Relaxed);
+        Ok(auth.user)
+    }
+
+    /// A conta não tem e-mail e o servidor pede um, pela última resposta de entrar ou renovar.
+    pub fn email_required(&self) -> bool {
+        self.email_required.load(Ordering::Relaxed)
+    }
+
+    async fn enter(&self, path: &str, req: &impl Serialize) -> ApiResult<Entry> {
+        let resp = self.send_once(Method::POST, path, Some(req)).await?;
+        if resp.status() == StatusCode::ACCEPTED {
+            return Ok(Entry::Code(resp.json().await?));
+        }
+        self.open_session(resp).await.map(Entry::Open)
     }
 
     /// `POST /auth/register`
-    pub async fn register(&self, req: &RegisterRequest) -> ApiResult<User> {
-        let resp = self.send_once(Method::POST, "/auth/register", Some(req)).await?;
-        self.session_changed();
-        let auth = resp.json().await?;
-        Ok(self.open_session(auth))
+    pub async fn register(&self, req: &RegisterRequest) -> ApiResult<Entry> {
+        self.enter("/auth/register", req).await
     }
 
     /// `POST /auth/login`
-    pub async fn login(&self, req: &LoginRequest) -> ApiResult<User> {
-        let resp = self.send_once(Method::POST, "/auth/login", Some(req)).await?;
-        self.session_changed();
-        let auth = resp.json().await?;
-        Ok(self.open_session(auth))
+    pub async fn login(&self, req: &LoginRequest) -> ApiResult<Entry> {
+        self.enter("/auth/login", req).await
+    }
+
+    /// `POST /auth/verify`: o código de [`Entry::Code`] abre a sessão.
+    pub async fn verify(&self, req: &VerifyCodeRequest) -> ApiResult<User> {
+        let resp = self.send_once(Method::POST, "/auth/verify", Some(req)).await?;
+        self.open_session(resp).await
+    }
+
+    /// `POST /auth/resend`: outro código para o mesmo desafio.
+    pub async fn resend_code(&self, req: &ResendCodeRequest) -> ApiResult<()> {
+        self.send_once(Method::POST, "/auth/resend", Some(req)).await.map(drop)
+    }
+
+    /// `POST /auth/password/forgot`: a resposta é a mesma, exista a conta ou não.
+    pub async fn forgot_password(&self, req: &ForgotPasswordRequest) -> ApiResult<CodeSent> {
+        Ok(self.send_once(Method::POST, "/auth/password/forgot", Some(req)).await?.json().await?)
+    }
+
+    /// `POST /auth/password/reset`: troca a senha e entra.
+    pub async fn reset_password(&self, req: &ResetPasswordRequest) -> ApiResult<User> {
+        let resp = self.send_once(Method::POST, "/auth/password/reset", Some(req)).await?;
+        self.open_session(resp).await
     }
 
     /// `POST /auth/refresh`: troca o cookie por um access token novo. Ao abrir o app, é o que
     /// diz se ainda existe uma sessão.
     pub async fn refresh(&self) -> ApiResult<User> {
         let resp = self.request(Method::POST, "/auth/refresh").send().await?;
+        if resp.status().is_success() {
+            return self.open_session(resp).await;
+        }
         self.session_changed();
         if resp.status() == StatusCode::UNAUTHORIZED {
             self.set_token(None);
-            return Err(ApiError::Status(401));
         }
-        if !resp.status().is_success() {
-            return Err(ApiError::Status(resp.status().as_u16()));
-        }
-        Ok(self.open_session(resp.json().await?))
+        Err(ApiError::Status(resp.status().as_u16()))
     }
 
     /// `POST /auth/logout`
@@ -289,6 +351,46 @@ impl ApiClient {
         self.set_token(None);
         self.session_changed();
         result.map(drop)
+    }
+
+    // --- Conta ------------------------------------------------------------------------------
+
+    /// `GET /users/@me/account`
+    pub async fn account(&self) -> ApiResult<Account> {
+        self.get("/users/@me/account").await
+    }
+
+    /// `PUT /users/@me/email`: manda o código para o endereço novo.
+    pub async fn change_email(&self, req: &ChangeEmailRequest) -> ApiResult<CodeSent> {
+        self.json(Method::PUT, "/users/@me/email", Some(req)).await
+    }
+
+    /// `POST /users/@me/email/verify`: o e-mail novo passa a valer.
+    pub async fn verify_email(&self, req: &VerifyCodeRequest) -> ApiResult<Account> {
+        let account = self.json(Method::POST, "/users/@me/email/verify", Some(req)).await?;
+        self.email_required.store(false, Ordering::Relaxed);
+        Ok(account)
+    }
+
+    /// `PUT /users/@me/password`: as outras sessões acabam.
+    pub async fn change_password(&self, req: &ChangePasswordRequest) -> ApiResult<()> {
+        self.send(Method::PUT, "/users/@me/password", Some(req)).await.map(drop)
+    }
+
+    /// `GET /users/@me/sessions`
+    pub async fn sessions(&self) -> ApiResult<Vec<Session>> {
+        self.get("/users/@me/sessions").await
+    }
+
+    /// `DELETE /users/@me/sessions/{id}`
+    pub async fn end_session(&self, session: Uuid) -> ApiResult<()> {
+        let path = format!("/users/@me/sessions/{session}");
+        self.send(Method::DELETE, &path, None::<&()>).await.map(drop)
+    }
+
+    /// `DELETE /users/@me/sessions`: encerra todas, menos esta.
+    pub async fn end_other_sessions(&self) -> ApiResult<()> {
+        self.send(Method::DELETE, "/users/@me/sessions", None::<&()>).await.map(drop)
     }
 
     // --- Servidores e canais ----------------------------------------------------------------

@@ -498,6 +498,48 @@ Baixar um número não apaga nada: quem já passou dele fica com o que tem e só
 As músicas que os grupos enviam moram no banco e, somadas, ocupam até 5.000 MB. Com o disco apertado,
 ponha um `MAX_MUSIC_MB` menor no `call.env`, do mesmo jeito. Uma música de 4 minutos ocupa uns 4 MB.
 
+### 3.13 O e-mail da conta e o código na entrada
+
+Com a chave do Resend no `call.env`, o Call pede o e-mail no cadastro e manda um código a cada entrada
+nova. Sem ela, tudo funciona como antes, sem e-mail nem código. Tirar a linha e rodar o `atualizar.sh`
+desliga os dois.
+
+**Ligue só depois de publicar os apps que conhecem o código** (Windows e Android). Quem já está dentro
+continua dentro, mas um app antigo não entra numa conta que já tem e-mail: ele pede para atualizar.
+
+Uma vez, no navegador:
+
+1. Crie a conta em <https://resend.com> e, em Domains, adicione `avisos.callserver.com.br`. Deixe o
+   rastreio de cliques e de aberturas desligado.
+2. No Cloudflare, em DNS, crie os registros que o Resend mostrar (SPF e DKIM), com a nuvem cinza, e um
+   TXT `_dmarc.avisos` com `v=DMARC1; p=none;`. Volte ao Resend e espere o domínio ficar "Verified".
+3. Em API Keys, crie uma chave com a permissão "Sending access", só para esse domínio.
+
+Depois, no Ubuntu do servidor. A chave é colada sem aparecer na tela nem no histórico:
+
+```bash
+read -rs CHAVE && sed -i '/^RESEND_API_KEY=/d' ~/call-env/call.env \
+    && echo "RESEND_API_KEY=$CHAVE" >> ~/call-env/call.env; unset CHAVE
+~/call/deploy/wsl/atualizar.sh
+```
+
+**Conferir:** crie uma conta de teste com um e-mail do Gmail e outra com um do Outlook. O código precisa
+chegar na caixa de entrada, e o cabeçalho do e-mail (no Gmail, "Mostrar original") precisa dizer `PASS`
+em SPF, DKIM e DMARC. Depois de algumas semanas sem falha, troque o `p=none` por `p=quarantine`.
+
+**Trocar a chave** (todo ano, ou na hora se ela vazar): crie a nova no Resend, repita o comando acima e
+só então apague a antiga.
+
+**Alguém perdeu o acesso ao e-mail da conta?** Confirme por outro meio que é a pessoa mesmo e rode:
+
+```bash
+~/call/deploy/wsl/tirar-email.sh LOGIN_DA_PESSOA
+```
+
+O e-mail sai da conta, e os aparelhos dela saem em até 15 minutos (o que está com o Call aberto, quando
+reconectar; `docker compose restart server` o força, e derruba a conexão de todos por uns segundos). Na próxima entrada, a senha basta, e o app
+pede um e-mail novo. Se a pessoa não lembra a senha, este script não resolve.
+
 ## 4. O backup do banco (issue 06)
 
 O banco mora no disco virtual do WSL: reinstalar a distro o apaga. Por isso, todo dia de madrugada,
