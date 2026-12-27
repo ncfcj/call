@@ -74,6 +74,9 @@ A sala da conversa privada só aceita os dois, e só com a chamada atendida. Qua
 vazia por 20 s (`EMPTY_ROOM_GRACE`), o server encerra a chamada (`CALL_ENDED`). Esvaziar por um
 instante (alguém caiu e voltou) não encerra.
 
+Uma voz por vez: quando a chamada é atendida, o server tira os dois de qualquer outra sala em que
+estejam, em qualquer janela ou aparelho. O app em que a pessoa ligou ou atendeu já sai sozinho.
+
 ## Música na sala
 
 A música não passa pelo Nexus. O server guarda a biblioteca (`music_tracks`) e o player de cada sala, em

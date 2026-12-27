@@ -195,6 +195,43 @@ async fn ring_accept_and_both_get_the_room_token(db: PgPool) {
     assert_eq!(kinds, [json!("call_ended")], "a atendida fica como finalizada, não perdida");
 }
 
+/// O app já sai da sala em que estava, mas só naquele em que a pessoa atendeu: outra janela ou
+/// outro aparelho dela seguiria na sala, e ela ficaria nas duas chamadas.
+#[sqlx::test(migrations = "../migrations")]
+async fn answering_leaves_the_other_rooms(db: PgPool) {
+    let server = serve(db).await;
+    let (ana, bia, teo) =
+        (user(&server, "ana").await, user(&server, "bia").await, user(&server, "teo").await);
+    let dm = friends_with_dm(&server, &ana, &bia, "bia").await;
+    let r = send(&server, &ana, "/guilds", Some(json!({"name": "Turma"}))).await;
+    let guild = r.body;
+    let uri = format!("/guilds/{}/channels", guild["id"].as_str().unwrap());
+    let r = call(&server.app, "GET", &uri, None, Some(&ana.token), None).await;
+    let channels = r.body.as_array().unwrap();
+    let voice = channels.iter().find(|c| c["kind"] == "voice").unwrap()["id"].as_str().unwrap();
+    // A Bia e o Teo entram como membros, para ninguém sair da sala por outro motivo.
+    for u in [&bia, &teo] {
+        let uri = common::invite_path(&server.app, &ana.token, &guild).await;
+        assert_eq!(send(&server, u, &uri, None).await.status, StatusCode::OK);
+    }
+    for (u, participante) in [(&ana, 1), (&bia, 2), (&teo, 3)] {
+        let body = notice("entrou", voice, &u.id, participante);
+        assert_eq!(send_notice(&server.app, &body).await, StatusCode::OK);
+    }
+
+    post(&server, &ana, &format!("/dms/{dm}/call")).await;
+    assert!(server.rooms.removed().is_empty(), "enquanto toca, cada um segue onde está");
+    assert_eq!(
+        post(&server, &bia, &format!("/dms/{dm}/call/accept")).await,
+        StatusCode::NO_CONTENT
+    );
+    let mut removed = server.rooms.removed();
+    removed.sort();
+    let mut want = vec![(voice.to_owned(), ana.id.clone()), (voice.to_owned(), bia.id.clone())];
+    want.sort();
+    assert_eq!(removed, want, "quem ligou e quem atendeu saem da sala; o Teo fica");
+}
+
 #[sqlx::test(migrations = "../migrations")]
 async fn a_third_party_gets_404_and_an_ex_friend_403(db: PgPool) {
     let server = serve(db).await;
