@@ -18,7 +18,11 @@ pub mod soundboard;
 pub mod voice;
 pub mod ws;
 
-pub use auth::{AuthResponse, LoginRequest, RegisterRequest, User};
+pub use auth::{
+    Account, AuthResponse, ChangeEmailRequest, ChangePasswordRequest, CodeSent,
+    ForgotPasswordRequest, LoginRequest, RegisterRequest, ResendCodeRequest, ResetPasswordRequest,
+    Session, User, VerifyCodeRequest,
+};
 pub use dm::{CallEndReason, Dm, OpenDmRequest};
 pub use error::{ErrorCode, ErrorResponse};
 pub use friend::{FriendRequest, Relation, Relationship};

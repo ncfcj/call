@@ -11,6 +11,7 @@ mod chat;
 mod chime;
 mod dm_call;
 mod ducking;
+mod entrance;
 mod flash;
 mod friends;
 mod gateway;
@@ -45,16 +46,14 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use api_client::{ApiClient, ApiError};
+use api_client::ApiClient;
 use chat::Chat;
+use entrance::Entrance;
 use iced::{
     Element, Length, Size, Subscription, Task,
-    widget::{
-        Column, button, center, column, container, opaque, progress_bar, row, space, stack, text,
-        text_input,
-    },
+    widget::{button, center, column, container, opaque, progress_bar, row, space, stack, text},
 };
-use proto::{LoginRequest, RegisterRequest, User};
+use proto::User;
 
 /// A API de produção; `CALL_API_URL` troca, por exemplo para `http://localhost:3000`.
 /// O domínio é do dono: trocar a máquina que serve o Call muda só o DNS (o túnel do Cloudflare), sem
@@ -158,40 +157,11 @@ impl log::Log for Logger {
     fn flush(&self) {}
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Login,
-    Register,
-}
-
-#[derive(Default)]
-struct Form {
-    /// O nome de login, privado.
-    login: String,
-    /// O nome público (`@nome`), só no cadastro.
-    username: String,
-    display_name: String,
-    password: String,
-}
-
-struct Auth {
-    mode: Mode,
-    form: Form,
-    busy: bool,
-    error: Option<String>,
-}
-
-impl Auth {
-    fn new(error: Option<String>) -> Self {
-        Self { mode: Mode::Login, form: Form::default(), busy: false, error }
-    }
-}
-
 enum Screen {
     /// Conferindo se a sessão salva ainda vale. O Render free pode levar um minuto para acordar.
     /// Com o erro da última tentativa, se a rede falhou.
     Booting(Option<String>),
-    Auth(Auth),
+    Auth(Box<Entrance>),
     Home(Box<Chat>),
 }
 
@@ -201,15 +171,9 @@ enum Message {
     Booted(Option<User>, Option<String>),
     /// Tenta de novo abrir a sessão salva, depois de uma falha de rede.
     Restore,
-    Mode(Mode),
-    Login(String),
-    Username(String),
-    DisplayName(String),
-    Password(String),
-    Submit,
-    /// Tab (`false`) ou Shift+Tab (`true`) na tela de entrada: o iced não move o foco sozinho.
+    Auth(entrance::Msg),
+    /// Tab (`false`) ou Shift+Tab (`true`) num formulário: o iced não move o foco sozinho.
     Tab(bool),
-    Authed(Result<User, String>),
     /// Mensagem do chat da sessão `epoch`; as de uma sessão anterior são descartadas.
     Chat(u64, chat::Msg),
     /// Hora de procurar uma versão nova (a cada 6 h, com o app aberto).
@@ -298,6 +262,10 @@ fn boot() -> (State, Task<Message>) {
     theme::set_look(settings::load().look);
     let url = std::env::var("CALL_API_URL").unwrap_or_else(|_| DEFAULT_API_URL.to_owned());
     let api = ApiClient::new(url);
+    let api = match std::env::var("COMPUTERNAME") {
+        Ok(name) => api.with_device(&name),
+        Err(_) => api,
+    };
     // Só no endereço de produção: com o CALL_API_URL, a sessão é a daquele endereço e pronto.
     let saved = if api.base_url() == DEFAULT_API_URL {
         session::load_or_move(DEFAULT_API_URL, OLD_API_URL)
@@ -394,31 +362,23 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
         Message::Restore => return restore(&state.api),
         Message::Booted(user, error) => {
             return match user {
-                Some(user) => start_chat(state, user),
+                Some(user) => enter(state, user),
                 None => {
-                    state.screen = Screen::Auth(Auth::new(error));
+                    state.screen = Screen::Auth(Box::new(Entrance::new(error)));
                     Task::none()
                 }
             };
         }
-        Message::Authed(Ok(user)) => {
-            return start_chat(state, user);
-        }
-        Message::Authed(Err(message)) => {
-            if let Screen::Auth(auth) = &mut state.screen {
-                auth.busy = false;
-                auth.error = Some(message);
-            }
+        Message::Auth(msg) => {
+            let Screen::Auth(entrance) = &mut state.screen else { return Task::none() };
+            return match entrance.update(&state.api, msg) {
+                entrance::Next::Stay(task) => task.map(Message::Auth),
+                entrance::Next::Enter(user) => enter(state, user),
+                entrance::Next::SignOut => sign_out(state),
+            };
         }
         Message::Chat(_, chat::Msg::Logout) => {
-            // Sai já do cofre e da tela: se o app fechar antes de a API responder, a sessão não
-            // volta na próxima abertura.
-            session::save(state.api.base_url(), None);
-            let hang_up = leave_voice(state);
-            state.screen = Screen::Auth(Auth::new(None));
-            let api = state.api.clone();
-            let logout = Task::future(async move { api.logout().await }).discard();
-            return Task::batch([hang_up, logout]);
+            return sign_out(state);
         }
         Message::Tab(back) => {
             return if back {
@@ -524,21 +484,37 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
             let mut task = chat.update(msg).map(move |msg| Message::Chat(epoch, msg));
             if chat.expired {
                 task = Task::batch([task, leave_voice(state)]);
-                state.screen =
-                    Screen::Auth(Auth::new(Some("Sua sessão expirou. Entre de novo.".into())));
+                state.screen = Screen::Auth(Box::new(Entrance::new(Some(
+                    "Sua sessão expirou. Entre de novo.".into(),
+                ))));
             }
             return task;
-        }
-        other => {
-            if let Screen::Auth(auth) = &mut state.screen {
-                return edit_auth(&state.api, auth, other);
-            }
         }
     }
     Task::none()
 }
 
-/// Entrou: abre o chat de uma sessão nova.
+/// Com a sessão aberta: o chat ou, antes, a tela que pede o e-mail da conta.
+fn enter(state: &mut State, user: User) -> Task<Message> {
+    if state.api.email_required() {
+        state.screen = Screen::Auth(Box::new(Entrance::email(user)));
+        return Task::none();
+    }
+    start_chat(state, user)
+}
+
+/// Sai já do cofre e da tela: se o app fechar antes de a API responder, a sessão não volta na
+/// próxima abertura.
+fn sign_out(state: &mut State) -> Task<Message> {
+    session::save(state.api.base_url(), None);
+    let hang_up = leave_voice(state);
+    state.screen = Screen::Auth(Box::new(Entrance::new(None)));
+    let api = state.api.clone();
+    let logout = Task::future(async move { api.logout().await }).discard();
+    Task::batch([hang_up, logout])
+}
+
+/// Abre o chat de uma sessão nova.
 fn start_chat(state: &mut State, user: User) -> Task<Message> {
     state.epoch += 1;
     let epoch = state.epoch;
@@ -611,10 +587,18 @@ fn subscription(state: &State) -> Subscription<Message> {
     if state.notes.is_some() {
         check = Subscription::batch([check, iced::keyboard::listen().filter_map(close_key)]);
     }
-    if let Screen::Auth(_) = &state.screen {
-        return Subscription::batch([check, iced::keyboard::listen().filter_map(auth_key)]);
+    if let Screen::Auth(entrance) = &state.screen {
+        let mut all = vec![check, iced::keyboard::listen().filter_map(auth_key)];
+        if entrance.is_counting() {
+            let second = iced::time::every(std::time::Duration::from_secs(1));
+            all.push(second.map(|_| Message::Auth(entrance::Msg::Tick)));
+        }
+        return Subscription::batch(all);
     }
     let Screen::Home(chat) = &state.screen else { return check };
+    if chat.editing_account() {
+        check = Subscription::batch([check, iced::keyboard::listen().filter_map(tab_key)]);
+    }
     let home = Subscription::batch([
         gateway::subscription(&state.api, state.epoch).map(chat::Msg::Gateway),
         chat.voice_subscription(),
@@ -633,16 +617,26 @@ fn subscription(state: &State) -> Subscription<Message> {
     Subscription::batch([check, home])
 }
 
-/// Teclas que nenhum campo usou na tela de entrada: Tab e Shift+Tab trocam de campo, e Enter
-/// entra (num campo, o Enter já chega pelo `on_submit` dele).
-#[allow(clippy::needless_pass_by_value, reason = "o filter_map do iced entrega o evento por valor")]
+/// Teclas que nenhum campo usou na tela de entrada: Tab troca de campo, e Enter entra (num campo, o
+/// Enter já chega pelo `on_submit` dele).
 fn auth_key(event: iced::keyboard::Event) -> Option<Message> {
+    use iced::keyboard::{Event, Key, key::Named};
+    match event {
+        Event::KeyPressed { key: Key::Named(Named::Enter), .. } => {
+            Some(Message::Auth(entrance::Msg::Submit))
+        }
+        other => tab_key(other),
+    }
+}
+
+/// Tab e Shift+Tab trocam de campo.
+#[allow(clippy::needless_pass_by_value, reason = "o filter_map do iced entrega o evento por valor")]
+fn tab_key(event: iced::keyboard::Event) -> Option<Message> {
     use iced::keyboard::{Event, Key, key::Named};
     match event {
         Event::KeyPressed { key: Key::Named(Named::Tab), modifiers, .. } => {
             Some(Message::Tab(modifiers.shift()))
         }
-        Event::KeyPressed { key: Key::Named(Named::Enter), .. } => Some(Message::Submit),
         _ => None,
     }
 }
@@ -658,44 +652,6 @@ fn close_key(event: iced::keyboard::Event) -> Option<Message> {
 /// De quanto em quanto tempo, com o app aberto, procura uma versão nova.
 const UPDATE_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
 
-fn edit_auth(api: &ApiClient, auth: &mut Auth, message: Message) -> Task<Message> {
-    let form = &mut auth.form;
-    match message {
-        Message::Mode(mode) => {
-            auth.mode = mode;
-            auth.error = None;
-        }
-        Message::Login(v) => form.login = v,
-        Message::Username(v) => form.username = v,
-        Message::DisplayName(v) => form.display_name = v,
-        Message::Password(v) => form.password = v,
-        Message::Submit if !auth.busy => {
-            auth.busy = true;
-            auth.error = None;
-            let api = api.clone();
-            let login = form.login.trim().to_owned();
-            let password = form.password.clone();
-            if auth.mode == Mode::Login {
-                let req = LoginRequest { login, password };
-                return Task::perform(async move { api.login(&req).await }, authed);
-            }
-            let req = RegisterRequest {
-                login,
-                username: form.username.trim().to_owned(),
-                display_name: form.display_name.trim().to_owned(),
-                password,
-            };
-            return Task::perform(async move { api.register(&req).await }, authed);
-        }
-        _ => {}
-    }
-    Task::none()
-}
-
-fn authed(result: Result<User, ApiError>) -> Message {
-    Message::Authed(result.map_err(|err| err.to_string()))
-}
-
 fn view(state: &State) -> Element<'_, Message> {
     if state.update_screen
         && let Some(found) = &state.update
@@ -710,7 +666,7 @@ fn view(state: &State) -> Element<'_, Message> {
             };
             container(text(label).color(theme::c().muted)).center(Length::Fill).into()
         }
-        Screen::Auth(auth) => auth_view(auth),
+        Screen::Auth(entrance) => entrance.view().map(Message::Auth),
         Screen::Home(chat) => {
             let epoch = state.epoch;
             chat.view(update_status(
@@ -1019,94 +975,6 @@ fn update_bar<'a>(
         .into()
 }
 
-/// O rótulo do campo que esconde o que se digita.
-const PASSWORD: &str = "Senha";
-
-/// A tela de entrada: à esquerda, o que é o Call; à direita, o formulário.
-fn auth_view(auth: &Auth) -> Element<'_, Message> {
-    let muted = theme::c().muted;
-    let words = column![
-        text("A sala está aberta.").size(44).line_height(1.1).font(theme::TITLE),
-        text("Voz, tela e conversa com a sua turma, sem precisar ligar para ninguém.")
-            .size(16)
-            .line_height(1.5)
-            .color(muted),
-    ]
-    .spacing(16)
-    .max_width(400);
-    let intro = container(column![
-        text("Call").size(28).font(theme::TITLE),
-        center(words).align_x(iced::Alignment::Start),
-        text!("Versão {}", env!("CARGO_PKG_VERSION")).size(12).color(muted),
-    ])
-    .padding(48)
-    .width(Length::FillPortion(2))
-    .height(Length::Fill)
-    .style(|_| container::Style {
-        background: Some(theme::c().panel.into()),
-        ..container::Style::default()
-    });
-
-    let field = |label, value, on_input: fn(String) -> Message| {
-        let input = text_input("", value)
-            .on_input(on_input)
-            .on_submit(Message::Submit)
-            .secure(label == PASSWORD)
-            .size(15)
-            .padding([12, 14])
-            .style(chat::field_style);
-        column![text(label).font(chat::bold()), input].spacing(6)
-    };
-    let form = &auth.form;
-    let register = auth.mode == Mode::Register;
-    let mut fields = Column::new().spacing(16);
-    fields = fields.push(field("Login", &form.login, Message::Login));
-    if register {
-        fields = fields
-            .push(text("Só você sabe o login. Os outros veem o nome de usuário.").color(muted))
-            .push(field(
-                "Nome de usuário (o @ que os outros veem)",
-                &form.username,
-                Message::Username,
-            ))
-            .push(field("Nome de exibição", &form.display_name, Message::DisplayName));
-    }
-    fields = fields.push(field(PASSWORD, &form.password, Message::Password));
-    if let Some(error) = &auth.error {
-        let color = theme::c().danger;
-        fields = fields
-            .push(row![chat::icon(chat::ALERT, 18.0, color), text(error).color(color)].spacing(8));
-    }
-    let (title, submit, question, other, mode) = if register {
-        ("Criar conta", "Criar conta", "Já tem conta?", "Entrar", Mode::Login)
-    } else {
-        ("Entrar", "Entrar", "Ainda não tem conta?", "Criar conta", Mode::Register)
-    };
-    let submit = if auth.busy { "Aguarde…" } else { submit };
-    let switch = button(text(other).font(chat::bold()).color(theme::c().accent_text))
-        .padding([4, 6])
-        .on_press(Message::Mode(mode))
-        .style(theme::ghost_button);
-    let body = column![
-        text(title).size(28).font(theme::TITLE),
-        fields,
-        button(text(submit).size(15).font(chat::bold()).center().width(Length::Fill))
-            .width(Length::Fill)
-            .padding([12, 14])
-            .on_press_maybe((!auth.busy).then_some(Message::Submit))
-            .style(theme::primary_button),
-        container(row![text(question).color(muted), switch].align_y(iced::Alignment::Center),)
-            .center_x(Length::Fill),
-    ]
-    .spacing(20)
-    .max_width(360);
-    // Criando conta numa janela baixa, os campos não cabem: rolam.
-    let form = container(chat::scroll(container(body).padding(24).center_x(Length::Fill)))
-        .width(Length::FillPortion(3))
-        .center_y(Length::Fill);
-    row![intro, form].into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1132,7 +1000,7 @@ mod tests {
         assert!(matches!(auth_key(press(tab, Modifiers::SHIFT)), Some(Message::Tab(true))));
         assert!(matches!(
             auth_key(press(Key::Named(key::Named::Enter), none)),
-            Some(Message::Submit)
+            Some(Message::Auth(entrance::Msg::Submit))
         ));
         assert!(auth_key(press(Key::Character("a".into()), none)).is_none());
     }

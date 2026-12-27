@@ -31,6 +31,21 @@ pub async fn find_user(db: &PgPool, id: UserId) -> AppResult<Option<User>> {
     Ok(row.map(User::from))
 }
 
+/// O usuário e o que só ele vê.
+pub struct Account {
+    pub user: User,
+    pub email: Option<String>,
+}
+
+pub async fn find_account(db: &PgPool, id: UserId) -> AppResult<Option<Account>> {
+    let Some(user) = find_user(db, id).await? else { return Ok(None) };
+    let email = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(id.0)
+        .fetch_one(db)
+        .await?;
+    Ok(Some(Account { user, email }))
+}
+
 /// `GET /users/@me`
 pub async fn me(State(state): State<AppState>, AuthUser(id): AuthUser) -> AppResult<Json<User>> {
     // Token válido de um usuário que não existe mais: a sessão acabou.

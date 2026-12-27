@@ -233,16 +233,27 @@ sua sessão, como faz o `scripts\teste-compartilhamento-de-tela.ps1`), entre com
 e no mesmo canal de voz. Use fones de
 ouvido: as duas janelas usam o mesmo microfone.
 
+**Cadastro e entrada com o código por e-mail.** Ponha `EMAIL_MODE=log` no `.env` e reinicie o
+servidor: o código aparece no log dele, e nada é enviado. Sem essa linha, e sem a `RESEND_API_KEY`,
+o servidor não pede e-mail nem código.
+
 ## API
 
 | Rota | Auth | O que faz |
 | --- | --- | --- |
 | `GET /health` | | Status da API e do banco |
-| `POST /auth/register` | | Cria a conta e abre a sessão (201). Pede o `login` (privado) e o `username` (o `@` público), diferentes |
-| `POST /auth/login` | | Abre a sessão pelo `login` (os apps antigos mandam `username`, aceito como login) |
+| `POST /auth/register` | | Cadastro: pede o `login` (privado), o `username` (o `@` público), a senha e o `email`. Manda o código e responde 202 com `CodeSent`; a conta só existe depois dele. Num servidor sem envio de e-mail, cria a conta na hora (201) |
+| `POST /auth/login` | | Entra pelo `login` ou pelo e-mail. A conta com e-mail recebe um código (202 com `CodeSent`); a conta sem e-mail entra só com a senha (200). 426 para um app antigo, que não sabe pedir o código |
+| `POST /auth/verify` | | Recebe `{challenge, code}` do cadastro ou da entrada e abre a sessão |
+| `POST /auth/resend` | | Manda outro código do mesmo pedido, de 60 em 60 s |
+| `POST /auth/password/forgot`, `POST /auth/password/reset` | | Esqueci a senha: manda o código (202, exista a conta ou não), troca a senha, encerra as outras sessões e abre uma |
 | `POST /auth/refresh` | cookie | Troca o refresh token (rotação) e emite um access token novo |
 | `POST /auth/logout` | cookie | Revoga a sessão e apaga o cookie (204) |
 | `GET /users/@me` | Bearer | Usuário logado |
+| `GET /users/@me/account` | Bearer | O e-mail da conta |
+| `PUT /users/@me/email`, `POST /users/@me/email/verify` | Bearer | Adiciona ou troca o e-mail (trocar pede a senha) e o confirma com o código |
+| `PUT /users/@me/password` | Bearer | Troca a senha e encerra as outras sessões |
+| `GET/DELETE /users/@me/sessions`, `DELETE /users/@me/sessions/{id}` | Bearer | Os aparelhos em que a conta está aberta; encerra todos os outros, ou um |
 | `GET /users/@me/guilds` | Bearer | Servidores do usuário |
 | `GET /users/@me/sounds`, `PUT/DELETE /users/@me/sounds/{join\|leave}` | Bearer | Os seus sons de entrada e saída: lê, troca (corpo: PCM de 16 bits, mono, 24 kHz, até 3 s) e volta ao padrão. 10 trocas por hora |
 | `GET /user-sounds/{id}` | Bearer | O PCM de um som, só para quem tem um servidor em comum com o dono |

@@ -40,6 +40,7 @@ fn open() -> Opened {
     let notices = Arc::<Notices>::default();
     let core = Arc::new(Core {
         url: "http://127.0.0.1:1".into(),
+        device: String::new(),
         dir: dir.path().into(),
         watcher: notices.clone(),
         session: Mutex::default(),

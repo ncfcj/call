@@ -16,7 +16,7 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, KeyInit, Mac};
-use proto::UserId;
+use proto::{Session, UserId};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -67,16 +67,18 @@ async fn insert(
     user: UserId,
     family: Uuid,
     token: &str,
+    device: Option<&str>,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at)
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at, device)
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(Uuid::now_v7())
     .bind(user.0)
     .bind(family)
     .bind(hash(token))
     .bind(Utc::now() + Duration::days(REFRESH_TTL_DAYS))
+    .bind(device)
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -95,12 +97,12 @@ pub enum Rotation {
     Revoked(Uuid),
 }
 
-/// Abre uma família nova (login ou cadastro) e devolve o primeiro token.
-pub async fn start_session(db: &PgPool, user: UserId) -> AppResult<Issued> {
+/// Abre uma família nova (login ou cadastro) no aparelho `device` e devolve o primeiro token.
+pub async fn start_session(db: &PgPool, user: UserId, device: Option<&str>) -> AppResult<Issued> {
     let mut tx = db.begin().await?;
     let token = generate();
     let session = Uuid::now_v7();
-    insert(&mut tx, user, session, &token).await?;
+    insert(&mut tx, user, session, &token, device).await?;
     tx.commit().await?;
     Ok(Issued { session, token })
 }
@@ -127,6 +129,7 @@ struct TokenRow {
     expires_at: DateTime<Utc>,
     used_at: Option<DateTime<Utc>>,
     revoked_at: Option<DateTime<Utc>>,
+    device: Option<String>,
     /// Outro token da família foi usado depois deste: o sucessor chegou ao dono.
     overtaken: bool,
 }
@@ -160,26 +163,38 @@ async fn lock_family(
             .fetch_optional(&mut **tx)
             .await?;
     if let Some(family) = family {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
-            .bind(family)
-            .execute(&mut **tx)
-            .await?;
+        lock(tx, family).await?;
     }
     Ok(family)
+}
+
+async fn lock(tx: &mut Transaction<'_, Postgres>, family: Uuid) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))")
+        .bind(family)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 /// Troca um refresh token válido por outro da mesma família.
 ///
 /// Reapresentar um token velho cujo sucessor já foi usado (fora da janela de tolerância) revoga a
 /// família inteira: ou o ladrão ou o dono legítimo está com ele, e não dá para saber qual.
-pub async fn rotate(db: &PgPool, key: &SuccessorKey, token: &str) -> AppResult<Rotation> {
+///
+/// `device` atualiza o nome do aparelho; sem ele, fica o de antes.
+pub async fn rotate(
+    db: &PgPool,
+    key: &SuccessorKey,
+    token: &str,
+    device: Option<&str>,
+) -> AppResult<Rotation> {
     let token_hash = hash(token);
     let mut tx = db.begin().await?;
     let family = lock_family(&mut tx, &token_hash).await?.ok_or(AppError::Unauthorized)?;
 
     // Lido só depois da tranca, para ver o que outro pedido acabou de mudar.
     let row: TokenRow = sqlx::query_as(
-        "SELECT id, user_id, expires_at, used_at, revoked_at,
+        "SELECT id, user_id, expires_at, used_at, revoked_at, device,
                 EXISTS (SELECT 1 FROM refresh_tokens later
                         WHERE later.family_id = t.family_id AND later.used_at > t.used_at)
                     AS overtaken
@@ -236,7 +251,7 @@ pub async fn rotate(db: &PgPool, key: &SuccessorKey, token: &str) -> AppResult<R
     .fetch_one(&mut *tx)
     .await?;
     let next = key.successor(token, used_at);
-    insert(&mut tx, user, family, &next).await?;
+    insert(&mut tx, user, family, &next, device.or(row.device.as_deref())).await?;
     tx.commit().await?;
     Ok(Rotation::Next(user, Issued { session: family, token: next }))
 }
@@ -250,6 +265,78 @@ pub async fn end_session(db: &PgPool, token: &str) -> AppResult<Option<Uuid>> {
     }
     tx.commit().await?;
     Ok(family)
+}
+
+#[derive(sqlx::FromRow)]
+struct SessionRow {
+    id: Uuid,
+    device: Option<String>,
+    last_used_at: DateTime<Utc>,
+}
+
+/// As sessões abertas da conta, da usada há menos tempo para a mais antiga. `current` é a de quem
+/// pergunta.
+pub async fn sessions(db: &PgPool, user: UserId, current: Option<Uuid>) -> AppResult<Vec<Session>> {
+    // Cada renovação cria um token: o último criado diz quando e em que aparelho foi o último uso.
+    let rows: Vec<SessionRow> = sqlx::query_as(
+        "SELECT family_id AS id, device, created_at AS last_used_at FROM (
+             SELECT DISTINCT ON (family_id) family_id, device, created_at, revoked_at, expires_at
+             FROM refresh_tokens WHERE user_id = $1
+             ORDER BY family_id, id DESC
+         ) last
+         WHERE revoked_at IS NULL AND expires_at > now()
+         ORDER BY created_at DESC",
+    )
+    .bind(user.0)
+    .fetch_all(db)
+    .await?;
+    let open = |SessionRow { id, device, last_used_at }| Session {
+        id,
+        device,
+        last_used_at,
+        current: Some(id) == current,
+    };
+    let mut sessions: Vec<Session> = rows.into_iter().map(open).collect();
+    // A de quem pergunta vem primeiro.
+    sessions.sort_by_key(|session| !session.current);
+    Ok(sessions)
+}
+
+/// Quais sessões abertas da conta encerrar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    All,
+    /// Todas, menos esta.
+    Others(Uuid),
+    /// Só esta.
+    One(Uuid),
+}
+
+/// Encerra as sessões da conta e devolve quais eram.
+pub async fn end(
+    tx: &mut Transaction<'_, Postgres>,
+    user: UserId,
+    which: Ending,
+) -> sqlx::Result<Vec<Uuid>> {
+    // Em ordem, para duas chamadas juntas não se travarem.
+    let mut ended: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT family_id FROM refresh_tokens
+         WHERE user_id = $1 AND revoked_at IS NULL ORDER BY family_id",
+    )
+    .bind(user.0)
+    .fetch_all(&mut **tx)
+    .await?;
+    ended.retain(|session| match which {
+        Ending::All => true,
+        Ending::Others(keep) => *session != keep,
+        Ending::One(one) => *session == one,
+    });
+    for session in &ended {
+        // Espera a renovação em andamento, ou o token novo dela escaparia.
+        lock(tx, *session).await?;
+        revoke_family(tx, *session).await?;
+    }
+    Ok(ended)
 }
 
 /// Se a sessão ainda não foi encerrada.
@@ -322,6 +409,7 @@ mod tests {
             expires_at: at(expires),
             used_at: used.map(at),
             revoked_at: revoked.map(at),
+            device: None,
             overtaken,
         }
     }

@@ -42,6 +42,7 @@ android_logger = { version = "0.15", default-features = false }
 ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-29"] }
 
 [dev-dependencies]
+anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 call-server = { path = "../../server" }
 # Os testes da chamada sobem um Nexus de verdade em 127.0.0.1.

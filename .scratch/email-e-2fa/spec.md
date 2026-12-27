@@ -1,6 +1,6 @@
 # E-mail na conta, código por e-mail no login e sessões que não caem sozinhas
 
-Status: ready-for-agent (triada em 09/12/2026; em andamento desde 26/12, veja o fim dos Comments)
+Status: ready-for-human (pronta no código em 26/12/2026; falta a conta no Resend e a chave no servidor)
 Prioridade: alta (41; urgente e importante) — segurança da conta, e você pediu alta
 Depende de: o ADR 0004 do envio de e-mail (issue 01 abaixo) e uma conta num serviço de envio.
 Vai junto de: `nome-exibido/spec.md` (o cadastro e a aba Conta), `perfil/spec.md` (a aba Conta),
@@ -521,3 +521,19 @@ reuso de 2 min) ficam como estão até alguma medição ou reclamação pedir ou
 4. **Limite por conta no login:** já existe desde o PR 206 (10, depois 1 a cada 30 s). Fica ele.
 5. **Issue 02 (sessões):** feita, com 365 dias parado, a faxina e o cofre do Windows gravado antes de
    a sessão nova ser usada. A janela de 2 min saiu em 23/12. A lista de sessões vai com a aba Conta.
+
+**Entregue (26/12/2026): 03 a 07, mais a lista de aparelhos.** O que ficou diferente do texto acima:
+
+1. **Um só `POST /auth/verify`** para o cadastro e a entrada: o desafio já diz para que serve.
+2. **Um código novo não mata o anterior de outro pedido.** Se matasse, quem soubesse a senha impediria o
+   dono de entrar, só pedindo códigos. Cada desafio tem as suas 5 tentativas por envio, e o limite de envios por conta
+   segura o total de palpites.
+3. **8 algarismos na senha esquecida**, porque ali ninguém provou nada antes.
+4. **As sessões ficam em `/users/@me/sessions`**, mostram o nome do aparelho e o último uso, e não guardam o IP.
+5. **Os e-mails não levam texto de ninguém** (nem o nome da conta), para o cadastro não virar um jeito
+   de mandar recado a um estranho.
+6. **Sem script de teste no Windows:** o mesmo caminho está em `server/tests/email.rs`, em
+   `crates/api-client/tests/session.rs` e em `crates/mobile/tests/app.rs`.
+
+**Falta, com o Nilton:** o passo a passo do `deploy/wsl/LEIA.md`, seção 3.13. A ordem é servidor no ar, apps
+publicados e só então a chave. Um e-mail real para Gmail e Outlook fecha a issue 01.

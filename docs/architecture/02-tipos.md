@@ -91,6 +91,7 @@ classDiagram
         <<module>>
         +register()
         +login()
+        +verify()
         +refresh()
         +logout()
         +me()

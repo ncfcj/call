@@ -1,11 +1,13 @@
 //! Retenção: apaga de vez as mensagens mais velhas que `MESSAGE_TTL_DAYS`, os convites que não
-//! dão mais entrada e os refresh tokens que não valem mais.
+//! dão mais entrada, os refresh tokens que não valem mais e os códigos de e-mail vencidos.
 
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
+
+use crate::auth::code::CHALLENGE_MINUTES;
 
 /// Cada rodada acorda o compute do Neon por uns 5 min; de hora em hora gastaria a cota à toa.
 const INTERVAL: Duration = Duration::from_secs(21_600); // 6 h
@@ -28,6 +30,10 @@ pub async fn run(db: PgPool, ttl_days: u32) {
         match purge_refresh_tokens(&db).await {
             Ok(deleted) => tracing::info!(deleted, "expurgo de refresh tokens"),
             Err(err) => tracing::error!(error = ?err, "falha no expurgo de refresh tokens"),
+        }
+        match purge_codes(&db).await {
+            Ok(deleted) => tracing::info!(deleted, "expurgo de códigos de e-mail"),
+            Err(err) => tracing::error!(error = ?err, "falha no expurgo de códigos de e-mail"),
         }
     }
 }
@@ -81,6 +87,16 @@ pub async fn purge_refresh_tokens(db: &PgPool) -> sqlx::Result<u64> {
     .execute(db)
     .await
     .map(|r| r.rows_affected())
+}
+
+/// Apaga os códigos de e-mail que não dá mais para usar nem reenviar, com os cadastros à espera
+/// deles. Devolve quantos apagou.
+pub async fn purge_codes(db: &PgPool) -> sqlx::Result<u64> {
+    sqlx::query("DELETE FROM email_codes WHERE created_at <= $1")
+        .bind(Utc::now() - TimeDelta::minutes(CHALLENGE_MINUTES))
+        .execute(db)
+        .await
+        .map(|r| r.rows_affected())
 }
 
 /// Menor UUIDv7 possível em `at`: os 48 bits mais altos são o tempo em milissegundos.

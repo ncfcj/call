@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 api-client.workspace = true
 proto.workspace = true
+uuid.workspace = true
 call-core.workspace = true
 call-voice.workspace = true
 chrono = { workspace = true, features = ["clock"] }
@@ -93,9 +94,6 @@ windows = { version = "0.62", features = [
 windows-core = "0.62"
 # A janela do player do YouTube: o WebView2, que já vem no Windows.
 webview2-com = "0.39"
-
-[dev-dependencies]
-uuid.workspace = true
 
 [lints]
 workspace = true

@@ -2,11 +2,13 @@ package br.com.callserver.app
 
 import java.io.File
 import javax.crypto.spec.SecretKeySpec
+import uniffi.call_mobile.AccountPage
 import uniffi.call_mobile.AppException
 import uniffi.call_mobile.Call
 import uniffi.call_mobile.CallAppInterface
 import uniffi.call_mobile.Chat
 import uniffi.call_mobile.ChatMessage
+import uniffi.call_mobile.CodeRequest
 import uniffi.call_mobile.Connection
 import uniffi.call_mobile.Conversation
 import uniffi.call_mobile.Delivery
@@ -17,6 +19,7 @@ import uniffi.call_mobile.GuildMember
 import uniffi.call_mobile.GuildPage
 import uniffi.call_mobile.Home
 import uniffi.call_mobile.Kind
+import uniffi.call_mobile.OpenSession
 import uniffi.call_mobile.Person
 import uniffi.call_mobile.Stage
 import uniffi.call_mobile.TextChannel
@@ -73,6 +76,15 @@ class FakeApp : CallAppInterface {
         loaded = true, hasOlder = false, typing = null, blocked = null, draft = "",
     )
 
+    var codeNow: CodeRequest? = null
+    var accountNow = AccountPage(
+        "ni***@ex***.com",
+        listOf(
+            OpenSession("s1", "Galaxy", "Usado agora", true),
+            OpenSession("s2", "PC-SALA", "Usado há 3 dias", false),
+            OpenSession("s3", "PC-QUARTO", "Usado há 5 dias", false),
+        ),
+    )
     var callNow: Call? = null
     var ringingNow: Person? = null
     var cleaning = false
@@ -127,14 +139,34 @@ class FakeApp : CallAppInterface {
     override suspend fun joinGuild(code: String) = "g".also { note("convite $code") }
     override suspend fun leaveGuild(guild: String) = note("sair de $guild")
     override suspend fun logout() = note("sair")
-    override suspend fun login(login: String, password: String) = note("entrar $login $password")
+    override suspend fun login(login: String, password: String) =
+        codeNow.also { note("entrar $login $password") }
     override suspend fun register(
         login: String,
         username: String,
         displayName: String,
+        email: String,
         password: String,
-    ) = note("cadastrar $login $username $displayName $password")
+    ) = codeNow.also { note("cadastrar $login $username $displayName $email $password") }
+    override suspend fun verify(challenge: String, code: String) = note("código $challenge $code")
+    override suspend fun resendCode(challenge: String) = note("outro código $challenge")
+    override suspend fun forgotPassword(login: String) =
+        CodeRequest("d", null, 8u, 60u).also { note("esqueci $login") }
+    override suspend fun resetPassword(challenge: String, code: String, password: String) =
+        note("senha esquecida $challenge $code $password")
+    override suspend fun account() = accountNow
+    override suspend fun changeEmail(email: String, password: String) =
+        code().also { note("trocar e-mail $email $password") }
+    override suspend fun verifyEmail(challenge: String, code: String) =
+        note("confirmar e-mail $challenge $code")
+    override suspend fun changePassword(password: String, new: String) =
+        note("trocar senha $password $new")
+    override suspend fun endSession(session: String) = note("encerrar $session")
+    override suspend fun endOtherSessions() = note("encerrar os outros")
 }
+
+/** Um código de 6 números, que só se pede de novo depois de [wait] segundos. */
+fun code(wait: UInt = 60u) = CodeRequest("d", "ni***@ex***.com", 6u, wait)
 
 fun testVault(file: File = File.createTempFile("sessao", "")) =
     Vault(file) { SecretKeySpec(ByteArray(32), "AES") }

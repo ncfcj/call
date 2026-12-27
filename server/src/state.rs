@@ -5,10 +5,12 @@ use sqlx::PgPool;
 use tokio::sync::Semaphore;
 
 use crate::{
-    auth::{jwt::JwtKeys, refresh::SuccessorKey},
+    auth::{code::CodeKey, jwt::JwtKeys, refresh::SuccessorKey},
     calls::Calls,
     config::Caps,
+    error::{AppError, AppResult},
     limit::Limits,
+    mail::Mailer,
     music::Players,
     nexus::Nexus,
     routes::Flashbangs,
@@ -31,6 +33,10 @@ pub struct AppState {
     pub jwt: Arc<JwtKeys>,
     /// Calcula o próximo refresh token, para repetir a resposta que se perdeu.
     pub refresh_key: Arc<SuccessorKey>,
+    /// Confere os códigos mandados por e-mail.
+    pub code_key: Arc<CodeKey>,
+    /// Quem leva os e-mails. Sem ele, as contas funcionam só com a senha, sem código nem e-mail.
+    pub mailer: Option<Arc<dyn Mailer>>,
     pub cookie_secure: bool,
     pub tickets: Arc<Tickets>,
     pub hub: Arc<Hub>,
@@ -74,6 +80,8 @@ impl AppState {
             db,
             jwt: Arc::new(JwtKeys::new(jwt_secret.as_bytes())),
             refresh_key: Arc::new(SuccessorKey::new(jwt_secret.as_bytes())),
+            code_key: Arc::new(CodeKey::new(jwt_secret.as_bytes())),
+            mailer: None,
             cookie_secure,
             tickets: Arc::new(Tickets::new()),
             hub: Arc::new(Hub::new()),
@@ -95,5 +103,10 @@ impl AppState {
             flashbangs: Arc::default(),
             message_ttl_days,
         }
+    }
+
+    /// Quem manda os e-mails, para o que não funciona sem eles.
+    pub fn mailer(&self) -> AppResult<&Arc<dyn Mailer>> {
+        self.mailer.as_ref().ok_or(AppError::Validation("este servidor ainda não manda e-mails"))
     }
 }

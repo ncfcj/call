@@ -14,6 +14,7 @@ reqwest = { workspace = true, features = ["cookies", "rustls"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 futures = "0.3"
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 
@@ -23,7 +24,6 @@ tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 webpki-root-certs = "1"
 
 [dev-dependencies]
-uuid.workspace = true
 # A API falsa dos testes.
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }

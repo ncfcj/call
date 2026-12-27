@@ -51,6 +51,7 @@ use crate::{
     voice::{self, Call, Device},
 };
 
+mod account;
 mod bar;
 mod board;
 mod list;
@@ -61,6 +62,7 @@ mod pieces;
 mod room;
 mod share;
 
+use account::{AccountMsg, AccountPage};
 use bar::Place;
 use board::{Board, BoardMsg, call_panel};
 use list::{SIDE_WIDTH, nav_row, side_clamp};
@@ -202,6 +204,8 @@ pub enum Msg {
     /// O quadro de áudios do servidor.
     Board(BoardMsg),
     Music(MusicMsg),
+    /// A aba Conta das Configurações.
+    Account(AccountMsg),
     /// Um som baixado do servidor e, com `Some`, para tocar agora.
     SoundFetched(SoundId, Option<Chime>, Res<Vec<u8>>),
     ThresholdSaved,
@@ -599,6 +603,7 @@ pub struct Chat {
     sound_busy: Option<SoundKind>,
     board: Board,
     music: Music,
+    account: AccountPage,
     /// O último som de entrada ou saída de cada pessoa.
     chime_throttle: chime::Throttle<UserId>,
     /// O último som de mensagem nova de cada conversa ou canal.
@@ -790,6 +795,7 @@ impl Chat {
             sound_busy: None,
             board: Board::default(),
             music: Music::default(),
+            account: AccountPage::default(),
             chime_throttle: chime::Throttle::default(),
             message_throttle: chime::Throttle::default(),
             typing: Typing::default(),
@@ -2032,11 +2038,15 @@ impl Chat {
                 self.mic_test = None;
                 self.mic_level = None;
                 self.board.close_edit();
+                self.account.close_edit();
                 if let Some(section) = section {
                     self.section = section;
                     self.audio_dialog = Some(voice::devices());
                     if let (Section::Server, Some(guild)) = (section, self.selected_guild) {
                         return self.load_board(guild);
+                    }
+                    if section == Section::Account {
+                        return self.on_account(AccountMsg::Load);
                     }
                 }
             }
@@ -2184,6 +2194,7 @@ impl Chat {
             }
             Msg::Board(msg) => return self.on_board(msg),
             Msg::Music(msg) => return self.on_music(msg),
+            Msg::Account(msg) => return self.on_account(msg),
             Msg::SoundFetched(id, chime, res) => {
                 let clip = match res {
                     Ok(pcm) => Some(Arc::new(chime::from_pcm(&pcm))),
@@ -4262,26 +4273,6 @@ impl Chat {
             .max_height(580)
             .style(|_| card_style())
             .into()
-    }
-
-    fn account_settings(&self) -> Element<'_, Msg> {
-        let name = self.me.display_name.as_str();
-        let me = row![
-            avatar(self.me.id, name, 56.0, false),
-            column![
-                text(name).size(18).font(bold()),
-                text!("@{}", self.me.username).size(13).color(theme::c().muted),
-            ]
-            .spacing(2),
-        ]
-        .spacing(12)
-        .align_y(iced::Alignment::Center);
-        column![
-            container(me).padding([12, 0]),
-            row![action(DOOR, "Sair da conta", Some(Msg::Logout), Tone::Danger)],
-        ]
-        .spacing(12)
-        .into()
     }
 
     /// A aba Aparência: o tema.

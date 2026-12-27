@@ -26,7 +26,7 @@ confirmar ou trocar.
 | --- | --- | --- | --- |
 | 43 | Tela em tempo real: tirar o atraso de mais de 1 s de quem assiste | `atraso-da-tela/spec.md` | Você pediu em 21/12, e o controle remoto (25) depende disso. Em seis issues, começando por medir o atraso no app; ready-for-agent |
 | 17 | Chamada de vídeo: câmera nos canais de voz e na chamada privada | `chamada-de-video/spec.md` | O foco que você pediu em 09/12. Em quatro issues; a 01 (captura) está em andamento |
-| 41 | E-mail na conta, código por e-mail na entrada e sessões que não caem sozinhas | `email-e-2fa/spec.md` | Segurança da conta, e você pediu alta. Em andamento desde 26/12: a 02 (sessões) feita; falta a 01 (Resend e DNS, com você) e 03 a 07 |
+| 41 | E-mail na conta, código por e-mail na entrada e sessões que não caem sozinhas | `email-e-2fa/spec.md` | Segurança da conta, e você pediu alta. Pronto no código em 26/12 (0.34.0 no Windows, 0.4.0 no Android). Falta com você: a conta no Resend e a chave no servidor, depois de publicar os apps (`deploy/wsl/LEIA.md`, 3.13) |
 | 14 | `/health` conferindo o LiveKit | Plano de MVP, Fase 3 | Sem isso, o `/health` não vê a voz caída; é pequeno [palpite] |
 | 28 | Refatoração visual: as suas escolhas (tema, ordem na tela, fontes, "servidor" ou "grupo", HTML) | `refatoracao-visual/spec.md` | São decisões, não código, e travam a Fase 6 (15), o 29 e a aparência (23). needs-info [palpite] |
 | 29 | Visual dos canais: contraste e textos (issue 2 da proposta) | `visual-dos-canais/spec.md` | Texto que hoje reprova no contraste (botão verde a 3,18:1); pequena e não espera a paleta [palpite] |

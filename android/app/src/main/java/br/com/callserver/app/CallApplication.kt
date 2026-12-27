@@ -3,6 +3,8 @@ package br.com.callserver.app
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Build
+import android.provider.Settings
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -34,7 +36,7 @@ class CallApplication : Application() {
             )
         }
         store = Store(Vault(noBackupFilesDir.resolve("sessao")), updater) { session, watcher ->
-            CallApp(BuildConfig.CALL_URL, noBackupFilesDir.path, session, watcher)
+            CallApp(BuildConfig.CALL_URL, noBackupFilesDir.path, deviceName(), session, watcher)
         }
         line = PhoneLine(this, store.app)
         watchCall()
@@ -56,6 +58,10 @@ class CallApplication : Application() {
             },
         )
     }
+
+    /** O nome que a pessoa deu ao celular ou, sem ele, o modelo. */
+    private fun deviceName() =
+        Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
 
     /** O serviço e o toque acompanham a chamada, com ou sem uma tela aberta. */
     private fun watchCall() {

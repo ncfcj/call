@@ -59,6 +59,12 @@ fun YouScreen(store: Store, nav: Nav, home: Home) {
                 }
             }
             HorizontalDivider()
+            Line(
+                "Conta",
+                subtitle = "E-mail, senha e aparelhos",
+                onClickLabel = "abrir",
+                onClick = nav::account,
+            )
             VersionLine(store.updater)
             CleaningLine(store)
             Line(

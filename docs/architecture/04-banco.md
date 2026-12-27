@@ -17,12 +17,16 @@ erDiagram
     guilds ||--o{ music_tracks : "tem (CASCADE)"
     users |o--o{ music_tracks : "enviou (SET NULL)"
     users ||--o{ refresh_tokens : "tem (CASCADE)"
+    users |o--o{ email_codes : "pede (CASCADE)"
+    email_codes ||--o| pending_signups : "guarda (CASCADE)"
 
     users {
         UUID id PK
         TEXT username UK "2 a 32 caracteres"
         TEXT display_name "1 a 64 caracteres"
-        TEXT password_hash "Argon2 na Fase 1"
+        TEXT login UK "o nome de entrar, privado"
+        TEXT email UK "confirmado; nulo até adicionar"
+        TEXT password_hash "Argon2id"
         TIMESTAMPTZ created_at
     }
     guilds {
@@ -52,7 +56,27 @@ erDiagram
         TIMESTAMPTZ expires_at "365 dias parado"
         TIMESTAMPTZ used_at "preenchido na rotação"
         TIMESTAMPTZ revoked_at "logout ou reuso"
+        TEXT device "o nome do aparelho"
         TIMESTAMPTZ created_at
+    }
+    email_codes {
+        UUID id PK "o desafio, que volta com o código"
+        TEXT purpose "signup, login, email ou reset"
+        UUID user_id FK "nulo no cadastro"
+        TEXT email "nulo se não há para quem mandar"
+        TEXT limit_key "de quem é o limite de envios"
+        BYTEA code_hash "HMAC; nulo num desafio de fachada"
+        INT attempts "até 5 por envio"
+        TIMESTAMPTZ created_at
+        TIMESTAMPTZ sent_at
+        TIMESTAMPTZ expires_at "10 min"
+    }
+    pending_signups {
+        UUID code_id PK,FK
+        TEXT login
+        TEXT username
+        TEXT display_name
+        TEXT password_hash
     }
     music_tracks {
         UUID id PK
@@ -82,6 +106,8 @@ erDiagram
 | `channels_guild_idx (guild_id, position)` | Listar os canais de um servidor em ordem |
 | `refresh_tokens_family_idx (family_id)` | Revogar a família inteira no logout ou no reuso |
 | `refresh_tokens_user_idx (user_id)` | Sessões de um usuário |
+| `users_email_key (lower(email))` | Um e-mail por conta, sem diferenciar maiúsculas, e a entrada por ele |
+| `email_codes_user_idx (user_id)` | Apagar os códigos junto com a conta |
 | `messages_channel_idx (channel_id, id DESC)` | Paginação `?before=<id>` do histórico. Funciona porque o UUIDv7 é ordenável por tempo |
 
 ## Observações

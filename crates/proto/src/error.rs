@@ -24,6 +24,10 @@ pub enum ErrorCode {
     Internal,
     /// O pedido bate com o que já existe (ex.: pedir amizade a quem já é amigo).
     Conflict,
+    /// O código do e-mail está errado, venceu ou já foi usado.
+    InvalidCode,
+    /// O pedido só funciona numa versão mais nova do app.
+    UpdateRequired,
     /// Código que esta versão do client ainda não conhece.
     #[serde(other)]
     Unknown,

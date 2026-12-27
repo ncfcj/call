@@ -5,6 +5,14 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.34.0
+
+- Sua conta agora tem e-mail: para entrar num aparelho novo, além da senha, o Call pede um código que chega nele. Quem já está dentro continua dentro, e só precisa dizer o e-mail uma vez.
+- Dá para entrar com o e-mail ou com o login.
+- Esqueceu a senha? Na tela de entrada, o Call manda um código para você escolher outra.
+- Em Configurações > Conta: troque a senha e o e-mail, e veja em quais aparelhos a conta está aberta, para sair de qualquer um deles.
+- O Call não tira mais você da conta sozinho: só depois de um ano sem abrir o app.
+
 ## 0.33.0
 
 - Música na sala: o botão Música, na barra da chamada, abre um player que toca para todos na sala, com fila, pausa, pular, voltar, embaralhar e repetir. As músicas vêm dos arquivos que vocês adicionam ao grupo (mp3, wav, ogg, opus ou flac, de até 10 minutos), e o volume é só seu.

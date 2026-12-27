@@ -2,6 +2,7 @@
 //! ([`view`]), sem regra de negócio do lado dele.
 //!
 //! - [`app`]: o que o Kotlin chama ([`app::CallApp`]).
+//! - [`account`]: entrar, e a conta de quem entrou.
 //! - [`state`]: as regras, sem rede nem relógio.
 //! - [`call`]: as regras da chamada; [`room`], a sala do Nexus e o som dela;
 //!   [`video`], as telas e as câmeras à vista.
@@ -11,6 +12,7 @@
 // O UniFFI gera as funções `extern "C"` que o Kotlin chama, com `unsafe` dentro delas.
 #![allow(unsafe_code)]
 
+mod account;
 pub mod app;
 mod audio;
 pub mod call;

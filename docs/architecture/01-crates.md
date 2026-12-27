@@ -49,7 +49,7 @@ execução. O Nexus é outro repositório (`ncfcj/nexus`), num contêiner à par
 | Crate | Depende de | O que tem hoje |
 | --- | --- | --- |
 | `proto` | `serde`, `uuid`, `chrono` | Health, auth, servidores, canais e mensagens (DTOs e validação), erros, IDs tipados e envelope WS |
-| `call-server` | `proto`, `axum`, `sqlx`, `tokio`, `argon2`, `jsonwebtoken` | `/health`, `/auth/*`, `/users/@me`, servidores, canais, convites e mensagens, WebSocket (`/ws`) e migrations |
+| `call-server` | `proto`, `axum`, `sqlx`, `tokio`, `argon2`, `jsonwebtoken` | `/health`, `/auth/*`, `/users/@me`, os e-mails de código, servidores, canais, convites e mensagens, WebSocket (`/ws`) e migrations |
 | `api-client` | `proto`, `reqwest`, `tokio-tungstenite` | Todas as rotas REST, refresh automático e o WebSocket |
 | `call-core` | `proto` | `MessageLog`, `Typing`, `Backoff` e `ConnState` |
 | `call-voice` | `proto`, `call-core`, `nexus-cliente`, `ruopus`, `sonora` | A voz entre o dispositivo de som e o Nexus: eco e ruído, Opus, filas, mistura e o codec das músicas. É do app do PC e do Android |

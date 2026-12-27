@@ -14,6 +14,10 @@ pub enum AppError {
     UsernameTaken,
     #[error("usuário ou senha incorretos")]
     InvalidCredentials,
+    #[error("código errado ou vencido; confira o último e-mail ou peça outro")]
+    InvalidCode,
+    #[error("atualize o Call para continuar: feche o app e abra de novo")]
+    UpdateRequired,
     #[error("sessão inválida ou expirada")]
     Unauthorized,
     #[error("{0}")]
@@ -51,6 +55,8 @@ impl AppError {
             Self::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, ErrorCode::Validation),
             Self::UsernameTaken => (StatusCode::CONFLICT, ErrorCode::UsernameTaken),
             Self::InvalidCredentials => (StatusCode::UNAUTHORIZED, ErrorCode::InvalidCredentials),
+            Self::InvalidCode => (StatusCode::UNPROCESSABLE_ENTITY, ErrorCode::InvalidCode),
+            Self::UpdateRequired => (StatusCode::UPGRADE_REQUIRED, ErrorCode::UpdateRequired),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
             Self::Forbidden(_) | Self::TimedOut(_) => (StatusCode::FORBIDDEN, ErrorCode::Forbidden),
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
@@ -127,6 +133,8 @@ mod tests {
             (AppError::UsernameTaken, StatusCode::CONFLICT, "username_taken"),
             (AppError::InvalidCredentials, StatusCode::UNAUTHORIZED, "invalid_credentials"),
             (AppError::Unauthorized, StatusCode::UNAUTHORIZED, "unauthorized"),
+            (AppError::InvalidCode, StatusCode::UNPROCESSABLE_ENTITY, "invalid_code"),
+            (AppError::UpdateRequired, StatusCode::UPGRADE_REQUIRED, "update_required"),
             (AppError::Forbidden("y"), StatusCode::FORBIDDEN, "forbidden"),
             (AppError::NotFound, StatusCode::NOT_FOUND, "not_found"),
             (

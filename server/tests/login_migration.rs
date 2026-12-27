@@ -10,16 +10,13 @@ use sqlx::PgPool;
 
 const LOGIN_MIGRATION: &str = "20261212000000_nome_de_login.sql";
 
-/// Aplica, em ordem, as migrations de `../migrations` até antes (`before = true`) ou só a do
-/// login.
-async fn migrate(db: &PgPool, before: bool) {
+/// Aplica, em ordem, as migrations de `../migrations` com o nome aceito por `run`.
+async fn migrate(db: &PgPool, run: impl Fn(&str) -> bool) {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../migrations");
     let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
     files.sort();
     for file in files {
-        let name = file.file_name().unwrap().to_str().unwrap().to_owned();
-        let run = if before { name.as_str() < LOGIN_MIGRATION } else { name == LOGIN_MIGRATION };
-        if run {
+        if run(file.file_name().unwrap().to_str().unwrap()) {
             sqlx::raw_sql(&std::fs::read_to_string(&file).unwrap()).execute(db).await.unwrap();
         }
     }
@@ -27,7 +24,7 @@ async fn migrate(db: &PgPool, before: bool) {
 
 #[sqlx::test(migrations = false)]
 async fn old_accounts_keep_logging_in_and_get_a_new_public_name(db: PgPool) {
-    migrate(&db, true).await;
+    migrate(&db, |name| name < LOGIN_MIGRATION).await;
     // Contas de antes, ainda sem senha que sirva; a da ana vem depois, de uma conta nova.
     let long = "a".repeat(32);
     for name in ["ana", "bia", long.as_str()] {
@@ -40,7 +37,7 @@ async fn old_accounts_keep_logging_in_and_get_a_new_public_name(db: PgPool) {
         .await
         .unwrap();
     }
-    migrate(&db, false).await;
+    migrate(&db, |name| name == LOGIN_MIGRATION).await;
 
     let rows: Vec<(String, String)> =
         sqlx::query_as("SELECT login, username FROM users ORDER BY login")
@@ -54,6 +51,8 @@ async fn old_accounts_keep_logging_in_and_get_a_new_public_name(db: PgPool) {
         assert!(username.chars().count() <= 32);
     }
 
+    // O app de hoje precisa das que vieram depois.
+    migrate(&db, |name| name > LOGIN_MIGRATION).await;
     let app = app(db.clone());
     // A ana fica com a senha de uma conta criada pelo app.
     assert_eq!(register(&app, "nova").await.status, StatusCode::CREATED);

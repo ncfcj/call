@@ -1,3 +1,4 @@
+mod account;
 mod auth;
 mod calls;
 mod channels;
@@ -40,9 +41,19 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health::health))
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
+        .route("/auth/verify", post(auth::verify))
+        .route("/auth/resend", post(auth::resend))
+        .route("/auth/password/forgot", post(auth::forgot_password))
+        .route("/auth/password/reset", post(auth::reset_password))
         .route("/auth/refresh", post(auth::refresh))
         .route("/auth/logout", post(auth::logout))
         .route("/users/@me", get(users::me))
+        .route("/users/@me/account", get(account::get))
+        .route("/users/@me/email", put(account::change_email))
+        .route("/users/@me/email/verify", post(account::verify_email))
+        .route("/users/@me/password", put(account::change_password))
+        .route("/users/@me/sessions", get(account::sessions).delete(account::end_other_sessions))
+        .route("/users/@me/sessions/{id}", delete(account::end_session))
         .route("/users/@me/reads", get(reads::list))
         .route("/users/@me/guilds", get(guilds::list_mine))
         .route("/users/@me/sounds", get(sounds::mine))

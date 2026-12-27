@@ -7,6 +7,7 @@ pub mod calls;
 pub mod config;
 pub mod error;
 pub mod limit;
+pub mod mail;
 pub mod migrations;
 pub mod music;
 pub mod nexus;

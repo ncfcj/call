@@ -17,7 +17,13 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use call_server::{nexus::Nexus, routes, state::AppState, voice::RoomAdmin};
+use call_server::{
+    mail::{Mail, Mailer},
+    nexus::Nexus,
+    routes,
+    state::AppState,
+    voice::RoomAdmin,
+};
 use hmac::{Hmac, KeyInit, Mac};
 use http_body_util::BodyExt;
 use proto::{ChannelId, UserId};
@@ -25,6 +31,7 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::PgPool;
 use tower::ServiceExt;
+use uuid::Uuid;
 
 /// O Nexus dos testes: os tokens e os avisos usam este segredo; nada chama a rede.
 pub const NEXUS_URL: &str = "wss://nexus.exemplo/rtc";
@@ -61,6 +68,65 @@ impl RoomAdmin for FakeRooms {
         self.removed.lock().unwrap().push((channel.to_string(), user.to_string()));
         Box::pin(async { Ok(()) })
     }
+}
+
+/// Um serviço de e-mail de mentira: guarda cada e-mail, com o destinatário.
+#[derive(Default)]
+pub struct Inbox(Mutex<Vec<(String, Mail)>>);
+
+impl Mailer for Inbox {
+    fn send(
+        &self,
+        _id: Uuid,
+        to: &str,
+        mail: &Mail,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> {
+        self.0.lock().unwrap().push((to.to_owned(), mail.clone()));
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Inbox {
+    /// Tira o próximo e-mail; o envio é em segundo plano, então espera por ele.
+    pub async fn next(&self) -> (String, Mail) {
+        let arrived = async {
+            loop {
+                let first = {
+                    let mut mails = self.0.lock().unwrap();
+                    (!mails.is_empty()).then(|| mails.remove(0))
+                };
+                match first {
+                    Some(mail) => return mail,
+                    None => tokio::time::sleep(Duration::from_millis(5)).await,
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), arrived).await.expect("nenhum e-mail")
+    }
+
+    /// O código do próximo e-mail, que precisa ser para `to`.
+    pub async fn code(&self, to: &str) -> String {
+        let (sent_to, mail) = self.next().await;
+        assert_eq!(sent_to, to);
+        match mail {
+            Mail::SignupCode(c) | Mail::LoginCode(c) | Mail::EmailCode(c) | Mail::ResetCode(c) => c,
+            other => panic!("esperava um código, veio {other:?}"),
+        }
+    }
+
+    /// Nada chegou, nem o que estivesse a caminho.
+    pub async fn assert_empty(&self) {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(*self.0.lock().unwrap(), []);
+    }
+}
+
+/// O estado com o envio de e-mail ligado.
+pub fn state_with_mail(db: PgPool) -> (AppState, Arc<Inbox>) {
+    let inbox = Arc::new(Inbox::default());
+    let mut state = state(db);
+    state.mailer = Some(inbox.clone());
+    (state, inbox)
 }
 
 /// O estado dos testes, sempre com o Nexus de mentira (nenhum teste chama a rede).
