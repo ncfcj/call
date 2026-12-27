@@ -5,6 +5,11 @@ fica em `gradle.properties` (`callVersao`) e não segue a do Windows. A release
 (`.github/workflows/release-android.yml`) publica a seção da versão, e o app a mostra antes de
 atualizar.
 
+## 0.3.1
+
+- O viva-voz volta a funcionar da segunda chamada em diante: antes, só a primeira depois de abrir o app deixava trocar entre alto-falante, ouvido e fone.
+- Desligar pelo aviso da chamada, fora do app, encerra a chamada e tira o aviso. Antes ele ficava na tela e o botão não respondia mais.
+
 ## 0.3.0
 
 - Visual novo, o mesmo do computador: outras cores, letras mais fáceis de ler e ícones novos.
