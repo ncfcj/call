@@ -408,6 +408,27 @@ async fn changing_the_email_takes_the_password_and_warns_the_old_address(db: PgP
 }
 
 #[sqlx::test(migrations = "../migrations")]
+async fn of_two_accounts_asking_for_the_same_email_the_first_to_confirm_keeps_it(db: PgPool) {
+    let (state, inbox) = state_with_mail(db);
+    let app = router(state);
+    let mut asked = Vec::new();
+    for name in ["ana", "bia"] {
+        let session = signed_up(&app, &inbox, name).await;
+        let body = json!({"email": "novo@exemplo.com", "password": PASSWORD});
+        let r = call(&app, "PUT", "/users/@me/email", Some(body), Some(token(&session)), None);
+        let challenge = r.await.body["challenge"].clone();
+        let code = inbox.code("novo@exemplo.com").await;
+        asked.push((session, json!({"challenge": challenge, "code": code})));
+    }
+    let confirm = async |(session, body): &(Reply, Value)| {
+        let uri = "/users/@me/email/verify";
+        call(&app, "POST", uri, Some(body.clone()), Some(token(session)), None).await
+    };
+    assert_eq!(confirm(&asked[0]).await.status, StatusCode::OK);
+    assert_invalid_code(&confirm(&asked[1]).await);
+}
+
+#[sqlx::test(migrations = "../migrations")]
 async fn the_longest_email_enters(db: PgPool) {
     let (state, inbox) = state_with_mail(db);
     let app = router(state);
