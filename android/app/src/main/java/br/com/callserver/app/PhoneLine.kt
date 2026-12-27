@@ -87,18 +87,23 @@ class PhoneLine(private val context: Context, private val app: CallAppInterface)
             onSetInactive = { app.hold(true) },
         ) {
             control = this
-            combine(availableEndpoints, currentCallEndpoint) { all, current ->
-                endpoints = all
-                Outlets(all.mapNotNull { it.outlet() }, current.outlet())
-            }.onEach { outlets.value = it }.launchIn(this)
-            // O primeiro valor é só o estado de agora; daí em diante, é alguém pedindo.
-            isMuted.drop(1).onEach { app.setMuted(it) }.launchIn(this)
-            // Enquanto toca do outro lado, a chamada ainda não toma o som do aparelho.
-            calls.map { it?.phase }.distinctUntilChanged().onEach {
-                if (it == CallPhase.LIVE) setActive()
-            }.launchIn(this)
+            val watching = launch {
+                combine(availableEndpoints, currentCallEndpoint) { all, current ->
+                    endpoints = all
+                    Outlets(all.mapNotNull { it.outlet() }, current.outlet())
+                }.onEach { outlets.value = it }.launchIn(this)
+                // O primeiro valor é só o estado de agora; daí em diante, é alguém pedindo.
+                isMuted.drop(1).onEach { app.setMuted(it) }.launchIn(this)
+                // Enquanto toca do outro lado, a chamada ainda não toma o som do aparelho.
+                calls.map { it?.phase }.distinctUntilChanged().onEach {
+                    if (it == CallPhase.LIVE) setActive()
+                }.launchIn(this)
+            }
             launch {
                 calls.over(call)
+                // Estas leituras não acabam sozinhas, e o `addCall` espera por elas: sem parar aqui,
+                // a linha ficaria presa a esta chamada, e a próxima, sem saída de som para escolher.
+                watching.cancel()
                 disconnect(DisconnectCause(DisconnectCause.LOCAL))
             }
         }
