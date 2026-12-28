@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::{
     Json,
@@ -183,7 +183,8 @@ fn end_call_if_still_empty(state: &AppState, channel: ChannelId) {
 }
 
 /// Confere a lista de voz com a do Nexus: quem está lá e não aqui entra, quem está aqui e não lá
-/// sai. Se o Nexus não responder, não mexe em nada.
+/// sai. Quem só o app declarou, e o Nexus não confirma há tempo demais, também sai. Se o Nexus não
+/// responder, não mexe em nada.
 pub async fn sync_presence(state: &AppState) -> anyhow::Result<()> {
     let Some(nexus) = state.nexus.clone() else { return Ok(()) };
     let theirs = nexus.presenca().await?;
@@ -191,8 +192,20 @@ pub async fn sync_presence(state: &AppState) -> anyhow::Result<()> {
         tracing::info!(?notice, "a lista de voz não batia com a do Nexus");
         handle_notice(state, notice).await?;
     }
+    expire_unconfirmed(state, Instant::now());
     remove_non_members(state).await?;
     Ok(())
+}
+
+/// Tira da lista de voz quem só o app declarou e o Nexus não confirma há tempo demais em `now`. Não
+/// mexe na sala do Nexus: quem está nela continua na lista.
+pub fn expire_unconfirmed(state: &AppState, now: Instant) {
+    let in_room = |channel, user| state.rooms_presence.contains(channel, user);
+    let expired = state.voice_states.expire(now, in_room);
+    for left in &expired {
+        tracing::info!(user = %left.user_id, "na lista de voz sem estar na sala do Nexus: tirando");
+    }
+    publish_voice(state, expired);
 }
 
 /// Reconfere a adesão: quem o Nexus e nós temos na mesma sala, mas que já não é membro do servidor

@@ -46,7 +46,9 @@ WebSocket do chat (`SUBSCRIBED` traz todos, e cada mudança vem como `VOICE_STAT
   primeira, mas a saída da antiga não o tira da lista.
 - **Conferência a cada 30 s:** o server pergunta ao Nexus quem está em cada sala
   (`POST /call` com `{"pedido": "presenca"}`, assinado) e corrige a lista com um aviso que se
-  perdeu (o server reiniciou, a rede piscou).
+  perdeu (o server reiniciou, a rede piscou). Também tira quem só o app declarou e o Nexus não
+  confirma: 1 minuto depois de o app se desconectar ou, com ele conectado, depois de 11 minutos (o app
+  tenta voltar para a sala por até 10). Quem está na sala do Nexus nunca sai por aqui.
 - **O app** avisa pelo WebSocket o mute, o deaf, a ausência, a tela e a câmera, e o canal em que está, só
   depois de conectado. Esse aviso repõe o mapa quando o servidor reinicia.
 - **Tempo da chamada:** cada estado leva `call_ms`, há quanto tempo a chamada do canal está em

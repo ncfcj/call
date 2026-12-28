@@ -65,6 +65,11 @@ impl Rooms {
         inner.get(&channel).map_or(0, |room| room.keys().filter(|u| **u != except).count())
     }
 
+    /// `user` está na sala de `channel`, segundo o Nexus?
+    pub fn contains(&self, channel: ChannelId, user: UserId) -> bool {
+        self.inner.lock().unwrap().get(&channel).is_some_and(|room| room.contains_key(&user))
+    }
+
     pub fn is_empty(&self, channel: ChannelId) -> bool {
         !self.inner.lock().unwrap().contains_key(&channel)
     }
@@ -107,6 +112,7 @@ mod tests {
         rooms.joined(c, u, 2);
         assert!(!rooms.left(c, u, 1), "a conexão antiga");
         assert!(!rooms.is_empty(c));
+        assert!(rooms.contains(c, u) && !rooms.contains(c, UserId(Uuid::nil())));
         assert!(rooms.left(c, u, 2));
         assert!(rooms.is_empty(c));
         assert!(!rooms.left(c, u, 2), "já tinha saído");

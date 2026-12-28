@@ -12,6 +12,9 @@
 //!   tira ninguém de um canal que veio do Nexus. Com a mesma conta em dois aparelhos, vale o que
 //!   está na chamada: o outro, que só abriu o app, não apaga o mute nem a câmera dele.
 //!
+//! Um lugar que o Nexus não confirma (a pessoa caiu da voz e o app declarou o canal ao reconectar)
+//! não dura para sempre: a conferência periódica o tira ([`VoiceStates::expire`]).
+//!
 //! Como o hub do WebSocket, só funciona com uma instância do servidor.
 
 use std::{
@@ -23,6 +26,13 @@ use std::{
 use proto::{ChannelId, GuildId, UserId, UserSounds, VoiceState};
 
 use crate::{state::EMPTY_ROOM_GRACE, ws::hub::ConnId};
+
+/// Quanto um lugar dura sem o Nexus confirmar, com o app conectado: um pouco mais que os 10 minutos
+/// em que o app do Windows insiste em voltar para a sala (`REJOIN_FOR`).
+const UNCONFIRMED_GRACE: Duration = Duration::from_secs(11 * 60);
+
+/// Quanto um lugar dura sem o Nexus confirmar, depois que o app também se desconectou.
+const DISCONNECTED_GRACE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VoiceFlags {
@@ -40,6 +50,23 @@ struct Seat {
     channel: ChannelId,
     /// Id da conexão no Nexus; `None` quando o lugar veio só do aviso do client.
     sid: Option<String>,
+    since: Instant,
+    /// Desde quando o app da chamada está sem conexão; `None` com ele conectado.
+    disconnected_since: Option<Instant>,
+}
+
+impl Seat {
+    fn new(guild: GuildId, channel: ChannelId, sid: Option<String>, now: Instant) -> Self {
+        Self { guild, channel, sid, since: now, disconnected_since: None }
+    }
+
+    /// Já passou o prazo de um lugar que o Nexus não confirma?
+    fn expired(&self, now: Instant) -> bool {
+        now.duration_since(self.since) >= UNCONFIRMED_GRACE
+            || self
+                .disconnected_since
+                .is_some_and(|at| now.duration_since(at) >= DISCONNECTED_GRACE)
+    }
 }
 
 /// Desde quando a chamada de um canal está em andamento.
@@ -142,6 +169,7 @@ impl VoiceStates {
         if let Some(seat) = inner.seats.get_mut(&user)
             && seat.channel == channel
         {
+            seat.disconnected_since = None;
             if sid.is_some() {
                 seat.sid = sid;
             }
@@ -153,7 +181,8 @@ impl VoiceStates {
             // No mesmo servidor, a entrada no canal novo já diz que saiu do antigo.
             events.push(inner.left(user, &old));
         }
-        inner.seat(user, Seat { guild, channel, sid }, Instant::now());
+        let now = Instant::now();
+        inner.seat(user, Seat::new(guild, channel, sid, now), now);
         events.push(inner.state(user, guild, Some(channel)));
         events
     }
@@ -201,7 +230,33 @@ impl VoiceStates {
         let mut inner = self.inner.lock().unwrap();
         if inner.in_call.get(&user) == Some(&conn) {
             inner.in_call.remove(&user);
+            if let Some(seat) = inner.seats.get_mut(&user) {
+                seat.disconnected_since = Some(Instant::now());
+            }
         }
+    }
+
+    /// Tira os lugares que o Nexus não confirma há tempo demais: quem caiu da voz e não voltou.
+    /// `in_room` diz se a pessoa está na sala do Nexus; quem está nunca sai por aqui. Devolve os
+    /// eventos de saída.
+    pub fn expire(
+        &self,
+        now: Instant,
+        in_room: impl Fn(ChannelId, UserId) -> bool,
+    ) -> Vec<VoiceState> {
+        let mut inner = self.inner.lock().unwrap();
+        let gone: Vec<UserId> = inner
+            .seats
+            .iter()
+            .filter(|(user, seat)| seat.expired(now) && !in_room(seat.channel, **user))
+            .map(|(user, _)| *user)
+            .collect();
+        gone.into_iter()
+            .filter_map(|user| {
+                let seat = inner.unseat(user, now)?;
+                Some(inner.left(user, &seat))
+            })
+            .collect()
     }
 
     /// Guarda os sons de `user`, que vão nos eventos dele daqui em diante.
@@ -313,8 +368,8 @@ mod tests {
     fn the_call_clock_runs_from_the_first_to_the_last() {
         let (g, c, c2, u) = ids();
         let other = UserId(Uuid::from_u128(200));
-        let seat = |channel| Seat { guild: g, channel, sid: None };
         let start = Instant::now();
+        let seat = |channel| Seat::new(g, channel, None, start);
         let at = |secs| start + Duration::from_secs(secs);
         let mut inner = Inner::default();
         assert_eq!(inner.elapsed(c, at(0)), None, "canal vazio");
@@ -430,6 +485,42 @@ mod tests {
         v.join(g, c, u, Some("PA_1".into()));
         assert!(v.leave_declared(u).is_none(), "pode ser outra aba na chamada");
         assert_eq!(v.guild(g).len(), 1);
+    }
+
+    #[test]
+    fn a_seat_the_nexus_does_not_confirm_expires() {
+        let (g, c, _, u) = ids();
+        let v = VoiceStates::new();
+        let after = |t: Duration| Instant::now() + t;
+        v.speaks_for(u, 1, true);
+        v.join(g, c, u, None);
+        // Ainda tentando voltar: o app insiste por 10 minutos.
+        let trying = after(Duration::from_secs(10 * 60));
+        assert!(v.expire(trying, |_, _| false).is_empty());
+        assert!(v.expire(after(UNCONFIRMED_GRACE), |_, _| true).is_empty(), "está na sala");
+        let left = v.expire(after(UNCONFIRMED_GRACE), |_, _| false);
+        assert_eq!((left.len(), left[0].user_id, left[0].channel_id), (1, u, None));
+        assert!(v.guild(g).is_empty());
+    }
+
+    #[test]
+    fn an_unconfirmed_seat_expires_sooner_without_the_app() {
+        let (g, c, _, u) = ids();
+        let v = VoiceStates::new();
+        let after = |secs| Instant::now() + Duration::from_secs(secs);
+        v.speaks_for(u, 1, true);
+        v.join(g, c, u, None);
+        v.disconnected(u, 1);
+        assert!(v.expire(after(50), |_, _| false).is_empty(), "a conexão pode só ter piscado");
+
+        // O app voltou e declarou o canal de novo: vale o prazo de quem está tentando voltar.
+        v.speaks_for(u, 2, true);
+        v.join(g, c, u, None);
+        assert!(v.expire(after(70), |_, _| false).is_empty());
+
+        v.disconnected(u, 2);
+        assert!(v.expire(after(70), |_, _| true).is_empty(), "a mídia continua sem o WebSocket");
+        assert_eq!(v.expire(after(70), |_, _| false).len(), 1);
     }
 
     #[test]
