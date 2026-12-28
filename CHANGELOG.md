@@ -7,19 +7,11 @@ existir.
 
 ## 0.34.0
 
-- Sua conta agora tem e-mail: para entrar num aparelho novo, além da senha, o Call pede um código que chega nele. Quem já está dentro continua dentro, e só precisa dizer o e-mail uma vez.
-- Dá para entrar com o e-mail ou com o login.
-- Esqueceu a senha? Na tela de entrada, o Call manda um código para você escolher outra.
-- Em Configurações > Conta: troque a senha e o e-mail, e veja em quais aparelhos a conta está aberta, para sair de qualquer um deles.
-- O Call não tira mais você da conta sozinho: só depois de um ano sem abrir o app.
-
-## 0.33.0
-
-- Música na sala: o botão Música, na barra da chamada, abre um player que toca para todos na sala, com fila, pausa, pular, voltar, embaralhar e repetir. As músicas vêm dos arquivos que vocês adicionam ao grupo (mp3, wav, ogg, opus ou flac, de até 10 minutos), e o volume é só seu.
-- YouTube na sala, em teste: cole o link de um vídeo no painel Música, e todos veem e ouvem juntos, numa janela que dá para mover e esticar. Clicar no vídeo pausa para a sala toda.
-- Controle remoto de uma janela só: dá para pedir e oferecer o controle também quando a pessoa transmite só uma janela. O mouse e o teclado valem nela e no que ela abre, e não chegam aos outros programas.
+- Sua conta agora tem e-mail: para entrar num aparelho novo, além da senha, o Call pede um código que chega nele, e outro código troca a senha esquecida. Quem já está dentro continua dentro, e só precisa dizer o e-mail uma vez.
+- Em Configurações > Conta: troque a senha e o e-mail, e veja em quais aparelhos a conta está aberta, para sair de qualquer um deles. O Call não tira mais você da conta sozinho: só depois de um ano sem abrir o app.
+- Música na sala: o botão Música, na barra da chamada, toca para todos os arquivos que vocês adicionam ao grupo, com fila e volume só seu. Em teste, o link de um vídeo do YouTube abre para a sala ver e ouvir junta.
+- Controle remoto de uma janela só: dá para pedir e oferecer o controle também quando a pessoa transmite só uma janela. E, ao escolher o que transmitir, a qualidade mostra a resolução de verdade (1440p, 4K).
 - Atualizar quando quiser: em Configurações > Sobre, um botão procura a versão nova, baixa, instala e abre o Call de novo. Durante uma chamada, ele só baixa, e o Call não reinicia.
-- Ao escolher o que transmitir, a maior qualidade continua já marcada, e agora mostra a resolução de verdade (1440p, 4K) no lugar de "Máxima".
 
 ## 0.32.1
 
