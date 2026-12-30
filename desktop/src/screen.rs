@@ -384,7 +384,7 @@ impl fmt::Debug for Share {
 impl Share {
     /// O que a faixa do controle remoto diz dela.
     pub fn on_air(&self) -> OnAir {
-        OnAir { quality: self.quality, size: self.source_size }
+        OnAir { target: self.source.target(), quality: self.quality, size: self.source_size }
     }
 
     /// Ainda no ar: a janela compartilhada fechar também para.

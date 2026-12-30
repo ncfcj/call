@@ -12,7 +12,7 @@
 use std::{
     collections::HashSet,
     sync::{
-        Arc, LazyLock, Mutex, OnceLock,
+        Arc, LazyLock, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError, Sender},
     },
@@ -45,6 +45,9 @@ pub const ADMIN_ARG: &str = "--controle-admin";
 const ANSWER_IN: Duration = Duration::from_secs(30);
 /// O host mexeu no mouse dele: as ações do convidado param por este tempo.
 const HOST_FIRST: Duration = Duration::from_secs(1);
+/// Quanto as ações do convidado esperam depois de trocar o que está no ar: as que vinham a caminho
+/// miravam na imagem de antes.
+const AIM_PAUSE: Duration = Duration::from_secs(1);
 /// Com algo apertado e sem sinal do convidado por este tempo, o host solta tudo.
 const SILENCE: Duration = Duration::from_secs(1);
 /// De quanto em quanto tempo o convidado diz que segue aí, com algo apertado.
@@ -692,6 +695,8 @@ pub enum Focus {
 
 /// O mouse e o teclado do computador, para o [`Injector`]. No Windows, o `SendInput`.
 pub trait Input {
+    /// O que está no ar mudou: as posições passam a valer nele.
+    fn aim(&mut self, target: Target);
     /// O convidado vai clicar ou rolar em `at`: com só uma janela no ar, ela vem para a frente das
     /// que a cobrem. Ele a vê inteira, e não sabe que está coberta.
     fn uncover(&mut self, at: Posicao);
@@ -720,11 +725,28 @@ struct Injector<M: Input> {
     /// Uma ação foi para uma janela fora do alcance.
     lost: bool,
     heard: Instant,
+    /// O que está no ar acabou de mudar: até aqui, nada é aplicado ([`AIM_PAUSE`]).
+    paused_until: Instant,
 }
 
 impl<M: Input> Injector<M> {
     fn new(mouse: M, now: Instant) -> Self {
-        Self { mouse, held: Vec::new(), keys: Vec::new(), moving: false, lost: false, heard: now }
+        Self {
+            mouse,
+            held: Vec::new(),
+            keys: Vec::new(),
+            moving: false,
+            lost: false,
+            heard: now,
+            paused_until: now,
+        }
+    }
+
+    /// Outra tela ou janela no ar: solta tudo na de antes e passa para ela.
+    fn aim(&mut self, target: Target, now: Instant) {
+        self.release();
+        self.mouse.aim(target);
+        self.paused_until = now + AIM_PAUSE;
     }
 
     fn allowed(&self, at: Posicao) -> bool {
@@ -756,6 +778,9 @@ impl<M: Input> Injector<M> {
     /// `host_moved`: há quanto tempo o host mexeu no mouse dele.
     fn apply(&mut self, action: Acao, now: Instant, host_moved: Option<Duration>) {
         self.heard = now;
+        if now < self.paused_until {
+            return;
+        }
         if host_moved.is_some_and(|ago| ago < HOST_FIRST) {
             // Os dois brigando pelo ponteiro não serve: quem está no computador ganha.
             self.release();
@@ -853,9 +878,11 @@ impl<M: Input> Drop for Injector<M> {
     }
 }
 
-/// O que a faixa diz da transmissão.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// O que está no ar durante um controle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OnAir {
+    /// O que o convidado controla.
+    pub target: Target,
     pub quality: Quality,
     /// O tamanho da fonte: decide que qualidades fazem diferença.
     pub size: Option<(u32, u32)>,
@@ -867,7 +894,7 @@ pub struct OnAir {
 pub enum Change {
     Stop,
     Quality(Quality),
-    /// Outra tela ou janela no ar. A permissão valia para a de antes: o controle acaba.
+    /// Outra tela ou janela no ar. O controle vai junto.
     Source(Target),
 }
 
@@ -935,25 +962,22 @@ impl Reveal {
 static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 impl Shared {
-    fn new() -> Arc<Self> {
+    fn new(on_air: OnAir) -> Arc<Self> {
         Arc::new(Self {
             cut: AtomicBool::new(false),
             host_moved: AtomicU64::new(0),
             lost: AtomicU64::new(0),
             releasing: AtomicBool::new(false),
-            on_air: Mutex::default(),
+            on_air: Mutex::new(on_air),
         })
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn on_air(&self) -> OnAir {
-        self.on_air.lock().map(|now| *now).unwrap_or_default()
+        *self.on_air.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn set_on_air(&self, on_air: OnAir) {
-        if let Ok(mut now) = self.on_air.lock() {
-            *now = on_air;
-        }
+        *self.on_air.lock().unwrap_or_else(PoisonError::into_inner) = on_air;
     }
 
     /// O controle acabou deste lado.
@@ -1025,7 +1049,6 @@ pub struct Host {
 pub struct Grant {
     pub guest: ParticipanteId,
     pub name: String,
-    pub target: Target,
     pub on_air: OnAir,
     /// Alcança também os programas de administrador.
     pub admin: bool,
@@ -1053,7 +1076,7 @@ impl Host {
     ) -> Result<Self, String> {
         Self::elevated(grant, ready, asks).inspect_err(|_| {
             // O clique em Liberar deixou a faixa em primeiro plano.
-            platform::Pc::new(grant.target, std::process::id()).leave_call();
+            platform::Pc::new(grant.on_air.target, std::process::id()).leave_call();
         })
     }
 
@@ -1062,8 +1085,7 @@ impl Host {
         ready: impl FnOnce() -> Result<(), String>,
         asks: Asks,
     ) -> Result<Self, String> {
-        let end = Shared::new();
-        end.set_on_air(grant.on_air);
+        let end = Shared::new(grant.on_air);
         let (actions, inbox) = mpsc::channel();
         let thread = platform::elevate(grant, inbox, end.clone(), ready, asks)?;
         Ok(Self { guest: grant.guest, actions, shared: end, strip: None, thread: Some(thread) })
@@ -1075,9 +1097,8 @@ impl Host {
     /// `app` é o processo do Call, que o convidado não pode tocar. Espera a faixa abrir: não chame
     /// na thread da janela.
     pub fn start(grant: &Grant, app: u32, asks: Asks) -> Result<Self, String> {
-        let (guest, name, target) = (grant.guest, &grant.name, grant.target);
-        let shared = Shared::new();
-        shared.set_on_air(grant.on_air);
+        let (guest, target) = (grant.guest, grant.on_air.target);
+        let shared = Shared::new(grant.on_air);
         let (actions, inbox) = mpsc::channel();
         let cut = {
             let (shared, actions, cut) = (shared.clone(), actions.clone(), asks.cut);
@@ -1089,17 +1110,13 @@ impl Host {
             }
         };
         let asks = Asks { cut: Box::new(cut), ..asks };
-        let label = match target {
-            Target::Monitor(_) => format!("{name} está controlando o seu computador"),
-            Target::Window(_) => format!("{name} está controlando a sua janela"),
-        };
-        let strip = platform::Strip::open(label, target, app, shared.clone(), asks)?;
+        let strip = platform::Strip::open(grant.name.clone(), app, shared.clone(), asks)?;
         let mouse = platform::Pc::new(target, app);
         mouse.leave_call();
         let state = shared.clone();
         let thread = std::thread::Builder::new()
             .name("controle".into())
-            .spawn(move || run(mouse, &inbox, &state))
+            .spawn(move || run(mouse, target, &inbox, &state))
             .map_err(|err| err.to_string())?;
         Ok(Self { guest, actions, shared, strip: Some(strip), thread: Some(thread) })
     }
@@ -1119,7 +1136,11 @@ impl Host {
         let _ = self.actions.send(action);
     }
 
-    /// A transmissão mudou de qualidade: a faixa mostra a nova.
+    pub fn on_air(&self) -> OnAir {
+        self.shared.on_air()
+    }
+
+    /// A transmissão mudou de qualidade ou de tela: a faixa mostra, e o controle vai junto.
     pub fn show_on_air(&self, on_air: OnAir) {
         self.shared.set_on_air(on_air);
         if self.strip.is_none() {
@@ -1166,13 +1187,17 @@ pub fn run_helper() -> bool {
     true
 }
 
-/// A thread das ações, até o corte.
-fn run(mouse: impl Input, inbox: &mpsc::Receiver<Acao>, shared: &Shared) {
+/// A thread das ações, até o corte. `target` é o que o `mouse` alcança ao começar.
+fn run(mouse: impl Input, mut target: Target, inbox: &mpsc::Receiver<Acao>, shared: &Shared) {
     let mut injector = Injector::new(mouse, Instant::now());
     loop {
         let next = inbox.recv_timeout(Duration::from_millis(100));
         if shared.cut.load(Ordering::SeqCst) {
             break;
+        }
+        let now = shared.on_air().target;
+        if std::mem::replace(&mut target, now) != now {
+            injector.aim(now, Instant::now());
         }
         match next {
             Ok(action) => injector.apply(action, Instant::now(), shared.since_host_moved()),
@@ -1202,6 +1227,10 @@ mod tests {
 
     fn pos(x: u16, y: u16) -> Posicao {
         Posicao { x, y }
+    }
+
+    pub fn on_air(target: Target) -> OnAir {
+        OnAir { target, quality: crate::screen::QUALITIES[2], size: Some((2560, 1440)) }
     }
 
     fn press(down: bool, at: Posicao) -> Acao {
@@ -1410,6 +1439,9 @@ mod tests {
     }
 
     impl Input for Fake {
+        fn aim(&mut self, target: Target) {
+            self.note(format!("vale em {target:?}"));
+        }
         fn uncover(&mut self, _: Posicao) {
             if self.window_only() {
                 self.note("descobre".into());
@@ -1478,7 +1510,7 @@ mod tests {
 
     #[test]
     fn the_strip_offers_the_admin_windows_once_per_answer() {
-        let shared = Shared::new();
+        let shared = Shared::new(on_air(Target::Monitor(1)));
         assert_eq!(shared.admin(), Admin::Quiet);
         shared.lost();
         assert_eq!(shared.admin(), Admin::OutOfReach);
@@ -1690,13 +1722,53 @@ mod tests {
     }
 
     #[test]
+    fn a_new_source_drops_what_was_held_and_waits_for_the_new_picture() {
+        let (fake, now) = (Fake::default(), Instant::now());
+        let mut i = Injector::new(fake.clone(), now);
+        i.apply(press(true, pos(0, 200)), now, None);
+        i.aim(Target::Window(7), now);
+        assert_eq!(fake.done(), ["aperta Some(200)", "solta None", "vale em Window(7)"]);
+        // Este clique mirou na imagem de antes.
+        let late = now + AIM_PAUSE - Duration::from_millis(1);
+        i.apply(press(false, pos(0, 200)), late, None);
+        i.apply(press(true, pos(0, 300)), late, None);
+        assert!(fake.done().is_empty());
+        i.apply(press(true, pos(0, 400)), now + AIM_PAUSE, None);
+        assert_eq!(fake.done(), ["aperta Some(400)"]);
+    }
+
+    #[test]
+    fn the_control_follows_what_is_on_air() {
+        let (fake, shared) = (Fake::default(), Shared::new(on_air(Target::Monitor(1))));
+        let (tx, rx) = mpsc::channel();
+        let other = OnAir { quality: crate::screen::QUALITIES[5], ..shared.on_air() };
+        // Trocar só a qualidade não interrompe nada.
+        shared.set_on_air(other);
+        tx.send(Acao::Mover(pos(0, 200))).unwrap();
+        std::thread::scope(|s| {
+            let (mouse, seen) = (fake.clone(), &*shared);
+            s.spawn(move || run(mouse, Target::Monitor(1), &rx, seen));
+            let wait = |count| {
+                while fake.0.lock().unwrap().len() < count {
+                    std::thread::yield_now();
+                }
+            };
+            wait(1);
+            shared.set_on_air(on_air(Target::Window(7)));
+            wait(2);
+            drop(tx);
+        });
+        assert_eq!(fake.done(), ["vai 200", "vale em Window(7)"]);
+    }
+
+    #[test]
     fn after_the_cut_nothing_is_applied() {
         let fake = Fake::default();
-        let shared = Shared::new();
+        let shared = Shared::new(on_air(Target::Monitor(1)));
         let (tx, rx) = mpsc::channel();
         std::thread::scope(|s| {
             let (mouse, shared) = (fake.clone(), &*shared);
-            let thread = s.spawn(move || run(mouse, &rx, shared));
+            let thread = s.spawn(move || run(mouse, Target::Monitor(1), &rx, shared));
             tx.send(press(true, pos(0, 200))).unwrap();
             while fake.0.lock().unwrap().is_empty() {
                 std::thread::yield_now();

@@ -249,12 +249,18 @@ No mesmo dia ele pediu as opções da transmissão na faixa, para não abrir o C
 transmitir**, a **qualidade** (só as que mudam a imagem daquela tela) e **o que está no ar** (as telas
 e as janelas abertas, com o que está no ar marcado). O **Parar o controle** fica separado, à direita.
 
-- Trocar a qualidade não mexe no controle. Trocar o que está no ar o encerra, e o menu diz isso: a
-  permissão valia para o que estava no ar. O som segue como estava.
+- Trocar a qualidade não mexe no controle. **Trocar o que está no ar também não o encerra** (pedido do
+  Nilton na mesma noite; antes encerrava): o mouse, o teclado e a faixa passam para a tela ou janela
+  nova, pela faixa ou pelo Call. O menu e a pergunta da permissão dizem isso, porque ir de uma janela
+  para a tela inteira aumenta o que o convidado alcança. O convidado não consegue trocar.
+- Na troca, o que ele segurava é solto, e as ações dele param por 1 segundo: o clique que vinha a
+  caminho mirava na imagem de antes. A faixa aparece de novo, no monitor do que está no ar agora.
+- Trocar enquanto a permissão ainda está abrindo cancela, e uma oferta sem resposta deixa de valer:
+  elas eram para o que estava no ar. O som segue como estava.
 - Com um menu aberto, a faixa não some. O convidado não clica nela nem nos menus.
 - Com "Janela de administrador. Liberar?", os botões da transmissão dão lugar à pergunta.
 - Quando a faixa é do ajudante de administrador, os pedidos voltam ao app pelo canal dele
-  (`Change`), e o app manda a qualidade nova. O app confere tudo contra as listas dele.
+  (`Change`), e o app manda o que passou a estar no ar. O app confere tudo contra as listas dele.
 
 ## Pedido do Nilton (26/12/2026): o que se digita sai na tela controlada
 

@@ -4,7 +4,7 @@
 //! faixa, o atalho, o mouse e o teclado, e o app continua como estava, comum e na chamada.
 //!
 //! Os dois conversam por dois canais do Windows (named pipes) criados pelo app: num vão as
-//! ações e a qualidade no ar; no outro volta "abriu" ou o erro e, depois, o que a pessoa pede na
+//! ações e o que está no ar; no outro volta "abriu" ou o erro e, depois, o que a pessoa pede na
 //! faixa. Cada lado confere o processo do outro. O
 //! canal fechou, por qualquer motivo: o ajudante solta tudo e acaba.
 
@@ -118,10 +118,9 @@ fn lead(
     let mut to_helper = connect(to_helper, helper, deadline)?;
     let mut from_helper = connect(from_helper, helper, deadline)?;
 
-    let target = write_target(grant.target)?;
+    let on_air = write_on_air(grant.on_air)?;
     ready()?;
-    let on_air = write_on_air(grant.on_air);
-    let header = format!("{} {target} {on_air} {}", grant.guest.0, grant.name);
+    let header = format!("{} {on_air} {}", grant.guest.0, grant.name);
     write_block(&mut to_helper, header.as_bytes()).map_err(text)?;
 
     let mut answer = [0];
@@ -153,8 +152,12 @@ fn lead(
         .spawn(move || {
             for action in actions {
                 let on_air = end.on_air();
-                if std::mem::replace(&mut shown, on_air) != on_air {
-                    let news = [&[ON_AIR], write_on_air(on_air).as_bytes()].concat();
+                // Sem o monitor (acabou de ser desligado), fica o de antes: a transmissão também
+                // está acabando.
+                if std::mem::replace(&mut shown, on_air) != on_air
+                    && let Ok(news) = write_on_air(on_air)
+                {
+                    let news = [&[ON_AIR], news.as_bytes()].concat();
                     if write_block(&mut to_helper, &news).is_err() {
                         break;
                     }
@@ -345,17 +348,16 @@ fn image_of(process: u32) -> Result<String, String> {
     Ok(String::from_utf16_lossy(&path[..len as usize]))
 }
 
-/// Quem controla, o quê, o que está no ar e o nome.
+/// Quem controla, o que está no ar e o nome.
 fn read_header(header: &[u8]) -> Result<Grant, String> {
     let bad = || "o Call mandou um pedido que o ajudante não entende".to_owned();
     let header = std::str::from_utf8(header).map_err(|_| bad())?;
-    let mut parts = header.splitn(4, ' ');
+    let mut parts = header.splitn(3, ' ');
     let guest = parts.next().and_then(|v| v.parse().ok()).ok_or_else(bad)?;
-    let target = parts.next().ok_or_else(bad)?;
-    let on_air = parts.next().and_then(read_on_air).ok_or_else(bad)?;
+    let on_air = parts.next().ok_or_else(bad)?;
     let name = parts.next().ok_or_else(bad)?.to_owned();
-    let target = read_target(target).ok_or(MONITOR_OFF)?;
-    Ok(Grant { guest: ParticipanteId(guest), name, target, on_air, admin: true })
+    let on_air = read_on_air(on_air).ok_or(MONITOR_OFF)?;
+    Ok(Grant { guest: ParticipanteId(guest), name, on_air, admin: true })
 }
 
 // --- O formato -----------------------------------------------------------------------------------
@@ -364,7 +366,7 @@ fn read_header(header: &[u8]) -> Result<Grant, String> {
 const WINDOW: &str = "janela:";
 const MONITOR_OFF: &str = "o monitor compartilhado não está mais ligado";
 
-/// O que está no ar, para o ajudante. O número da janela vale em todo processo; o do monitor é só
+/// Uma tela ou janela, para o outro processo. O número da janela vale em todo processo; o do monitor é só
 /// deste, e ele vai pela posição.
 fn write_target(target: Target) -> Result<String, String> {
     match target {
@@ -388,30 +390,42 @@ fn read_target(target: &str) -> Option<Target> {
     (!monitor.is_invalid()).then_some(Target::Monitor(monitor.0 as u64))
 }
 
-/// "1440x60" e, se conhecido, o tamanho da fonte: "1440x60x2560x1440".
-fn write_on_air(on_air: OnAir) -> String {
-    let Quality { height, fps } = on_air.quality;
-    let size = on_air.size.map(|(w, h)| format!("x{w}x{h}")).unwrap_or_default();
-    format!("{height}x{fps}{size}")
+/// A tela ou janela, a qualidade e, se conhecido, o tamanho dela: "janela:42/1440x60/2560x1440".
+fn write_on_air(on_air: OnAir) -> Result<String, String> {
+    let (target, quality) = (write_target(on_air.target)?, write_quality(on_air.quality));
+    let size = on_air.size.map(|(w, h)| format!("/{w}x{h}")).unwrap_or_default();
+    Ok(format!("{target}/{quality}{size}"))
 }
 
 fn read_on_air(text: &str) -> Option<OnAir> {
-    let numbers: Vec<u32> = text.split('x').map(str::parse).collect::<Result<_, _>>().ok()?;
-    let (height, fps, size) = match numbers[..] {
-        [height, fps] => (height, fps, None),
-        [height, fps, w, h] => (height, fps, Some((w, h))),
-        _ => return None,
+    let mut parts = text.splitn(3, '/');
+    let (target, quality) = (read_target(parts.next()?)?, read_quality(parts.next()?)?);
+    let size = match parts.next() {
+        Some(size) => Some(read_pair(size)?),
+        None => None,
     };
-    let quality = QUALITIES.into_iter().find(|q| (q.height, q.fps) == (height, fps))?;
-    Some(OnAir { quality, size })
+    Some(OnAir { target, quality, size })
+}
+
+/// "1440x60".
+fn write_quality(quality: Quality) -> String {
+    format!("{}x{}", quality.height, quality.fps)
+}
+
+fn read_quality(text: &str) -> Option<Quality> {
+    let asked = read_pair(text)?;
+    QUALITIES.into_iter().find(|q| (q.height, q.fps) == asked)
+}
+
+fn read_pair(text: &str) -> Option<(u32, u32)> {
+    let (a, b) = text.split_once('x')?;
+    Some((a.parse().ok()?, b.parse().ok()?))
 }
 
 fn write_change(change: Change) -> Result<String, String> {
     Ok(match change {
         Change::Stop => STOP.to_owned(),
-        Change::Quality(quality) => {
-            format!("{QUALITY}{}", write_on_air(OnAir { quality, size: None }))
-        }
+        Change::Quality(quality) => format!("{QUALITY}{}", write_quality(quality)),
         Change::Source(target) => format!("{SOURCE}{}", write_target(target)?),
     })
 }
@@ -420,7 +434,7 @@ fn read_change(text: &str) -> Option<Change> {
     if text == STOP {
         Some(Change::Stop)
     } else if let Some(quality) = text.strip_prefix(QUALITY) {
-        Some(Change::Quality(read_on_air(quality)?.quality))
+        read_quality(quality).map(Change::Quality)
     } else {
         read_target(text.strip_prefix(SOURCE)?).map(Change::Source)
     }
@@ -454,7 +468,7 @@ mod tests {
         System::Threading::GetCurrentProcess,
     };
 
-    use super::*;
+    use super::{super::super::tests::on_air, *};
 
     #[test]
     fn what_the_person_asks_and_what_is_on_air_cross_the_pipes() {
@@ -468,9 +482,15 @@ mod tests {
         for change in changes {
             assert_eq!(read_change(&write_change(change).expect("o texto")), Some(change));
         }
-        for size in [None, Some((2560, 1440))] {
-            let on_air = OnAir { quality: QUALITIES[2], size };
-            assert_eq!(read_on_air(&write_on_air(on_air)), Some(on_air));
+        for (target, size) in [
+            (Target::Window(0x1234), None),
+            (Target::Monitor(monitor.0 as u64), Some((2560, 1440))),
+        ] {
+            let on_air = OnAir { target, quality: QUALITIES[2], size };
+            assert_eq!(read_on_air(&write_on_air(on_air).expect("o texto")), Some(on_air));
+        }
+        for bad in ["", "janela:1", "janela:1/1440x60/", "janela:1/9999x60", "1,2/1440x60"] {
+            assert_eq!(read_on_air(bad), None, "{bad}");
         }
         for bad in
             ["", CUT, "qualidade 9999x60", "qualidade 1080", "mostrar 1,2", "mostrar janela:x"]
@@ -497,8 +517,7 @@ mod tests {
         let grant = Grant {
             guest: ParticipanteId(7),
             name: "Bia da Silva".into(),
-            target: Target::Monitor(monitor.0 as u64),
-            on_air: OnAir { quality: QUALITIES[2], size: Some((2560, 1440)) },
+            on_air: on_air(Target::Monitor(monitor.0 as u64)),
             admin: true,
         };
         let (actions, inbox) = channel();
@@ -510,7 +529,7 @@ mod tests {
             change: Box::new(|_| {}),
             release: None,
         };
-        let end = Shared::new();
+        let end = Shared::new(grant.on_air);
         let thread =
             lead(pipes, &me, &grant, inbox, end.clone(), || Ok(()), asks).expect("o controle");
         actions.send(Acao::Mover(Posicao { x: 30_000, y: 30_000 })).expect("uma ação");

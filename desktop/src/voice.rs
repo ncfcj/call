@@ -291,23 +291,18 @@ impl Call {
 
     /// A tela começou (`Some`) ou parou: a anterior para a captura e sai da sala.
     pub fn set_share(&mut self, share: Option<Share>) {
-        // A permissão vale para o que estava no ar; trocar só a qualidade não a tira.
         let target = |s: &Option<Share>| s.as_ref().map(|s| s.source.target());
         let same = self.share.is_some() && target(&self.share) == target(&share);
         if !same {
             self.control.withdraw_offer();
         }
-        if self.control.hosting()
-            && !same
-            && let Some(room) = self.nexus_room()
-        {
-            room.take_back();
-        }
-        if same
-            && let Some(share) = &share
-            && let Some(room) = self.nexus_room()
-        {
-            room.show_on_air(share.on_air());
+        if let Some(room) = self.nexus_room() {
+            // O controle vai junto com a troca. Se ele ainda estava abrindo, a permissão era para o
+            // que estava no ar.
+            let follows = share.as_ref().is_some_and(|s| room.show_on_air(s.on_air()));
+            if self.control.hosting() && !same && !follows {
+                room.take_back();
+            }
         }
         if let Some(old) = std::mem::replace(&mut self.share, share) {
             old.stop();

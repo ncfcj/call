@@ -323,25 +323,30 @@ impl Room {
         }
     }
 
-    /// A transmissão mudou de qualidade com alguém no controle: a faixa mostra a nova.
-    pub fn show_on_air(&self, on_air: OnAir) {
-        if let Ok(host) = self.shared.host.lock()
-            && let Some(host) = host.as_ref()
-        {
-            host.show_on_air(on_air);
-        }
+    /// A transmissão mudou de qualidade ou de tela: com alguém no controle, ele vai junto. `false`
+    /// se ninguém controla.
+    pub fn show_on_air(&self, on_air: OnAir) -> bool {
+        let Ok(host) = self.shared.host.lock() else { return false };
+        host.as_ref().inspect(|host| host.show_on_air(on_air)).is_some()
     }
 
     /// A pessoa clicou em Liberar: inclui os programas de administrador no controle que já está
     /// em andamento. Se ela não confirmar, ele segue como estava.
     fn release_admin(self: &Arc<Self>, grant: &Grant) {
+        // O que está no ar pode ter mudado desde a permissão.
+        let on_air = self.shared.host.lock().ok().and_then(|h| Some(h.as_ref()?.on_air()));
+        let Some(on_air) = on_air else { return };
         let ready = || self.shared.close_host(grant.guest);
-        let released = Host::release(grant, ready, self.asks());
+        let released = Host::release(&Grant { on_air, ..grant.clone() }, ready, self.asks());
         let Ok(mut slot) = self.shared.host.lock() else { return };
         // Sem o de antes, o controle acabou enquanto isso: o novo, se abriu, fecha aqui.
         let Some(host) = slot.as_mut().filter(|h| h.guest == grant.guest) else { return };
         match released {
-            Ok(new) if host.closed() => *host = new,
+            Ok(new) if host.closed() => {
+                // E de novo, enquanto a confirmação do Windows esperava.
+                new.show_on_air(host.on_air());
+                *host = new;
+            }
             Ok(_) => {}
             Err(err) => {
                 log::warn!("controle remoto: as janelas de administrador seguem de fora ({err})");
