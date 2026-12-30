@@ -50,6 +50,10 @@ const STILL_HERE: Duration = Duration::from_millis(300);
 /// Quanto o aviso de janela de administrador fica na faixa depois do último clique perdido.
 #[cfg_attr(not(windows), allow(dead_code))]
 const OUT_OF_REACH_FOR: Duration = Duration::from_secs(15);
+/// Quanto a faixa fica à vista ao abrir: dá tempo de ler o nome e o atalho.
+const STRIP_FIRST: Duration = Duration::from_secs(5);
+/// Quanto ela fica depois que o mouse sai dela, como os controles da tela cheia.
+const STRIP_LINGER: Duration = Duration::from_secs(3);
 /// O intervalo mínimo entre dois movimentos.
 pub const MOVE_EVERY: Duration = Duration::from_millis(8);
 
@@ -870,6 +874,32 @@ pub enum Admin {
     Releasing,
 }
 
+/// Quando a faixa está à vista: ao abrir e, depois, só quando o host procura por ela ou quando ela
+/// tem algo a perguntar. Escondida, o atalho do corte continua valendo.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Reveal {
+    near: bool,
+    until: Instant,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Reveal {
+    fn new(now: Instant) -> Self {
+        Self { near: false, until: now + STRIP_FIRST }
+    }
+
+    /// Se a faixa fica à vista agora. `near`: o ponteiro está na beirada de cima ou na faixa.
+    /// `by_host`: quem mexe é o host. O convidado não a chama, senão ela cobriria o que ele usa no
+    /// alto da tela. `asking`: a faixa fala das janelas de administrador.
+    fn shown(&mut self, near: bool, by_host: bool, asking: bool, now: Instant) -> bool {
+        self.near = near && (by_host || self.near);
+        if self.near || asking {
+            self.until = self.until.max(now + STRIP_LINGER);
+        }
+        now < self.until
+    }
+}
+
 static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 impl Shared {
@@ -1224,6 +1254,31 @@ mod tests {
             let rounded = (i64::from(units) * i64::from(desk.width - 1) + 32_767) / 65_535;
             assert_eq!(i32::try_from(rounded).unwrap() + desk.x, x);
         }
+    }
+
+    #[test]
+    fn the_strip_hides_and_returns_when_the_host_reaches_for_it() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut strip = Reveal::new(start);
+        assert!(strip.shown(false, true, false, at(4)));
+        assert!(!strip.shown(false, true, false, at(5)), "some sozinha");
+        assert!(!strip.shown(true, false, false, at(6)), "o convidado não a chama");
+        assert!(strip.shown(true, true, false, at(7)));
+        assert!(strip.shown(true, false, false, at(60)), "com o mouse parado nela, fica");
+        assert!(strip.shown(false, true, false, at(62)));
+        assert!(!strip.shown(false, true, false, at(63)));
+    }
+
+    #[test]
+    fn the_strip_stays_while_it_asks_about_an_admin_window() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut strip = Reveal::new(start);
+        assert!(!strip.shown(false, false, false, at(10)));
+        assert!(strip.shown(false, false, true, at(11)));
+        assert!(strip.shown(false, false, true, at(30)));
+        assert!(!strip.shown(false, false, false, at(33)));
     }
 
     fn guest() -> (Guest, mpsc::Receiver<Acao>) {

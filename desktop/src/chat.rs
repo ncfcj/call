@@ -5415,7 +5415,8 @@ fn control_dialog(guest: &remote::Person, reach: Reach, offering: bool) -> Eleme
             text(title).size(18).font(theme::TITLE),
             text(what).size(14),
             text!(
-                "Para parar, use o botão da faixa que aparece no alto da tela ou {}.",
+                "Para parar, use {} ou o botão da faixa no alto da tela. Ela some depois de alguns \
+                 segundos e volta quando você encosta o mouse na beirada de cima.",
                 remote::CUT_KEYS
             )
             .size(13)

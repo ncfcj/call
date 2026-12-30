@@ -22,8 +22,9 @@ está assistindo (o **convidado**). O host autoriza cada vez e corta quando quis
    pelo menu de quem está assistindo; o convidado ainda clica para começar.
 4. O convidado clica na imagem e passa a usar o mouse e o teclado. Uma borda na imagem mostra que o
    teclado está indo para o outro computador; **Ctrl+Alt+Shift+Q** solta o teclado sem encerrar.
-5. No host, uma faixa pequena, sempre por cima de tudo, diz "Bia está controlando" com o botão
-   **Parar**. O atalho **Ctrl+Alt+Shift+F11** faz o mesmo de qualquer lugar.
+5. No host, uma faixa pequena, por cima de tudo, diz "Bia está controlando" com o botão **Parar**.
+   Ela some sozinha (ver "A faixa se esconde"). O atalho **Ctrl+Alt+Shift+F11** faz o mesmo de
+   qualquer lugar, com a faixa à vista ou não.
 6. Acaba quando qualquer um dos dois para, quando o compartilhamento termina, quando o convidado
    deixa de assistir ou quando um dos dois sai ou cai da chamada. Voltar pede autorização de novo.
 
@@ -235,6 +236,14 @@ também eleva no meio da sessão. Dispensar a confirmação exigiria o app
 O UAC e a tela de bloqueio continuam fora: ficam numa área separada do Windows, e quem está no
 computador responde. Para abrir algo como administrador sem o UAC, o convidado usa o Gerenciador de
 Tarefas (Executar nova tarefa, com privilégios de administrador).
+
+## Pedido do Nilton (30/12/2026): a faixa se esconde
+
+Como os controles da chamada na tela cheia: a faixa fica 5 segundos ao abrir, some, e volta quando o
+host encosta o mouse na beirada de cima da tela. Fica enquanto o mouse está ali ou nela, e some 3
+segundos depois que ele sai. O mouse do convidado não a chama, para ela não cobrir as abas e os
+menus que ele usa no alto da tela. Com "Janela de administrador. Liberar?", ela aparece sozinha.
+Escondida, o atalho do corte continua valendo (`Reveal`, em `desktop/src/remote.rs`).
 
 ## Pedido do Nilton (26/12/2026): o que se digita sai na tela controlada
 

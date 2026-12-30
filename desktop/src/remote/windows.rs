@@ -4,14 +4,15 @@
 //!
 //! A faixa é uma janela do Win32 com thread própria, e não do iced: ela continua respondendo com a
 //! janela do Call travada ou minimizada. O atalho e o gancho que percebe o mouse do host são da
-//! mesma thread, e existem só enquanto alguém controla.
+//! mesma thread, e existem só enquanto alguém controla. Ela se esconde sozinha e volta com o mouse do
+//! host na beirada de cima ([`Reveal`]); escondida, o atalho segue valendo.
 #![allow(unsafe_code, reason = "o mouse, a faixa e o atalho só existem no Win32")]
 
 #[path = "admin.rs"]
 mod admin;
 
 use std::{
-    cell::{Cell, OnceCell},
+    cell::{Cell, OnceCell, RefCell},
     sync::{Arc, Weak, mpsc},
     time::{Duration, Instant},
 };
@@ -66,16 +67,17 @@ use windows::{
             WindowsAndMessaging::{
                 CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
                 GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW,
-                GetClientRect, GetForegroundWindow, GetMessageW, GetShellWindow, GetSystemMetrics,
-                GetWindow, GetWindowLongW, GetWindowThreadProcessId, HHOOK, HTBOTTOMRIGHT,
-                HTCAPTION, HTCLIENT, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HWND_NOTOPMOST,
-                HWND_TOPMOST, IDC_ARROW, IsHungAppWindow, IsIconic, KBDLLHOOKSTRUCT,
-                LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, LLMHF_INJECTED, LoadCursorW, MSG,
-                MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage, PostThreadMessageW,
-                RegisterClassExW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON,
-                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SW_RESTORE, SWP_NOACTIVATE,
-                SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW, SetForegroundWindow,
-                SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindowAsync, UnhookWindowsHookEx,
+                GetClientRect, GetCursorPos, GetForegroundWindow, GetMessageW, GetShellWindow,
+                GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowRect,
+                GetWindowThreadProcessId, HHOOK, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT,
+                HTMAXBUTTON, HTMINBUTTON, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, IsHungAppWindow,
+                IsIconic, IsWindowVisible, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED,
+                LLKHF_UP, LLMHF_INJECTED, LoadCursorW, MSG, MSLLHOOKSTRUCT, PostMessageW,
+                PostQuitMessage, PostThreadMessageW, RegisterClassExW, SM_CXVIRTUALSCREEN,
+                SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+                SMTO_ABORTIFHUNG, SW_HIDE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SWP_SHOWWINDOW, SendMessageTimeoutW, SetForegroundWindow, SetTimer, SetWindowPos,
+                SetWindowsHookExW, ShowWindow, ShowWindowAsync, UnhookWindowsHookEx,
                 WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
                 WM_HOTKEY, WM_LBUTTONDOWN, WM_NCHITTEST, WM_PAINT, WM_QUIT, WM_TIMER, WNDCLASSEXW,
                 WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -89,7 +91,8 @@ use windows::{
 use crate::ptt;
 
 use super::{
-    Admin, CUT_KEYS, Focus, Guest, Input, Key, Pixels, Shared, Target, Under, absolute, pixel,
+    Admin, CUT_KEYS, Focus, Guest, HOST_FIRST, Input, Key, Pixels, Reveal, Shared, Target, Under,
+    absolute, pixel,
 };
 
 /// Vai em tudo que o app injeta: o gancho do convidado não devolve o que veio do outro lado.
@@ -102,6 +105,8 @@ const WIDTH: i32 = 660;
 const HEIGHT: i32 = 40;
 const BUTTON: i32 = 220;
 const RELEASE_BUTTON: i32 = 100;
+/// Os pixels da beirada de cima do monitor que trazem a faixa de volta.
+const EDGE: i32 = 4;
 
 /// Até quantos donos subir, de uma janela à compartilhada.
 const OWNERS: usize = 16;
@@ -560,8 +565,16 @@ impl Strip {
         std::thread::Builder::new()
             .name("faixa do controle".into())
             .spawn(move || {
-                let shown = Cell::new(Admin::Quiet);
-                strip_thread(State { label, shared, cut, release, shown }, monitor_of(target), &tx);
+                let state = State {
+                    label,
+                    monitor: monitor_of(target),
+                    shared,
+                    cut,
+                    release,
+                    shown: Cell::new(Admin::Quiet),
+                    reveal: RefCell::new(Reveal::new(Instant::now())),
+                };
+                strip_thread(state, &tx);
             })
             .map_err(|err| err.to_string())?;
         // Se demorar, o `tx` da thread falha e ela fecha a faixa sozinha.
@@ -582,11 +595,13 @@ impl Drop for Strip {
 
 struct State {
     label: String,
+    monitor: u64,
     shared: Arc<Shared>,
     cut: Box<dyn Fn() + Send>,
     release: Option<Box<dyn Fn() + Send>>,
     /// O que a faixa mostra agora.
     shown: Cell<Admin>,
+    reveal: RefCell<Reveal>,
 }
 
 thread_local! {
@@ -594,7 +609,8 @@ thread_local! {
     static STATE: OnceCell<State> = const { OnceCell::new() };
 }
 
-fn strip_thread(state: State, monitor: u64, opened: &mpsc::Sender<Result<isize, String>>) {
+fn strip_thread(state: State, opened: &mpsc::Sender<Result<isize, String>>) {
+    let monitor = state.monitor;
     STATE.with(|s| {
         let _ = s.set(state);
     });
@@ -693,7 +709,7 @@ fn open_window(monitor: u64) -> Result<(HWND, [HHOOK; 2]), String> {
         };
         on_top(window);
         // Outra janela "sempre no topo" pode cobrir a faixa: ela volta. É também quando ela olha
-        // se o convidado esbarrou numa janela de administrador.
+        // se o convidado esbarrou numa janela de administrador, e se deve aparecer ou sumir.
         SetTimer(Some(window), 1, 250, None);
         Ok((window, hooks))
     }
@@ -706,6 +722,42 @@ fn scaled(size: i32, dpi: u32) -> i32 {
 fn on_top(window: HWND) {
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
     let _ = unsafe { SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
+}
+
+/// Mostra ou esconde a faixa, conforme o mouse e o que ela tem a dizer ([`Reveal`]).
+fn show_or_hide(window: HWND) {
+    let show = STATE.with(|s| {
+        s.get().is_none_or(|state| {
+            let by_host = state.shared.since_host_moved().is_some_and(|ago| ago < HOST_FIRST);
+            let asking = state.shown.get() != Admin::Quiet;
+            let near = pointer_near(window, state.monitor);
+            state.reveal.borrow_mut().shown(near, by_host, asking, Instant::now())
+        })
+    });
+    if show {
+        on_top(window);
+    } else {
+        let _ = unsafe { ShowWindow(window, SW_HIDE) };
+    }
+}
+
+/// Se o ponteiro está na beirada de cima do monitor ou, com a faixa à vista, em cima dela.
+fn pointer_near(window: HWND, monitor: u64) -> bool {
+    let (mut at, mut strip) = (POINT::default(), RECT::default());
+    unsafe {
+        // Falha na tela de bloqueio e na do UAC, que ficam noutra área do Windows.
+        if GetCursorPos(&raw mut at).is_err() {
+            return false;
+        }
+        let on_edge = monitor_info(monitor).is_some_and(|info| {
+            let screen = info.rcMonitor;
+            inside(RECT { bottom: screen.top + EDGE, ..screen }, at)
+        });
+        on_edge
+            || IsWindowVisible(window).as_bool()
+                && GetWindowRect(window, &raw mut strip).is_ok()
+                && inside(strip, at)
+    }
 }
 
 /// A pessoa cortou: para de aplicar na hora, avisa o app e some.
@@ -955,8 +1007,8 @@ unsafe extern "system" fn strip_proc(
             let _ = unsafe { DestroyWindow(window) };
         }
         WM_TIMER => {
-            on_top(window);
             refresh(window);
+            show_or_hide(window);
         }
         // Fora dos botões, arrastar move a faixa.
         WM_NCHITTEST => {
@@ -1061,8 +1113,8 @@ mod tests {
     use windows::Win32::UI::Input::RIDEV_DEVNOTIFY;
     use windows::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, DestroyMenu, HWND_MESSAGE, MF_STRING, PM_REMOVE,
-        PeekMessageW, SW_MINIMIZE, TPM_LEFTALIGN, TrackPopupMenu, WINDOW_STYLE, WM_KEYDOWN,
-        WM_RBUTTONUP, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        PeekMessageW, SW_MINIMIZE, SetCursorPos, TPM_LEFTALIGN, TrackPopupMenu, WINDOW_STYLE,
+        WM_KEYDOWN, WM_RBUTTONUP, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     use super::*;
@@ -1101,6 +1153,59 @@ mod tests {
         drop(strip);
         let next = Strip::open("b".into(), monitor, Shared::new(), Box::new(|| {}), None);
         assert!(next.is_ok(), "{:?}", next.err());
+    }
+
+    /// Some sozinha, volta com o mouse do host na beirada de cima, e o atalho vale escondida.
+    #[test]
+    #[ignore = "mexe no mouse"]
+    fn the_strip_hides_and_the_host_brings_it_back() {
+        let _one = ONE_STRIP.lock();
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        let screen = pixels(monitor_info(monitor.0 as u64).expect("o monitor").rcMonitor);
+        let to = |y| {
+            unsafe { SetCursorPos(screen.x + screen.width / 2, y) }.expect("o ponteiro");
+            settle();
+        };
+        let middle = screen.y + screen.height / 2;
+        to(middle);
+        let shared = Shared::new();
+        let (cut, was_cut) = mpsc::channel();
+        let on_cut = Box::new(move || {
+            let _ = cut.send(());
+        });
+        let target = Target::Monitor(monitor.0 as u64);
+        let strip = Strip::open("a".into(), target, shared.clone(), on_cut, None).expect("a faixa");
+        let window = HWND(strip.window as *mut _);
+        let visible = || unsafe { IsWindowVisible(window) }.as_bool();
+        assert!(visible(), "abre à vista");
+        std::thread::sleep(super::super::STRIP_FIRST);
+        settle();
+        assert!(!visible(), "some sozinha");
+
+        to(screen.y);
+        assert!(!visible(), "o convidado não a chama");
+        to(middle);
+        shared.host_moved();
+        to(screen.y);
+        assert!(visible(), "o host a chama");
+        std::thread::sleep(super::super::STRIP_LINGER);
+        settle();
+        assert!(visible(), "com o mouse ali, ela fica");
+        to(middle);
+        std::thread::sleep(super::super::STRIP_LINGER);
+        settle();
+        assert!(!visible(), "o mouse saiu");
+
+        let cut_keys = [Key::CTRL, Key::ALT, Key::SHIFT, Key::plain(0x57)];
+        let mut pc = Pc::new(target, 0);
+        for key in cut_keys {
+            pc.key(key, true);
+        }
+        for key in cut_keys.into_iter().rev() {
+            pc.key(key, false);
+        }
+        assert!(was_cut.recv_timeout(OPEN_IN).is_ok(), "o atalho corta com ela escondida");
     }
 
     /// O nível de um programa comum.
