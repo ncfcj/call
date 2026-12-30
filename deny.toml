@@ -26,10 +26,6 @@ ignore = [
     # chrono sem manutenção. Vem também do sqlx, então trocar só
     # no nosso código não o remove. Migração para time ou jiff anotada nas pendências do plano.
     { id = "RUSTSEC-2026-0543", reason = "transitivo via sqlx; sem substituto ainda" },
-    # zbus: uma mensagem estranha no D-Bus corta a conexão do programa. Vem do iced e do keyring, só
-    # no desktop compilado para Linux, que é de desenvolvimento: o app publicado é o do Windows. A
-    # correção só existe no zbus 6.9, e os dois ainda pedem o 5.
-    { id = "RUSTSEC-2026-0724", reason = "só no desktop para Linux, que não é publicado; sem correção no zbus 5" },
 ]
 
 # Licenças compatíveis com a MIT do projeto. Nenhuma copyleft forte (GPL/AGPL).
