@@ -22,6 +22,8 @@ use std::{
 
 use nexus_cliente::{Acao, Botao, FimDoControle, ParticipanteId, Posicao};
 
+use crate::screen::Quality;
+
 #[cfg(windows)]
 #[path = "remote/windows.rs"]
 mod platform;
@@ -50,6 +52,10 @@ const STILL_HERE: Duration = Duration::from_millis(300);
 /// Quanto o aviso de janela de administrador fica na faixa depois do último clique perdido.
 #[cfg_attr(not(windows), allow(dead_code))]
 const OUT_OF_REACH_FOR: Duration = Duration::from_secs(15);
+/// Quanto a faixa fica à vista ao abrir: dá tempo de ler o nome e o atalho.
+const STRIP_FIRST: Duration = Duration::from_secs(5);
+/// Quanto ela fica depois que o mouse sai dela, como os controles da tela cheia.
+const STRIP_LINGER: Duration = Duration::from_secs(3);
 /// O intervalo mínimo entre dois movimentos.
 pub const MOVE_EVERY: Duration = Duration::from_millis(8);
 
@@ -847,6 +853,35 @@ impl<M: Input> Drop for Injector<M> {
     }
 }
 
+/// O que a faixa diz da transmissão.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct OnAir {
+    pub quality: Quality,
+    /// O tamanho da fonte: decide que qualidades fazem diferença.
+    pub size: Option<(u32, u32)>,
+}
+
+/// O que a pessoa muda na transmissão pela faixa, sem abrir o app.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Stop,
+    Quality(Quality),
+    /// Outra tela ou janela no ar. A permissão valia para a de antes: o controle acaba.
+    Source(Target),
+}
+
+/// O que a faixa chama, na thread dela.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Asks {
+    /// A pessoa cortou o controle, ou ele não tem mais como seguir.
+    pub cut: Box<dyn Fn() + Send>,
+    pub change: Box<dyn Fn(Change) + Send>,
+    /// A pessoa clicou em Liberar, para incluir os programas de administrador. Sem ele, a faixa não
+    /// oferece.
+    pub release: Option<Box<dyn Fn() + Send>>,
+}
+
 /// O que a faixa, o gancho do mouse e a thread que aplica as ações dividem.
 pub struct Shared {
     cut: AtomicBool,
@@ -856,6 +891,7 @@ pub struct Shared {
     lost: AtomicU64,
     /// A pessoa clicou em Liberar: o Windows está pedindo a confirmação dela.
     releasing: AtomicBool,
+    on_air: Mutex<OnAir>,
 }
 
 /// O que a faixa diz das janelas de administrador, quando o controle não as inclui.
@@ -870,6 +906,32 @@ pub enum Admin {
     Releasing,
 }
 
+/// Quando a faixa está à vista: ao abrir e, depois, só quando o host procura por ela ou quando ela
+/// tem algo a perguntar. Escondida, o atalho do corte continua valendo.
+#[cfg_attr(not(windows), allow(dead_code))]
+struct Reveal {
+    near: bool,
+    until: Instant,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Reveal {
+    fn new(now: Instant) -> Self {
+        Self { near: false, until: now + STRIP_FIRST }
+    }
+
+    /// Se a faixa fica à vista agora. `near`: o ponteiro está na beirada de cima ou na faixa.
+    /// `by_host`: quem mexe é o host. O convidado não a chama, senão ela cobriria o que ele usa no
+    /// alto da tela. `asking`: a faixa fala das janelas de administrador.
+    fn shown(&mut self, near: bool, by_host: bool, asking: bool, now: Instant) -> bool {
+        self.near = near && (by_host || self.near);
+        if self.near || asking {
+            self.until = self.until.max(now + STRIP_LINGER);
+        }
+        now < self.until
+    }
+}
+
 static CLOCK: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 impl Shared {
@@ -879,7 +941,19 @@ impl Shared {
             host_moved: AtomicU64::new(0),
             lost: AtomicU64::new(0),
             releasing: AtomicBool::new(false),
+            on_air: Mutex::default(),
         })
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn on_air(&self) -> OnAir {
+        self.on_air.lock().map(|now| *now).unwrap_or_default()
+    }
+
+    pub fn set_on_air(&self, on_air: OnAir) {
+        if let Ok(mut now) = self.on_air.lock() {
+            *now = on_air;
+        }
     }
 
     /// O controle acabou deste lado.
@@ -952,6 +1026,7 @@ pub struct Grant {
     pub guest: ParticipanteId,
     pub name: String,
     pub target: Target,
+    pub on_air: OnAir,
     /// Alcança também os programas de administrador.
     pub admin: bool,
 }
@@ -960,20 +1035,12 @@ impl Host {
     /// Começa o controle que a pessoa permitiu: aqui mesmo ou, com os programas de administrador,
     /// pelo ajudante, que o Windows abre depois de a pessoa confirmar.
     ///
-    /// `on_release` roda na thread da faixa quando a pessoa clica em Liberar, para incluir os
-    /// programas de administrador num controle que começou sem eles: chame o
-    /// [`release`](Self::release) noutra thread.
-    pub fn grant(
-        grant: &Grant,
-        on_cut: impl Fn() + Send + 'static,
-        on_release: impl Fn() + Send + 'static,
-    ) -> Result<Self, String> {
+    /// No `asks.release`, chame o [`release`](Self::release) noutra thread.
+    pub fn grant(grant: &Grant, asks: Asks) -> Result<Self, String> {
         if !grant.admin {
-            let app = std::process::id();
-            let release = Some(Box::new(on_release) as Box<dyn Fn() + Send>);
-            return Self::start(grant.guest, &grant.name, grant.target, app, on_cut, release);
+            return Self::start(grant, std::process::id(), asks);
         }
-        Self::elevated(grant, || Ok(()), on_cut)
+        Self::elevated(grant, || Ok(()), asks)
     }
 
     /// Inclui os programas de administrador num controle já em andamento: devolve o que toma o
@@ -982,9 +1049,9 @@ impl Host {
     pub fn release(
         grant: &Grant,
         ready: impl FnOnce() -> Result<(), String>,
-        on_cut: impl Fn() + Send + 'static,
+        asks: Asks,
     ) -> Result<Self, String> {
-        Self::elevated(grant, ready, on_cut).inspect_err(|_| {
+        Self::elevated(grant, ready, asks).inspect_err(|_| {
             // O clique em Liberar deixou a faixa em primeiro plano.
             platform::Pc::new(grant.target, std::process::id()).leave_call();
         })
@@ -993,45 +1060,40 @@ impl Host {
     fn elevated(
         grant: &Grant,
         ready: impl FnOnce() -> Result<(), String>,
-        on_cut: impl Fn() + Send + 'static,
+        asks: Asks,
     ) -> Result<Self, String> {
         let end = Shared::new();
+        end.set_on_air(grant.on_air);
         let (actions, inbox) = mpsc::channel();
-        let thread = platform::elevate(grant, inbox, end.clone(), ready, Box::new(on_cut))?;
+        let thread = platform::elevate(grant, inbox, end.clone(), ready, asks)?;
         Ok(Self { guest: grant.guest, actions, shared: end, strip: None, thread: Some(thread) })
     }
 
-    /// Abre a faixa "`name` está controlando" no monitor do `target`, registra o atalho e deixa
-    /// `guest` mexer no mouse. `on_cut` roda na thread da faixa quando a pessoa corta; nada
-    /// mais é aplicado a partir dali, com ou sem rede.
+    /// Abre a faixa "Fulano está controlando" no monitor do que está no ar, registra o atalho e
+    /// deixa o convidado mexer no mouse. Depois do corte, nada mais é aplicado, com ou sem rede.
     ///
-    /// `app` é o processo do Call, que o convidado não pode tocar. Sem `release`, a faixa não
-    /// oferece liberar as janelas de administrador. Espera a faixa abrir: não chame na thread da
-    /// janela.
-    pub fn start(
-        guest: ParticipanteId,
-        name: &str,
-        target: Target,
-        app: u32,
-        on_cut: impl Fn() + Send + 'static,
-        release: Option<Box<dyn Fn() + Send>>,
-    ) -> Result<Self, String> {
+    /// `app` é o processo do Call, que o convidado não pode tocar. Espera a faixa abrir: não chame
+    /// na thread da janela.
+    pub fn start(grant: &Grant, app: u32, asks: Asks) -> Result<Self, String> {
+        let (guest, name, target) = (grant.guest, &grant.name, grant.target);
         let shared = Shared::new();
+        shared.set_on_air(grant.on_air);
         let (actions, inbox) = mpsc::channel();
         let cut = {
-            let (shared, actions) = (shared.clone(), actions.clone());
+            let (shared, actions, cut) = (shared.clone(), actions.clone(), asks.cut);
             move || {
                 shared.cut.store(true, Ordering::SeqCst);
                 // Acorda a thread das ações, que solta tudo.
                 let _ = actions.send(Acao::SoltarTudo);
-                on_cut();
+                cut();
             }
         };
+        let asks = Asks { cut: Box::new(cut), ..asks };
         let label = match target {
             Target::Monitor(_) => format!("{name} está controlando o seu computador"),
             Target::Window(_) => format!("{name} está controlando a sua janela"),
         };
-        let strip = platform::Strip::open(label, target, shared.clone(), Box::new(cut), release)?;
+        let strip = platform::Strip::open(label, target, app, shared.clone(), asks)?;
         let mouse = platform::Pc::new(target, app);
         mouse.leave_call();
         let state = shared.clone();
@@ -1055,6 +1117,15 @@ impl Host {
     /// Uma ação do convidado, na ordem em que chegou.
     pub fn act(&self, action: Acao) {
         let _ = self.actions.send(action);
+    }
+
+    /// A transmissão mudou de qualidade: a faixa mostra a nova.
+    pub fn show_on_air(&self, on_air: OnAir) {
+        self.shared.set_on_air(on_air);
+        if self.strip.is_none() {
+            // Acorda a thread que leva as novidades ao ajudante.
+            let _ = self.actions.send(Acao::Presente);
+        }
     }
 
     /// Para de aplicar, solta tudo e fecha a faixa.
@@ -1224,6 +1295,31 @@ mod tests {
             let rounded = (i64::from(units) * i64::from(desk.width - 1) + 32_767) / 65_535;
             assert_eq!(i32::try_from(rounded).unwrap() + desk.x, x);
         }
+    }
+
+    #[test]
+    fn the_strip_hides_and_returns_when_the_host_reaches_for_it() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut strip = Reveal::new(start);
+        assert!(strip.shown(false, true, false, at(4)));
+        assert!(!strip.shown(false, true, false, at(5)), "some sozinha");
+        assert!(!strip.shown(true, false, false, at(6)), "o convidado não a chama");
+        assert!(strip.shown(true, true, false, at(7)));
+        assert!(strip.shown(true, false, false, at(60)), "com o mouse parado nela, fica");
+        assert!(strip.shown(false, true, false, at(62)));
+        assert!(!strip.shown(false, true, false, at(63)));
+    }
+
+    #[test]
+    fn the_strip_stays_while_it_asks_about_an_admin_window() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut strip = Reveal::new(start);
+        assert!(!strip.shown(false, false, false, at(10)));
+        assert!(strip.shown(false, false, true, at(11)));
+        assert!(strip.shown(false, false, true, at(30)));
+        assert!(!strip.shown(false, false, false, at(33)));
     }
 
     fn guest() -> (Guest, mpsc::Receiver<Acao>) {

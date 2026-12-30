@@ -4,14 +4,15 @@
 //!
 //! A faixa é uma janela do Win32 com thread própria, e não do iced: ela continua respondendo com a
 //! janela do Call travada ou minimizada. O atalho e o gancho que percebe o mouse do host são da
-//! mesma thread, e existem só enquanto alguém controla.
+//! mesma thread, e existem só enquanto alguém controla. Ela se esconde sozinha e volta com o mouse do
+//! host na beirada de cima ([`Reveal`]); escondida, o atalho segue valendo.
 #![allow(unsafe_code, reason = "o mouse, a faixa e o atalho só existem no Win32")]
 
 #[path = "admin.rs"]
 mod admin;
 
 use std::{
-    cell::{Cell, OnceCell},
+    cell::{Cell, OnceCell, RefCell},
     sync::{Arc, Weak, mpsc},
     time::{Duration, Instant},
 };
@@ -23,15 +24,19 @@ use windows::{
     Win32::{
         Foundation::{
             COLORREF, CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
-            POINT, RECT, WPARAM,
+            POINT, RECT, SIZE, WPARAM,
         },
         Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
         Graphics::Gdi::{
-            BeginPaint, CLEARTYPE_QUALITY, CreateFontW, CreateSolidBrush, DT_CENTER,
-            DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
-            EndPaint, FW_SEMIBOLD, FillRect, GetMonitorInfoW, HDC, HMONITOR, InvalidateRect,
-            MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT, ScreenToClient,
-            SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+            BeginPaint, BitBlt, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, ClientToScreen,
+            CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush,
+            DEFAULT_CHARSET, DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX,
+            DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, EndPaint, FW_NORMAL,
+            FW_SEMIBOLD, FillRect, GetDC, GetMonitorInfoW, GetStockObject, GetTextExtentPoint32W,
+            HDC, HFONT, HGDIOBJ, HMONITOR, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+            MonitorFromWindow, NULL_PEN, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, Polyline,
+            ReleaseDC, RoundRect, SRCCOPY, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
+            TRANSPARENT,
         },
         Security::{
             GetSidSubAuthority, GetTokenInformation, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
@@ -45,6 +50,7 @@ use windows::{
             },
         },
         UI::{
+            Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_SELECTED, WM_MOUSELEAVE},
             HiDpi::{
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
                 SetThreadDpiAwarenessContext,
@@ -58,38 +64,48 @@ use windows::{
                     MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
                     MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
                     MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP,
-                    MOUSEINPUT, MapVirtualKeyW, RegisterHotKey, SendInput, UnregisterHotKey,
-                    VIRTUAL_KEY, VK_F11, VK_NUMLOCK, VK_PACKET, VK_PAUSE, VK_RSHIFT,
+                    MOUSEINPUT, MapVirtualKeyW, RegisterHotKey, SendInput, TME_LEAVE,
+                    TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VIRTUAL_KEY, VK_F11,
+                    VK_NUMLOCK, VK_PACKET, VK_PAUSE, VK_RSHIFT,
                 },
                 RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices,
             },
             WindowsAndMessaging::{
-                CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-                GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW,
-                GetClientRect, GetForegroundWindow, GetMessageW, GetShellWindow, GetSystemMetrics,
-                GetWindow, GetWindowLongW, GetWindowThreadProcessId, HHOOK, HTBOTTOMRIGHT,
+                CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+                DestroyWindow, DispatchMessageW, EndMenu, GA_ROOT, GW_OWNER, GWL_EXSTYLE,
+                GWL_STYLE, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos,
+                GetForegroundWindow, GetMessageW, GetShellWindow, GetSystemMetrics, GetWindow,
+                GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, HHOOK, HTBOTTOMRIGHT,
                 HTCAPTION, HTCLIENT, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HWND_NOTOPMOST,
-                HWND_TOPMOST, IDC_ARROW, IsHungAppWindow, IsIconic, KBDLLHOOKSTRUCT,
-                LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, LLMHF_INJECTED, LoadCursorW, MSG,
+                HWND_TOPMOST, IDC_ARROW, InsertMenuItemW, IsHungAppWindow, IsIconic,
+                IsWindowVisible, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP,
+                LLMHF_INJECTED, LoadCursorW, MENUINFO, MENUITEMINFOW, MFS_DISABLED, MFS_ENABLED,
+                MFT_OWNERDRAW, MIIM_FTYPE, MIIM_ID, MIIM_STATE, MIIM_STRING, MIM_BACKGROUND, MSG,
                 MSLLHOOKSTRUCT, PostMessageW, PostQuitMessage, PostThreadMessageW,
                 RegisterClassExW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_SWAPBUTTON,
-                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SW_RESTORE, SWP_NOACTIVATE,
-                SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW, SetForegroundWindow,
-                SetTimer, SetWindowPos, SetWindowsHookExW, ShowWindowAsync, UnhookWindowsHookEx,
-                WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
-                WM_HOTKEY, WM_LBUTTONDOWN, WM_NCHITTEST, WM_PAINT, WM_QUIT, WM_TIMER, WNDCLASSEXW,
-                WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-                WindowFromPoint, XBUTTON1, XBUTTON2,
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SW_HIDE, SW_RESTORE,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW,
+                SetForegroundWindow, SetMenuInfo, SetTimer, SetWindowPos, SetWindowsHookExW,
+                ShowWindow, ShowWindowAsync, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+                TPM_TOPALIGN, TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
+                WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_HOTKEY,
+                WM_LBUTTONDOWN, WM_MEASUREITEM, WM_MOUSEMOVE, WM_NCHITTEST, WM_PAINT, WM_QUIT,
+                WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_EX_TOPMOST, WS_POPUP, WindowFromPoint, XBUTTON1, XBUTTON2,
             },
         },
     },
-    core::{PCWSTR, w},
+    core::{PCWSTR, PWSTR, w},
 };
 
-use crate::ptt;
+use crate::{
+    ptt,
+    screen::{self, Quality},
+};
 
 use super::{
-    Admin, CUT_KEYS, Focus, Guest, Input, Key, Pixels, Shared, Target, Under, absolute, pixel,
+    Admin, Asks, CUT_KEYS, Change, Focus, Guest, HOST_FIRST, Input, Key, OnAir, Pixels, Reveal,
+    Shared, Target, Under, absolute, pixel,
 };
 
 /// Vai em tudo que o app injeta: o gancho do convidado não devolve o que veio do outro lado.
@@ -97,11 +113,35 @@ const OURS: usize = 0x4341_4C4C;
 /// A classe da janela da faixa.
 const STRIP_CLASS: PCWSTR = w!("CallControleRemoto");
 
-/// A largura e a altura da faixa, e a largura dos botões, em 100% de escala.
-const WIDTH: i32 = 660;
-const HEIGHT: i32 = 40;
-const BUTTON: i32 = 220;
-const RELEASE_BUTTON: i32 = 100;
+/// A largura e a altura da faixa e a altura dos botões, em 100% de escala.
+const WIDTH: i32 = 1000;
+const HEIGHT: i32 = 52;
+const BUTTON: i32 = 34;
+/// O espaço entre dois botões, e entre os da transmissão e o do controle.
+const GAP: i32 = 6;
+const GROUP_GAP: i32 = 20;
+/// Uma linha dos menus, um título dentro deles, e a maior largura do texto.
+const ROW: i32 = 32;
+const TITLE_ROW: i32 = 28;
+const ROW_TEXT: i32 = 420;
+
+/// As cores do tema escuro do app ([`crate::theme`]), nos dois temas: a faixa fica por cima de
+/// outros programas.
+const PANEL: u32 = 0x1f_1c19;
+const RAISED: u32 = 0x2a_2622;
+const HIGH: u32 = 0x36_302b;
+const TEXT: u32 = 0xed_e6dc;
+const MUTED: u32 = 0xa8_9f94;
+const ACCENT: u32 = 0xe8_743b;
+const ACCENT_HOVER: u32 = 0xf0_8650;
+const ON_ACCENT: u32 = 0x1a_0f08;
+const DANGER: u32 = 0xff_688d;
+const DANGER_FILL: u32 = 0xc5_3760;
+const DANGER_HOVER: u32 = 0xad_2e53;
+const ON_DANGER: u32 = 0xfd_f9f9;
+
+/// Os pixels da beirada de cima do monitor que trazem a faixa de volta.
+const EDGE: i32 = 4;
 
 /// Até quantos donos subir, de uma janela à compartilhada.
 const OWNERS: usize = 16;
@@ -546,22 +586,34 @@ pub struct Strip {
 }
 
 impl Strip {
-    /// Abre a faixa no alto do monitor do `target`, com o botão e o atalho que chamam `cut`.
-    /// Quando o convidado esbarra numa janela de administrador, ela oferece `release`, se houver.
-    /// Só devolve `Ok` com o corte funcionando.
+    /// Abre a faixa no alto do monitor do `target`, com os botões que chamam `asks` e o atalho do
+    /// corte. `app` é o processo do Call. Só devolve `Ok` com o corte funcionando.
     pub fn open(
         label: String,
         target: Target,
+        app: u32,
         shared: Arc<Shared>,
-        cut: Box<dyn Fn() + Send>,
-        release: Option<Box<dyn Fn() + Send>>,
+        asks: Asks,
     ) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("faixa do controle".into())
             .spawn(move || {
-                let shown = Cell::new(Admin::Quiet);
-                strip_thread(State { label, shared, cut, release, shown }, monitor_of(target), &tx);
+                let on_air = shared.on_air();
+                let state = State {
+                    label,
+                    source: name_of(target),
+                    target,
+                    monitor: monitor_of(target),
+                    app,
+                    shared,
+                    asks,
+                    shown: Cell::new((Admin::Quiet, on_air)),
+                    reveal: RefCell::new(Reveal::new(Instant::now())),
+                    hovered: Cell::new(None),
+                    menu: RefCell::default(),
+                };
+                strip_thread(state, &tx);
             })
             .map_err(|err| err.to_string())?;
         // Se demorar, o `tx` da thread falha e ela fecha a faixa sozinha.
@@ -582,11 +634,39 @@ impl Drop for Strip {
 
 struct State {
     label: String,
+    /// O nome do que está no ar.
+    source: String,
+    target: Target,
+    monitor: u64,
+    app: u32,
     shared: Arc<Shared>,
-    cut: Box<dyn Fn() + Send>,
-    release: Option<Box<dyn Fn() + Send>>,
+    asks: Asks,
     /// O que a faixa mostra agora.
-    shown: Cell<Admin>,
+    shown: Cell<(Admin, OnAir)>,
+    reveal: RefCell<Reveal>,
+    /// O botão com o mouse em cima.
+    hovered: Cell<Option<Button>>,
+    /// As linhas do menu aberto; vazio, nenhum está.
+    menu: RefCell<Vec<Row>>,
+}
+
+/// Os botões da faixa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Button {
+    Quality,
+    Source,
+    StopSharing,
+    Release,
+    StopControl,
+}
+
+/// Uma linha de um menu da faixa.
+struct Row {
+    text: String,
+    /// O que escolher faz. Sem nada, é um título.
+    change: Option<Change>,
+    /// É o que está no ar.
+    current: bool,
 }
 
 thread_local! {
@@ -594,7 +674,8 @@ thread_local! {
     static STATE: OnceCell<State> = const { OnceCell::new() };
 }
 
-fn strip_thread(state: State, monitor: u64, opened: &mpsc::Sender<Result<isize, String>>) {
+fn strip_thread(state: State, opened: &mpsc::Sender<Result<isize, String>>) {
+    let monitor = state.monitor;
     STATE.with(|s| {
         let _ = s.set(state);
     });
@@ -693,10 +774,15 @@ fn open_window(monitor: u64) -> Result<(HWND, [HHOOK; 2]), String> {
         };
         on_top(window);
         // Outra janela "sempre no topo" pode cobrir a faixa: ela volta. É também quando ela olha
-        // se o convidado esbarrou numa janela de administrador.
+        // se o convidado esbarrou numa janela de administrador, e se deve aparecer ou sumir.
         SetTimer(Some(window), 1, 250, None);
         Ok((window, hooks))
     }
+}
+
+/// O estado da faixa desta thread; `None` antes de ela abrir.
+fn with_state<T>(read: impl FnOnce(&State) -> T) -> Option<T> {
+    STATE.with(|s| s.get().map(read))
 }
 
 fn scaled(size: i32, dpi: u32) -> i32 {
@@ -708,32 +794,85 @@ fn on_top(window: HWND) {
     let _ = unsafe { SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) };
 }
 
-/// A pessoa cortou: para de aplicar na hora, avisa o app e some.
-fn cut(window: HWND) {
-    log::info!("controle remoto: cortado por quem está no computador");
-    STATE.with(|s| {
-        if let Some(state) = s.get() {
-            (state.cut)();
-        }
+/// Mostra ou esconde a faixa, conforme o mouse e o que ela tem a dizer ([`Reveal`]).
+fn show_or_hide(window: HWND) {
+    let show = with_state(|state| {
+        let by_host = state.shared.since_host_moved().is_some_and(|ago| ago < HOST_FIRST);
+        let menu = !state.menu.borrow().is_empty();
+        let asking = menu || state.shown.get().0 != Admin::Quiet;
+        let near = pointer_near(window, state.monitor);
+        state.reveal.borrow_mut().shown(near, by_host, asking, Instant::now())
     });
-    let _ = unsafe { DestroyWindow(window) };
-}
-
-/// Troca o que a faixa diz das janelas de administrador, se mudou.
-fn refresh(window: HWND) {
-    let changed = STATE.with(|s| {
-        s.get().is_some_and(|state| {
-            let now = if state.release.is_some() { state.shared.admin() } else { Admin::Quiet };
-            state.shown.replace(now) != now
-        })
-    });
-    if changed {
-        let _ = unsafe { InvalidateRect(Some(window), None, false) };
+    if show.unwrap_or(true) {
+        on_top(window);
+    } else {
+        let _ = unsafe { ShowWindow(window, SW_HIDE) };
     }
 }
 
-fn shown() -> Admin {
-    STATE.with(|s| s.get().map_or(Admin::Quiet, |state| state.shown.get()))
+/// Se o ponteiro está na beirada de cima do monitor ou, com a faixa à vista, em cima dela.
+fn pointer_near(window: HWND, monitor: u64) -> bool {
+    let (mut at, mut strip) = (POINT::default(), RECT::default());
+    unsafe {
+        // Falha na tela de bloqueio e na do UAC, que ficam noutra área do Windows.
+        if GetCursorPos(&raw mut at).is_err() {
+            return false;
+        }
+        let on_edge = monitor_info(monitor).is_some_and(|info| {
+            let screen = info.rcMonitor;
+            inside(RECT { bottom: screen.top + EDGE, ..screen }, at)
+        });
+        on_edge
+            || IsWindowVisible(window).as_bool()
+                && GetWindowRect(window, &raw mut strip).is_ok()
+                && inside(strip, at)
+    }
+}
+
+/// A pessoa cortou: para de aplicar na hora, avisa o app e some.
+fn cut(window: HWND) {
+    log::info!("controle remoto: cortado por quem está no computador");
+    with_state(|state| (state.asks.cut)());
+    close(window);
+}
+
+/// Fecha a faixa e, se houver, o menu aberto nela.
+fn close(window: HWND) {
+    unsafe {
+        let _ = EndMenu();
+        let _ = DestroyWindow(window);
+    }
+}
+
+/// Troca o que a faixa diz da transmissão e das janelas de administrador, se mudou.
+fn refresh(window: HWND) {
+    let changed = with_state(|state| {
+        let offers = state.asks.release.is_some();
+        let admin = if offers { state.shared.admin() } else { Admin::Quiet };
+        let now = (admin, state.shared.on_air());
+        state.shown.replace(now) != now
+    });
+    if changed == Some(true) {
+        redraw(window);
+    }
+}
+
+fn redraw(window: HWND) {
+    let _ = unsafe { InvalidateRect(Some(window), None, false) };
+}
+
+fn click(window: HWND, button: Button) {
+    match button {
+        Button::Quality | Button::Source => choose(window, button),
+        Button::StopSharing => ask(Change::Stop),
+        Button::Release => release(window),
+        Button::StopControl => cut(window),
+    }
+}
+
+fn ask(change: Change) {
+    log::info!("controle remoto: {change:?} pedido na faixa");
+    with_state(|state| (state.asks.change)(change));
 }
 
 /// A pessoa clicou em Liberar: o app chama a confirmação do Windows.
@@ -741,9 +880,8 @@ fn release(window: HWND) {
     // A pergunta do Windows só aparece na frente se quem pede está em primeiro plano, e a faixa
     // não fica assim com o clique.
     let _ = unsafe { SetForegroundWindow(window) };
-    STATE.with(|s| {
-        if let Some(state) = s.get()
-            && let Some(release) = &state.release
+    with_state(|state| {
+        if let Some(release) = &state.asks.release
             && state.shared.release()
         {
             log::info!("controle remoto: liberando as janelas de administrador");
@@ -751,6 +889,162 @@ fn release(window: HWND) {
         }
     });
     refresh(window);
+}
+
+// --- Os menus da faixa ---------------------------------------------------------------------------
+
+/// O nome de uma tela ou janela, como na janela de escolher o que transmitir.
+fn name_of(target: Target) -> String {
+    let source = screen::listed().into_iter().find(|s| s.target() == target);
+    source.map_or_else(|| "Transmissão".to_owned(), |s| s.label().0.to_owned())
+}
+
+fn quality_rows(on_air: OnAir) -> Vec<Row> {
+    let row = |quality: Quality| Row {
+        text: quality.to_string(),
+        change: Some(Change::Quality(quality)),
+        current: quality == on_air.quality,
+    };
+    Quality::choices(on_air.size).map(row).collect()
+}
+
+/// As telas e as janelas, menos as do Call.
+fn source_rows(now: Target, app: u32) -> Vec<Row> {
+    let title = |text: &str| Row { text: text.to_owned(), change: None, current: false };
+    let sources: Vec<_> = screen::listed()
+        .into_iter()
+        .filter(
+            |s| !matches!(s.target(), Target::Window(w) if process_of(HWND(w as *mut _)) == app),
+        )
+        .collect();
+    let mut rows = vec![title("Trocar encerra o controle")];
+    for (name, window) in [("Telas", false), ("Janelas", true)] {
+        if sources.iter().any(|s| s.window == window) {
+            rows.push(title(name));
+        }
+        for source in sources.iter().filter(|s| s.window == window) {
+            let (name, about) = source.label();
+            rows.push(Row {
+                text: about.map_or_else(|| name.to_owned(), |about| format!("{name}  ·  {about}")),
+                change: Some(Change::Source(source.target())),
+                current: source.target() == now,
+            });
+        }
+    }
+    rows
+}
+
+/// Abre o menu do `button` embaixo dele e pede o que a pessoa escolher.
+fn choose(window: HWND, button: Button) {
+    let Some(at) = buttons(window).into_iter().find(|(b, _)| *b == button).map(|(_, at)| at) else {
+        return;
+    };
+    let rows = with_state(|state| match button {
+        Button::Quality => quality_rows(state.shown.get().1),
+        _ => source_rows(state.target, state.app),
+    });
+    let Some(rows) = rows else { return };
+    let before = unsafe { GetForegroundWindow() };
+    let chosen = open_menu(window, at, rows);
+    // As teclas voltam para o programa de antes: com a faixa na frente, as do convidado não valem.
+    let _ = unsafe { SetForegroundWindow(before) };
+    if let Some(change) = chosen {
+        ask(change);
+    }
+}
+
+/// O menu é o do Windows, que rola e aceita o teclado; a faixa só desenha as linhas. Devolve o que a
+/// pessoa escolheu, se não era o que já está no ar.
+fn open_menu(window: HWND, button: RECT, rows: Vec<Row>) -> Option<Change> {
+    unsafe {
+        let menu = CreatePopupMenu().ok()?;
+        for (at, row) in rows.iter().enumerate() {
+            let mut text: Vec<u16> = row.text.encode_utf16().chain([0]).collect();
+            let state = if row.change.is_none() { MFS_DISABLED } else { MFS_ENABLED };
+            let item = MENUITEMINFOW {
+                cbSize: u32::try_from(size_of::<MENUITEMINFOW>()).unwrap_or(0),
+                // O texto vai junto para os leitores de tela.
+                fMask: MIIM_ID | MIIM_FTYPE | MIIM_STATE | MIIM_STRING,
+                fType: MFT_OWNERDRAW,
+                fState: state,
+                // O 0 é "nada escolhido".
+                wID: u32::try_from(at + 1).unwrap_or(0),
+                dwTypeData: PWSTR(text.as_mut_ptr()),
+                ..MENUITEMINFOW::default()
+            };
+            let _ = InsertMenuItemW(menu, item.wID, false, &raw const item);
+        }
+        let brush = CreateSolidBrush(color(PANEL));
+        let look = MENUINFO {
+            cbSize: u32::try_from(size_of::<MENUINFO>()).unwrap_or(0),
+            fMask: MIM_BACKGROUND,
+            hbrBack: brush,
+            ..MENUINFO::default()
+        };
+        let _ = SetMenuInfo(menu, &raw const look);
+        with_state(|state| state.menu.replace(rows));
+        // Sem a faixa em primeiro plano, clicar fora não fecharia o menu.
+        let _ = SetForegroundWindow(window);
+        let mut at = POINT { x: button.left, y: button.bottom + button.top / 2 };
+        let _ = ClientToScreen(window, &raw mut at);
+        let flags = TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY;
+        let picked = TrackPopupMenu(menu, flags, at.x, at.y, None, window, None);
+        let _ = DestroyMenu(menu);
+        let _ = DeleteObject(brush.into());
+        let rows = with_state(|state| state.menu.take())?;
+        let row = rows.get(usize::try_from(picked.0).ok()?.checked_sub(1)?)?;
+        row.change.filter(|_| !row.current)
+    }
+}
+
+fn row_height(row: &Row) -> i32 {
+    if row.change.is_some() { ROW } else { TITLE_ROW }
+}
+
+/// O tamanho de uma linha do menu.
+fn measure_row(window: HWND, item: &mut MEASUREITEMSTRUCT) {
+    let row = item.itemID.saturating_sub(1) as usize;
+    let size = with_state(|state| {
+        let menu = state.menu.borrow();
+        let row = menu.get(row)?;
+        let text = unsafe {
+            let dc = GetDC(Some(window));
+            let width = Pen::new(dc, window).width(&row.text);
+            ReleaseDC(Some(window), dc);
+            width.min(unit(window, ROW_TEXT))
+        };
+        Some((text + unit(window, 48), unit(window, row_height(row))))
+    });
+    if let Some((width, height)) = size.flatten() {
+        item.itemWidth = width.unsigned_abs();
+        item.itemHeight = height.unsigned_abs();
+    }
+}
+
+fn draw_row(window: HWND, item: &DRAWITEMSTRUCT) {
+    with_state(|state| {
+        let menu = state.menu.borrow();
+        let Some(row) = menu.get(item.itemID.saturating_sub(1) as usize) else { return };
+        let area = item.rcItem;
+        let chosen = item.itemState.0 & ODS_SELECTED.0 != 0 && row.change.is_some();
+        unsafe {
+            fill(item.hDC, area, if chosen { HIGH } else { PANEL });
+            let pen = Pen::new(item.hDC, window);
+            let left = area.left + unit(window, 32);
+            let text = RECT { left, right: area.right - unit(window, 12), ..area };
+            if row.current {
+                let (x, y) = (area.left + unit(window, 12), i32::midpoint(area.top, area.bottom));
+                let step = unit(window, 4);
+                line(item.hDC, &[(x, y), (x + step, y + step), (x + step * 3, y - step)], ACCENT);
+            }
+            if row.change.is_some() {
+                pen.write(&row.text, text, TEXT, 0);
+            } else {
+                let title = RECT { left: area.left + unit(window, 12), ..text };
+                pen.small().write(&row.text, title, MUTED, 0);
+            }
+        }
+    });
 }
 
 /// O gancho do mouse: anota quando o movimento é do host. O que o app injeta vem marcado.
@@ -900,18 +1194,65 @@ fn catch_key(guest: &Guest, event: &KBDLLHOOKSTRUCT) -> bool {
     guest.key(key, down, focused, Instant::now())
 }
 
-/// O botão "Parar", à direita da faixa.
-fn button_area(window: HWND) -> RECT {
+/// `size` em 100% de escala, no tamanho em que a faixa abriu.
+fn unit(window: HWND, size: i32) -> i32 {
     let mut area = RECT::default();
     let _ = unsafe { GetClientRect(window, &raw mut area) };
-    let height = area.bottom - area.top;
-    let gap = height / 8;
-    RECT {
-        left: (area.right - height * BUTTON / HEIGHT).max(0),
-        top: gap,
-        right: area.right - gap,
-        bottom: area.bottom - gap,
+    size * area.bottom / HEIGHT
+}
+
+/// Os botões à vista e onde estão, da direita para a esquerda.
+fn buttons(window: HWND) -> Vec<(Button, RECT)> {
+    let admin = with_state(|state| state.shown.get().0).unwrap_or(Admin::Quiet);
+    placed(window, admin)
+}
+
+/// Com uma pergunta das janelas de administrador, os botões da transmissão dão lugar a ela. O Liberar
+/// fica onde estava o que transmitir, longe dos dois que param: ele some sozinho, e um clique
+/// atrasado só abre um menu.
+fn placed(window: HWND, admin: Admin) -> Vec<(Button, RECT)> {
+    let mut area = RECT::default();
+    let _ = unsafe { GetClientRect(window, &raw mut area) };
+    let list: &[(Button, i32, i32)] = match admin {
+        Admin::Quiet => &[
+            (Button::StopControl, 132, GROUP_GAP),
+            (Button::Source, 180, GAP),
+            (Button::Quality, 118, GAP),
+            (Button::StopSharing, 148, GAP),
+        ],
+        Admin::OutOfReach => &[(Button::StopControl, 132, GROUP_GAP), (Button::Release, 96, GAP)],
+        Admin::Releasing => &[(Button::StopControl, 132, GAP)],
+    };
+    let margin = unit(window, (HEIGHT - BUTTON) / 2);
+    let mut right = area.right - margin;
+    let place = |&(button, width, gap): &(Button, i32, i32)| {
+        let left = right - unit(window, width);
+        let at = RECT { left, top: margin, right, bottom: area.bottom - margin };
+        right = left - unit(window, gap);
+        (button, at)
+    };
+    list.iter().map(place).collect()
+}
+
+fn button_at(window: HWND, p: POINT) -> Option<Button> {
+    buttons(window).into_iter().find(|(_, area)| inside(*area, p)).map(|(button, _)| button)
+}
+
+/// Acende o botão com o mouse em cima, e só ele.
+fn hover(window: HWND, button: Option<Button>) {
+    if with_state(|state| state.hovered.replace(button) != button) != Some(true) {
+        return;
     }
+    if button.is_some() {
+        let mut leave = TRACKMOUSEEVENT {
+            cbSize: u32::try_from(size_of::<TRACKMOUSEEVENT>()).unwrap_or(0),
+            dwFlags: TME_LEAVE,
+            hwndTrack: window,
+            dwHoverTime: 0,
+        };
+        let _ = unsafe { TrackMouseEvent(&raw mut leave) };
+    }
+    redraw(window);
 }
 
 /// O ponto que vem no `lparam` das mensagens de mouse (pode ser negativo).
@@ -919,20 +1260,6 @@ fn point(lparam: LPARAM) -> POINT {
     #[allow(clippy::cast_possible_truncation)] // são duas metades de 16 bits com sinal
     let (x, y) = (lparam.0 as i16, (lparam.0 >> 16) as i16);
     POINT { x: i32::from(x), y: i32::from(y) }
-}
-
-/// O botão "Liberar", à esquerda do "Parar".
-fn release_area(window: HWND) -> RECT {
-    let stop = button_area(window);
-    let gap = stop.top;
-    let height = stop.bottom + gap;
-    let right = stop.left - gap;
-    RECT { left: (right - height * RELEASE_BUTTON / HEIGHT).max(0), right, ..stop }
-}
-
-/// Se `p` está no "Liberar", quando ele aparece.
-fn on_release(window: HWND, p: POINT) -> bool {
-    shown() == Admin::OutOfReach && inside(release_area(window), p)
 }
 
 fn inside(area: RECT, p: POINT) -> bool {
@@ -949,21 +1276,26 @@ unsafe extern "system" fn strip_proc(
         WM_HOTKEY => cut(window),
         // Alt+F4 ou outro programa fechando: sem a faixa, não há controle.
         WM_CLOSE => cut(window),
-        WM_LBUTTONDOWN if inside(button_area(window), point(lparam)) => cut(window),
-        WM_LBUTTONDOWN if on_release(window, point(lparam)) => release(window),
-        CLOSE => {
-            let _ = unsafe { DestroyWindow(window) };
+        WM_LBUTTONDOWN => {
+            if let Some(button) = button_at(window, point(lparam)) {
+                click(window, button);
+            }
         }
+        WM_MOUSEMOVE => hover(window, button_at(window, point(lparam))),
+        WM_MOUSELEAVE => hover(window, None),
+        // Com um menu aberto, o Windows garante estas estruturas no `lparam`.
+        WM_MEASUREITEM => measure_row(window, unsafe { &mut *(lparam.0 as *mut _) }),
+        WM_DRAWITEM => draw_row(window, unsafe { &*(lparam.0 as *const _) }),
+        CLOSE => close(window),
         WM_TIMER => {
-            on_top(window);
             refresh(window);
+            show_or_hide(window);
         }
         // Fora dos botões, arrastar move a faixa.
         WM_NCHITTEST => {
             let mut at = point(lparam);
             let _ = unsafe { ScreenToClient(window, &raw mut at) };
-            let button = inside(button_area(window), at) || on_release(window, at);
-            let hit = if button { HTCLIENT } else { HTCAPTION };
+            let hit = if button_at(window, at).is_some() { HTCLIENT } else { HTCAPTION };
             return LRESULT(isize::try_from(hit).unwrap_or(0));
         }
         WM_PAINT => paint(window),
@@ -981,60 +1313,167 @@ fn color(rgb: u32) -> COLORREF {
     COLORREF((rgb & 0xFF) << 16 | (rgb & 0xFF00) | rgb >> 16)
 }
 
+/// Desenha a faixa num bitmap e o copia de uma vez, para ela não piscar com o mouse passando.
 fn paint(window: HWND) {
     unsafe {
         let mut ps = PAINTSTRUCT::default();
-        let dc = BeginPaint(window, &raw mut ps);
+        let screen = BeginPaint(window, &raw mut ps);
         let mut area = RECT::default();
         let _ = GetClientRect(window, &raw mut area);
-        let height = area.bottom - area.top;
-        let button = button_area(window);
-        // As cores do tema: o fundo escuro e o vermelho dos botões.
-        fill(dc, area, 0x1e_1f22);
-        fill(dc, button, 0xd2_2d39);
-        let font = CreateFontW(
-            -height * 15 / HEIGHT,
-            0,
-            0,
-            0,
-            i32::try_from(FW_SEMIBOLD.0).unwrap_or(600),
-            0,
-            0,
-            0,
-            windows::Win32::Graphics::Gdi::DEFAULT_CHARSET,
-            windows::Win32::Graphics::Gdi::OUT_DEFAULT_PRECIS,
-            windows::Win32::Graphics::Gdi::CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
-            0,
-            w!("Segoe UI"),
-        );
-        let old = SelectObject(dc, font.into());
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, color(0xff_ffff));
-        let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
-        let admin = shown();
-        let label = match admin {
-            Admin::Quiet => STATE.with(|s| s.get().map(|s| s.label.clone()).unwrap_or_default()),
-            Admin::OutOfReach => "Janela de administrador. Liberar?".to_owned(),
-            Admin::Releasing => "Confirme no aviso do Windows".to_owned(),
-        };
-        let mut end = button.left;
-        if admin == Admin::OutOfReach {
-            let mut release = release_area(window);
-            end = release.left;
-            fill(dc, release, 0x1f_7a45);
-            let mut text: Vec<u16> = "Liberar".encode_utf16().collect();
-            DrawTextW(dc, &mut text, &raw mut release, flags | DT_CENTER);
-        }
-        let mut text: Vec<u16> = label.encode_utf16().collect();
-        let mut left = RECT { left: height / 3, right: end - height / 4, ..area };
-        DrawTextW(dc, &mut text, &raw mut left, flags);
-        let mut text: Vec<u16> = format!("Parar ({CUT_KEYS})").encode_utf16().collect();
-        let mut right = button;
-        DrawTextW(dc, &mut text, &raw mut right, flags | DT_CENTER);
+        let dc = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, area.right, area.bottom);
+        let old = SelectObject(dc, bitmap.into());
+        with_state(|state| draw(window, dc, area, state));
+        let _ = BitBlt(screen, 0, 0, area.right, area.bottom, Some(dc), 0, 0, SRCCOPY);
         SelectObject(dc, old);
-        let _ = DeleteObject(font.into());
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(dc);
         let _ = EndPaint(window, &raw const ps);
+    }
+}
+
+unsafe fn draw(window: HWND, dc: HDC, area: RECT, state: &State) {
+    let (admin, on_air) = state.shown.get();
+    let quality = on_air.quality.to_string();
+    unsafe {
+        fill(dc, area, PANEL);
+        let pen = Pen::new(dc, window);
+        let mut end = area.right;
+        for (button, at) in buttons(window) {
+            let over = state.hovered.get() == Some(button);
+            let (label, menu, ink, back, back_over) = match button {
+                Button::Quality => (quality.as_str(), true, TEXT, RAISED, HIGH),
+                Button::Source => (state.source.as_str(), true, TEXT, RAISED, HIGH),
+                Button::StopSharing => ("Parar de transmitir", false, DANGER, RAISED, HIGH),
+                Button::Release => ("Liberar", false, ON_ACCENT, ACCENT, ACCENT_HOVER),
+                Button::StopControl => {
+                    ("Parar o controle", false, ON_DANGER, DANGER_FILL, DANGER_HOVER)
+                }
+            };
+            round(dc, at, unit(window, 8), if over { back_over } else { back });
+            if menu {
+                let (step, pad) = (unit(window, 5), unit(window, 12));
+                let (x, y) = (at.right - pad - step * 2, i32::midpoint(at.top, at.bottom));
+                let text = RECT { left: at.left + pad, right: x - step, ..at };
+                pen.write(label, text, ink, 0);
+                let top = y - step / 2;
+                line(dc, &[(x, top), (x + step, top + step), (x + step * 2, top)], MUTED);
+            } else {
+                pen.write(label, at, ink, DT_CENTER.0);
+            }
+            end = at.left;
+        }
+        let (title, hint) = match admin {
+            Admin::Quiet => (state.label.as_str(), format!("{CUT_KEYS} para o controle")),
+            Admin::OutOfReach => {
+                let hint = "Sem isso, quem controla não consegue mexer nela.";
+                ("Janela de administrador. Liberar?", hint.to_owned())
+            }
+            Admin::Releasing => ("Confirme no aviso do Windows", String::new()),
+        };
+        let left = unit(window, 16);
+        let text = RECT { left, right: end - left, ..area };
+        if hint.is_empty() {
+            pen.write(title, text, TEXT, 0);
+        } else {
+            let (top, middle) = (unit(window, 7), unit(window, 28));
+            pen.write(title, RECT { top, bottom: middle, ..text }, TEXT, 0);
+            let bottom = area.bottom - unit(window, 6);
+            pen.small().write(&hint, RECT { top: middle, bottom, ..text }, MUTED, 0);
+        }
+    }
+}
+
+/// Escreve num `HDC` com a letra da faixa. Largar devolve a de antes.
+struct Pen {
+    dc: HDC,
+    window: HWND,
+    font: HFONT,
+    before: HGDIOBJ,
+}
+
+impl Pen {
+    unsafe fn new(dc: HDC, window: HWND) -> Self {
+        unsafe { Self::sized(dc, window, 14, FW_SEMIBOLD.0) }
+    }
+
+    /// A letra das linhas de apoio.
+    unsafe fn small(&self) -> Self {
+        unsafe { Self::sized(self.dc, self.window, 12, FW_NORMAL.0) }
+    }
+
+    unsafe fn sized(dc: HDC, window: HWND, size: i32, weight: u32) -> Self {
+        unsafe {
+            let font = CreateFontW(
+                -unit(window, size),
+                0,
+                0,
+                0,
+                i32::try_from(weight).unwrap_or(400),
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                0,
+                w!("Segoe UI"),
+            );
+            SetBkMode(dc, TRANSPARENT);
+            Self { dc, window, font, before: SelectObject(dc, font.into()) }
+        }
+    }
+
+    /// Numa linha, no meio da altura de `area`; o que não cabe vira reticências.
+    unsafe fn write(&self, text: &str, mut area: RECT, ink: u32, align: u32) {
+        let mut text: Vec<u16> = text.encode_utf16().collect();
+        let flags = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
+        unsafe {
+            SetTextColor(self.dc, color(ink));
+            DrawTextW(self.dc, &mut text, &raw mut area, DRAW_TEXT_FORMAT(flags.0 | align));
+        }
+    }
+
+    unsafe fn width(&self, text: &str) -> i32 {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        let mut size = SIZE::default();
+        let _ = unsafe { GetTextExtentPoint32W(self.dc, &text, &raw mut size) };
+        size.cx
+    }
+}
+
+impl Drop for Pen {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.before);
+            let _ = DeleteObject(self.font.into());
+        }
+    }
+}
+
+/// Um retângulo cheio de cantos arredondados.
+unsafe fn round(dc: HDC, area: RECT, corner: i32, rgb: u32) {
+    unsafe {
+        let brush = CreateSolidBrush(color(rgb));
+        let old = (SelectObject(dc, brush.into()), SelectObject(dc, GetStockObject(NULL_PEN)));
+        // Sem contorno, ele desenha um pixel a menos à direita e embaixo.
+        let _ = RoundRect(dc, area.left, area.top, area.right + 1, area.bottom + 1, corner, corner);
+        SelectObject(dc, old.1);
+        SelectObject(dc, old.0);
+        let _ = DeleteObject(brush.into());
+    }
+}
+
+/// Um traço que passa pelos `points`: a seta dos menus e a marca do que está no ar.
+unsafe fn line(dc: HDC, points: &[(i32, i32)], rgb: u32) {
+    let points: Vec<POINT> = points.iter().map(|&(x, y)| POINT { x, y }).collect();
+    unsafe {
+        let pen = CreatePen(PS_SOLID, 2, color(rgb));
+        let old = SelectObject(dc, pen.into());
+        let _ = Polyline(dc, &points);
+        SelectObject(dc, old);
+        let _ = DeleteObject(pen.into());
     }
 }
 
@@ -1050,9 +1489,7 @@ unsafe fn fill(dc: HDC, area: RECT, rgb: u32) {
 mod tests {
     use std::sync::Mutex;
 
-    use windows::Win32::Graphics::Gdi::{
-        ClientToScreen, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint,
-    };
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
     use windows::Win32::Security::{
         CreateRestrictedToken, CreateWellKnownSid, DuplicateToken, ImpersonateLoggedOnUser,
         LUA_TOKEN, PSID, RevertToSelf, SID_AND_ATTRIBUTES, SecurityImpersonation,
@@ -1060,15 +1497,88 @@ mod tests {
     };
     use windows::Win32::UI::Input::RIDEV_DEVNOTIFY;
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, HWND_MESSAGE, MF_STRING, PM_REMOVE,
-        PeekMessageW, SW_MINIMIZE, TPM_LEFTALIGN, TrackPopupMenu, WINDOW_STYLE, WM_KEYDOWN,
-        WM_RBUTTONUP, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        AppendMenuW, HWND_MESSAGE, MF_STRING, PM_REMOVE, PeekMessageW, SW_MINIMIZE, SetCursorPos,
+        WINDOW_STYLE, WM_KEYDOWN, WM_RBUTTONUP, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     use super::*;
 
     /// O atalho do corte é um só no Windows: os testes que abrem a faixa vão um por vez.
     pub static ONE_STRIP: Mutex<()> = Mutex::new(());
+
+    /// O que a faixa pede chega pelo canal: uma mudança, ou `None` no corte.
+    fn asks() -> (Asks, mpsc::Receiver<Option<Change>>) {
+        let (cut, asked) = mpsc::channel();
+        let change = cut.clone();
+        let asks = Asks {
+            cut: Box::new(move || {
+                let _ = cut.send(None);
+            }),
+            change: Box::new(move |c| {
+                let _ = change.send(Some(c));
+            }),
+            release: None,
+        };
+        (asks, asked)
+    }
+
+    /// Clica no `button`, no lugar dele quando a faixa mostra `admin`.
+    fn press_button(strip: &Strip, admin: Admin, button: Button) {
+        let window = HWND(strip.window as *mut _);
+        let area =
+            placed(window, admin).into_iter().find(|(b, _)| *b == button).expect("à vista").1;
+        let at = LPARAM(((area.top + 1) << 16 | (area.left + 1)) as isize);
+        unsafe { PostMessageW(Some(window), WM_LBUTTONDOWN, WPARAM(0), at) }.expect("o clique");
+    }
+
+    /// Os menus da faixa trocam a qualidade e o que está no ar, pelo teclado, e escolher o que já
+    /// está não pede nada. A faixa não some com um menu aberto.
+    #[test]
+    #[ignore = "abre menus e usa o teclado"]
+    fn the_strip_changes_what_is_on_air() {
+        const DOWN: Key = Key { code: 0x50, extended: true };
+        const UP: Key = Key { code: 0x48, extended: true };
+        const ENTER: Key = Key::plain(0x1C);
+        let _one = ONE_STRIP.lock();
+        // As janelas deste processo não entram na lista: nela, nada está marcado como no ar.
+        let [window] = Program::open(100, 200);
+        let target = window.target();
+        let shared = Shared::new();
+        let on_air = OnAir { quality: screen::QUALITIES[4], size: Some((1920, 1080)) };
+        shared.set_on_air(on_air);
+        let (buttons, asked) = asks();
+        let strip = Strip::open("a".into(), target, 0, shared, buttons).expect("a faixa");
+        let choose = |button, keys: &[Key]| {
+            press_button(&strip, Admin::Quiet, button);
+            settle();
+            for key in keys {
+                press(*key);
+            }
+            press(ENTER);
+            asked.recv_timeout(Duration::from_secs(2))
+        };
+        // 1080p60, 1080p30, 720p60...: as de cima dariam a mesma imagem.
+        let quality = Change::Quality(screen::QUALITIES[5]);
+        assert_eq!(choose(Button::Quality, &[DOWN, DOWN]), Ok(Some(quality)));
+        assert!(choose(Button::Quality, &[DOWN]).is_err(), "já está no ar");
+
+        press_button(&strip, Admin::Quiet, Button::Source);
+        std::thread::sleep(super::super::STRIP_FIRST);
+        assert!(unsafe { IsWindowVisible(HWND(strip.window as *mut _)) }.as_bool(), "menu aberto");
+        press(Key::ESC);
+        settle();
+        // Para cima, com nada escolhido, vai à última linha. A tela está sempre na lista.
+        let last = source_rows(target, 0).pop().and_then(|row| row.change);
+        assert!(matches!(last, Some(Change::Source(_))), "{last:?}");
+        assert_eq!(choose(Button::Source, &[UP]), Ok(last));
+
+        // O controle acaba com um menu aberto: a faixa fecha e larga o atalho.
+        press_button(&strip, Admin::Quiet, Button::Quality);
+        settle();
+        drop(strip);
+        let next = Strip::open("b".into(), target, 0, Shared::new(), asks().0);
+        assert!(next.is_ok(), "{:?}", next.err());
+    }
 
     /// O convidado esbarrou, a faixa oferece, e a que a substitui abre logo depois dela.
     #[test]
@@ -1081,26 +1591,70 @@ mod tests {
         let release = Box::new(move || {
             let _ = released.send(());
         });
-        let strip =
-            Strip::open("a".into(), monitor, shared.clone(), Box::new(|| {}), Some(release))
-                .expect("a faixa");
-        let click = || {
-            let window = HWND(strip.window as *mut _);
-            let area = release_area(window);
-            let at = LPARAM(((area.top + 1) << 16 | (area.left + 1)) as isize);
-            unsafe { PostMessageW(Some(window), WM_LBUTTONDOWN, WPARAM(0), at) }.expect("o clique");
-        };
-        click();
+        let (mut offering, asked) = asks();
+        offering.release = Some(release);
+        let strip = Strip::open("a".into(), monitor, 0, shared.clone(), offering).expect("a faixa");
+        press_button(&strip, Admin::Quiet, Button::StopSharing);
         let wait = Duration::from_millis(600);
-        assert!(was_released.recv_timeout(wait).is_err(), "sem esbarrar, não há botão");
+        assert_eq!(asked.recv_timeout(wait), Ok(Some(Change::Stop)));
         shared.lost();
         std::thread::sleep(wait);
-        click();
+        press_button(&strip, Admin::OutOfReach, Button::Release);
         assert!(was_released.recv_timeout(wait).is_ok());
         assert_eq!(shared.admin(), Admin::Releasing);
         drop(strip);
-        let next = Strip::open("b".into(), monitor, Shared::new(), Box::new(|| {}), None);
+        let next = Strip::open("b".into(), monitor, 0, Shared::new(), asks().0);
         assert!(next.is_ok(), "{:?}", next.err());
+    }
+
+    /// Some sozinha, volta com o mouse do host na beirada de cima, e o atalho vale escondida.
+    #[test]
+    #[ignore = "mexe no mouse"]
+    fn the_strip_hides_and_the_host_brings_it_back() {
+        let _one = ONE_STRIP.lock();
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        let screen = pixels(monitor_info(monitor.0 as u64).expect("o monitor").rcMonitor);
+        let to = |y| {
+            unsafe { SetCursorPos(screen.x + screen.width / 2, y) }.expect("o ponteiro");
+            settle();
+        };
+        let middle = screen.y + screen.height / 2;
+        to(middle);
+        let shared = Shared::new();
+        let (asks, asked) = asks();
+        let target = Target::Monitor(monitor.0 as u64);
+        let strip = Strip::open("a".into(), target, 0, shared.clone(), asks).expect("a faixa");
+        let window = HWND(strip.window as *mut _);
+        let visible = || unsafe { IsWindowVisible(window) }.as_bool();
+        assert!(visible(), "abre à vista");
+        std::thread::sleep(super::super::STRIP_FIRST);
+        settle();
+        assert!(!visible(), "some sozinha");
+
+        to(screen.y);
+        assert!(!visible(), "o convidado não a chama");
+        to(middle);
+        shared.host_moved();
+        to(screen.y);
+        assert!(visible(), "o host a chama");
+        std::thread::sleep(super::super::STRIP_LINGER);
+        settle();
+        assert!(visible(), "com o mouse ali, ela fica");
+        to(middle);
+        std::thread::sleep(super::super::STRIP_LINGER);
+        settle();
+        assert!(!visible(), "o mouse saiu");
+
+        let cut_keys = [Key::CTRL, Key::ALT, Key::SHIFT, Key::plain(0x57)];
+        let mut pc = Pc::new(target, 0);
+        for key in cut_keys {
+            pc.key(key, true);
+        }
+        for key in cut_keys.into_iter().rev() {
+            pc.key(key, false);
+        }
+        assert_eq!(asked.recv_timeout(OPEN_IN), Ok(None), "o atalho corta com ela escondida");
     }
 
     /// O nível de um programa comum.

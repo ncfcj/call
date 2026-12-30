@@ -10,7 +10,7 @@ existir.
 - Sua conta agora tem e-mail: para entrar num aparelho novo, além da senha, o Call pede um código que chega nele, e outro código troca a senha esquecida. Quem já está dentro continua dentro, e só precisa dizer o e-mail uma vez.
 - Em Configurações > Conta: troque a senha e o e-mail, e veja em quais aparelhos a conta está aberta, para sair de qualquer um deles. O Call não tira mais você da conta sozinho: só depois de um ano sem abrir o app.
 - Música na sala: o botão Música, na barra da chamada, toca para todos os arquivos que vocês adicionam ao grupo, com fila e volume só seu. Em teste, o link de um vídeo do YouTube abre para a sala ver e ouvir junta.
-- Controle remoto de uma janela só: dá para pedir e oferecer o controle também quando a pessoa transmite só uma janela. E, ao escolher o que transmitir, a qualidade mostra a resolução de verdade (1440p, 4K).
+- Controle remoto: dá para pedir e oferecer o controle também quando a pessoa transmite só uma janela. No computador controlado, o aviso some sozinho, volta ao encostar o mouse no alto da tela e já troca a qualidade e o que você transmite, sem abrir o Call. E, ao escolher o que transmitir, a qualidade mostra a resolução de verdade (1440p, 4K).
 - Atualizar quando quiser: em Configurações > Sobre, um botão procura a versão nova, baixa, instala e abre o Call de novo. Durante uma chamada, ele só baixa, e o Call não reinicia.
 
 ## 0.32.1
