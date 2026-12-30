@@ -1537,37 +1537,40 @@ mod tests {
     #[ignore = "abre menus e usa o teclado"]
     fn the_strip_changes_what_is_on_air() {
         const DOWN: Key = Key { code: 0x50, extended: true };
+        const UP: Key = Key { code: 0x48, extended: true };
         const ENTER: Key = Key::plain(0x1C);
         let _one = ONE_STRIP.lock();
+        // As janelas deste processo não entram na lista: nela, nada está marcado como no ar.
         let [window] = Program::open(100, 200);
-        let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        let target = window.target();
         let shared = Shared::new();
         let on_air = OnAir { quality: screen::QUALITIES[4], size: Some((1920, 1080)) };
         shared.set_on_air(on_air);
         let (buttons, asked) = asks();
-        let target = Target::Monitor(monitor.0 as u64);
         let strip = Strip::open("a".into(), target, 0, shared, buttons).expect("a faixa");
-        let choose = |button, steps| {
+        let choose = |button, keys: &[Key]| {
             press_button(&strip, Admin::Quiet, button);
             settle();
-            for _ in 0..steps {
-                press(DOWN);
+            for key in keys {
+                press(*key);
             }
             press(ENTER);
             asked.recv_timeout(Duration::from_secs(2))
         };
         // 1080p60, 1080p30, 720p60...: as de cima dariam a mesma imagem.
         let quality = Change::Quality(screen::QUALITIES[5]);
-        assert_eq!(choose(Button::Quality, 2), Ok(Some(quality)));
-        assert!(choose(Button::Quality, 1).is_err(), "já está no ar");
+        assert_eq!(choose(Button::Quality, &[DOWN, DOWN]), Ok(Some(quality)));
+        assert!(choose(Button::Quality, &[DOWN]).is_err(), "já está no ar");
 
-        let row = with_rows(target).iter().position(|c| *c == window.target()).expect("a janela");
         press_button(&strip, Admin::Quiet, Button::Source);
         std::thread::sleep(super::super::STRIP_FIRST);
         assert!(unsafe { IsWindowVisible(HWND(strip.window as *mut _)) }.as_bool(), "menu aberto");
         press(Key::ESC);
         settle();
-        assert_eq!(choose(Button::Source, row + 1), Ok(Some(Change::Source(window.target()))));
+        // Para cima, com nada escolhido, vai à última linha. A tela está sempre na lista.
+        let last = source_rows(target, 0).pop().and_then(|row| row.change);
+        assert!(matches!(last, Some(Change::Source(_))), "{last:?}");
+        assert_eq!(choose(Button::Source, &[UP]), Ok(last));
 
         // O controle acaba com um menu aberto: a faixa fecha e larga o atalho.
         press_button(&strip, Admin::Quiet, Button::Quality);
@@ -1575,15 +1578,6 @@ mod tests {
         drop(strip);
         let next = Strip::open("b".into(), target, 0, Shared::new(), asks().0);
         assert!(next.is_ok(), "{:?}", next.err());
-    }
-
-    /// O que o menu do que transmitir oferece, sem os títulos.
-    fn with_rows(target: Target) -> Vec<Target> {
-        let targets = source_rows(target, 0).into_iter().filter_map(|row| match row.change? {
-            Change::Source(target) => Some(target),
-            _ => None,
-        });
-        targets.collect()
     }
 
     /// O convidado esbarrou, a faixa oferece, e a que a substitui abre logo depois dela.
