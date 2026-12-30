@@ -245,6 +245,17 @@ segundos depois que ele sai. O mouse do convidado não a chama, para ela não co
 menus que ele usa no alto da tela. Com "Janela de administrador. Liberar?", ela aparece sozinha.
 Escondida, o atalho do corte continua valendo (`Reveal`, em `desktop/src/remote.rs`).
 
+No mesmo dia ele pediu as opções da transmissão na faixa, para não abrir o Call: **Parar de
+transmitir**, a **qualidade** (só as que mudam a imagem daquela tela) e **o que está no ar** (as telas
+e as janelas abertas, com o que está no ar marcado). O **Parar o controle** fica separado, à direita.
+
+- Trocar a qualidade não mexe no controle. Trocar o que está no ar o encerra, e o menu diz isso: a
+  permissão valia para o que estava no ar. O som segue como estava.
+- Com um menu aberto, a faixa não some. O convidado não clica nela nem nos menus.
+- Com "Janela de administrador. Liberar?", os botões da transmissão dão lugar à pergunta.
+- Quando a faixa é do ajudante de administrador, os pedidos voltam ao app pelo canal dele
+  (`Change`), e o app manda a qualidade nova. O app confere tudo contra as listas dele.
+
 ## Pedido do Nilton (26/12/2026): o que se digita sai na tela controlada
 
 **O defeito.** O teclado existe desde a primeira versão, mas não chegava ao outro computador. O

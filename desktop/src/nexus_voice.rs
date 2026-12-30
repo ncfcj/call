@@ -27,11 +27,13 @@ use nexus_cliente::{
     ParticipanteId, TipoDePublicacao,
 };
 use proto::ChannelId;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{
+    UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
+};
 
 use crate::{
     nexus_screen::Watcher,
-    remote::{self, Grant, Guest, Host, News},
+    remote::{self, Asks, Grant, Guest, Host, News, OnAir},
     turn::Turn,
     voice::{BOARD_VOLUME_KEY, Event, MUSIC_VOLUME_KEY, Prefs, stream_volume_key},
 };
@@ -66,6 +68,8 @@ pub struct Room {
     /// Ao soltar, a thread do áudio fecha o microfone e a saída.
     audio: Mutex<Option<mpsc::Sender<()>>>,
     events: Mutex<Option<UnboundedReceiver<Event>>>,
+    /// Para a faixa do controle avisar a janela. Fraco: os eventos acabam com a tarefa da sala.
+    events_tx: WeakUnboundedSender<Event>,
     /// Avisa o [`Room::uplink`] quando a voz pode sair.
     uplink: tokio::sync::watch::Receiver<bool>,
     /// O número da última tela que tomou a vez ([`Turn`]).
@@ -285,7 +289,8 @@ impl Room {
                 });
             }
         };
-        match Host::grant(grant, self.on_cut(), on_release) {
+        let asks = Asks { release: Some(Box::new(on_release)), ..self.asks() };
+        match Host::grant(grant, asks) {
             Ok(host) => {
                 if let Ok(mut slot) = self.shared.host.lock() {
                     *slot = Some(host);
@@ -300,13 +305,30 @@ impl Room {
         }
     }
 
-    /// O corte pela faixa ou pelo atalho.
-    fn on_cut(self: &Arc<Self>) -> impl Fn() + Send + 'static {
-        let room = Arc::downgrade(self);
-        move || {
-            if let Some(room) = room.upgrade() {
-                room.take_back();
-            }
+    /// O que a faixa pede: o corte, também pelo atalho, e as mudanças na transmissão.
+    fn asks(self: &Arc<Self>) -> Asks {
+        let (room, events) = (Arc::downgrade(self), self.events_tx.clone());
+        Asks {
+            cut: Box::new(move || {
+                if let Some(room) = room.upgrade() {
+                    room.take_back();
+                }
+            }),
+            change: Box::new(move |change| {
+                if let Some(events) = events.upgrade() {
+                    let _ = events.send(Event::Change(change));
+                }
+            }),
+            release: None,
+        }
+    }
+
+    /// A transmissão mudou de qualidade com alguém no controle: a faixa mostra a nova.
+    pub fn show_on_air(&self, on_air: OnAir) {
+        if let Ok(host) = self.shared.host.lock()
+            && let Some(host) = host.as_ref()
+        {
+            host.show_on_air(on_air);
         }
     }
 
@@ -314,7 +336,7 @@ impl Room {
     /// em andamento. Se ela não confirmar, ele segue como estava.
     fn release_admin(self: &Arc<Self>, grant: &Grant) {
         let ready = || self.shared.close_host(grant.guest);
-        let released = Host::release(grant, ready, self.on_cut());
+        let released = Host::release(grant, ready, self.asks());
         let Ok(mut slot) = self.shared.host.lock() else { return };
         // Sem o de antes, o controle acabou enquanto isso: o novo, se abriu, fecha aqui.
         let Some(host) = slot.as_mut().filter(|h| h.guest == grant.guest) else { return };
@@ -461,6 +483,7 @@ pub async fn connect(
     let audio = start_audio(&prefs, shared.sound.clone(), client.falante())?;
     let (events_tx, events) = unbounded_channel();
     let (uplink_tx, uplink) = tokio::sync::watch::channel(false);
+    let weak_events = events_tx.downgrade();
     let controlador = client.controlador();
     tokio::spawn(run(identity.clone(), avisos, shared.clone(), events_tx, uplink_tx, controlador));
     log::info!("voz nova: na sala");
@@ -470,6 +493,7 @@ pub async fn connect(
         client: Mutex::new(Some(client)),
         audio: Mutex::new(Some(audio)),
         events: Mutex::new(Some(events)),
+        events_tx: weak_events,
         uplink,
         screen_turn: Arc::default(),
         camera_owner: AtomicU64::new(0),

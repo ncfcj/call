@@ -7,7 +7,7 @@ use std::{
 
 use nexus_cliente::{Acao, Botao, Posicao};
 
-use super::{Focus, Grant, Guest, Input, Key, Shared, Target, Under};
+use super::{Asks, Focus, Grant, Guest, Input, Key, Shared, Target, Under};
 
 const ONLY_WINDOWS: &str = "o controle remoto só funciona no Windows";
 
@@ -17,9 +17,9 @@ impl Strip {
     pub fn open(
         _label: String,
         _target: Target,
+        _app: u32,
         _shared: Arc<Shared>,
-        _cut: Box<dyn Fn() + Send>,
-        _release: Option<Box<dyn Fn() + Send>>,
+        _asks: Asks,
     ) -> Result<Self, String> {
         Err(ONLY_WINDOWS.into())
     }
@@ -39,7 +39,7 @@ pub fn elevate(
     _actions: Receiver<Acao>,
     _end: Arc<Shared>,
     _ready: impl FnOnce() -> Result<(), String>,
-    _on_cut: Box<dyn Fn() + Send>,
+    _asks: Asks,
 ) -> Result<JoinHandle<()>, String> {
     Err(ONLY_WINDOWS.into())
 }

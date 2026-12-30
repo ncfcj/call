@@ -110,6 +110,8 @@ pub enum Event {
     Uplink(bool),
     /// O controle remoto mudou.
     Control(remote::News),
+    /// Você mudou a sua transmissão pela faixa do controle remoto.
+    Change(remote::Change),
 }
 
 /// A chamada atual.
@@ -300,6 +302,12 @@ impl Call {
             && let Some(room) = self.nexus_room()
         {
             room.take_back();
+        }
+        if same
+            && let Some(share) = &share
+            && let Some(room) = self.nexus_room()
+        {
+            room.show_on_air(share.on_air());
         }
         if let Some(old) = std::mem::replace(&mut self.share, share) {
             old.stop();

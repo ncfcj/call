@@ -25,7 +25,7 @@ use crate::{
     loopback::{self, Sound},
     nexus_screen,
     pace::Pace,
-    remote::Target,
+    remote::{OnAir, Target},
     turn::Turn,
     video::{Frame, Tap},
 };
@@ -121,6 +121,12 @@ impl fmt::Display for Quality {
 }
 
 impl Quality {
+    /// As que fazem diferença numa fonte `source`: as acima do tamanho dela dariam a mesma imagem.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn choices(source: Option<(u32, u32)>) -> impl Iterator<Item = Self> {
+        QUALITIES.into_iter().filter(move |q| source.is_none_or(|s| q.capped(s) == *q))
+    }
+
     fn max(self) -> (u32, u32) {
         (self.height * 16 / 9, self.height)
     }
@@ -174,6 +180,11 @@ pub fn sources() -> Vec<Source> {
     // Antes da primeira captura: sem ela, o Windows desenha a borda amarela.
     static ASKED: std::sync::Once = std::sync::Once::new();
     ASKED.call_once(loopback::borderless);
+    listed()
+}
+
+/// O mesmo que [`sources`], sem preparar a captura: para só mostrar os nomes.
+pub fn listed() -> Vec<Source> {
     let screens = crate::capture::monitors().into_iter().enumerate().map(|(i, monitor)| Source {
         id: monitor.id,
         title: format!("Tela {}", i + 1),
@@ -371,6 +382,11 @@ impl fmt::Debug for Share {
 }
 
 impl Share {
+    /// O que a faixa do controle remoto diz dela.
+    pub fn on_air(&self) -> OnAir {
+        OnAir { quality: self.quality, size: self.source_size }
+    }
+
     /// Ainda no ar: a janela compartilhada fechar também para.
     pub fn live(&self) -> bool {
         !self.stop.load(Ordering::Relaxed)
@@ -723,6 +739,22 @@ mod tests {
         assert_eq!(q(720, 30).raised(Some((800, 600))), q(2160, 30));
         assert_eq!(q(1080, 60).raised(Some((2560, 1440))), q(1080, 60));
         assert_eq!(q(1080, 60).raised(None), q(1080, 60));
+    }
+
+    #[test]
+    fn only_the_qualities_that_change_the_picture_are_offered() {
+        let heights = |source| {
+            let mut all: Vec<_> = Quality::choices(source).map(|q| q.height).collect();
+            all.dedup();
+            all
+        };
+        assert_eq!(heights(None), [2160, 1440, 1080, 720, 480]);
+        assert_eq!(heights(Some((2560, 1440))), [1440, 1080, 720, 480]);
+        assert_eq!(heights(Some((800, 600))), [720, 480]);
+        // O que está no ar é sempre uma delas.
+        for source in [(3840, 2160), (3440, 1440), (1920, 1080), (800, 600)] {
+            assert!(Quality::choices(Some(source)).any(|q| q == QUALITIES[0].capped(source)));
+        }
     }
 
     #[test]

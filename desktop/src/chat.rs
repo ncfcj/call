@@ -342,6 +342,8 @@ pub enum Msg {
     /// Resposta de compartilhar, na chamada `session`.
     Shared(u64, Result<screen::Share, String>),
     StopShare,
+    /// O que passa a ir ao ar, escolhido na faixa do controle (`None`: já fechou).
+    ShareInstead(Option<screen::Source>),
     /// Liga ou desliga a sua câmera na chamada.
     ToggleCamera,
     /// Amplia a câmera de alguém (pela identidade) na área grande, ou volta aos blocos.
@@ -1591,6 +1593,7 @@ impl Chat {
                     }
                     voice::Event::Uplink(false) => {}
                     voice::Event::Control(news) => return self.on_control(news),
+                    voice::Event::Change(change) => return self.change_share(change),
                     // A sala caiu sem você sair: entra de novo sozinho (a chamada só acaba quando
                     // você sai, fecha o app ou fica sem internet).
                     voice::Event::Disconnected => return self.rejoin(),
@@ -1705,6 +1708,19 @@ impl Chat {
                     }
                 }
             }
+            Msg::ShareInstead(source) => {
+                let Some(now) = self.call.as_ref().and_then(Call::share) else {
+                    return Task::none();
+                };
+                let Some(source) = source else {
+                    self.notify("O que você escolheu para transmitir já fechou.");
+                    return Task::none();
+                };
+                if source.target() != now.source.target() {
+                    let (audio, quality) = (now.audio, now.quality.raised(now.source_size));
+                    return self.start_share(source, audio, quality);
+                }
+            }
             Msg::StopShare => {
                 self.share_menu = None;
                 if let Some(call) = &mut self.call {
@@ -1777,16 +1793,17 @@ impl Chat {
                 let admin = std::mem::take(&mut self.control_admin);
                 let Some(call) = &mut self.call else { return Task::none() };
                 let Some(room) = call.nexus_room() else { return Task::none() };
-                let target = call.shared_target().filter(|_| allow);
-                let Some(person) = call.control.answered(guest, target.is_some()) else {
+                let share = call.share().filter(|_| allow);
+                let share = share.map(|s| (s.source.target(), s.on_air()));
+                let Some(person) = call.control.answered(guest, share.is_some()) else {
                     return Task::none();
                 };
-                let Some(target) = target else {
+                let Some((target, on_air)) = share else {
                     room.refuse_control(guest);
                     return attention(false);
                 };
                 let session = call.session;
-                let grant = remote::Grant { guest, name: person.name, target, admin };
+                let grant = remote::Grant { guest, name: person.name, target, on_air, admin };
                 if admin {
                     self.toast = Some((
                         "Confirme no aviso do Windows para incluir os programas de administrador."
@@ -2639,6 +2656,21 @@ impl Chat {
         self.selected_guild = Some(guild);
         self.open_guilds.insert(guild);
         Task::batch([members, self.select_channel(channel)])
+    }
+
+    /// O que você pediu na faixa do controle remoto, sem abrir o app.
+    fn change_share(&mut self, change: remote::Change) -> Task<Msg> {
+        match change {
+            remote::Change::Stop => self.handle(Msg::StopShare),
+            remote::Change::Quality(quality) => self.handle(Msg::Restream(quality)),
+            remote::Change::Source(target) => Task::perform(
+                async move {
+                    let find = move || screen::sources().into_iter().find(|s| s.target() == target);
+                    tokio::task::spawn_blocking(find).await.unwrap_or_default()
+                },
+                Msg::ShareInstead,
+            ),
+        }
     }
 
     /// Compartilha `source` na chamada. Já no ar, a nova substitui a de agora quando começar.

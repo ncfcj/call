@@ -4,7 +4,8 @@
 //! faixa, o atalho, o mouse e o teclado, e o app continua como estava, comum e na chamada.
 //!
 //! Os dois conversam por dois canais do Windows (named pipes) criados pelo app: num vão as
-//! ações, no outro volta "abriu", "cortou" ou o erro. Cada lado confere o processo do outro. O
+//! ações e a qualidade no ar; no outro volta "abriu" ou o erro e, depois, o que a pessoa pede na
+//! faixa. Cada lado confere o processo do outro. O
 //! canal fechou, por qualquer motivo: o ajudante solta tudo e acaba.
 
 use std::{
@@ -52,17 +53,27 @@ use windows::{
 };
 
 use super::{
-    super::{ADMIN_ARG, Grant, Host, Shared, Target},
+    super::{ADMIN_ARG, Asks, Change, Grant, Host, OnAir, Shared, Target},
     monitor_info, process_of,
 };
+use crate::screen::{QUALITIES, Quality};
 
 /// Quanto esperar o ajudante aparecer, depois da confirmação do Windows.
 const START_IN: Duration = Duration::from_secs(15);
 
 /// As respostas do ajudante. O erro vem com o texto até o fim do canal.
 const OPENED: u8 = b'O';
-const CUT: u8 = b'C';
 const FAILED: u8 = b'E';
+
+/// O que a pessoa pede na faixa do ajudante, um bloco por pedido.
+const CUT: &str = "cortar";
+const STOP: &str = "parar";
+const QUALITY: &str = "qualidade ";
+const SOURCE: &str = "mostrar ";
+
+/// O começo de cada bloco do app: uma ação do convidado, ou o que mudou no ar.
+const ACTION: u8 = b'A';
+const ON_AIR: u8 = b'Q';
 
 fn text(err: impl std::fmt::Display) -> String {
     err.to_string()
@@ -70,15 +81,15 @@ fn text(err: impl std::fmt::Display) -> String {
 
 // --- No app --------------------------------------------------------------------------------------
 
-/// Abre o ajudante e devolve a thread que leva as ações a ele. `on_cut` roda se a pessoa cortar
-/// ou se o ajudante morrer. Espera a confirmação do Windows; `ready` roda depois dela e antes de
+/// Abre o ajudante e devolve a thread que leva as ações a ele. O corte também é chamado se o
+/// ajudante morrer. Espera a confirmação do Windows; `ready` roda depois dela e antes de
 /// o ajudante abrir a faixa, e pode desistir.
 pub fn elevate(
     grant: &Grant,
     actions: Receiver<Acao>,
     end: Arc<Shared>,
     ready: impl FnOnce() -> Result<(), String>,
-    on_cut: Box<dyn Fn() + Send>,
+    asks: Asks,
 ) -> Result<JoinHandle<()>, String> {
     let random = RandomState::new();
     let app = std::process::id();
@@ -89,7 +100,7 @@ pub fn elevate(
     let helper = std::thread::spawn(move || start_as_admin(&name, app))
         .join()
         .map_err(|_| "o ajudante não abriu".to_owned())??;
-    lead([to_helper, from_helper], &helper, grant, actions, end, ready, on_cut)
+    lead([to_helper, from_helper], &helper, grant, actions, end, ready, asks)
 }
 
 /// Com o ajudante aberto: espera ele chegar aos canais (a ida e a volta), manda o controle e, dali
@@ -101,7 +112,7 @@ fn lead(
     actions: Receiver<Acao>,
     end: Arc<Shared>,
     ready: impl FnOnce() -> Result<(), String>,
-    on_cut: Box<dyn Fn() + Send>,
+    asks: Asks,
 ) -> Result<JoinHandle<()>, String> {
     let deadline = Instant::now() + START_IN;
     let mut to_helper = connect(to_helper, helper, deadline)?;
@@ -109,7 +120,8 @@ fn lead(
 
     let target = write_target(grant.target)?;
     ready()?;
-    let header = format!("{} {target} {}", grant.guest.0, grant.name);
+    let on_air = write_on_air(grant.on_air);
+    let header = format!("{} {target} {on_air} {}", grant.guest.0, grant.name);
     write_block(&mut to_helper, header.as_bytes()).map_err(text)?;
 
     let mut answer = [0];
@@ -121,19 +133,34 @@ fn lead(
     }
     let closing = end.clone();
     std::thread::spawn(move || {
-        let mut said = [0];
-        let cut = from_helper.read_exact(&mut said).is_ok();
+        let mut cut = false;
+        while !cut && let Ok(said) = read_block(&mut from_helper) {
+            let said = String::from_utf8_lossy(&said);
+            cut = said == CUT;
+            if let Some(change) = read_change(&said) {
+                (asks.change)(change);
+            }
+        }
         // Fechou porque o controle acabou aqui: não é um corte.
         if !closing.ended() {
             log::info!("controle remoto: {}", if cut { "cortado" } else { "o ajudante fechou" });
-            on_cut();
+            (asks.cut)();
         }
     });
+    let mut shown = grant.on_air;
     std::thread::Builder::new()
         .name("controle de administrador".into())
         .spawn(move || {
             for action in actions {
-                let bytes = Mensagem { numero: 0, acao: action }.para_bytes();
+                let on_air = end.on_air();
+                if std::mem::replace(&mut shown, on_air) != on_air {
+                    let news = [&[ON_AIR], write_on_air(on_air).as_bytes()].concat();
+                    if write_block(&mut to_helper, &news).is_err() {
+                        break;
+                    }
+                }
+                let action = Mensagem { numero: 0, acao: action }.para_bytes();
+                let bytes = [&[ACTION], action.as_slice()].concat();
                 if end.ended() || write_block(&mut to_helper, &bytes).is_err() {
                     break;
                 }
@@ -236,12 +263,21 @@ pub fn help(pipe: &str, app: u32) -> Result<(), String> {
     let mut from_app = open(OpenOptions::new().read(true), &format!("{pipe}-ida"), app)?;
     let mut to_app = open(OpenOptions::new().write(true), &format!("{pipe}-volta"), app)?;
     let header = read_block(&mut from_app).map_err(text)?;
-    let (cut_tx, cut_rx) = channel();
-    let host = read_header(&header).and_then(|(guest, target, name)| {
-        let on_cut = move || {
-            let _ = cut_tx.send(());
+    let (said, saying) = channel();
+    let host = read_header(&header).and_then(|grant| {
+        let cut = said.clone();
+        let asks = Asks {
+            cut: Box::new(move || {
+                let _ = cut.send(CUT.to_owned());
+            }),
+            change: Box::new(move |change| {
+                if let Ok(change) = write_change(change) {
+                    let _ = said.send(change);
+                }
+            }),
+            release: None,
         };
-        Host::start(guest, &name, target, app, on_cut, None)
+        Host::start(&grant, app, asks)
     });
     let host = match host {
         Ok(host) => host,
@@ -252,13 +288,25 @@ pub fn help(pipe: &str, app: u32) -> Result<(), String> {
     };
     to_app.write_all(&[OPENED]).map_err(text)?;
     std::thread::spawn(move || {
-        if cut_rx.recv().is_ok() {
-            let _ = to_app.write_all(&[CUT]);
+        for said in saying {
+            if write_block(&mut to_app, said.as_bytes()).is_err() {
+                break;
+            }
         }
     });
     while let Ok(bytes) = read_block(&mut from_app) {
-        if let Some(message) = Mensagem::de_bytes(&bytes) {
-            host.act(message.acao);
+        match bytes.split_first() {
+            Some((&ACTION, action)) => {
+                if let Some(message) = Mensagem::de_bytes(action) {
+                    host.act(message.acao);
+                }
+            }
+            Some((&ON_AIR, news)) => {
+                if let Some(on_air) = std::str::from_utf8(news).ok().and_then(read_on_air) {
+                    host.show_on_air(on_air);
+                }
+            }
+            _ => {}
         }
     }
     host.finish();
@@ -297,26 +345,17 @@ fn image_of(process: u32) -> Result<String, String> {
     Ok(String::from_utf16_lossy(&path[..len as usize]))
 }
 
-/// Quem controla, o quê e o nome.
-fn read_header(header: &[u8]) -> Result<(ParticipanteId, Target, String), String> {
+/// Quem controla, o quê, o que está no ar e o nome.
+fn read_header(header: &[u8]) -> Result<Grant, String> {
     let bad = || "o Call mandou um pedido que o ajudante não entende".to_owned();
     let header = std::str::from_utf8(header).map_err(|_| bad())?;
-    let mut parts = header.splitn(3, ' ');
+    let mut parts = header.splitn(4, ' ');
     let guest = parts.next().and_then(|v| v.parse().ok()).ok_or_else(bad)?;
     let target = parts.next().ok_or_else(bad)?;
+    let on_air = parts.next().and_then(read_on_air).ok_or_else(bad)?;
     let name = parts.next().ok_or_else(bad)?.to_owned();
-    if let Some(window) = target.strip_prefix(WINDOW) {
-        let window = window.parse().map_err(|_| bad())?;
-        return Ok((ParticipanteId(guest), Target::Window(window), name));
-    }
-    let mut sides = target.split(',').map(str::parse::<i32>);
-    let mut side = || sides.next().and_then(Result::ok).ok_or_else(bad);
-    let area = RECT { left: side()?, top: side()?, right: side()?, bottom: side()? };
-    let monitor = unsafe { MonitorFromRect(&raw const area, MONITOR_DEFAULTTONULL) };
-    if monitor.is_invalid() {
-        return Err(MONITOR_OFF.into());
-    }
-    Ok((ParticipanteId(guest), Target::Monitor(monitor.0 as u64), name))
+    let target = read_target(target).ok_or(MONITOR_OFF)?;
+    Ok(Grant { guest: ParticipanteId(guest), name, target, on_air, admin: true })
 }
 
 // --- O formato -----------------------------------------------------------------------------------
@@ -334,6 +373,56 @@ fn write_target(target: Target) -> Result<String, String> {
             Ok(format!("{},{},{},{}", area.left, area.top, area.right, area.bottom))
         }
         Target::Window(window) => Ok(format!("{WINDOW}{window}")),
+    }
+}
+
+/// O contrário. `None` também se o monitor foi desligado.
+fn read_target(target: &str) -> Option<Target> {
+    if let Some(window) = target.strip_prefix(WINDOW) {
+        return window.parse().ok().map(Target::Window);
+    }
+    let mut sides = target.split(',').map(str::parse::<i32>);
+    let mut side = || sides.next()?.ok();
+    let area = RECT { left: side()?, top: side()?, right: side()?, bottom: side()? };
+    let monitor = unsafe { MonitorFromRect(&raw const area, MONITOR_DEFAULTTONULL) };
+    (!monitor.is_invalid()).then_some(Target::Monitor(monitor.0 as u64))
+}
+
+/// "1440x60" e, se conhecido, o tamanho da fonte: "1440x60x2560x1440".
+fn write_on_air(on_air: OnAir) -> String {
+    let Quality { height, fps } = on_air.quality;
+    let size = on_air.size.map(|(w, h)| format!("x{w}x{h}")).unwrap_or_default();
+    format!("{height}x{fps}{size}")
+}
+
+fn read_on_air(text: &str) -> Option<OnAir> {
+    let numbers: Vec<u32> = text.split('x').map(str::parse).collect::<Result<_, _>>().ok()?;
+    let (height, fps, size) = match numbers[..] {
+        [height, fps] => (height, fps, None),
+        [height, fps, w, h] => (height, fps, Some((w, h))),
+        _ => return None,
+    };
+    let quality = QUALITIES.into_iter().find(|q| (q.height, q.fps) == (height, fps))?;
+    Some(OnAir { quality, size })
+}
+
+fn write_change(change: Change) -> Result<String, String> {
+    Ok(match change {
+        Change::Stop => STOP.to_owned(),
+        Change::Quality(quality) => {
+            format!("{QUALITY}{}", write_on_air(OnAir { quality, size: None }))
+        }
+        Change::Source(target) => format!("{SOURCE}{}", write_target(target)?),
+    })
+}
+
+fn read_change(text: &str) -> Option<Change> {
+    if text == STOP {
+        Some(Change::Stop)
+    } else if let Some(quality) = text.strip_prefix(QUALITY) {
+        Some(Change::Quality(read_on_air(quality)?.quality))
+    } else {
+        read_target(text.strip_prefix(SOURCE)?).map(Change::Source)
     }
 }
 
@@ -367,6 +456,29 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn what_the_person_asks_and_what_is_on_air_cross_the_pipes() {
+        let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        let changes = [
+            Change::Stop,
+            Change::Quality(QUALITIES[5]),
+            Change::Source(Target::Window(0x1234)),
+            Change::Source(Target::Monitor(monitor.0 as u64)),
+        ];
+        for change in changes {
+            assert_eq!(read_change(&write_change(change).expect("o texto")), Some(change));
+        }
+        for size in [None, Some((2560, 1440))] {
+            let on_air = OnAir { quality: QUALITIES[2], size };
+            assert_eq!(read_on_air(&write_on_air(on_air)), Some(on_air));
+        }
+        for bad in
+            ["", CUT, "qualidade 9999x60", "qualidade 1080", "mostrar 1,2", "mostrar janela:x"]
+        {
+            assert_eq!(read_change(bad), None, "{bad}");
+        }
+    }
+
     /// O caminho inteiro entre o app e o ajudante, com o ajudante numa thread em vez de num
     /// processo de administrador: só a confirmação do Windows fica de fora. Abre a faixa de
     /// verdade.
@@ -386,16 +498,21 @@ mod tests {
             guest: ParticipanteId(7),
             name: "Bia da Silva".into(),
             target: Target::Monitor(monitor.0 as u64),
+            on_air: OnAir { quality: QUALITIES[2], size: Some((2560, 1440)) },
             admin: true,
         };
         let (actions, inbox) = channel();
         let (cut, was_cut) = channel();
-        let on_cut = Box::new(move || {
-            let _ = cut.send(());
-        });
+        let asks = Asks {
+            cut: Box::new(move || {
+                let _ = cut.send(());
+            }),
+            change: Box::new(|_| {}),
+            release: None,
+        };
         let end = Shared::new();
         let thread =
-            lead(pipes, &me, &grant, inbox, end.clone(), || Ok(()), on_cut).expect("o controle");
+            lead(pipes, &me, &grant, inbox, end.clone(), || Ok(()), asks).expect("o controle");
         actions.send(Acao::Mover(Posicao { x: 30_000, y: 30_000 })).expect("uma ação");
         assert_eq!(
             was_cut.recv_timeout(Duration::from_millis(500)),
