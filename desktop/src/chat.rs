@@ -1794,16 +1794,16 @@ impl Chat {
                 let Some(call) = &mut self.call else { return Task::none() };
                 let Some(room) = call.nexus_room() else { return Task::none() };
                 let share = call.share().filter(|_| allow);
-                let share = share.map(|s| (s.source.target(), s.on_air()));
+                let share = share.map(screen::Share::on_air);
                 let Some(person) = call.control.answered(guest, share.is_some()) else {
                     return Task::none();
                 };
-                let Some((target, on_air)) = share else {
+                let Some(on_air) = share else {
                     room.refuse_control(guest);
                     return attention(false);
                 };
                 let session = call.session;
-                let grant = remote::Grant { guest, name: person.name, target, on_air, admin };
+                let grant = remote::Grant { guest, name: person.name, on_air, admin };
                 if admin {
                     self.toast = Some((
                         "Confirme no aviso do Windows para incluir os programas de administrador."
@@ -5401,13 +5401,15 @@ fn control_dialog(guest: &remote::Person, reach: Reach, offering: bool) -> Eleme
     let what = match reach {
         Reach::Computer(_) => format!(
             "{name} vai poder abrir, apagar e mudar qualquer coisa, como se estivesse aí. Só \
-             permita se você conhece a pessoa e combinou isso com ela."
+             permita se você conhece a pessoa e combinou isso com ela. Se você trocar o que \
+             transmite, o controle vai junto."
         ),
         Reach::Window => format!(
             "{name} vai poder usar essa janela e as que ela abrir, e fazer tudo o que o programa \
              faz: numa pasta ou num terminal, por exemplo, isso inclui abrir e apagar coisas. O \
              mouse e o teclado não vão para os outros programas. Só permita se você conhece a \
-             pessoa e combinou isso com ela."
+             pessoa e combinou isso com ela. Se você trocar o que transmite, o controle vai \
+             junto: na tela inteira, ele vale para o computador todo."
         ),
     };
     let answers = match offering {

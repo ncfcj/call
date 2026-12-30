@@ -15,8 +15,7 @@ pub struct Strip;
 
 impl Strip {
     pub fn open(
-        _label: String,
-        _target: Target,
+        _name: String,
         _app: u32,
         _shared: Arc<Shared>,
         _asks: Asks,
@@ -60,6 +59,7 @@ impl Pc {
 }
 
 impl Input for Pc {
+    fn aim(&mut self, _target: Target) {}
     fn uncover(&mut self, _at: Posicao) {}
     fn under(&self, _at: Posicao) -> Under {
         Under::Blocked
