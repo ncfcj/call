@@ -16,7 +16,9 @@ pub(crate) mod users;
 pub(crate) mod voice;
 
 pub use flashbangs::{Flashbangs, known_admins};
-pub use voice::{remove_non_members, restore_calls, spawn_presence_sync, sync_presence};
+pub use voice::{
+    expire_unconfirmed, remove_non_members, restore_calls, spawn_presence_sync, sync_presence,
+};
 
 use axum::{
     Router,

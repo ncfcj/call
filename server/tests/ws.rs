@@ -540,6 +540,45 @@ async fn client_declared_channel_and_validation(db: PgPool) {
     ws_ana.assert_silent().await;
 }
 
+/// A bia caiu da voz, o app dela reconectou dizendo que ainda estava lá e fechou sem voltar: ela sai
+/// da lista de todos, e quem está na sala do Nexus fica.
+#[sqlx::test(migrations = "../migrations")]
+async fn who_never_came_back_to_the_room_leaves_the_list(db: PgPool) {
+    let app_state = state(db);
+    let server = serve_app(router(app_state.clone())).await;
+    let ana = user(&server, "ana").await;
+    let bia = user(&server, "bia").await;
+    let (g, _) = guild_with_two_members(&server, &ana, &bia).await;
+    let voice = voice_channel(&server, &ana, &g).await;
+    let mut ws_ana = Client::connect(&server, &ana).await;
+    ws_ana.subscribe(&g).await;
+    let mut ws_bia = Client::connect(&server, &bia).await;
+
+    for (evento, quem, participante) in
+        [("entrou", &ana, 1), ("entrou", &bia, 2), ("saiu", &bia, 2)]
+    {
+        let body = participant_event(evento, &voice, quem, participante);
+        assert_eq!(nexus(&server, body, true).await, StatusCode::OK);
+        ws_ana.next_of("VOICE_STATE_UPDATE").await;
+    }
+    ws_bia.send(json!({"t": "VOICE_STATE_UPDATE", "d": {"channel_id": voice, "muted": false, "deafened": false}})).await;
+    let back = ws_ana.next_of("VOICE_STATE_UPDATE").await;
+    assert_eq!(back["d"]["channel_id"], voice.as_str());
+    drop(ws_bia);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    call_server::routes::expire_unconfirmed(&app_state, std::time::Instant::now());
+    ws_ana.assert_silent().await;
+    let later = std::time::Instant::now() + Duration::from_secs(61);
+    call_server::routes::expire_unconfirmed(&app_state, later);
+    let update = ws_ana.next_of("VOICE_STATE_UPDATE").await;
+    assert_eq!(update["d"]["user_id"], bia.id.as_str());
+    assert_eq!(update["d"]["channel_id"], Value::Null);
+    let listed = ws_ana.subscribe(&g).await["d"]["voice"].clone();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["user_id"], ana.id.as_str());
+}
+
 /// A mesma conta na chamada pelo celular e com o app aberto no PC.
 #[sqlx::test(migrations = "../migrations")]
 async fn a_second_device_does_not_erase_the_one_in_the_call(db: PgPool) {
