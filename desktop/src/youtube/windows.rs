@@ -14,7 +14,7 @@ use iced::{
 };
 use webview2_com::{
     CoreWebView2EnvironmentOptions, CreateCoreWebView2ControllerCompletedHandler,
-    CreateCoreWebView2EnvironmentCompletedHandler, FocusChangedEventHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_WEB_ERROR_STATUS,
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, CreateCoreWebView2EnvironmentWithOptions,
@@ -244,8 +244,7 @@ fn give_focus_back(window: HWND) {
     if unsafe { IsChild(window, focused) }.as_bool()
         && let Ok(parent) = unsafe { GetParent(window) }
     {
-        let had = unsafe { SetFocus(Some(parent)) };
-        log::info!("foco: {focused:?} {had:?} agora {:?} call {parent:?}", unsafe { GetFocus() });
+        let _ = unsafe { SetFocus(Some(parent)) };
     }
 }
 
