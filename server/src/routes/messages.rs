@@ -6,7 +6,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use proto::{
     AvatarId, ChannelId, CreateMessageRequest, Message, MessageId, MessageKind, MessagesQuery,
-    ServerEvent, User, UserId,
+    ServerEvent, Status, User, UserId,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 use uuid::Uuid;
@@ -39,7 +39,13 @@ impl From<MessageRow> for Message {
         let author = match (row.author_id, row.username, row.display_name) {
             (Some(id), Some(username), Some(display_name)) => {
                 let avatar = row.avatar_id.map(AvatarId);
-                Some(User { id: UserId(id), username, display_name, avatar })
+                Some(User {
+                    id: UserId(id),
+                    username,
+                    display_name,
+                    avatar,
+                    status: Status::default(),
+                })
             }
             _ => None,
         };

@@ -1,46 +1,125 @@
-//! O perfil de cada pessoa: a foto e o texto "sobre". O id da foto vai no [`User`]; o texto só é
-//! pedido por quem abre o perfil.
+//! O perfil de cada pessoa. A foto e o status vão no [`User`]; o resto (o "sobre", o banner, os jogos
+//! favoritos, o nome na Steam e a idade da conta) só é pedido por quem abre o perfil.
 //!
 //! O app decodifica o arquivo escolhido, recorta e manda só os pixels (RGB, 8 bits por canal, sem
 //! cabeçalho). O servidor confere o tamanho e gera ele mesmo o JPEG que os outros baixam: nenhum
 //! byte do arquivo de origem chega a outra pessoa (ADR 0005).
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::User;
+use crate::{AvatarId, User};
 
 /// O lado da foto, em pixels; ela é sempre quadrada.
 pub const AVATAR_SIDE: u32 = 256;
 /// O tamanho exato do corpo de `PUT /users/@me/avatar`: três bytes por pixel.
 pub const AVATAR_BYTES: usize = (AVATAR_SIDE * AVATAR_SIDE * 3) as usize;
 
+/// O banner, em pixels: três vezes mais largo que alto.
+pub const BANNER_WIDTH: u32 = 768;
+pub const BANNER_HEIGHT: u32 = 256;
+/// O tamanho exato do corpo de `PUT /users/@me/banner`.
+pub const BANNER_BYTES: usize = (BANNER_WIDTH * BANNER_HEIGHT * 3) as usize;
+
 /// Quantos caracteres cabem no "sobre".
 pub const ABOUT_MAX: usize = 250;
 /// E quantas linhas, para o texto não empurrar o resto do cartão.
 pub const ABOUT_MAX_LINES: usize = 6;
 
-/// O perfil de alguém, para o cartão.
+/// O maior nome que a Steam aceita.
+pub const STEAM_MAX: usize = 32;
+pub const GAMES_MAX: usize = 6;
+pub const GAME_MAX: usize = 40;
+
+/// O que a pessoa mostra aos outros enquanto está online.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    #[default]
+    Available,
+    Away,
+    /// O app não toca o som de mensagem nova; as ligações continuam tocando.
+    Busy,
+    /// Os outros a veem offline. Só a própria pessoa recebe este valor.
+    Invisible,
+}
+
+impl Status {
+    pub const ALL: [Self; 4] = [Self::Available, Self::Away, Self::Busy, Self::Invisible];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Available => "available",
+            Self::Away => "away",
+            Self::Busy => "busy",
+            Self::Invisible => "invisible",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|status| status.as_str() == s)
+    }
+
+    /// O que os outros podem saber: o invisível parece alguém disponível que saiu.
+    #[must_use]
+    pub fn for_others(self) -> Self {
+        if self == Self::Invisible { Self::Available } else { self }
+    }
+
+    #[allow(clippy::trivially_copy_pass_by_ref)] // a assinatura é do serde
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Corpo de `PUT /users/@me/status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetStatusRequest {
+    pub status: Status,
+}
+
+/// O perfil de alguém, para o cartão. Os textos são puros, e vazios se a pessoa não os preencheu.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     pub user: User,
-    /// Texto puro; vazio se a pessoa não escreveu nada.
-    pub about: String,
+    #[serde(flatten)]
+    pub details: ProfileDetails,
+    /// O banner (`GET /banners/{id}`). O id muda a cada troca.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub banner: Option<AvatarId>,
+    /// Quando a conta foi criada.
+    pub since: DateTime<Utc>,
 }
 
-/// Corpo de `PATCH /users/@me/profile`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdateProfileRequest {
+/// O que a pessoa escreve no perfil. É também o corpo de `PATCH /users/@me/profile`, que troca tudo
+/// de uma vez.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileDetails {
     pub about: String,
+    pub games: Vec<String>,
+    /// O nome na Steam, como texto: ninguém confere se a conta é mesmo da pessoa.
+    pub steam: String,
 }
 
-/// O "sobre" como fica guardado: sem espaços nas pontas e sem os caracteres invisíveis que
-/// embaralham o texto em volta (controles e troca de direção).
+impl ProfileDetails {
+    /// Como fica guardado, ou o que está errado.
+    pub fn clean(&self) -> Result<Self, &'static str> {
+        Ok(Self {
+            about: clean_about(&self.about)?,
+            games: clean_games(&self.games)?,
+            steam: clean_steam(&self.steam)?,
+        })
+    }
+}
+
+/// O "sobre" sem espaços nas pontas e sem os caracteres invisíveis que embaralham o texto em volta
+/// (controles e troca de direção).
 pub fn clean_about(raw: &str) -> Result<String, &'static str> {
     let text: String = raw
         .replace("\r\n", "\n")
         .chars()
         .map(|c| if c == '\t' { ' ' } else { c })
-        .filter(|&c| c == '\n' || !(c.is_control() || is_direction_mark(c)))
+        .filter(|&c| c == '\n' || !is_hidden(c))
         .collect();
     let text = text.trim();
     if text.chars().count() > ABOUT_MAX {
@@ -50,6 +129,37 @@ pub fn clean_about(raw: &str) -> Result<String, &'static str> {
         return Err("o sobre passa de 6 linhas");
     }
     Ok(text.to_owned())
+}
+
+/// Os jogos sem os vazios nem os repetidos, na ordem em que vieram.
+pub fn clean_games(raw: &[String]) -> Result<Vec<String>, &'static str> {
+    let mut games: Vec<String> = Vec::new();
+    for game in raw {
+        let game = clean_line(game, GAME_MAX).ok_or("um jogo passa de 40 caracteres")?;
+        let repeated = games.iter().any(|g| g.to_lowercase() == game.to_lowercase());
+        if !game.is_empty() && !repeated {
+            games.push(game);
+        }
+    }
+    if games.len() > GAMES_MAX {
+        return Err("são no máximo 6 jogos");
+    }
+    Ok(games)
+}
+
+pub fn clean_steam(raw: &str) -> Result<String, &'static str> {
+    clean_line(raw, STEAM_MAX).ok_or("o nome na Steam passa de 32 caracteres")
+}
+
+/// Um texto numa linha só, com um espaço entre as palavras; `None` se passa de `max` caracteres.
+fn clean_line(raw: &str, max: usize) -> Option<String> {
+    let words = raw.split_whitespace().map(|word| word.replace(is_hidden, ""));
+    let line = words.filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+    (line.chars().count() <= max).then_some(line)
+}
+
+fn is_hidden(c: char) -> bool {
+    c.is_control() || is_direction_mark(c)
 }
 
 /// Os caracteres que mudam a direção do texto. O árabe e o hebraico não precisam deles.
@@ -81,5 +191,70 @@ mod tests {
     #[test]
     fn a_photo_is_three_bytes_per_pixel() {
         assert_eq!(AVATAR_BYTES, 196_608);
+        assert_eq!(BANNER_BYTES, 589_824);
+    }
+
+    fn games(raw: &[&str]) -> Result<Vec<String>, &'static str> {
+        clean_games(&raw.iter().map(|&g| g.to_owned()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn games_come_clean_without_blanks_or_repeats() {
+        let raw = [" Counter-Strike  2\n", "", "\u{202e}", "Celeste", "celeste", "É\u{7}lden"];
+        assert_eq!(games(&raw).unwrap(), ["Counter-Strike 2", "Celeste", "Élden"]);
+        assert_eq!(games(&[]).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn games_have_a_limit() {
+        let six = ["a", "b", "c", "d", "e", "f"];
+        assert_eq!(games(&six).unwrap().len(), GAMES_MAX);
+        assert!(games(&[six.as_slice(), &["F", ""]].concat()).is_ok(), "repetido não conta");
+        assert!(games(&[six.as_slice(), &["g"]].concat()).is_err());
+        assert!(games(&["é".repeat(GAME_MAX).as_str()]).is_ok());
+        assert!(games(&["é".repeat(GAME_MAX + 1).as_str()]).is_err());
+    }
+
+    #[test]
+    fn details_are_cleaned_together() {
+        let raw = ProfileDetails {
+            about: " oi ".into(),
+            games: vec![" Hades ".into()],
+            steam: " Zé  do\u{200f} Tiro ".into(),
+        };
+        let clean = ProfileDetails {
+            about: "oi".into(),
+            games: vec!["Hades".into()],
+            steam: "Zé do Tiro".into(),
+        };
+        assert_eq!(raw.clean(), Ok(clean));
+        let steam = |len| ProfileDetails { steam: "é".repeat(len), ..raw.clone() };
+        assert!(steam(STEAM_MAX).clean().is_ok() && steam(STEAM_MAX + 1).clean().is_err());
+        assert!(
+            ProfileDetails { about: "é".repeat(ABOUT_MAX + 1), ..raw.clone() }.clean().is_err()
+        );
+        assert!(ProfileDetails { games: vec!["é".repeat(99)], ..raw }.clean().is_err());
+    }
+
+    #[test]
+    fn invisible_looks_available_to_the_others() {
+        for status in Status::ALL {
+            assert_eq!(Status::parse(status.as_str()), Some(status));
+            assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());
+            let seen = if status == Status::Invisible { Status::Available } else { status };
+            assert_eq!(status.for_others(), seen);
+        }
+        assert_eq!(Status::parse("online"), None);
+    }
+
+    #[test]
+    fn a_user_without_status_is_available_and_the_default_is_not_sent() {
+        let json =
+            r#"{"id":"00000000-0000-0000-0000-000000000000","username":"a","display_name":"A"}"#;
+        let mut user: User = serde_json::from_str(json).unwrap();
+        assert_eq!(user.status, Status::Available);
+        assert_eq!(serde_json::to_string(&user).unwrap(), json);
+        user.status = Status::Busy;
+        assert_eq!(serde_json::to_value(&user).unwrap()["status"], "busy");
     }
 }

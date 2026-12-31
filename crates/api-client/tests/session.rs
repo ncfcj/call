@@ -53,6 +53,7 @@ fn auth_body(token: &str) -> serde_json::Value {
         username: "ana".into(),
         display_name: "Ana".into(),
         avatar: None,
+        status: Default::default(),
     };
     json!({"access_token": token, "expires_in": 900, "user": user})
 }

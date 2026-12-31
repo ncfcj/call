@@ -56,7 +56,7 @@ Formato no fio: `{"t": "<TIPO>", "d": {...}}`.
 | `MESSAGE_CREATE` | a `Message` inteira | Depois de `POST /channels/{id}/messages` gravar a mensagem |
 | `TYPING_START` | `guild_id`, `channel_id`, `user_id` | Alguém começou a digitar |
 | `PRESENCE_UPDATE` | `guild_id`, `user_id`, `status` | Alguém ficou `online` ou `offline` no servidor |
-| `USER_UPDATE` | o `User` inteiro | Alguém que você vê trocou ou tirou a foto; vai também aos outros aparelhos da pessoa. A imagem vem de `GET /avatars/{id}` |
+| `USER_UPDATE` | o `User` inteiro | Alguém que você vê trocou a foto ou o status; vai também aos outros aparelhos da pessoa. A imagem vem de `GET /avatars/{id}` |
 | `FLASHBANG` | `id` | O administrador (`ADMIN_LOGIN`) jogou uma flashbang em você; a imagem vem de `GET /flashbangs/{id}` |
 | `MUSIC_UPDATE` | `guild_id`, `channel_id`, `player` | O player de uma sala mudou, com o estado inteiro; `null` quando acaba. O `SUBSCRIBED` traz os que já tocam, em `music` |
 | `GUILD_MUSIC_UPDATE` | `guild_id` | A biblioteca de músicas mudou: o app a pede de novo |
@@ -73,6 +73,9 @@ O plano previa um `broadcast` por canal de texto. A implementação inscreve cad
 - Quem sai do servidor (`DELETE /guilds/{id}/members/@me`) deixa de receber os eventos dele na
   hora, sem reconectar. Apagar o servidor tira todos os inscritos.
 - Um canal criado depois já entra na inscrição.
+- **Invisível:** quem escolheu esse status fica fora do `SUBSCRIBED`, do `PRESENCE_UPDATE` e do `FRIEND_PRESENCE` dos
+  outros. O
+  servidor nunca conta a eles que a pessoa está invisível: o `status` dela vem como o padrão.
 - **Presença:** um usuário está online num servidor enquanto tiver ao menos uma conexão inscrita
   nele. Uma segunda aba não repete o `online`; o `offline` só sai quando a última fecha.
 - **Conexão lenta:** se a fila de uma conexão encher (256 eventos), o hub a desliga. O client

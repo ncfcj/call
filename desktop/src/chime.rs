@@ -109,12 +109,15 @@ pub struct Incoming {
     pub on_screen: bool,
     /// Você está sem som.
     pub deafened: bool,
+    /// O seu status é Ocupado.
+    pub busy: bool,
 }
 
 /// A mensagem toca o som?
 pub fn message_sounds(alerts: Alerts, message: Incoming) -> bool {
     let wanted = if message.private { alerts.sound_private } else { alerts.sound_servers };
-    wanted && message.text && !message.mine && !message.on_screen && !message.deafened
+    let quiet = message.deafened || message.busy;
+    wanted && message.text && !message.mine && !message.on_screen && !quiet
 }
 
 /// Lê o arquivo escolhido como som de entrada, de saída ou do quadro de áudios e o converte para o
@@ -242,8 +245,14 @@ mod tests {
     #[test]
     fn which_messages_sound() {
         let on = Alerts::default();
-        let friend =
-            Incoming { mine: false, text: true, private: true, on_screen: false, deafened: false };
+        let friend = Incoming {
+            mine: false,
+            text: true,
+            private: true,
+            on_screen: false,
+            deafened: false,
+            busy: false,
+        };
         let server = Incoming { private: false, ..friend };
         assert!(message_sounds(on, friend), "de um amigo");
         assert!(message_sounds(on, server), "de um canal");

@@ -15,7 +15,10 @@ macro_rules! icons {
 
 icons! {
     ALERT = "alert",
+    ASLEEP = "asleep",
+    AVAILABLE = "available",
     BOOT = "boot",
+    BUSY = "busy",
     CAMERA = "camera",
     CAMERA_OFF = "camera-off",
     CHAT = "chat",
@@ -37,6 +40,7 @@ icons! {
     MUG = "mug",
     MUSIC = "music",
     NEXT = "next",
+    OFFLINE = "offline",
     PAUSE = "pause",
     PEOPLE = "people",
     PERSON_PLUS = "person-plus",
@@ -297,7 +301,8 @@ pub(super) fn ellipsize(name: &str, room: f32, width: impl Fn(&str) -> f32) -> (
 
 /// Um selo pequeno, como "dono" ou "moderador".
 pub(super) fn pill<'a>(label: &'a str) -> Element<'a, Msg> {
-    container(text(label).size(11).color(theme::c().muted))
+    let label = text(label).size(11).color(theme::c().muted);
+    container(label.wrapping(text::Wrapping::WordOrGlyph))
         .padding([1, 7])
         .style(|_| container::Style {
             background: Some(theme::c().high.into()),
@@ -497,13 +502,30 @@ pub(super) fn float_at<'a>(
     padding: u16,
     content: impl Fn() -> Element<'a, Msg> + 'a,
 ) -> Element<'a, Msg> {
+    place_at(at, size, move |_| opaque(float_card(content(), padding, size.width)))
+}
+
+pub(super) fn float_card<'a>(
+    content: impl Into<Element<'a, Msg>>,
+    padding: u16,
+    width: f32,
+) -> Element<'a, Msg> {
+    container(content).padding(padding).width(width).style(|_| float_style()).into()
+}
+
+/// Põe `card` em `at`, sem sair da janela, que ele recebe. O `size` é como no [`float_at`].
+pub(super) fn place_at<'a>(
+    at: Point,
+    size: iced::Size,
+    card: impl Fn(iced::Size) -> Element<'a, Msg> + 'a,
+) -> Element<'a, Msg> {
     responsive(move |area| {
-        let card = container(content()).padding(padding).width(size.width).style(|_| float_style());
+        let card = card(area);
         let x = at.x.min(area.width - size.width - EDGE).max(0.0);
         if at.y + size.height + EDGE <= area.height {
-            return pin(opaque(card)).x(x).y(at.y).into();
+            return pin(card).x(x).y(at.y).into();
         }
-        container(opaque(card))
+        container(card)
             .padding(iced::Padding::ZERO.left(x).bottom(EDGE))
             .height(Length::Fill)
             .align_y(iced::Alignment::End)
@@ -558,7 +580,7 @@ pub(super) fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
 
 const MENU_WIDTH: f32 = 232.0;
 /// O respiro entre um cartão flutuante e a borda da janela.
-const EDGE: f32 = 8.0;
+pub(super) const EDGE: f32 = 8.0;
 /// A altura de um item de menu.
 pub(super) const MENU_ROW: f32 = 32.0;
 
