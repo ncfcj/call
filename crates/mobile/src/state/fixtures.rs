@@ -41,7 +41,13 @@ pub fn user(n: u128) -> User {
         BIA => "bia",
         _ => "Outra",
     };
-    User { id: uid(n), username: name.to_lowercase(), display_name: name.to_owned(), avatar: None }
+    User {
+        id: uid(n),
+        username: name.to_lowercase(),
+        display_name: name.to_owned(),
+        avatar: None,
+        status: Default::default(),
+    }
 }
 
 pub fn signed_in() -> State {

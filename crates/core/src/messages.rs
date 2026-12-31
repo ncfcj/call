@@ -110,6 +110,7 @@ mod tests {
                 username: "u".into(),
                 display_name: "U".into(),
                 avatar: None,
+                status: Default::default(),
             }),
             ..msg(n)
         };

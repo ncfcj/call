@@ -115,6 +115,7 @@ mod tests {
                 username: format!("u{n}"),
                 display_name: format!("U{n}"),
                 avatar: None,
+                status: Default::default(),
             }),
             content: "oi".into(),
             created_at: Utc.timestamp_opt(1_800_000_000, 0).unwrap() + Duration::minutes(minute),

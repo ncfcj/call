@@ -261,7 +261,7 @@ impl Chat {
             (None, None) => None,
         };
         let words = column![name].push(under.map(|under| text(under).size(12).color(muted)));
-        let line = row![avatar(user.id, &user.display_name, 28.0, false), words]
+        let line = row![self.face(user, 28.0), words]
             .spacing(8)
             .height(40)
             .align_y(iced::Alignment::Center);
@@ -312,6 +312,7 @@ mod tests {
                 username: "u".into(),
                 display_name: "U".into(),
                 avatar: None,
+                status: Default::default(),
             }),
             content: "oi".into(),
             created_at: chrono::Utc::now(),

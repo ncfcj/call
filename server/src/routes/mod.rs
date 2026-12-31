@@ -68,11 +68,14 @@ pub fn router(state: AppState) -> Router {
                 .delete(sounds::reset),
         )
         .route("/user-sounds/{id}", get(sounds::get))
-        // Como a da música, esta rota lê o corpo ela mesma.
+        // Como a da música, estas duas rotas leem o corpo elas mesmas.
         .route("/users/@me/avatar", put(profile::set_avatar).delete(profile::remove_avatar))
+        .route("/users/@me/banner", put(profile::set_banner).delete(profile::remove_banner))
         .route("/users/@me/profile", patch(profile::update))
+        .route("/users/@me/status", put(profile::set_status))
         .route("/users/{id}/profile", get(profile::get))
         .route("/avatars/{id}", get(profile::avatar))
+        .route("/banners/{id}", get(profile::banner))
         // O mesmo caminho: no `POST`, o id é o da pessoa; no `GET`, o da flashbang.
         .route(
             "/flashbangs/{id}",

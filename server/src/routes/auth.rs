@@ -7,7 +7,7 @@ use axum::{
 use axum_extra::extract::cookie::CookieJar;
 use proto::{
     AuthResponse, CodeSent, ForgotPasswordRequest, LoginRequest, RegisterRequest,
-    ResendCodeRequest, ResetPasswordRequest, User, UserId, VerifyCodeRequest,
+    ResendCodeRequest, ResetPasswordRequest, Status, User, UserId, VerifyCodeRequest,
     auth::{
         EMAIL_MAX_LEN, mask_email, normalize_username, validate_display_name, validate_email,
         validate_login, validate_password, validate_username,
@@ -176,7 +176,7 @@ async fn insert_user(
         }
     }
     inserted?;
-    Ok(User { id, username, display_name, avatar: None })
+    Ok(User { id, username, display_name, avatar: None, status: Status::default() })
 }
 
 #[derive(sqlx::FromRow)]
@@ -190,10 +190,10 @@ struct LoginRow {
 /// A conta do login ou do e-mail digitado: o login não aceita `@`.
 async fn find_by_login(db: &PgPool, login: &str) -> sqlx::Result<Option<LoginRow>> {
     sqlx::query_as(if login.contains('@') {
-        "SELECT id, username, display_name, avatar_id, email, password_hash FROM users
+        "SELECT id, username, display_name, avatar_id, status, email, password_hash FROM users
          WHERE lower(email) = lower($1)"
     } else {
-        "SELECT id, username, display_name, avatar_id, email, password_hash FROM users WHERE login = $1"
+        "SELECT id, username, display_name, avatar_id, status, email, password_hash FROM users WHERE login = $1"
     })
     .bind(login)
     .fetch_optional(db)
@@ -231,7 +231,7 @@ pub async fn login(
     // Acertou: zera o limite da conta, para erros anteriores não travarem quem sabe a senha.
     state.limits.login_account.clear(&key);
     let LoginRow { user, email, .. } = row.ok_or(AppError::InvalidCredentials)?;
-    let user = User::from(user);
+    let user = user.own();
 
     if let (Some(mailer), Some(email)) = (&state.mailer, &email) {
         if !req.two_factor {

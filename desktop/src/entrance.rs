@@ -533,6 +533,7 @@ mod tests {
             username: "ana".into(),
             display_name: "Ana".into(),
             avatar: None,
+            status: Default::default(),
         }
     }
 

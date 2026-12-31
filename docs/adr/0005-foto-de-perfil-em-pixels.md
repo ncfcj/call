@@ -17,7 +17,10 @@ costume na web, onde o cliente não é nosso, mas põe três decodificadores a l
 **Onde fica:** na coluna `users.avatar`, no Postgres, como os sons (ADR 0002). São uns 10 KB por pessoa, entram no
 backup de todo dia, e trocar ou apagar a foto é uma linha só. Em disco, seriam dois lugares para manter iguais.
 
-**Quem vê** a foto e o "sobre": a própria pessoa, os amigos, quem está num grupo com ela, quem tem uma conversa
+**O banner** segue a mesma decisão: 768 x 256 em RGB, sempre 589.824 bytes, na coluna `users.banner`, uns 40 KB depois de
+pronto.
+
+**Quem vê** a foto, o banner e o resto do perfil: a própria pessoa, os amigos, quem está num grupo com ela, quem tem uma conversa
 privada com ela e quem recebeu um pedido de amizade dela. Para os outros, a rota responde 404, igual a uma foto que
 não existe. Cada troca gera um id novo, e o antigo para de funcionar.
 

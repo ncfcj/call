@@ -1,28 +1,56 @@
-# Perfil do usuário: foto, sobre, cartão e estilo do nome
+# Perfil do usuário: foto, banner, status, sobre, jogos, cartão e estilo do nome
 
 Status: ready-for-human
 Prioridade: média (9; importante, não urgente)
-Revista em 31/12/2026, quando a primeira etapa foi feita. A versão antiga desta spec, de antes do visual novo, está
+Revista em 31/12/2026, quando a primeira etapa foi feita, e de novo no mesmo dia, com o status, o banner, os jogos,
+o nome na Steam, a idade da conta e o mini perfil, pedidos pelo Nilton. A versão antiga desta spec, de antes do visual novo, está
 no histórico do git.
 Vai junto de: `nome-exibido/spec.md` (o nome exibido editável e a troca do `@` e do login), na segunda etapa.
 
 ## Etapas
 
-1. **Foto, sobre e cartão, no servidor e no Windows** (0.35.0). É o que está descrito aqui.
-2. **O mesmo no Android.** Até lá, o app Android continua com as iniciais e ignora o evento novo.
+1. **O perfil inteiro, menos o estilo do nome, no servidor e no Windows** (0.35.0). É o que está descrito aqui.
+2. **O mesmo no Android, menos o mini perfil**, que depende do mouse. Até lá, o app Android continua com as iniciais e ignora o evento novo.
 3. **Nome exibido editável e estilo do nome.** O desenho do estilo está no fim desta spec.
 
 ## O que a pessoa vê
 
-- **Aba Perfil** nas Configurações: a foto grande, "Escolher foto" (ou "Trocar foto" e "Remover") e o "Sobre você",
-  com o contador e o Salvar. Uma linha diz quem vê isso.
-- **Ajustar a foto:** um diálogo quadrado. Arrastar posiciona; a roda do mouse ou a barra aproximam, até 6 vezes. O
+- **Aba Perfil** nas Configurações: a foto grande, "Escolher foto" (ou "Trocar foto" e "Remover"), o status, o banner
+  (com os mesmos botões) e, com um Salvar só, o "Sobre você", os jogos favoritos e o nome na Steam. Uma linha diz quem
+  vê isso.
+- **Ajustar a foto ou o banner:** um diálogo com o quadro na proporção certa (quadrado, ou 3 por 1). Arrastar posiciona; a roda do mouse ou a barra aproximam, até 6 vezes. O
   que é transparente já aparece com a cor de fundo que os outros vão ver.
 - **A foto no lugar das iniciais** em todas as telas: sala, mensagens, membros, conversas e chamada. Sem foto, ou
   enquanto ela não chega, ficam as iniciais.
-- **Cartão de perfil:** abre com o clique esquerdo no nome ou na foto de alguém. Mostra a foto, o nome inteiro, o `@`,
-  o cargo no grupo, o sobre e o próximo passo: mandar mensagem e ligar, adicionar, aceitar, ou cancelar o pedido. No
-  seu, "Editar perfil". Fecha com um clique fora ou Esc. O clique direito continua abrindo o menu.
+- **Cartão de perfil:** abre com o clique esquerdo no nome ou na foto de alguém. Mostra o banner (ou uma
+  faixa na cor da pessoa), a foto, o nome inteiro, o `@`, o status, o cargo no grupo, o sobre, os jogos, o nome na Steam
+  (um clique copia), "No Call desde dezembro de 2026" e o próximo passo: mandar mensagem e ligar, adicionar, aceitar, ou cancelar o pedido. No
+  seu, a escolha do status e "Editar perfil". Fecha com um clique fora ou Esc. O clique direito continua abrindo o menu.
+
+- **Mini perfil:** parar o mouse 0,4 s em alguém mostra, ao lado dele, o banner, a foto, o status, o começo do sobre e
+  três jogos. Some quando o mouse sai, e não tem botões. Só no Windows.
+
+## Status
+
+| Status | Desenho | O que faz |
+| --- | --- | --- |
+| Disponível | círculo verde | O padrão |
+| Ausente | lua amarela | Só avisa |
+| Ocupado | círculo vermelho com um traço | O app não toca o som de mensagem nova; as ligações continuam tocando |
+| Invisível | anel cinza, o mesmo de quem está offline | Os outros veem a pessoa offline |
+
+- Aparece no canto da foto (membros, conversas e o seu rodapé) e por extenso no cartão. Fica até a pessoa trocar,
+  também depois de fechar o app.
+- **O servidor não entrega o Invisível:** para os outros, a pessoa fica offline e o `status` vem como o padrão. Quem está
+  numa sala ou manda mensagem continua aparecendo lá: o Invisível esconde a presença, não o que a pessoa faz.
+- Não é o "ausente" da chamada, que silencia o microfone e acaba com ela.
+
+## Banner, jogos, Steam e idade da conta
+
+- **Banner:** 768 x 256, com o mesmo caminho e as mesmas proteções da foto.
+- **Jogos:** até 6, de até 40 caracteres, digitados com vírgulas. Vazios e repetidos caem.
+- **Steam:** até 32 caracteres, só texto. Ninguém confere se a conta é mesmo da pessoa, então não vira link.
+- **Idade da conta:** o mês e o ano do cadastro, que já estavam no banco.
 
 ## Sobre
 
@@ -48,11 +76,14 @@ abre e recorta, só sobem os pixels (256 x 256, RGB, tamanho exato), e o servido
 | --- | --- |
 | `PUT /users/@me/avatar`, `DELETE /users/@me/avatar` | Troca e tira a foto. Respondem o `User` |
 | `GET /avatars/{id}` | O JPEG |
-| `GET /users/{id}/profile` | O `User` e o sobre |
-| `PATCH /users/@me/profile` | Muda o sobre |
-| `USER_UPDATE` | O `User` com a foto nova, para quem vê a pessoa |
+| `PUT /users/@me/banner`, `DELETE /users/@me/banner` | Troca e tira o banner. Respondem o perfil |
+| `GET /banners/{id}` | O JPEG, só para quem vê a pessoa |
+| `PUT /users/@me/status` | Muda o status. Responde o `User` |
+| `GET /users/{id}/profile` | O `User`, o sobre, os jogos, o nome na Steam, o id do banner e a data da conta |
+| `PATCH /users/@me/profile` | Muda o sobre, os jogos e o nome na Steam, de uma vez |
+| `USER_UPDATE` | O `User` com a foto ou o status novo, para quem vê a pessoa |
 
-O `User` ganhou `avatar` (o id, ausente sem foto). Um app antigo ignora o campo e o evento; um servidor antigo não manda
+O `User` ganhou `avatar` (o id, ausente sem foto) e `status` (ausente quando é o padrão). Um app antigo ignora o campo e o evento; um servidor antigo não manda
 o campo, e o app mostra as iniciais. **Publicar o servidor antes do app.**
 
 ## Conferir no Windows
@@ -67,10 +98,17 @@ O que os testes não alcançam, com o app e o servidor desta versão e duas cont
 6. Com a escala do Windows em 125% e 150%, as fotos pequenas ficam nítidas.
 7. O cartão abre inteiro nos quatro cantos da janela.
 8. "Remover" volta às iniciais nas duas contas.
+9. O banner: escolher, recortar, trocar e remover. Na outra conta, ele aparece ao abrir o cartão.
+10. Parar o mouse em alguém nos membros, na sala, nas mensagens e nas conversas mostra o mini perfil; passar rápido não
+    mostra, e sair da janela o fecha.
+11. Trocar o status muda o desenho na outra conta na hora. Em Invisível, a outra conta vê a pessoa offline, também depois
+    de as duas reabrirem o app.
+12. Em Ocupado, mensagem nova não toca som, e uma ligação toca.
 
 ## Fora do escopo
 
-- Banner, status personalizado, pronomes, foto animada e foto por grupo.
+- Status com texto livre ou com prazo, jogo detectado sozinho, ligação com a conta da Steam, pronomes, foto animada e foto
+  por grupo.
 - Moderação de imagem. Se for preciso, o dono de um grupo não tem hoje como tirar a foto de alguém.
 
 ## Estilo do nome (terceira etapa, ainda não feita)

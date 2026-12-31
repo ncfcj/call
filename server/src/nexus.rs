@@ -382,6 +382,7 @@ mod tests {
             username: "ana".into(),
             display_name: "Ana".into(),
             avatar: None,
+            status: proto::Status::default(),
         };
         let canal = ChannelId(Uuid::from_u128(7));
         let token = nexus.join_token(&user, canal).unwrap();
