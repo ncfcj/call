@@ -25,15 +25,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
@@ -115,17 +113,14 @@ fun rememberJoin(store: Store): (CallAppInterface.() -> Unit) -> Unit {
 fun CallScreen(store: Store, line: PhoneLine, nav: Nav) {
     val snapshot by store.call.collectAsStateWithLifecycle()
     val call = snapshot ?: return
-    var adjusting by remember { mutableStateOf<String?>(null) }
+    var adjusting by remember { mutableStateOf(false) }
     var full by rememberSaveable { mutableStateOf(false) }
     val floating by store.floating.collectAsStateWithLifecycle()
     val stage = rememberStage(store, call)
     if (stage == null) full = false
-    call.people.find { it.id == adjusting && !floating }?.let { person ->
-        VolumeDialog(store.app, person) { adjusting = null }
-    }
     if (stage != null && (full || floating)) {
-        FullVideo(store, stage.shown, stage.title, floating, { full = false }) {
-            StageButtons(store, stage) { adjusting = it }
+        FullVideo(store, stage.shown, stage.title, floating, adjusting, { full = false }) {
+            StageButtons(store, stage, adjusting) { adjusting = it }
         }
         return
     }
@@ -137,7 +132,7 @@ fun CallScreen(store: Store, line: PhoneLine, nav: Nav) {
         Column(Modifier.fillMaxSize().padding(padding)) {
             CallStatus(call, line)
             if (stage != null) {
-                StageVideo(store, stage, { full = true }) { adjusting = it }
+                StageVideo(store, stage, { full = true }, adjusting) { adjusting = it }
             }
             if (call.phase == CallPhase.OUTGOING || call.people.isEmpty()) {
                 Column(
@@ -146,15 +141,15 @@ fun CallScreen(store: Store, line: PhoneLine, nav: Nav) {
                     Alignment.CenterHorizontally,
                 ) { call.person?.let { Avatar(it.id, it.initials, size = 112.dp) } }
             } else {
-                CallPeople(store, call, stage?.shown, videos, Modifier.weight(1f)) { adjusting = it }
+                CallPeople(store, call, stage?.shown, videos, Modifier.weight(1f))
             }
             CallControls(store, line, call)
         }
     }
 }
 
-/** O vídeo em destaque, com o nome para mostrar. */
-private class Stage(val shown: Shown, val title: String)
+/** O vídeo em destaque, de quem ele é, e o nome para mostrar. */
+private class Stage(val shown: Shown, val person: CallPerson, val title: String)
 
 /** O destaque só vale enquanto a pessoa ainda mostra aquilo. */
 @Composable
@@ -174,8 +169,9 @@ private fun rememberStage(store: Store, call: Call): Stage? {
         onDispose { store.looking.value = false }
     }
     val now = shown?.takeIf { on } ?: return null
+    if (person == null) return null
     val what = if (now.kind == VideoKind.SCREEN) "Tela" else "Câmera"
-    return Stage(now, "$what de ${person?.name}")
+    return Stage(now, person, "$what de ${person.name}")
 }
 
 /** Se os vídeos podem abrir já, e como abrir um: nos dados móveis, pergunta antes. */
@@ -208,7 +204,8 @@ private fun StageVideo(
     store: Store,
     stage: Stage,
     onFull: () -> Unit,
-    onVolume: (String) -> Unit,
+    adjusting: Boolean,
+    onAdjust: (Boolean) -> Unit,
 ) = Column {
     val window = LocalWindowInfo.current.containerDpSize
     // Deitado, sobra pouca altura: o que está embaixo, com o Sair, precisa caber.
@@ -225,14 +222,22 @@ private fun StageVideo(
     ) {
         Text(stage.title, Modifier.weight(1f), Colors.muted, maxLines = 1)
         GlyphButton(R.drawable.ic_full, "Ver na tela inteira", onClick = onFull)
-        StageButtons(store, stage, onVolume)
+        StageButtons(store, stage, adjusting, onAdjust)
     }
 }
 
 /** O que se faz com o vídeo em destaque, na chamada e na tela cheia. */
 @Composable
-private fun StageButtons(store: Store, stage: Stage, onVolume: (String) -> Unit) {
-    GlyphButton(R.drawable.ic_speaker, "Ajustar o volume") { onVolume(stage.shown.user) }
+private fun StageButtons(
+    store: Store,
+    stage: Stage,
+    adjusting: Boolean,
+    onAdjust: (Boolean) -> Unit,
+) {
+    Box {
+        GlyphButton(R.drawable.ic_speaker, "Ajustar o volume") { onAdjust(true) }
+        VolumeMenu(store.app, stage.person, adjusting) { onAdjust(false) }
+    }
     TextButton({ store.watching.value = null }) {
         Text("Parar", Modifier.semantics { contentDescription = "Parar de assistir" })
     }
@@ -246,7 +251,6 @@ private fun CallPeople(
     stage: Shown?,
     videos: Videos,
     modifier: Modifier,
-    onVolume: (String) -> Unit,
 ) {
     val screens = call.people.filter { it.screen && Shown(it.id, VideoKind.SCREEN) != stage }
     // A que está em destaque não se decodifica duas vezes.
@@ -267,11 +271,11 @@ private fun CallPeople(
             if (person.me) {
                 SelfTile(person)
             } else {
-                CameraTile(store, person, videos) { onVolume(person.id) }
+                CameraTile(store, person, videos)
             }
         }
         items(others, { it.id }, { GridItemSpan(maxLineSpan) }) { person ->
-            CallPersonLine(person) { onVolume(person.id) }
+            CallPersonLine(store.app, person)
         }
     }
 }
@@ -292,14 +296,15 @@ private fun SelfTile(person: CallPerson) = CameraFrame(
 
 /** A câmera de alguém. Um toque a põe na tela inteira; segurar ajusta o volume. */
 @Composable
-private fun CameraTile(store: Store, person: CallPerson, videos: Videos, onVolume: () -> Unit) {
+private fun CameraTile(store: Store, person: CallPerson, videos: Videos) = Box {
     val shown = Shown(person.id, VideoKind.CAMERA)
+    var adjusting by remember { mutableStateOf(false) }
     CameraFrame(
         person,
         Modifier.combinedClickable(
             onClickLabel = if (videos.allowed) "ver na tela inteira" else "ver a câmera",
             onLongClickLabel = "ajustar o volume",
-            onLongClick = onVolume,
+            onLongClick = { adjusting = true },
         ) { videos.open(shown, true) }
             .semantics { contentDescription = "Câmera de ${person.name}, ${person.state()}".tidy() },
     ) {
@@ -309,6 +314,7 @@ private fun CameraTile(store: Store, person: CallPerson, videos: Videos, onVolum
             Avatar(person.id, person.initials)
         }
     }
+    VolumeMenu(store.app, person, adjusting) { adjusting = false }
 }
 
 /** O quadro de uma câmera, com o nome no canto e o anel de quem fala. */
@@ -381,7 +387,8 @@ fun callTime(ms: Long): String {
 }
 
 @Composable
-private fun CallPersonLine(person: CallPerson, onVolume: () -> Unit) {
+private fun CallPersonLine(app: CallAppInterface, person: CallPerson) {
+    var adjusting by remember { mutableStateOf(false) }
     Line(
         if (person.me) "${person.name} (você)" else person.name,
         Modifier.semantics { contentDescription = "${person.name}, ${person.state()}".tidy() },
@@ -397,10 +404,15 @@ private fun CallPersonLine(person: CallPerson, onVolume: () -> Unit) {
             }
         },
         onClickLabel = "ajustar o volume",
-        onClick = onVolume.takeUnless { person.me },
+        onClick = { adjusting = true }.takeUnless { person.me },
     ) {
         StateGlyph(person)
-        if (!person.me) Text("Volume", color = Colors.accentText)
+        if (!person.me) {
+            Box {
+                Text("Volume", color = Colors.accentText)
+                VolumeMenu(app, person, adjusting) { adjusting = false }
+            }
+        }
     }
 }
 
@@ -556,31 +568,40 @@ private fun RoundButton(
     )
 }
 
-/** O volume da voz de alguém e, se a pessoa mostra a tela, o do som dela. Muda enquanto se arrasta. */
+/**
+ * O volume da voz de alguém e, se a pessoa mostra a tela, o do som dela, num menu junto de onde se
+ * tocou. O som muda enquanto se arrasta.
+ */
 @Composable
-private fun VolumeDialog(app: CallAppInterface, person: CallPerson, onDismiss: () -> Unit) {
+private fun VolumeMenu(
+    app: CallAppInterface,
+    person: CallPerson,
+    open: Boolean,
+    onDismiss: () -> Unit,
+) = DropdownMenu(open, onDismiss) {
     val setVoice = { volume: UInt -> app.setVolume(person.id, volume) }
     val setScreen = { volume: UInt -> app.setScreenVolume(person.id, volume) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Volume de ${person.name}") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                VolumeSlider("Voz", person.volume, setVoice)
-                when {
-                    person.screenSound -> VolumeSlider("Transmissão", person.screenVolume, setScreen)
-                    person.screen -> Text("A transmissão está sem som.")
-                }
-            }
-        },
-        confirmButton = { TextButton(onDismiss) { Text("Pronto") } },
-        dismissButton = {
-            TextButton({
+    Column(Modifier.width(280.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            "Volume de ${person.name}",
+            Modifier.padding(bottom = 8.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleMedium,
+        )
+        VolumeSlider("Voz", person.volume, setVoice)
+        when {
+            person.screenSound -> VolumeSlider("Transmissão", person.screenVolume, setScreen)
+            person.screen -> Text("A transmissão está sem som.", color = Colors.muted)
+        }
+        TextButton(
+            {
                 setVoice(100u)
                 if (person.screenSound) setScreen(100u)
-            }) { Text("Voltar a 100%") }
-        },
-    )
+            },
+            Modifier.align(Alignment.End),
+        ) { Text("Voltar a 100%") }
+    }
 }
 
 @Composable

@@ -166,10 +166,19 @@ class VideoTest {
         assertEquals(
             listOf("volume de ana: 100", "volume da tela de ana: 100"), app.did.takeLast(2),
         )
-        tap("Pronto")
+    }
+
+    @Test
+    fun `na tela cheia os botoes esperam o menu do volume fechar`() {
+        start()
+        tap("Ana está mostrando a tela")
         tapIcon("Ver na tela inteira")
         tapIcon("Ajustar o volume")
+        ui.mainClock.advanceTimeBy(5_000)
         ui.onNodeWithText("Volume de Ana").assertIsDisplayed()
+        ui.activityRule.scenario.onActivity { store.watching.value = null }
+        ui.waitForIdle()
+        ui.onAllNodesWithText("Volume de Ana").assertCountEquals(0)
     }
 
     @Test

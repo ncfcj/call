@@ -8,6 +8,7 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -149,9 +150,7 @@ class CallTest {
         assertEquals("volume de ana: 150", app.did.last())
         tap("Voltar a 100%")
         assertEquals("volume de ana: 100", app.did.last())
-        tap("Pronto")
-        ui.onNodeWithContentDescription("Eu").performClick()
-        ui.onAllNodesWithText("Volume de Eu").assertCountEquals(0)
+        ui.onNodeWithContentDescription("Eu").assertHasNoClickAction()
     }
 
     @Test

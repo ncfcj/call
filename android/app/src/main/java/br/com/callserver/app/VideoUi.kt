@@ -202,8 +202,8 @@ fun SelfVideo(camera: SelfCamera, modifier: Modifier = Modifier) = AndroidView(
 )
 
 /**
- * A imagem na tela inteira, com pinça para aumentar e `buttons` ao lado do título. Na janela
- * flutuante, só a imagem.
+ * A imagem na tela inteira, com pinça para aumentar e `buttons` ao lado do título, que somem
+ * sozinhos, menos em uso (`busy`). Na janela flutuante, só a imagem.
  */
 @Composable
 fun FullVideo(
@@ -211,6 +211,7 @@ fun FullVideo(
     shown: Shown,
     title: String,
     floating: Boolean,
+    busy: Boolean,
     onClose: () -> Unit,
     buttons: @Composable () -> Unit,
 ) {
@@ -219,8 +220,8 @@ fun FullVideo(
     var picture by remember { mutableStateOf(Size.Zero) }
     var controls by remember { mutableStateOf(true) }
     if (!floating) WholeScreen(wide = picture.width >= picture.height)
-    LaunchedEffect(controls) {
-        if (controls) {
+    LaunchedEffect(controls, busy) {
+        if (controls && !busy) {
             delay(CONTROLS_MS)
             controls = false
         }
