@@ -29,6 +29,9 @@ const MUSIC_UPLOADS: usize = 3;
 /// Quantas fotos de perfil o servidor recebe ao mesmo tempo: cada uma ocupa 192 KB até virar JPEG.
 const AVATAR_UPLOADS: usize = 8;
 
+/// Quantas imagens das mensagens o servidor recebe ao mesmo tempo: cada uma ocupa até 5 MB.
+const IMAGE_UPLOADS: usize = 6;
+
 /// Estado compartilhado entre os handlers. Clonar é barato (tudo pesado está atrás de `Arc`).
 #[derive(Clone)]
 pub struct AppState {
@@ -60,6 +63,10 @@ pub struct AppState {
     pub music_uploads: Arc<Semaphore>,
     /// As vagas para receber uma foto de perfil.
     pub avatar_uploads: Arc<Semaphore>,
+    /// As vagas para receber uma imagem de mensagem.
+    pub image_uploads: Arc<Semaphore>,
+    /// A vez de refazer uma imagem: uma só, que ocupa dezenas de MB.
+    pub image_turn: Arc<Semaphore>,
     pub limits: Arc<Limits>,
     /// Quantos servidores e canais cada pessoa pode ter, e o espaço das músicas.
     pub caps: Caps,
@@ -102,6 +109,8 @@ impl AppState {
             players: Arc::default(),
             music_uploads: Arc::new(Semaphore::new(MUSIC_UPLOADS)),
             avatar_uploads: Arc::new(Semaphore::new(AVATAR_UPLOADS)),
+            image_uploads: Arc::new(Semaphore::new(IMAGE_UPLOADS)),
+            image_turn: Arc::new(Semaphore::new(1)),
             limits: Arc::default(),
             caps: Caps::default(),
             client_ip_header: None,

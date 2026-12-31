@@ -5886,6 +5886,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             edited_at: None,
             kind: Default::default(),
+            images: Vec::new(),
         }
     }
 

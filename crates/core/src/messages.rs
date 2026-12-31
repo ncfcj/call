@@ -93,6 +93,7 @@ mod tests {
             created_at: Utc::now(),
             edited_at: None,
             kind: Default::default(),
+            images: Vec::new(),
         }
     }
 

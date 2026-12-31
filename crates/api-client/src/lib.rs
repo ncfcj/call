@@ -16,11 +16,11 @@ use proto::{
     Account, AuthResponse, AvatarId, ChangeEmailRequest, ChangePasswordRequest, Channel, ChannelId,
     ChannelRestriction, CodeSent, CreateChannelRequest, CreateGuildRequest, CreateInviteRequest,
     CreateMessageRequest, Dm, ErrorResponse, FlashId, ForgotPasswordRequest, FriendRequest, Guild,
-    GuildId, GuildSound, HealthResponse, Invite, LoginRequest, MarkReadRequest, Member, Message,
-    MessageId, MessagesQuery, MusicCommand, MusicTrack, MySounds, OpenDmRequest, Profile,
-    ReadState, RegisterRequest, Relationship, RenameSoundRequest, ResendCodeRequest,
-    ResetPasswordRequest, Role, Session, SetRoleRequest, SoundId, SoundKind, TimeoutDuration,
-    TimeoutRequest, TrackId, TransferOwnershipRequest, UpdateModerationRequest,
+    GuildId, GuildSound, HealthResponse, ImageId, Invite, LoginRequest, MarkReadRequest, Member,
+    Message, MessageId, MessageImage, MessagesQuery, MusicCommand, MusicTrack, MySounds,
+    OpenDmRequest, Profile, ReadState, RegisterRequest, Relationship, RenameSoundRequest,
+    ResendCodeRequest, ResetPasswordRequest, Role, Session, SetRoleRequest, SoundId, SoundKind,
+    TimeoutDuration, TimeoutRequest, TrackId, TransferOwnershipRequest, UpdateModerationRequest,
     UpdateProfileRequest, User, UserId, VerifyCodeRequest, VoiceTokenResponse, WsTicketResponse,
     auth::DEVICE_HEADER,
 };
@@ -799,8 +799,36 @@ impl ApiClient {
     }
 
     pub async fn send_message(&self, channel: ChannelId, content: &str) -> ApiResult<Message> {
-        let body = CreateMessageRequest { content: content.to_owned() };
+        self.send_with_images(channel, content, Vec::new()).await
+    }
+
+    /// Uma mensagem com imagens já enviadas por [`Self::upload_image`].
+    pub async fn send_with_images(
+        &self,
+        channel: ChannelId,
+        content: &str,
+        images: Vec<ImageId>,
+    ) -> ApiResult<Message> {
+        let body = CreateMessageRequest { content: content.to_owned(), images };
         self.json(Method::POST, &format!("/channels/{channel}/messages"), Some(&body)).await
+    }
+
+    /// `POST /channels/{id}/images`: `jpeg` no formato de `proto::image`.
+    pub async fn upload_image(&self, channel: ChannelId, jpeg: Vec<u8>) -> ApiResult<MessageImage> {
+        let path = format!("/channels/{channel}/images");
+        Ok(self.send_bytes(Method::POST, &path, jpeg).await?.json().await?)
+    }
+
+    /// `GET /images/{id}`: a imagem inteira, em JPEG.
+    pub async fn image(&self, id: ImageId) -> ApiResult<Vec<u8>> {
+        let resp = self.send(Method::GET, &format!("/images/{id}"), None::<&()>).await?;
+        Ok(resp.bytes().await?.to_vec())
+    }
+
+    /// `GET /images/{id}/thumb`: a miniatura, em JPEG.
+    pub async fn image_thumb(&self, id: ImageId) -> ApiResult<Vec<u8>> {
+        let resp = self.send(Method::GET, &format!("/images/{id}/thumb"), None::<&()>).await?;
+        Ok(resp.bytes().await?.to_vec())
     }
 
     // --- WebSocket --------------------------------------------------------------------------

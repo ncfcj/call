@@ -48,11 +48,13 @@ pub struct Caps {
     pub channels_per_kind: u32,
     /// O espaço das músicas de todos os servidores somadas, em MB.
     pub music_mb: u32,
+    /// O espaço das imagens de todas as mensagens somadas, em MB. Cada pessoa ocupa até um quinto.
+    pub images_mb: u32,
 }
 
 impl Default for Caps {
     fn default() -> Self {
-        Self { guilds_per_owner: 2, channels_per_kind: 2, music_mb: 5000 }
+        Self { guilds_per_owner: 2, channels_per_kind: 2, music_mb: 5000, images_mb: 5000 }
     }
 }
 
@@ -136,6 +138,7 @@ impl Config {
             guilds_per_owner: cap("MAX_GUILDS_PER_OWNER", defaults.guilds_per_owner)?,
             channels_per_kind: cap("MAX_CHANNELS_PER_KIND", defaults.channels_per_kind)?,
             music_mb: cap("MAX_MUSIC_MB", defaults.music_mb)?,
+            images_mb: cap("MAX_IMAGES_MB", defaults.images_mb)?,
         };
 
         // Uma linha sem valor conta como ausente: o servidor sobe sem e-mail em vez de não subir.
@@ -226,6 +229,7 @@ mod tests {
             ("MAX_GUILDS_PER_OWNER", "dois", "MAX_GUILDS_PER_OWNER deve ser um número"),
             ("MAX_CHANNELS_PER_KIND", "-1", "MAX_CHANNELS_PER_KIND deve ser um número"),
             ("MAX_MUSIC_MB", "muito", "MAX_MUSIC_MB deve ser um número"),
+            ("MAX_IMAGES_MB", "-1", "MAX_IMAGES_MB deve ser um número"),
             ("NEXUS_URL", "wss://nexus.exemplo/rtc", "juntos"),
             ("NEXUS_SEGREDO", "segredo-do-nexus-com-mais-de-32-bytes", "juntos"),
         ];
@@ -323,12 +327,13 @@ mod tests {
         assert_eq!(load(&v).unwrap().caps, Caps::default());
         assert_eq!(
             Caps::default(),
-            Caps { guilds_per_owner: 2, channels_per_kind: 2, music_mb: 5000 }
+            Caps { guilds_per_owner: 2, channels_per_kind: 2, music_mb: 5000, images_mb: 5000 }
         );
         v.insert("MAX_GUILDS_PER_OWNER", "5".into());
         v.insert("MAX_CHANNELS_PER_KIND", "7".into());
         v.insert("MAX_MUSIC_MB", "90".into());
-        let caps = Caps { guilds_per_owner: 5, channels_per_kind: 7, music_mb: 90 };
+        v.insert("MAX_IMAGES_MB", "80".into());
+        let caps = Caps { guilds_per_owner: 5, channels_per_kind: 7, music_mb: 90, images_mb: 80 };
         assert_eq!(load(&v).unwrap().caps, caps);
     }
 

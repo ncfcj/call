@@ -7,6 +7,7 @@ pub(crate) mod flashbangs;
 pub(crate) mod friends;
 mod guilds;
 mod health;
+pub(crate) mod images;
 pub(crate) mod messages;
 mod music;
 mod profile;
@@ -123,6 +124,10 @@ pub fn router(state: AppState) -> Router {
         .route("/invites/{code}", post(guilds::join))
         .route("/channels/{id}", patch(channels::update).delete(channels::delete))
         .route("/channels/{id}/messages", get(messages::list).post(messages::create))
+        // Como a da foto de perfil, esta rota lê o corpo ela mesma.
+        .route("/channels/{id}/images", post(images::upload))
+        .route("/images/{id}", get(images::get))
+        .route("/images/{id}/thumb", get(images::thumb))
         .route("/channels/{id}/read", put(reads::mark))
         .route(
             "/channels/{id}/restrictions",

@@ -11,6 +11,7 @@ pub mod mail;
 pub mod migrations;
 pub mod music;
 pub mod nexus;
+pub mod picture;
 pub mod retention;
 pub mod routes;
 pub mod state;

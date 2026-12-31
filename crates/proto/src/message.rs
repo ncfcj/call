@@ -3,7 +3,10 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{ChannelId, MessageId, User};
+use crate::{
+    ChannelId, ImageId, MessageId, MessageImage, User,
+    image::{IMAGE_ONLY, MAX_IMAGES},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
@@ -18,6 +21,16 @@ pub struct Message {
     /// `content`, que traz a frase pronta.
     #[serde(default)]
     pub kind: MessageKind,
+    /// As imagens, na ordem em que aparecem.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<MessageImage>,
+}
+
+impl Message {
+    /// O texto para mostrar junto das imagens: vazio numa mensagem só com elas.
+    pub fn text(&self) -> &str {
+        if !self.images.is_empty() && self.content == IMAGE_ONLY { "" } else { &self.content }
+    }
 }
 
 /// O que a mensagem é.
@@ -35,7 +48,11 @@ pub enum MessageKind {
 /// `POST /channels/{id}/messages`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateMessageRequest {
+    /// Pode ficar vazio se houver imagem.
     pub content: String,
+    /// As imagens já enviadas por `POST /channels/{id}/images`, neste canal e por esta pessoa.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageId>,
 }
 
 /// `PUT /channels/{id}/read`: a última mensagem que você viu.
@@ -87,6 +104,17 @@ pub fn validate_message_content(content: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// O texto que uma mensagem com `images` imagens guarda, ou por que ela não pode ser enviada.
+pub fn message_content(content: &str, images: usize) -> Result<&str, &'static str> {
+    if images > MAX_IMAGES {
+        return Err("cabem até 4 imagens por mensagem");
+    }
+    if images > 0 && content.trim().is_empty() {
+        return Ok(IMAGE_ONLY);
+    }
+    validate_message_content(content).map(|()| content)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +128,30 @@ mod tests {
         assert_eq!(m.kind, MessageKind::Text);
         let missed = Message { kind: MessageKind::CallMissed, ..m };
         assert!(serde_json::to_string(&missed).unwrap().contains(r#""kind":"call_missed""#));
+    }
+
+    #[test]
+    fn only_a_message_with_images_can_have_no_text() {
+        assert!(message_content(" ", 0).is_err());
+        assert_eq!(message_content("oi", 0), Ok("oi"));
+        assert_eq!(message_content(" \n", 1), Ok(IMAGE_ONLY));
+        assert_eq!(message_content("olha", MAX_IMAGES), Ok("olha"));
+        assert!(message_content("olha", MAX_IMAGES + 1).is_err());
+        assert!(message_content(&"a".repeat(4001), 1).is_err());
+    }
+
+    #[test]
+    fn the_stand_in_text_only_hides_beside_an_image() {
+        let json = r#"{"id":"00000000-0000-0000-0000-000000000001",
+            "channel_id":"00000000-0000-0000-0000-000000000002","author":null,"content":"[imagem]",
+            "created_at":"2026-01-01T00:00:00Z","edited_at":null}"#;
+        let typed: Message = serde_json::from_str(json).unwrap();
+        assert_eq!(typed.text(), IMAGE_ONLY, "alguém digitou isso");
+        assert!(!serde_json::to_string(&typed).unwrap().contains("images"));
+        let image = MessageImage { id: ImageId(uuid::Uuid::nil()), width: 2, height: 1 };
+        let sent = Message { images: vec![image], ..typed };
+        assert_eq!(sent.text(), "");
+        assert_eq!(Message { content: "olha".into(), ..sent }.text(), "olha");
     }
 
     #[test]

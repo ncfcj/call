@@ -317,6 +317,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             edited_at: None,
             kind: MessageKind::Text,
+            images: Vec::new(),
         }
     }
 
