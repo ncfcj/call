@@ -41,6 +41,8 @@ pub struct Settings {
     pub noise: NoiseMode,
     /// `look=light`: o tema claro. Sem a linha, o escuro.
     pub look: Look,
+    /// O aviso de que fechar a janela só esconde o Call já apareceu: é uma vez só.
+    pub told_stay_open: bool,
 }
 
 /// As teclas globais que atendem e recusam enquanto uma chamada toca para você, como "F9".
@@ -68,6 +70,8 @@ pub struct Alerts {
     pub sound_servers: bool,
     /// `auto_away`: aparecer como ausente na chamada com o computador parado.
     pub auto_away: bool,
+    /// `stay_open`: fechar a janela a esconde, e o Call segue aberto ao lado do relógio.
+    pub stay_open: bool,
 }
 
 impl Default for Alerts {
@@ -80,6 +84,7 @@ impl Default for Alerts {
             sound_private: true,
             sound_servers: true,
             auto_away: true,
+            stay_open: true,
         }
     }
 }
@@ -164,6 +169,8 @@ fn parse(text: &str) -> Settings {
                 settings.alerts.sound_servers = value.as_deref() != Some("0");
             }
             "auto_away" => settings.alerts.auto_away = value.as_deref() != Some("0"),
+            "stay_open" => settings.alerts.stay_open = value.as_deref() != Some("0"),
+            "told_stay_open" => settings.told_stay_open = value.as_deref() == Some("1"),
             "call_accept" => settings.call_keys.accept = value,
             "call_decline" => settings.call_keys.decline = value,
             "noise" => {
@@ -198,6 +205,8 @@ fn format(settings: &Settings) -> String {
         line("alert_sound_private", &Some(u8::from(settings.alerts.sound_private).to_string())),
         line("alert_sound_servers", &Some(u8::from(settings.alerts.sound_servers).to_string())),
         line("auto_away", &Some(u8::from(settings.alerts.auto_away).to_string())),
+        line("stay_open", &Some(u8::from(settings.alerts.stay_open).to_string())),
+        line("told_stay_open", &Some(u8::from(settings.told_stay_open).to_string())),
         line("call_accept", &settings.call_keys.accept),
         line("call_decline", &settings.call_keys.decline),
         line("noise", &Some(settings.noise.encode().to_owned())),
@@ -236,11 +245,13 @@ mod tests {
                 sound_private: true,
                 sound_servers: false,
                 auto_away: false,
+                stay_open: false,
             },
             ringtone: Some("minha música.mp3".into()),
             call_keys: CallKeys { accept: Some("F9".into()), decline: None },
             noise: NoiseMode::Standard,
             look: Look::Light,
+            told_stay_open: true,
         };
         assert_eq!(parse(&format(&settings)), settings);
         // A linha `voz=` (de quando o LiveKit era opcional) não quebra nada: some na próxima gravação.

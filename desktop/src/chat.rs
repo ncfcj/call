@@ -46,7 +46,7 @@ use crate::{
     ringtone::{self, Clip, Ringer},
     screen,
     settings::{self, Alerts, Settings},
-    taskbar, theme,
+    taskbar, theme, tray,
     video::Control,
     voice::{self, Call, Device},
 };
@@ -292,6 +292,8 @@ pub enum Msg {
     Reads(Res<Vec<ReadState>>),
     /// O servidor soube até onde você leu. Se o aviso se perder, a próxima conexão o repete.
     ReadTold,
+    /// A janela voltou: o botão novo dela na barra de tarefas nasce sem o ponto.
+    RepaintDot,
     DmOpened(Res<Dm>),
     /// A janela ganhou (`true`) ou perdeu o foco.
     Focus(bool),
@@ -1122,11 +1124,17 @@ impl Chat {
                 return self.load_unread();
             }
             Msg::ReadTold => {}
+            Msg::RepaintDot => return taskbar::set_dot(self.taskbar),
             Msg::Focus(focused) => {
                 self.focused = focused;
                 // O que chegar enquanto você está em outra janela aparece como novo na volta.
                 if !focused && let Some(channel) = self.selected_channel {
                     self.new_from = Some((channel, self.marks.last_read(channel)));
+                }
+                if focused && self.taskbar > 0 {
+                    // O Windows cria o botão pouco depois de mostrar a janela.
+                    let created = tokio::time::sleep(Duration::from_millis(500));
+                    return Task::perform(created, |()| Msg::RepaintDot);
                 }
             }
             Msg::Alerts(alerts) => {
@@ -2640,6 +2648,16 @@ impl Chat {
 
     pub fn in_call(&self) -> bool {
         self.call.is_some()
+    }
+
+    /// O que o ícone ao lado do relógio mostra. O número segue o da barra de tarefas.
+    pub fn tray_status(&self) -> tray::Status {
+        tray::Status { user: Some(self.me.username.clone()), unread: self.taskbar }
+    }
+
+    /// Esconde a janela, saindo antes da tela cheia: ela volta no tamanho normal.
+    pub fn hide(&mut self) -> Task<Msg> {
+        self.set_fullscreen(false).chain(tray::hide())
     }
 
     /// Sai da chamada, se estiver numa. Também chamado pelo `main` no logout.
@@ -4449,6 +4467,18 @@ impl Chat {
             text("As teclas valem com o Call em segundo plano, só enquanto uma chamada toca.")
                 .size(12)
                 .color(theme::c().muted),
+            settings_title("Ao fechar a janela"),
+            switch(
+                "Continuar aberto ao lado do relógio",
+                Some(
+                    "O X só esconde a janela, e as mensagens e chamadas continuam \
+                     chegando. Para fechar de vez, use o botão direito no ícone.",
+                ),
+                a.stay_open,
+                |a, v| {
+                    a.stay_open = v;
+                },
+            ),
         ]
         .spacing(4);
         scroll(content).width(Length::Fill).spacing(12).into()
@@ -5649,7 +5679,7 @@ fn on_top() -> Task<Msg> {
     use iced::window;
     window::oldest().and_then(|id| {
         Task::batch([
-            window::minimize(id, false),
+            tray::unhide(id).chain(window::minimize(id, false)),
             window::set_level(id, window::Level::AlwaysOnTop),
         ])
     })

@@ -32,9 +32,11 @@ mod ringtone;
 mod screen;
 mod session;
 mod settings;
+mod single;
 mod soundboard;
 mod taskbar;
 mod theme;
+mod tray;
 mod turn;
 mod update;
 mod video;
@@ -55,6 +57,7 @@ use iced::{
     widget::{button, center, column, container, opaque, progress_bar, row, space, stack, text},
 };
 use proto::User;
+use tray::Tray;
 
 /// A API de produção; `CALL_API_URL` troca, por exemplo para `http://localhost:3000`.
 /// O domínio é do dono: trocar a máquina que serve o Call muda só o DNS (o túnel do Cloudflare), sem
@@ -71,6 +74,11 @@ fn main() -> iced::Result {
     if remote::run_helper() {
         return Ok(());
     }
+    // Só na produção: com o CALL_API_URL, os testes abrem dois Calls no mesmo computador.
+    if std::env::var_os("CALL_API_URL").is_none() && !single::claim() {
+        log::info!("o Call já está aberto: chamei a janela dele");
+        return Ok(());
+    }
     log::info!("Call {} abrindo", env!("CARGO_PKG_VERSION"));
     // O console do pânico fecha com o app; no log ele fica.
     let report = std::panic::take_hook();
@@ -81,7 +89,7 @@ fn main() -> iced::Result {
     ducking::start();
     // Sem isso, o rustls entra em pânico ao abrir a primeira conexão TLS (a API e o Nexus).
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    iced::application(boot, update, view)
+    iced::application(boot, update_with_tray, view)
         .title("Call")
         .theme(|_: &State| theme::theme())
         .settings(iced::Settings {
@@ -91,8 +99,6 @@ fn main() -> iced::Result {
             ..iced::Settings::default()
         })
         .subscription(subscription)
-        // Fechar a janela passa pelo `update`: com a versão nova baixada, instala na saída.
-        .exit_on_close_request(false)
         .window(iced::window::Settings {
             size: Size::new(1280.0, 720.0),
             // Abaixo disso a lista e o painel ao lado espremem a sala e as mensagens, e os
@@ -106,6 +112,9 @@ fn main() -> iced::Result {
             .ok(),
             ..Default::default()
         })
+        // Fechar a janela passa pelo `update`, que a esconde ou fecha o app. Depois do `window`, que
+        // troca todas as opções da janela, inclusive esta.
+        .exit_on_close_request(false)
         .run()
 }
 
@@ -189,6 +198,8 @@ enum Message {
     Install(update::How),
     /// A pessoa fechou a janela.
     CloseRequested,
+    /// Um pedido pelo ícone ao lado do relógio, ou de quem abriu o Call de novo.
+    Tray(tray::Action),
     /// "Continuar sem atualizar" na tela de atualização: segue para o app, com a faixa no topo.
     SkipUpdate,
     /// Abre ou fecha (`None`) o modal de novidades.
@@ -257,6 +268,8 @@ struct State {
     /// Novidades desta versão a mostrar quando o app principal abrir (não na tela de conexão
     /// nem no login).
     news_pending: bool,
+    /// O ícone ao lado do relógio. Sem ele, fechar a janela fecha o app.
+    tray: Option<Tray>,
 }
 
 fn boot() -> (State, Task<Message>) {
@@ -298,6 +311,7 @@ fn boot() -> (State, Task<Message>) {
         update_screen: false,
         notes: None,
         news_pending,
+        tray: Tray::new(),
     };
     (state, Task::batch([task, check]))
 }
@@ -353,6 +367,18 @@ fn restore(api: &ApiClient) -> Task<Message> {
 
 /// Sem rede na abertura, a sessão salva continua valendo: espera e tenta de novo.
 const RESTORE_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Atende a mensagem e deixa o ícone ao lado do relógio de acordo com o estado novo.
+fn update_with_tray(state: &mut State, message: Message) -> Task<Message> {
+    let task = update(state, message);
+    if let Some(tray) = &mut state.tray {
+        tray.set(match &state.screen {
+            Screen::Home(chat) => chat.tray_status(),
+            Screen::Booting(_) | Screen::Auth(_) => tray::Status::default(),
+        });
+    }
+    task
+}
 
 fn update(state: &mut State, message: Message) -> Task<Message> {
     match message {
@@ -441,21 +467,10 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
         }
         Message::DownloadTick => {}
         Message::Install(how) => return install(state, how),
-        Message::CloseRequested => {
-            // Com o download pronto, instala sem janela e sem reabrir; o processo termina lá.
-            if matches!(state.fetch, Fetch::Ready(_)) {
-                let _ = install(state, update::How::OnClose);
-            } else if state.update.is_some() {
-                let fetch = match &state.fetch {
-                    Fetch::Idle => "não começou",
-                    Fetch::Downloading(_) => "ainda baixando",
-                    Fetch::Ready(_) => "pronto",
-                    Fetch::Failed(_) => "falhou",
-                };
-                log::info!("atualização: fechando sem instalar; o download {fetch}");
-            }
-            return iced::exit();
-        }
+        Message::CloseRequested => return close_window(state),
+        Message::Tray(tray::Action::Open) => return tray::show(),
+        Message::Tray(tray::Action::SignOut) => return sign_out_from_tray(state),
+        Message::Tray(tray::Action::Quit) => return quit(state),
         Message::SkipUpdate => {
             state.update_screen = false;
             state.install_when_ready = None;
@@ -493,6 +508,81 @@ fn update(state: &mut State, message: Message) -> Task<Message> {
         }
     }
     Task::none()
+}
+
+/// O X da janela: esconde o Call ou, sem o ícone para trazê-lo de volta, sem conta aberta ou se a
+/// pessoa escolheu assim nas Configurações, fecha o app.
+fn close_window(state: &mut State) -> Task<Message> {
+    let mut saved = settings::load();
+    let signed_out = matches!(state.screen, Screen::Auth(_));
+    if !stays_open(saved.alerts.stay_open, state.tray.is_some(), signed_out) {
+        return quit(state);
+    }
+    let epoch = state.epoch;
+    let hide = match &mut state.screen {
+        Screen::Home(chat) => chat.hide().map(move |msg| Message::Chat(epoch, msg)),
+        Screen::Booting(_) | Screen::Auth(_) => tray::hide(),
+    };
+    if saved.told_stay_open {
+        return hide;
+    }
+    saved.told_stay_open = true;
+    settings::save(&saved);
+    let notice = rfd::AsyncMessageDialog::new()
+        .set_title("O Call continua aberto")
+        .set_description(
+            "Ele fica ao lado do relógio, e as mensagens e chamadas continuam chegando. Clique no \
+             ícone para abrir a janela.\n\nPara fechar de vez, clique nele com o botão direito e \
+             escolha \"Fechar o Call\". Para o X voltar a fechar o app, vá em Configurações > \
+             Notificações.",
+        )
+        .show();
+    Task::batch([hide, Task::future(notice).discard()])
+}
+
+fn stays_open(wanted: bool, has_icon: bool, signed_out: bool) -> bool {
+    wanted && has_icon && !signed_out
+}
+
+/// Fecha o app, instalando a versão nova se ela já estiver baixada.
+fn quit(state: &mut State) -> Task<Message> {
+    single::release();
+    // Com o download pronto, instala sem janela e sem reabrir; o processo termina lá.
+    if matches!(state.fetch, Fetch::Ready(_)) {
+        let _ = install(state, update::How::OnClose);
+    } else if state.update.is_some() {
+        let fetch = match &state.fetch {
+            Fetch::Idle => "não começou",
+            Fetch::Downloading(_) => "ainda baixando",
+            Fetch::Ready(_) => "pronto",
+            Fetch::Failed(_) => "falhou",
+        };
+        log::info!("atualização: fechando sem instalar; o download {fetch}");
+    }
+    // Solto antes de o processo terminar, para não sobrar um ícone fantasma.
+    state.tray = None;
+    iced::exit()
+}
+
+/// "Sair da conta" no menu do ícone. Numa chamada, pergunta antes: o item fica ao lado do "Abrir o
+/// Call", e um clique errado derrubaria a conversa.
+fn sign_out_from_tray(state: &State) -> Task<Message> {
+    let Screen::Home(chat) = &state.screen else { return Task::none() };
+    // Com a janela, a pessoa vê que saiu.
+    let sign_out = Task::done(Message::Chat(state.epoch, chat::Msg::Logout)).chain(tray::show());
+    if !chat.in_call() {
+        return sign_out;
+    }
+    let ask = rfd::AsyncMessageDialog::new()
+        .set_title("Sair da conta?")
+        .set_description("Você está numa chamada, e sair da conta encerra a sua participação.")
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show();
+    let mut sign_out = Some(sign_out);
+    Task::future(ask).then(move |answer| match answer {
+        rfd::MessageDialogResult::Yes => sign_out.take().unwrap_or_else(Task::none),
+        _ => Task::none(),
+    })
 }
 
 /// Com a sessão aberta: o chat ou, antes, a tela que pede o e-mail da conta.
@@ -552,7 +642,10 @@ fn install(state: &mut State, how: update::How) -> Task<Message> {
             settings::save(&saved);
             let bytes = bytes.as_ref().clone();
             log::info!("atualização: rodando o instalador da {} ({how:?})", found.version);
+            // O processo termina lá dentro: sem isto, o ícone ao lado do relógio sobraria.
+            state.tray = None;
             if let Err(err) = update::install(&found, bytes, how) {
+                state.tray = Tray::new();
                 log::warn!("atualização: o instalador não abriu ({err})");
                 state.fetch = Fetch::Failed(err);
                 state.install_when_ready = None;
@@ -580,6 +673,7 @@ fn subscription(state: &State) -> Subscription<Message> {
     let mut check = Subscription::batch([
         iced::time::every(UPDATE_EVERY).map(|_| Message::CheckUpdate),
         iced::window::close_requests().map(|_| Message::CloseRequested),
+        tray::events().map(Message::Tray),
     ]);
     if matches!(state.fetch, Fetch::Downloading(_)) {
         let tick = iced::time::every(std::time::Duration::from_millis(250));
@@ -1011,6 +1105,14 @@ mod tests {
     }
 
     #[test]
+    fn closing_the_window_only_hides_it_when_there_is_a_way_back_and_a_reason() {
+        assert!(stays_open(true, true, false));
+        assert!(!stays_open(false, true, false), "a pessoa quer o X fechando");
+        assert!(!stays_open(true, false, false), "sem ícone, a janela não voltaria");
+        assert!(!stays_open(true, true, true), "sem conta aberta, nada chega");
+    }
+
+    #[test]
     fn about_never_offers_a_restart_during_a_call() {
         let ready = Fetch::Ready(Arc::default());
         assert!(about(&ready, false, false).enabled);
@@ -1043,6 +1145,7 @@ mod tests {
             update_screen: false,
             notes: None,
             news_pending: false,
+            tray: None,
         };
         let status = |state: &State| update_status(None, &state.fetch, &state.search, false, false);
         state.search = Search::Running;
