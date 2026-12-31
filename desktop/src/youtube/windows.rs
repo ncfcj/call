@@ -1,4 +1,6 @@
-//! O player do YouTube no Windows: uma janela filha da do Call, com o WebView2 (o Edge que já vem no sistema).
+//! O player do YouTube no Windows: uma janela sem moldura que pertence à do Call e anda com ela, com o WebView2
+//! (o Edge que já vem no sistema). Não é uma janela filha porque, numa placa de vídeo de verdade, o desenho do
+//! iced pode cobrir as filhas: o vídeo tocava sem aparecer.
 #![allow(unsafe_code, reason = "o WebView2 e a janela dele só existem como COM e Win32")]
 
 use std::{
@@ -27,23 +29,26 @@ use webview2_com::{
 };
 use windows::{
     Win32::{
-        Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
-        Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH},
+        Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::Gdi::{BLACK_BRUSH, ClientToScreen, GetStockObject, HBRUSH},
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
             LibraryLoader::GetModuleHandleW,
         },
         UI::{
+            Accessibility::{HWINEVENTHOOK, SetWinEventHook},
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{GetFocus, SetFocus},
             Shell::SHCreateMemStream,
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-                GetMessageW, GetParent, IDC_ARROW, IsChild, LoadCursorW, MSG, PostMessageW,
-                PostQuitMessage, RegisterClassExW, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER,
-                SWP_SHOWWINDOW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
-                WINDOW_EX_STYLE, WM_APP, WM_DESTROY, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD,
-                WS_CLIPCHILDREN,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+                EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, GetClientRect, GetMessageW,
+                GetWindowThreadProcessId, IDC_ARROW, IsChild, IsIconic, IsWindowVisible,
+                LoadCursorW, MSG, OBJID_WINDOW, PostMessageW, PostQuitMessage, RegisterClassExW,
+                SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer, SetWindowPos,
+                ShowWindow, TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_APP, WM_DESTROY, WM_SIZE,
+                WM_TIMER, WNDCLASSEXW, WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+                WS_POPUP,
             },
         },
     },
@@ -62,6 +67,9 @@ const WM_PLACE: u32 = WM_APP;
 
 /// O que o [`window_proc`] alcança. Uma janela por thread.
 struct View {
+    window: HWND,
+    /// A janela do Call.
+    owner: HWND,
     controller: ICoreWebView2Controller,
     page: ICoreWebView2,
     shared: Arc<Shared>,
@@ -79,9 +87,9 @@ pub fn start(shared: Arc<Shared>, events: UnboundedSender<Event>) -> Task<Event>
             window::run(id, move |window| {
                 let Ok(handle) = window.window_handle() else { return };
                 let RawWindowHandle::Win32(handle) = handle.as_raw() else { return };
-                let parent = handle.hwnd.get();
+                let owner = handle.hwnd.get();
                 std::thread::spawn(move || {
-                    if let Err(err) = run(parent, &shared, &events) {
+                    if let Err(err) = run(owner, &shared, &events) {
                         log::error!("youtube: o player não abriu ({err})");
                         let why =
                             "O player do YouTube não abriu. Confira se o WebView2 está instalado.";
@@ -111,12 +119,12 @@ impl Drop for Com {
     }
 }
 
-/// Mostra o vídeo dentro da janela `parent` até o [`super::Viewer`] ser solto. Chame de uma thread só para isto.
-fn run(parent: isize, shared: &Arc<Shared>, events: &UnboundedSender<Event>) -> Result<()> {
+/// Mostra o vídeo por cima da janela `owner` até o [`super::Viewer`] ser solto. Chame de uma thread só para isto.
+fn run(owner: isize, shared: &Arc<Shared>, events: &UnboundedSender<Event>) -> Result<()> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let _com = Com;
-    let parent = HWND(parent as *mut _);
-    let window = window(parent)?;
+    let owner = HWND(owner as *mut _);
+    let window = window(owner)?;
     let environment = environment()?;
     let controller = controller(&environment, window)?;
     let page = unsafe { controller.CoreWebView2()? };
@@ -124,16 +132,26 @@ fn run(parent: isize, shared: &Arc<Shared>, events: &UnboundedSender<Event>) -> 
     listen(&page, events)?;
     serve(&page, &environment)?;
 
-    let view = View { controller: controller.clone(), page: page.clone(), shared: shared.clone() };
-    VIEW.set(Some(view));
+    VIEW.set(Some(View {
+        window,
+        owner,
+        controller: controller.clone(),
+        page: page.clone(),
+        shared: shared.clone(),
+    }));
     unsafe {
         controller.SetIsVisible(true)?;
         page.Navigate(&HSTRING::from(PAGE))?;
         SetTimer(Some(window), 1, TICK_MS, None);
+        // Termina com esta thread. Se falhar, o tique ainda leva o vídeo atrás da janela, aos saltos.
+        let (mut process, first) = (0, EVENT_OBJECT_SHOW);
+        let thread = GetWindowThreadProcessId(owner, Some(&raw mut process));
+        let (last, how) = (EVENT_OBJECT_LOCATIONCHANGE, WINEVENT_OUTOFCONTEXT);
+        SetWinEventHook(first, last, None, Some(owner_changed), process, thread, how);
     }
     shared.window.store(window.0 as isize, Ordering::Relaxed);
     let at = shared.state().place();
-    place(window, at);
+    place(window, owner, at);
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&raw mut msg, None, 0, 0) }.0 > 0 {
@@ -148,7 +166,7 @@ fn run(parent: isize, shared: &Arc<Shared>, events: &UnboundedSender<Event>) -> 
 }
 
 /// A janela do player, ainda escondida.
-fn window(parent: HWND) -> Result<HWND> {
+fn window(owner: HWND) -> Result<HWND> {
     let instance: HINSTANCE = unsafe { GetModuleHandleW(None) }?.into();
     let class = WNDCLASSEXW {
         cbSize: u32::try_from(size_of::<WNDCLASSEXW>()).unwrap_or(0),
@@ -161,23 +179,52 @@ fn window(parent: HWND) -> Result<HWND> {
     };
     // Da segunda vez em diante a classe já existe, e o erro não importa: sem ela, a janela falha.
     unsafe { RegisterClassExW(&raw const class) };
-    let (ex, style) = (WINDOW_EX_STYLE::default(), WS_CHILD | WS_CLIPCHILDREN);
+    // Fora da barra de tarefas e do Alt+Tab, sempre logo acima do Call e abaixo do que o cobrir.
+    let (ex, style) = (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WS_POPUP | WS_CLIPCHILDREN);
     let (title, instance) = (w!("YouTube na sala"), Some(instance));
     unsafe {
-        CreateWindowExW(ex, CLASS, title, style, 0, 0, 1, 1, Some(parent), None, instance, None)
+        CreateWindowExW(ex, CLASS, title, style, 0, 0, 1, 1, Some(owner), None, instance, None)
     }
 }
 
-/// Põe o player em `at`, ou o esconde.
-fn place(window: HWND, at: Option<Rectangle>) {
-    let Some(at) = at else {
+/// Põe o player em `at` da janela do Call, ou o esconde.
+fn place(window: HWND, owner: HWND, at: Option<Rectangle>) {
+    // Com o Call ao lado do relógio, o Windows não esconde o player sozinho.
+    let there = unsafe { IsWindowVisible(owner).as_bool() && !IsIconic(owner).as_bool() };
+    let Some(at) = at.filter(|_| there) else {
         let _ = unsafe { ShowWindow(window, SW_HIDE) };
         return;
     };
-    let dpi = unsafe { GetDpiForWindow(window) };
+    let mut corner = POINT::default();
+    let _ = unsafe { ClientToScreen(owner, &raw mut corner) };
+    let dpi = unsafe { GetDpiForWindow(owner) };
     let (x, y, width, height) = pixels(at, dpi);
+    let (x, y) = (corner.x + x, corner.y + y);
     let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW;
     let _ = unsafe { SetWindowPos(window, None, x, y, width, height, flags) };
+}
+
+/// A janela do Call andou, sumiu ou voltou: o player vai junto, sem esperar o tique.
+extern "system" fn owner_changed(
+    _: HWINEVENTHOOK,
+    _: u32,
+    window: HWND,
+    object: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    if object != OBJID_WINDOW.0 {
+        return;
+    }
+    let view = VIEW.with_borrow(|view| {
+        let view = view.as_ref().filter(|view| view.owner == window)?;
+        Some((view.window, view.owner, view.shared.clone()))
+    });
+    if let Some((window, owner, shared)) = view {
+        let at = shared.state().place();
+        place(window, owner, at);
+    }
 }
 
 /// Um lugar do iced em pontos da tela, com as bordas onde o iced as desenha.
@@ -204,10 +251,10 @@ extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         WM_SIZE => fit(window),
         WM_TIMER | WM_PLACE => {
             let view = VIEW.with_borrow(|view| {
-                view.as_ref().map(|view| (view.page.clone(), view.shared.clone()))
+                view.as_ref().map(|view| (view.owner, view.page.clone(), view.shared.clone()))
             });
-            if let Some((page, shared)) = view {
-                follow(window, &page, &shared, msg == WM_TIMER);
+            if let Some((owner, page, shared)) = view {
+                follow(window, owner, &page, &shared, msg == WM_TIMER);
             }
         }
         WM_DESTROY => unsafe { PostQuitMessage(0) },
@@ -217,7 +264,7 @@ extern "system" fn window_proc(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
 }
 
 /// Leva ao player o que mudou: o lugar dele e, a cada `tick`, o ponto da sala.
-fn follow(window: HWND, page: &ICoreWebView2, shared: &Shared, tick: bool) {
+fn follow(window: HWND, owner: HWND, page: &ICoreWebView2, shared: &Shared, tick: bool) {
     let (show, at) = {
         let state = shared.state();
         (state.show.clone(), state.place())
@@ -226,11 +273,11 @@ fn follow(window: HWND, page: &ICoreWebView2, shared: &Shared, tick: bool) {
         let _ = unsafe { DestroyWindow(window) };
         return;
     };
-    place(window, at);
+    place(window, owner, at);
     if !tick {
         return;
     }
-    give_focus_back(window);
+    give_focus_back(window, owner);
     if let Some(order) = order(&show, Instant::now()) {
         let _ = unsafe { page.PostWebMessageAsString(&HSTRING::from(order)) };
     }
@@ -238,13 +285,11 @@ fn follow(window: HWND, page: &ICoreWebView2, shared: &Shared, tick: bool) {
 
 /// Um clique no vídeo vale, mas o teclado volta para o Call: o iced não o pediria de volta. O evento de foco do
 /// WebView2 chega antes de o navegador terminar de pegá-lo, então isto é conferido a cada tique.
-fn give_focus_back(window: HWND) {
+fn give_focus_back(window: HWND, owner: HWND) {
     // As duas janelas dividem a fila de entrada: aqui aparece o foco de qualquer uma, e o do navegador.
     let focused = unsafe { GetFocus() };
-    if unsafe { IsChild(window, focused) }.as_bool()
-        && let Ok(parent) = unsafe { GetParent(window) }
-    {
-        let _ = unsafe { SetFocus(Some(parent)) };
+    if focused == window || unsafe { IsChild(window, focused) }.as_bool() {
+        let _ = unsafe { SetFocus(Some(owner)) };
     }
 }
 
@@ -403,7 +448,8 @@ mod tests {
     use windows::Win32::{
         System::Threading::GetCurrentThreadId,
         UI::WindowsAndMessaging::{
-            GetWindowRect, IsWindowVisible, PostThreadMessageW, WM_QUIT, WS_POPUP, WS_VISIBLE,
+            GetWindowRect, PostThreadMessageW, SW_SHOWNOACTIVATE, SWP_ASYNCWINDOWPOS,
+            ShowWindowAsync, WINDOW_EX_STYLE, WM_QUIT, WS_VISIBLE,
         },
     };
 
@@ -458,11 +504,11 @@ mod tests {
         let show = Some(Show { now, volume: 10 });
         let state = State { show, bounds: Some(bounds), covered: false };
         let shared = Arc::new(Shared { state: Mutex::new(state), window: AtomicIsize::new(0) });
-        let (parent, parent_thread) = parent();
+        let (owner, owner_thread) = owner();
         let (events, mut receiver) = unbounded();
         let window = std::thread::spawn({
             let shared = shared.clone();
-            move || run(parent, &shared, &events)
+            move || run(owner, &shared, &events)
         });
 
         // Numa máquina de nuvem, o YouTube pede para provar que não é um robô, e o player conta o mesmo
@@ -496,16 +542,27 @@ mod tests {
         settle();
         assert!(visible());
         assert_eq!((place().0, place().2), (100, pixels(bounds, dpi).2 / 2));
+        let call = HWND(owner as *mut _);
+        let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS;
+        unsafe { SetWindowPos(call, None, 140, 160, 800, 500, flags) }.unwrap();
+        settle();
+        assert_eq!((place().0, place().1), (140, 160 + y), "anda com a janela do Call");
+        let _ = unsafe { ShowWindowAsync(call, SW_HIDE) };
+        settle();
+        assert!(!visible(), "o Call foi para o lado do relógio");
+        let _ = unsafe { ShowWindowAsync(call, SW_SHOWNOACTIVATE) };
+        settle();
+        assert!(visible(), "o Call voltou");
 
         shared.state().show = None;
         window.join().unwrap().unwrap();
-        unsafe { PostThreadMessageW(parent_thread, WM_QUIT, WPARAM(0), LPARAM(0)) }.unwrap();
+        unsafe { PostThreadMessageW(owner_thread, WM_QUIT, WPARAM(0), LPARAM(0)) }.unwrap();
         let played = matches!(heard, Some(Event::Length { item: 7, duration_ms: 60_000.. }));
         assert!(played || robot(), "{heard:?}; {:#?}", LOG.0.lock().unwrap());
     }
 
     /// Uma janela em (100, 100), no lugar da do Call, e a thread dela.
-    fn parent() -> (isize, u32) {
+    fn owner() -> (isize, u32) {
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             let (class, style) = (w!("STATIC"), WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN);

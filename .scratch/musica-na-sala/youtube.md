@@ -38,6 +38,7 @@ link ─ app pede o título ao YouTube (oEmbed) ─ AddVideo ─▶ servidor (fi
   também ficam escondidos, até a fila acabar.
 - **Um menu ou diálogo aberto** esconde o vídeo por um instante, sem parar o som: a janela do player fica sempre
   por cima do que o iced desenha. Vale também para a transmissão em tela cheia.
+- **Mover, minimizar ou fechar o Call no X** leva o vídeo junto: a janela do player é à parte, mas segue a do Call.
 - **O volume** é o da música, só seu. Sem som na chamada, o vídeo fica mudo.
 - O app 0.33.0, que não conhece vídeos, continua lendo a fila: `video` é um campo a mais no item.
 

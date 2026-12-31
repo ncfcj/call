@@ -1,7 +1,7 @@
 //! O vídeo do YouTube da fila da sala, no player oficial, dentro da janela do Call. O YouTube exige o player
 //! à vista, sem nada por cima e com pelo menos 200 x 200: por isso não dá para tocar só o som.
 //!
-//! O player é uma janela filha, presa no lugar que a interface reserva ([`Viewer::slot`]). O Windows a desenha
+//! O player é uma janela à parte, presa no lugar que a interface reserva ([`Viewer::slot`]). Ela fica
 //! por cima de tudo que o iced desenha: com um menu ou diálogo aberto, ela precisa sair da frente
 //! ([`Viewer::cover`]). Ela segue o ponto que o servidor conta, como o [`crate::music`] faz com as faixas: o que
 //! muda aqui vai para ela em até [`TICK_MS`]; o que a pessoa faz nela volta como [`Event`].
