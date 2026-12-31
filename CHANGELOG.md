@@ -8,6 +8,7 @@ existir.
 ## 0.35.0
 
 - Transmitindo a tela ou uma janela, uma barra no alto dela troca a qualidade e o que você transmite, ou para a transmissão, sem abrir o Call. Ela some sozinha: para ver de novo, pare o mouse no alto da tela.
+- Na sala, o botão direito numa pessoa agora mostra, além dos volumes, as mesmas opções da lista de membros: ligar, enviar mensagem, adicionar amigo e o que o seu cargo permite moderar.
 
 ## 0.34.0
 
