@@ -267,9 +267,10 @@ impl State {
             ServerEvent::CallEnded { channel_id, reason } => {
                 return self.on_ended(channel_id, reason);
             }
-            // O quadro de áudios e a música ainda não têm tela no Android. O servidor recusar um evento
+            // A foto de perfil, o quadro de áudios e a música ainda não têm tela no Android. O servidor recusar um evento
             // não muda a tela.
             ServerEvent::Flashbang { .. }
+            | ServerEvent::UserUpdate(_)
             | ServerEvent::SoundPlay { .. }
             | ServerEvent::GuildSoundsUpdate { .. }
             | ServerEvent::MusicUpdate { .. }

@@ -74,8 +74,8 @@ mod tests {
         let max = "é".repeat(ABOUT_MAX);
         assert_eq!(clean_about(&format!(" {max} ")).unwrap(), max, "as pontas não contam");
         assert!(clean_about(&format!("{max}é")).is_err());
-        assert!(clean_about(&vec!["a"; ABOUT_MAX_LINES].join("\n")).is_ok());
-        assert!(clean_about(&vec!["a"; ABOUT_MAX_LINES + 1].join("\n")).is_err());
+        assert!(clean_about(&["a"; ABOUT_MAX_LINES].join("\n")).is_ok());
+        assert!(clean_about(&["a"; ABOUT_MAX_LINES + 1].join("\n")).is_err());
     }
 
     #[test]

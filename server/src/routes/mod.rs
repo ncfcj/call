@@ -67,12 +67,8 @@ pub fn router(state: AppState) -> Router {
                 .delete(sounds::reset),
         )
         .route("/user-sounds/{id}", get(sounds::get))
-        .route(
-            "/users/@me/avatar",
-            put(profile::set_avatar)
-                .layer(DefaultBodyLimit::max(proto::profile::AVATAR_BYTES))
-                .delete(profile::remove_avatar),
-        )
+        // Como a da música, esta rota lê o corpo ela mesma.
+        .route("/users/@me/avatar", put(profile::set_avatar).delete(profile::remove_avatar))
         .route("/users/@me/profile", patch(profile::update))
         .route("/users/{id}/profile", get(profile::get))
         .route("/avatars/{id}", get(profile::avatar))

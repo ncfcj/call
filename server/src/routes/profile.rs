@@ -1,8 +1,10 @@
 //! O perfil de cada pessoa (`proto::profile`): a foto e o "sobre", de quem é dono e de quem o vê.
 
+use std::time::Duration;
+
 use axum::{
     Json,
-    body::Bytes,
+    body::{Body, to_bytes},
     extract::{Path, State},
     response::Response,
 };
@@ -27,18 +29,28 @@ use crate::{
 /// Acima disto o arquivo cresce e ninguém vê a diferença em 256 px.
 const JPEG_QUALITY: u8 = 88;
 
+/// Quem envia mais devagar que isto (192 KB) solta a vaga.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// `PUT /users/@me/avatar`: o corpo são os pixels (ver `proto::profile`). Troca a foto anterior,
 /// com um id novo.
 pub async fn set_avatar(
     State(state): State<AppState>,
     AuthUser(me): AuthUser,
-    body: Bytes,
+    body: Body,
 ) -> AppResult<Json<User>> {
+    const WRONG_SIZE: AppError = AppError::Validation("a foto precisa ter 256 por 256 pixels");
     state.limits.avatar.check(me)?;
-    if body.len() != AVATAR_BYTES {
-        return Err(AppError::Validation("a foto precisa ter 256 por 256 pixels"));
+    // A vaga vem antes de ler o corpo: a memória dos envios juntos tem um teto.
+    let _slot = state.avatar_uploads.acquire().await.map_err(anyhow::Error::from)?;
+    let pixels = tokio::time::timeout(UPLOAD_TIMEOUT, to_bytes(body, AVATAR_BYTES))
+        .await
+        .map_err(|_| AppError::Validation("o envio demorou demais; tente de novo"))?
+        .map_err(|_| WRONG_SIZE)?;
+    if pixels.len() != AVATAR_BYTES {
+        return Err(WRONG_SIZE);
     }
-    let jpeg = tokio::task::spawn_blocking(move || encode(&body))
+    let jpeg = tokio::task::spawn_blocking(move || encode(&pixels))
         .await
         .map_err(|err| AppError::Internal(err.into()))?
         .map_err(|err| AppError::Internal(err.into()))?;

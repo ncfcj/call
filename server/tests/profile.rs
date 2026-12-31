@@ -124,11 +124,11 @@ async fn only_the_exact_pixels_are_accepted(db: PgPool) {
     let ana = s.user("ana").await;
     let put = |body: Vec<u8>| s.raw(Some(&ana), "PUT", "/users/@me/avatar", body);
 
-    for body in [vec![], b"<svg onload=alert(1)>".to_vec(), vec![0; AVATAR_BYTES - 1]] {
+    let (short, long) = (vec![0; AVATAR_BYTES - 1], vec![0; AVATAR_BYTES + 1]);
+    for body in [vec![], b"<svg onload=alert(1)>".to_vec(), short, long] {
         let size = body.len();
         assert_eq!(put(body).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{size} bytes");
     }
-    assert_eq!(put(vec![0; AVATAR_BYTES + 1]).await.0, StatusCode::PAYLOAD_TOO_LARGE);
 
     // Um arquivo hostil do tamanho certo vira só uma foto feia: nada dele chega aos outros.
     let mut hostile = b"MZ<script>alert(1)</script>".to_vec();
@@ -167,6 +167,21 @@ async fn too_many_changes_have_to_wait(db: PgPool) {
     let pixels = color([9, 9, 9]);
     let (status, ..) = s.raw(Some(&ana), "PUT", "/users/@me/avatar", pixels).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn an_upload_waits_for_a_free_slot(db: PgPool) {
+    let s = Server::new(db);
+    let ana = s.user("ana").await;
+    let slots = s.state.avatar_uploads.clone();
+    let all = u32::try_from(slots.available_permits()).unwrap();
+    let busy = slots.acquire_many(all).await.unwrap();
+    let mut upload = std::pin::pin!(s.set_avatar(&ana, color([1, 2, 3])));
+    let soon = std::time::Duration::from_millis(200);
+    assert!(tokio::time::timeout(soon, &mut upload).await.is_err(), "sem vaga, espera");
+    drop(busy);
+    upload.await;
+    assert_eq!(slots.available_permits(), all as usize, "a vaga volta");
 }
 
 #[sqlx::test(migrations = "../migrations")]

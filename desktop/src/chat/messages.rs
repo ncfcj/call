@@ -163,12 +163,17 @@ impl Chat {
                 .author
                 .as_ref()
                 .map_or((UserId(Default::default()), "conta apagada"), |a| (a.id, &a.display_name));
-            let head =
-                row![text(author).font(bold()), text(time.to_string()).size(12).color(muted),]
-                    .spacing(8)
-                    .align_y(iced::Alignment::Center);
+            let face = avatar(user, author, face, false);
+            let name = text(author).font(bold());
+            let (face, name): (Element<'a, Msg>, Element<'a, Msg>) = match &message.author {
+                Some(_) => (opens_card(user, face).into(), opens_card(user, name).into()),
+                None => (face, name.into()),
+            };
+            let head = row![name, text(time.to_string()).size(12).color(muted),]
+                .spacing(8)
+                .align_y(iced::Alignment::Center);
             list = list.push(
-                row![avatar(user, author, face, false), column![head, body].width(Length::Fill)]
+                row![face, column![head, body].width(Length::Fill)]
                     .spacing(10)
                     .padding(iced::Padding::ZERO.top(12)),
             );
@@ -247,11 +252,7 @@ impl Chat {
         let timeout = moderation::timed_out(member, chrono::Utc::now());
         let color = if timeout.is_some() || !online { muted } else { theme::c().text };
         let name = user.display_name.as_str();
-        let role = match (member.is_owner, member.role) {
-            (true, _) => Some("dono"),
-            (false, Role::Moderator) => Some("moderador"),
-            (false, Role::Member) => None,
-        };
+        let role = role_name(member);
         let name = one_line(name.to_owned(), name, theme::TEXT_SIZE, theme::BODY, Some(color));
         // Embaixo do nome, o cargo e o timeout não roubam o espaço dele.
         let under = match (role, timeout) {
@@ -271,9 +272,9 @@ impl Chat {
             && !friends::can_add(&self.friends, self.me.id, user.id)
             && !matches!(relation, Relation::Outgoing | Relation::Friend)
         {
-            line.into()
+            opens_card(user.id, line).into()
         } else {
-            mouse_area(line).on_right_press(Msg::MemberMenu(guild, user.id)).into()
+            opens_card(user.id, line).on_right_press(Msg::MemberMenu(guild, user.id)).into()
         }
     }
 }
