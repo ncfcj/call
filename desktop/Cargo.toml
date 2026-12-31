@@ -49,6 +49,8 @@ nexus-video = { git = "https://github.com/ncfcj/nexus", rev = "15428df1767be6030
 # A sessão fica no Cofre de Credenciais do Windows.
 [target.'cfg(windows)'.dependencies]
 keyring = "4"
+# O ícone ao lado do relógio e o menu dele. Da 0.25 em diante pede Rust 1.90, acima do mínimo do Call.
+tray-icon = { version = "0.24.2", default-features = false }
 # O ponto de mensagem não lida no ícone da barra de tarefas (ITaskbarList3).
 # O som da janela compartilhada (loopback de processo do WASAPI).
 # A captura da tela (Windows Graphics Capture, convertida e reduzida na GPU pelo Direct3D 11).

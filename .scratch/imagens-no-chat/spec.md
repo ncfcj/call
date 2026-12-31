@@ -1,6 +1,6 @@
 # Envio de imagens nos canais de texto
 
-Status: feito no servidor e no app do Windows (0.36.0); falta o Android
+Status: feito no servidor e no app do Windows (0.35.0); falta o Android
 
 > **Como ficou (31/12/2026).** Esta seção vale mais que o resto do texto, que é a proposta de 09/12/2026.
 >

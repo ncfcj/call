@@ -61,6 +61,19 @@ O heartbeat sai a cada `heartbeat_interval_ms` do `HELLO`.
 Cada login tem um `epoch` novo. O loop do WebSocket é uma `Subscription` do iced: no logout, o iced a
 derruba, e o socket fecha junto.
 
+## A janela, o ícone e a instância única
+
+- **Ícone ao lado do relógio** (`desktop/src/tray.rs`): criado na abertura, na thread da janela. Os
+  cliques e quem abre o Call de novo chegam pela mesma `Subscription`, como `tray::Action`.
+- **O X esconde a janela.** Ele fecha o app só com o ajuste desligado (`stay_open`), na tela de
+  entrada ou se o ícone não apareceu. "Fechar o Call", no menu, sempre fecha, e é aí que a versão
+  nova já baixada se instala.
+- **Instância única** (`desktop/src/single.rs`): um evento nomeado do Windows. O segundo processo o
+  encontra, o sinaliza e termina; o primeiro mostra a janela. Com o `CALL_API_URL` não há trava, para
+  os testes abrirem dois Calls no mesmo computador.
+- **O atualizador** não esbarra na trava: o processo antigo termina antes de o instalador abrir o novo,
+  e o Windows apaga o evento junto com ele.
+
 ## Fotos de perfil
 
 O `desktop/src/photos.rs` guarda as fotos de todas as telas. Todo `User` que chega ensina qual é a foto

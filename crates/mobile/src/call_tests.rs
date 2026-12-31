@@ -552,3 +552,18 @@ fn the_time_of_a_call_you_are_not_in_is_kept() {
     s.on_room(1, RoomEvent::Joined, at(2));
     assert_eq!(call(&s).since_ms, Some(at(-60).timestamp_millis()));
 }
+
+#[test]
+fn a_new_photo_reaches_the_call_and_who_is_ringing() {
+    let photo = |n| proto::AvatarId(uuid::Uuid::from_u128(n));
+    let mut s = live();
+    ring(&mut s);
+    s.on_room(1, RoomEvent::People(vec![in_room(1, ANA), in_room(2, 77)]), at(0));
+    for (who, n) in [(ANA, 90), (ME, 91)] {
+        s.update_user(&User { avatar: Some(photo(n)), ..user(who) });
+    }
+    let shown: Vec<_> = call(&s).people.into_iter().map(|p| p.photo).collect();
+    let of = |n| Some(photo(n).to_string());
+    assert_eq!(shown, [of(91), of(90), None]);
+    assert_eq!(s.ringing_view().unwrap().photo, of(90));
+}

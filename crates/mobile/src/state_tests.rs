@@ -1,6 +1,7 @@
 use proto::{CallEndReason, ErrorCode};
 
 use super::{fixtures::*, *};
+use crate::view::Status;
 
 /// Eu e a Ana, amigos, com a conversa 20 já carregada até a mensagem 5.
 fn talking() -> State {
@@ -720,4 +721,110 @@ fn a_message_from_a_chat_never_seen_reloads_the_chats_and_marks_no_channel() {
         "é uma conversa nova, e não um canal"
     );
     assert!(!state.home().unwrap().guilds[0].unread);
+}
+
+// --- Perfil ---------------------------------------------------------------------------------
+
+fn with_photo(n: u128, photo: u128) -> User {
+    User { avatar: Some(AvatarId(uuid::Uuid::from_u128(photo))), ..user(n) }
+}
+
+fn photo(n: u128) -> Option<String> {
+    Some(uuid::Uuid::from_u128(n).to_string())
+}
+
+#[test]
+fn a_new_photo_and_status_reach_every_list() {
+    let mut state = talking();
+    state.connection = Some(Connection::Online);
+    state.set_guilds(vec![guild(1, BIA)]);
+    state.members.insert(gid(1), vec![member(ME), member(ANA), member(BIA)]);
+    let ana = User { status: proto::profile::Status::Busy, ..with_photo(ANA, 90) };
+    assert_eq!(state.apply(ServerEvent::UserUpdate(ana), at(0)), []);
+    let me = User { status: proto::profile::Status::Away, ..with_photo(ME, 91) };
+    state.apply(ServerEvent::UserUpdate(me), at(0));
+
+    let home = state.home().unwrap();
+    assert_eq!((home.me.photo, home.me.status), (photo(91), Status::Away));
+    for ana in [&home.friends[0], &home.conversations[0].person] {
+        assert_eq!((&ana.photo, ana.status), (&photo(90), Status::Busy));
+    }
+    let chat = state.chat(cid(20), at(0)).unwrap();
+    assert_eq!(chat.person.unwrap().photo, photo(90));
+    let shown: Vec<_> = chat.messages.into_iter().map(|m| m.photo).collect();
+    assert_eq!(shown, [photo(91), photo(90)], "também nas mensagens antigas");
+    state.enqueue(cid(20), "indo".into(), at(9));
+    let sending = state.chat(cid(20), at(0)).unwrap().messages.pop().unwrap();
+    assert_eq!(sending.photo, photo(91));
+
+    let members = state.guild_page(gid(1)).unwrap().members;
+    let photos: Vec<_> =
+        members.iter().map(|m| (m.person.name.as_str(), &m.person.photo)).collect();
+    assert_eq!(photos, [("Eu Mesmo", &photo(91)), ("Ana", &photo(90)), ("bia", &None)]);
+}
+
+#[test]
+fn who_left_the_guild_keeps_the_photo_of_the_last_message() {
+    let mut state = in_guild();
+    let from = |n, author| Message { author: Some(author), ..msg(n, 10, 7) };
+    let page = vec![from(1, with_photo(7, 70)), from(2, with_photo(7, 71)), from(3, user(ANA))];
+    state.page(cid(10), Page::Latest, page);
+    state.apply(ServerEvent::UserUpdate(with_photo(ANA, 90)), at(0));
+    let messages = state.chat(cid(10), at(0)).unwrap().messages;
+    let shown: Vec<_> = messages.into_iter().map(|m| m.photo).collect();
+    assert_eq!(shown, [photo(71), photo(71), photo(90)]);
+}
+
+/// O servidor manda a todos, até a você, que quem está invisível está offline.
+#[test]
+fn only_you_see_that_you_are_invisible() {
+    let mut state = in_guild();
+    state.connection = Some(Connection::Online);
+    state.update_user(&User { status: proto::profile::Status::Invisible, ..user(ME) });
+    // A lista chega de novo, com o que os outros veem.
+    state.members.insert(gid(1), vec![member(ME), member(ANA)]);
+    let page = state.guild_page(gid(1)).unwrap();
+    let people: Vec<_> = page.members.iter().map(|m| (m.person.online, m.person.status)).collect();
+    assert_eq!(people, [(true, Status::Invisible), (false, Status::Available)]);
+    let card = state.card(uid(ME), None).unwrap();
+    assert_eq!((card.person.online, card.person.status), (true, Status::Invisible));
+    state.disconnected(Connection::Connecting);
+    assert!(!state.card(uid(ME), None).unwrap().person.online);
+    assert!(state.guild_page(gid(1)).unwrap().members.iter().all(|m| !m.person.online));
+}
+
+#[test]
+fn the_card_knows_as_much_as_the_lists() {
+    let mut state = in_guild();
+    state.relate(friend(ANA, true));
+    let card = |state: &State, n, guild| state.card(uid(n), guild).unwrap();
+    let ana = card(&state, ANA, Some(gid(1)));
+    assert!(ana.person.online && ana.seen);
+    assert_eq!((ana.role, ana.friendship), (None, Friendship::Friend));
+
+    let bia = card(&state, BIA, Some(gid(1)));
+    assert!(!bia.person.online && bia.seen, "está num grupo com você, e offline");
+    assert_eq!((bia.role.as_deref(), bia.friendship), (Some("Dono"), Friendship::Stranger));
+    assert_eq!(card(&state, BIA, None).role, None, "aberto fora do grupo");
+    state.online.insert(gid(1), [uid(BIA)].into());
+    assert!(card(&state, BIA, None).person.online);
+
+    let me = card(&state, ME, None);
+    assert!(me.seen && me.friendship == Friendship::Myself);
+    // De um desconhecido, só se sabe o que veio na mensagem.
+    assert_eq!(state.card(uid(7), None), None);
+    state.page(cid(10), Page::Latest, vec![msg(1, 10, 7)]);
+    let other = card(&state, 7, Some(gid(1)));
+    assert!(!other.seen && !other.person.online);
+    state.relate(Relationship { relation: Relation::Incoming, ..friend(7, false) });
+    let asking = card(&state, 7, None);
+    assert_eq!((asking.seen, asking.friendship), (false, Friendship::Incoming));
+}
+
+#[test]
+fn a_status_survives_the_trip_to_the_server_and_back() {
+    for status in proto::profile::Status::ALL {
+        assert_eq!(proto::profile::Status::from(Status::from(status)), status);
+    }
+    assert_eq!(Status::from(proto::profile::Status::Busy), Status::Busy);
 }

@@ -5,6 +5,11 @@ fica em `gradle.properties` (`callVersao`) e não segue a do Windows. A release
 (`.github/workflows/release-android.yml`) publica a seção da versão, e o app a mostra antes de
 atualizar.
 
+## 0.5.0
+
+- Perfil: em Você > Perfil, escolha a sua foto e um banner, escreva sobre você e conte os seus jogos favoritos e o seu nome na Steam. As fotos aparecem no app inteiro.
+- Toque na foto de alguém para ver o perfil dela. Em Você > Status, diga se está disponível, ausente ou ocupado, ou fique invisível.
+
 ## 0.4.1
 
 - Assistindo a uma transmissão, o botão Parar fica sempre à vista, também na tela cheia, e você continua na chamada.

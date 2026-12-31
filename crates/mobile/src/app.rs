@@ -12,7 +12,7 @@ use std::{
 use api_client::{ApiClient, ApiError, Entry};
 use chrono::Utc;
 use proto::{
-    ChannelId, ClientEvent, CodeSent, GuildId, MessagesQuery, UserId,
+    AvatarId, ChannelId, ClientEvent, CodeSent, GuildId, MessagesQuery, User, UserId,
     message::{MESSAGES_PAGE_MAX, validate_message_content},
 };
 use tokio::{
@@ -24,7 +24,7 @@ use crate::{
     call::{GIVE_UP, RING_OUT, RoomEvent},
     film::Film,
     gateway::{self, Command, Event, Timing},
-    lock,
+    lock, pictures,
     room::{self, Phone},
     saved,
     state::{Effect, Outgoing, Page, State},
@@ -102,7 +102,7 @@ pub(crate) struct Core {
     url: String,
     /// O nome deste celular na lista de aparelhos da conta.
     device: String,
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     watcher: Arc<dyn Watcher>,
     session: Mutex<Option<Arc<Session>>>,
     /// Um de cada vez no arquivo: gravar depois de sair deixaria a conta no celular.
@@ -482,7 +482,7 @@ impl Core {
 /// O app inteiro, visto do Kotlin. Um por processo.
 #[derive(uniffi::Object)]
 pub struct CallApp {
-    core: Arc<Core>,
+    pub(crate) core: Arc<Core>,
 }
 
 impl CallApp {
@@ -512,7 +512,7 @@ impl CallApp {
         .await
     }
 
-    fn with_state<T>(&self, f: impl FnOnce(&State) -> Option<T>) -> Option<T> {
+    pub(crate) fn with_state<T>(&self, f: impl FnOnce(&State) -> Option<T>) -> Option<T> {
         let session = self.core.session()?;
         let state = lock(&session.state);
         f(&state)
@@ -580,14 +580,14 @@ impl CallApp {
 }
 
 /// Roda no runtime do Rust, mesmo que quem espera desista (a tela fechou no meio).
-async fn on_runtime<T: Send + 'static>(
+pub(crate) async fn on_runtime<T: Send + 'static>(
     f: impl Future<Output = AppResult<T>> + Send + 'static,
 ) -> AppResult<T> {
     RUNTIME.spawn(f).await.unwrap_or_else(|_| Err(refused("O Call tropeçou. Tente de novo.")))
 }
 
 /// Os ids voltam do Kotlin como saíram; um estranho é erro de programação e não faz nada.
-fn id<T: From<uuid::Uuid>>(text: &str) -> Option<T> {
+pub(crate) fn id<T: From<uuid::Uuid>>(text: &str) -> Option<T> {
     uuid::Uuid::parse_str(text).ok().map(T::from)
 }
 
@@ -999,6 +999,22 @@ impl CallApp {
 }
 
 impl Core {
+    /// Alguém, talvez você, como está agora no servidor.
+    pub(crate) fn know(self: &Arc<Self>, session: &Arc<Session>, user: &User) {
+        self.update(session, |s| {
+            s.update_user(user);
+            Vec::new()
+        });
+    }
+
+    pub(crate) fn keep_picture(&self, session: &Session, id: AvatarId, jpeg: &[u8]) {
+        let _disk = lock(&self.disk);
+        if !session.ended.load(SeqCst) {
+            // Sem espaço no celular, ela desce de novo da próxima vez.
+            let _ = pictures::write(&self.dir, id, jpeg);
+        }
+    }
+
     fn relate(self: &Arc<Self>, session: &Arc<Session>, relationship: proto::Relationship) {
         self.update(session, |s| {
             s.relate(relationship);

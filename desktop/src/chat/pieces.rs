@@ -572,12 +572,20 @@ pub(super) fn dialog_card<'a>(
 
 /// Um diálogo no meio da tela, sobre uma sombra que deixa ver o app e bloqueia os cliques nele.
 pub(super) fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
-    opaque(
-        container(center(card))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK })),
-    )
+    opaque(shaded(card))
+}
+
+/// Um [`modal`] que o clique na sombra fecha, com `close`. O clique no cartão é só dele.
+pub(super) fn dismissible_modal(card: Element<'_, Msg>, close: Msg) -> Element<'_, Msg> {
+    opaque(mouse_area(shaded(opaque(card))).on_press(close))
+}
+
+fn shaded(card: Element<'_, Msg>) -> Element<'_, Msg> {
+    container(center(card))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|_| panel(iced::Color { a: 0.6, ..iced::Color::BLACK }))
+        .into()
 }
 
 const MENU_WIDTH: f32 = 232.0;

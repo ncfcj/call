@@ -29,7 +29,7 @@ const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 /// Cada pessoa ocupa no máximo esta parte do espaço de todos.
 const PERSON_SHARE: u64 = 5;
 /// O pedaço da imagem inteira que fica na memória enquanto ela desce.
-const CHUNK: i32 = 256 * 1024;
+const CHUNK: i32 = 262_144;
 
 /// `POST /channels/{id}/images`: o corpo é um JPEG (ver `proto::image`). A imagem fica à espera da
 /// mensagem que a leva; até lá, só quem a enviou a vê.

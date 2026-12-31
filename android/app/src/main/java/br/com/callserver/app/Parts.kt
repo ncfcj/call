@@ -6,8 +6,8 @@ import android.content.Context
 import android.os.Build
 import android.widget.Toast
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -67,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.call_mobile.Connection
 import uniffi.call_mobile.Person
+import uniffi.call_mobile.PictureKind
+import uniffi.call_mobile.Status
 
 @Composable
 fun Glyph(@DrawableRes icon: Int, label: String?, tint: Color = Colors.text) =
@@ -140,19 +144,34 @@ fun Title(text: String) = Text(
     overflow = TextOverflow.Ellipsis,
 )
 
+@Composable
+fun Avatar(person: Person, size: Dp = 40.dp, marked: Boolean = true) = Avatar(
+    person.id, person.initials, person.photo, size, person.status.takeIf { marked && person.online },
+)
+
 /**
- * As iniciais num quadrado arredondado, com o ponto de quem está online. `id` dá a cor da pessoa;
- * sem ele (um grupo, uma conta apagada), a cor é neutra. Quem lê a tela ouve o nome ao lado.
+ * A foto num quadrado arredondado, com o status no canto. Sem foto, ou enquanto ela não chega, as
+ * iniciais: `id` dá a cor da pessoa; sem ele (um grupo, uma conta apagada), a cor é neutra. Quem lê
+ * a tela ouve o nome ao lado.
  */
 @Composable
-fun Avatar(id: String?, initials: String, online: Boolean = false, size: Dp = 40.dp) =
-    Box(Modifier.clearAndSetSemantics {}) {
+fun Avatar(
+    id: String?,
+    initials: String,
+    photo: String? = null,
+    size: Dp = 40.dp,
+    status: Status? = null,
+) = Box(Modifier.clearAndSetSemantics {}) {
+    val shape = if (size > 50.dp) BIG_CORNER else CORNER
+    val picture = rememberPicture(PictureKind.PHOTO, photo)
+    if (picture != null) {
+        Image(
+            picture, null, Modifier.size(size).clip(shape),
+            contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium,
+        )
+    } else {
         val fill = if (id == null) Colors.raised else Colors.person(id)
-        Box(
-            Modifier.size(size)
-                .background(fill, if (size > 50.dp) BIG_CORNER else CORNER),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(Modifier.size(size).background(fill, shape), Alignment.Center) {
             // Do tamanho do quadrado: com a letra grande do sistema, elas não cabem.
             val letter = with(LocalDensity.current) { (size * 0.38f).toSp() }
             Text(
@@ -164,14 +183,15 @@ fun Avatar(id: String?, initials: String, online: Boolean = false, size: Dp = 40
                 maxLines = 1,
             )
         }
-        if (online) {
-            Box(
-                Modifier.align(Alignment.BottomEnd).offset(2.dp, 2.dp).size(14.dp)
-                    .clip(CircleShape).background(Colors.speaking)
-                    .border(2.dp, Colors.background, CircleShape),
-            )
-        }
     }
+    if (status != null) {
+        // O contorno da cor do fundo separa o desenho da foto.
+        Box(
+            Modifier.align(Alignment.BottomEnd).offset(3.dp, 3.dp)
+                .background(Colors.background, CircleShape).padding(2.dp),
+        ) { StatusMark(status) }
+    }
+}
 
 /** Uma linha de lista: tocável, com pelo menos 56 dp de altura. */
 @Composable
@@ -231,9 +251,9 @@ fun PersonLine(
 ) = Line(
     person.name,
     subtitle = listOfNotNull("@${person.username}", detail).joinToString(" · "),
-    leading = { Avatar(person.id, person.initials, person.online) },
+    leading = { Avatar(person) },
     modifier = Modifier.semantics {
-        contentDescription = person.name + if (person.online) ", online" else ""
+        contentDescription = listOfNotNull(person.name, person.presence).joinToString()
     },
     onClickLabel = onClickLabel,
     onClick = onClick,

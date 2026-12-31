@@ -14,7 +14,10 @@ use proto::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::state::{Outgoing, State};
+use crate::{
+    pictures,
+    state::{Outgoing, State},
+};
 
 /// Quantas mensagens de cada conversa ficam guardadas.
 pub const KEPT: usize = 50;
@@ -91,6 +94,7 @@ pub fn write(dir: &Path, text: &str) -> io::Result<()> {
 }
 
 pub fn erase(dir: &Path) {
+    pictures::erase(dir);
     let _ = fs::remove_file(dir.join(FILE));
 }
 

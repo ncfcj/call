@@ -38,9 +38,13 @@ fi
 gh release upload android dist/call-android.apk --clobber
 gh release upload android dist/android.json --clobber
 
-# Se a do Android virasse a "latest", o app do Windows pararia de achar as atualizações.
+# O app do Windows só acha as atualizações pela "latest". O --latest=false não basta: em 31/12/2026
+# a android-v0.4.1 virou a "latest" mesmo com ele. Por isso a do Windows é marcada de novo aqui.
+windows=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName \
+    --jq '[.[].tagName | select(startswith("v"))][0]')
+gh release edit "$windows" --latest
 ultima=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
-if [[ $ultima != v* ]]; then
-    echo "::error::A release latest é $ultima, e o app do Windows não se atualiza por ela."
+if [[ $ultima != "$windows" ]]; then
+    echo "::error::A release latest é $ultima, e não a $windows: o app do Windows não se atualiza por ela."
     exit 1
 fi

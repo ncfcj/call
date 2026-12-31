@@ -139,9 +139,9 @@ fun CallScreen(store: Store, line: PhoneLine, nav: Nav) {
                     Modifier.weight(1f).fillMaxWidth(),
                     Arrangement.Center,
                     Alignment.CenterHorizontally,
-                ) { call.person?.let { Avatar(it.id, it.initials, size = 112.dp) } }
+                ) { call.person?.let { Avatar(it, 112.dp, marked = false) } }
             } else {
-                CallPeople(store, call, stage?.shown, videos, Modifier.weight(1f))
+                CallPeople(store, nav, call, stage?.shown, videos, Modifier.weight(1f))
             }
             CallControls(store, line, call)
         }
@@ -247,6 +247,7 @@ private fun StageButtons(
 @Composable
 private fun CallPeople(
     store: Store,
+    nav: Nav,
     call: Call,
     stage: Shown?,
     videos: Videos,
@@ -275,7 +276,7 @@ private fun CallPeople(
             }
         }
         items(others, { it.id }, { GridItemSpan(maxLineSpan) }) { person ->
-            CallPersonLine(store.app, person)
+            CallPersonLine(store.app, person) { nav.card(person.id) }
         }
     }
 }
@@ -311,7 +312,7 @@ private fun CameraTile(store: Store, person: CallPerson, videos: Videos) = Box {
         if (videos.allowed) {
             VideoBox(store, shown, Modifier.fillMaxSize())
         } else {
-            Avatar(person.id, person.initials)
+            Avatar(person.id, person.initials, person.photo)
         }
     }
     VolumeMenu(store.app, person, adjusting) { adjusting = false }
@@ -387,7 +388,7 @@ fun callTime(ms: Long): String {
 }
 
 @Composable
-private fun CallPersonLine(app: CallAppInterface, person: CallPerson) {
+private fun CallPersonLine(app: CallAppInterface, person: CallPerson, onCard: () -> Unit) {
     var adjusting by remember { mutableStateOf(false) }
     Line(
         if (person.me) "${person.name} (você)" else person.name,
@@ -400,7 +401,9 @@ private fun CallPersonLine(app: CallAppInterface, person: CallPerson) {
             // O anel verde de quem fala é o sinal mais importante daqui.
             val ring = if (person.speaking) Colors.speaking else Color.Transparent
             Box(Modifier.border(3.dp, ring, RoundedCornerShape(13.dp)).padding(5.dp)) {
-                Avatar(person.id, person.initials)
+                CardAvatar(person.name, onCard) {
+                    Avatar(person.id, person.initials, person.photo)
+                }
             }
         },
         onClickLabel = "ajustar o volume",
@@ -668,7 +671,7 @@ fun RingingScreen(caller: Person, leaves: Call?, onDecline: () -> Unit, onAnswer
                 Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 Alignment.CenterHorizontally,
             ) {
-                Avatar(caller.id, caller.initials, size = 112.dp)
+                Avatar(caller, 112.dp, marked = false)
                 Text(
                     caller.name,
                     style = MaterialTheme.typography.headlineMedium,
