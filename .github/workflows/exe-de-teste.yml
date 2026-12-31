@@ -1,12 +1,10 @@
 # Exe portátil de teste do app desktop, para quem reportou um bug conferir a correção antes da
-# release. Roda em todo PR, num push com "[exe-de-teste]" na mensagem do último commit (em
-# qualquer branch) ou à mão (workflow_dispatch). Não bloqueia o PR: o ci-ok não depende dele. O call-desktop.exe sai como artefato do run, por 7 dias: não é
-# assinado nem passa pelo atualizador.
+# release. Roda em todo PR ou à mão (Run workflow, em qualquer branch). Não bloqueia o PR: o ci-ok
+# não depende dele. O call-desktop.exe sai como artefato do run, por 7 dias: não é assinado nem
+# passa pelo atualizador.
 name: Exe de teste
 
 on:
-  push:
-    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
@@ -20,9 +18,6 @@ permissions:
 
 jobs:
   windows:
-    if: >-
-      github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' ||
-      contains(github.event.head_commit.message, '[exe-de-teste]')
     # Na main, o runner Windows de casa quando RUNNER_CASA = "sim" (deploy/runner/LEIA.md).
     runs-on: ${{ vars.RUNNER_CASA == 'sim' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Windows","casa"]') || 'windows-latest' }}
     steps:

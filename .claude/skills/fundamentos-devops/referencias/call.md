@@ -50,7 +50,7 @@ Separar "construir" de "assinar e publicar" reduz o alcance de uma dependência 
 **Corrigidos em 23/12/2026**, e o que ensinam:
 - **A mutação completa da semana não terminava.** Passou pela última vez em 23/11, com 725 mutantes. Em 07/12 e 15/12, com mais de 1.700,
   bateu nos 90 minutos do job; em 21/12, um push na `main` a cancelou, porque os dois usavam o mesmo grupo de `concurrency`. [medido] Agora
-  tem workflow próprio (`mutacao-completa.yml`), em quatro fatias. Trabalho agendado que cresce com o código precisa de folga e de dono.
+  tem workflow próprio (`mutacao-completa.yml`), em fatias. Em 28/12, com 3.843 mutantes, as quatro bateram de novo nos 90 minutos, e viraram oito. Trabalho agendado que cresce com o código precisa de folga e de dono.
 - **A release não conferia o commit.** Agora o `release.yml` exige que ele esteja na `main` e com o `ci-ok` verde
   (`scripts/confere-commit.sh`), e espera a CI se ela ainda estiver rodando.
 - **Push seguido na `main` cancelava a CI do anterior**, e o commit do meio ficava sem `ci-ok`. Agora só PR cancela.

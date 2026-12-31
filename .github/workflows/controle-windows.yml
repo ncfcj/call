@@ -1,6 +1,12 @@
-# Os testes que só existem no Windows: o controle remoto (o ajudante de administrador, a faixa) e a
-# instância única. Só quando um deles muda, para não gastar um Windows em todo PR. Não bloqueia: o ci-ok não
-# depende dele.
+# Os testes que só existem no Windows: o controle remoto (o ajudante de administrador, a faixa), a
+# instância única, o ícone da bandeja, as janelas por cima da tela toda e o player do YouTube. Só
+# quando um deles muda, para não gastar um Windows em todo PR. Não bloqueia: o ci-ok não depende dele.
+#
+# Teste novo que só roda no Windows entra aqui, no `paths` e no filtro do cargo test, e não num
+# workflow próprio.
+#
+# O YouTube não toca nas máquinas do GitHub ("confirme que você não é um robô"): aqui se confere que
+# o player abre e aceita o app. Tocar mesmo, só num PC.
 name: Testes só do Windows
 
 on:
@@ -10,6 +16,10 @@ on:
       - desktop/src/remote/**
       - desktop/src/single.rs
       - desktop/src/tray.rs
+      - desktop/src/flash.rs
+      - desktop/src/flash/**
+      - desktop/src/youtube.rs
+      - desktop/src/youtube/**
       - .github/workflows/controle-windows.yml
   workflow_dispatch:
 
@@ -33,4 +43,4 @@ jobs:
         with:
           chave: ${{ secrets.NEXUS_SSH }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: "cargo test --locked -p call-desktop --bin call-desktop -- remote:: single:: tray:: --include-ignored --test-threads=1"
+      - run: "cargo test --locked -p call-desktop --bin call-desktop -- remote:: single:: tray:: flash:: youtube:: --include-ignored --test-threads=1"
