@@ -939,6 +939,9 @@ impl Chat {
         let feeds = self.follow_screens();
         let task = Task::batch([task, self.sync_read(), windowed, feeds]);
         self.sync_video_volume();
+        if let Some(call) = &mut self.call {
+            call.sync_bar();
+        }
         let messages = self
             .selected_channel
             .and_then(|c| self.logs.get(&c))

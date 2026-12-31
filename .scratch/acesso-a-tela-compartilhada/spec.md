@@ -262,6 +262,21 @@ e as janelas abertas, com o que está no ar marcado). O **Parar o controle** fic
 - Quando a faixa é do ajudante de administrador, os pedidos voltam ao app pelo canal dele
   (`Change`), e o app manda o que passou a estar no ar. O app confere tudo contra as listas dele.
 
+### A barra sem ninguém controlando (30/12/2026)
+
+Ele pediu a mesma faixa para quem só transmite. Ela abre com a transmissão, dá lugar à do controle
+quando ele começa e volta quando ele acaba (`Bar`, em `remote.rs`; `Call::sync_bar`, em `voice.rs`).
+
+- Tem a qualidade, o que está no ar e **Parar de transmitir**. Não há atalho nem ganchos do mouse e do
+  teclado: eles servem para separar o host do convidado, e atrasariam o mouse de quem joga.
+- Aparece por 5 segundos e volta com o mouse **parado** no alto da tela (cerca de meio segundo), só no
+  trecho onde ela abre. Quem passa pelas abas do navegador ou fecha uma janela no canto não a chama.
+- Com um jogo em tela cheia exclusiva ela não aparece, porque uma janela por cima o minimizaria. Em
+  tela cheia sem borda, aparece.
+- Com a tela inteira no ar, quem assiste a vê enquanto ela está à vista. Dá para escondê-la da captura
+  (`WDA_EXCLUDEFROMCAPTURE`), mas trapaças de jogo usam o mesmo recurso, e um antitrapaça poderia
+  estranhar (hipótese, não testada).
+
 ## Pedido do Nilton (26/12/2026): o que se digita sai na tela controlada
 
 **O defeito.** O teclado existe desde a primeira versão, mas não chegava ao outro computador. O

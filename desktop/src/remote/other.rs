@@ -13,7 +13,18 @@ const ONLY_WINDOWS: &str = "o controle remoto só funciona no Windows";
 
 pub struct Strip;
 
+pub struct Opening;
+
 impl Strip {
+    pub fn start(
+        _guest: Option<String>,
+        _app: u32,
+        _shared: Arc<Shared>,
+        _asks: Asks,
+    ) -> Result<Opening, String> {
+        Err(ONLY_WINDOWS.into())
+    }
+
     pub fn open(
         _name: String,
         _app: u32,
