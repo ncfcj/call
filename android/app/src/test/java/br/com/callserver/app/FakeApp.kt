@@ -8,7 +8,9 @@ import uniffi.call_mobile.Call
 import uniffi.call_mobile.CallAppInterface
 import uniffi.call_mobile.Card
 import uniffi.call_mobile.Chat
+import uniffi.call_mobile.ChatImage
 import uniffi.call_mobile.ChatMessage
+import uniffi.call_mobile.Chosen
 import uniffi.call_mobile.CodeRequest
 import uniffi.call_mobile.Connection
 import uniffi.call_mobile.Conversation
@@ -42,9 +44,10 @@ fun message(
     text: String = "mensagem $n",
     mine: Boolean = false,
     delivery: Delivery = Delivery.SENT,
+    images: List<ChatImage> = emptyList(),
 ) = ChatMessage(
     "m$n", if (mine) "eu" else "ana", if (mine) "Eu" else "Ana", if (mine) "EU" else "AN", null, text,
-    System.currentTimeMillis() - 1_000L * (1_000 - n), mine, true, Kind.TEXT, delivery,
+    images, System.currentTimeMillis() - 1_000L * (1_000 - n), mine, true, Kind.TEXT, delivery,
 )
 
 /** Um miolo de mentira: devolve o que o teste puser e anota o que a tela mandou fazer. */
@@ -80,7 +83,8 @@ class FakeApp : CallAppInterface {
     )
     var chatNow: Chat? = Chat(
         "c-ana", null, "Ana", person("Ana", online = true), listOf(message(1), message(2)),
-        loaded = true, hasOlder = false, typing = null, blocked = null, draft = "",
+        loaded = true, hasOlder = false, typing = null, blocked = null, draft = "", attached = emptyList(),
+        room = 4u,
     )
 
     var codeNow: CodeRequest? = null
@@ -98,6 +102,9 @@ class FakeApp : CallAppInterface {
     )
     var profileRefused: String? = null
     var pictureNow = ByteArray(0)
+    var thumbNow: (String) -> ByteArray = { ByteArray(0) }
+    var imageNow: (String) -> ByteArray = { ByteArray(0) }
+    val attached = mutableListOf<Chosen>()
     var sentPicture = ByteArray(0)
     var callNow: Call? = null
     var ringingNow: Person? = null
@@ -144,6 +151,13 @@ class FakeApp : CallAppInterface {
     override fun send(channel: String, text: String) = note("enviar: $text")
     override fun resend(message: String) = note("reenviar $message")
     override fun discard(message: String) = note("apagar $message")
+    override suspend fun attach(channel: String, image: Chosen) {
+        note("anexar em $channel")
+        attached += image
+    }
+    override fun detach(channel: String, image: String) = note("tirar $image de $channel")
+    override suspend fun thumb(image: String) = thumbNow(image)
+    override suspend fun image(image: String) = imageNow(image).also { note("inteira $image") }
     override fun visitGuild(guild: String) = note("membros de $guild")
     override suspend fun loadOlder(channel: String) = note("anteriores")
     override suspend fun openDm(user: String) = "c-$user".also { note("conversa com $user") }

@@ -9,9 +9,10 @@ use std::{
 use call_core::{CallClocks, MessageLog, ReadMarks, Typing, VoiceControls, ui, unread_count};
 use chrono::{DateTime, Duration, Utc};
 use proto::{
-    AvatarId, Channel, ChannelId, ChannelKind, ClientEvent, Dm, Guild, GuildId, Member, Message,
-    MessageId, MessageKind, PresenceStatus, ReadState, Relation, Relationship, Role, ServerEvent,
-    User, UserId, VoiceState,
+    AvatarId, Channel, ChannelId, ChannelKind, ClientEvent, Dm, Guild, GuildId, ImageId, Member,
+    Message, MessageId, MessageImage, MessageKind, PresenceStatus, ReadState, Relation,
+    Relationship, Role, ServerEvent, User, UserId, VoiceState,
+    image::MAX_IMAGES,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX},
 };
 use serde::{Deserialize, Serialize};
@@ -19,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     call::{Call, Private},
     view::{
-        Card, Chat, ChatMessage, Connection, Conversation, Delivery, Friendship, GuildItem,
-        GuildMember, GuildPage, Home, Kind, Person, TextChannel, VoiceChannel,
+        Card, Chat, ChatImage, ChatMessage, Connection, Conversation, Delivery, Friendship,
+        GuildItem, GuildMember, GuildPage, Home, Kind, Person, TextChannel, VoiceChannel,
     },
 };
 
@@ -85,6 +86,9 @@ pub struct Outgoing {
     pub text: String,
     pub at: DateTime<Utc>,
     pub failed: bool,
+    /// Guardadas no celular ([`crate::attached`]). Ausente num arquivo da 0.4.1.
+    #[serde(default)]
+    pub images: Vec<MessageImage>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -101,6 +105,8 @@ pub struct State {
     pub marks: ReadMarks,
     pub drafts: HashMap<ChannelId, String>,
     pub outbox: Vec<Outgoing>,
+    /// As imagens escolhidas para a próxima mensagem de cada conversa.
+    pub attached: HashMap<ChannelId, Vec<MessageImage>>,
     /// Já soube uma vez, neste celular, até onde você leu.
     pub synced: bool,
     pub(crate) online: HashMap<GuildId, HashSet<UserId>>,
@@ -391,10 +397,11 @@ impl State {
             let mine = message.author.as_ref().map(|a| a.id) == me;
             if mine
                 && Some(message.id) > log.newest_id()
-                && let Some(i) = self
-                    .outbox
-                    .iter()
-                    .position(|o| o.channel == channel && o.text == message.content)
+                && let Some(i) = self.outbox.iter().position(|o| {
+                    o.channel == channel
+                        && o.text == message.text()
+                        && o.images.len() == message.images.len()
+                })
             {
                 self.outbox.remove(i);
             }
@@ -469,12 +476,43 @@ impl State {
         !told
     }
 
-    /// Põe a mensagem na fila de envio, no lugar do rascunho.
+    /// Quantas imagens ainda cabem na próxima mensagem.
+    pub fn room(&self, channel: ChannelId) -> usize {
+        MAX_IMAGES.saturating_sub(self.attached_to(channel).len())
+    }
+
+    pub fn attached_to(&self, channel: ChannelId) -> &[MessageImage] {
+        self.attached.get(&channel).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Põe a imagem na próxima mensagem. `false` se não cabe mais nenhuma.
+    pub fn attach(&mut self, channel: ChannelId, image: MessageImage) -> bool {
+        let fits = self.room(channel) > 0;
+        if fits {
+            self.attached.entry(channel).or_default().push(image);
+        }
+        fits
+    }
+
+    pub fn detach(&mut self, channel: ChannelId, image: ImageId) {
+        if let Some(images) = self.attached.get_mut(&channel) {
+            images.retain(|i| i.id != image);
+        }
+    }
+
+    /// As imagens que ainda não saíram do celular.
+    pub fn unsent_images(&self) -> HashSet<ImageId> {
+        let waiting = self.attached.values().flatten();
+        waiting.chain(self.outbox.iter().flat_map(|o| &o.images)).map(|i| i.id).collect()
+    }
+
+    /// Põe a mensagem na fila de envio, no lugar do rascunho e com as imagens dele.
     pub fn enqueue(&mut self, channel: ChannelId, text: String, now: DateTime<Utc>) -> Outgoing {
         self.drafts.remove(&channel);
         self.told_typing = None;
         let id = self.outbox.iter().map(|o| o.id).max().map_or(1, |id| id + 1);
-        let outgoing = Outgoing { id, channel, text, at: now, failed: false };
+        let images = self.attached.remove(&channel).unwrap_or_default();
+        let outgoing = Outgoing { id, channel, text, at: now, failed: false, images };
         self.outbox.push(outgoing.clone());
         outgoing
     }
@@ -647,6 +685,7 @@ impl State {
             self.logs.remove(&channel.id);
             self.marks.forget(channel.id);
             self.drafts.remove(&channel.id);
+            self.attached.remove(&channel.id);
             self.outbox.retain(|o| o.channel != channel.id);
         }
         self.members.remove(&guild);
@@ -723,7 +762,7 @@ impl State {
         Conversation {
             channel: dm.channel_id.to_string(),
             person: person(&dm.user, self.friend_online(dm.user.id)),
-            preview: last.map_or_else(String::new, |m| one_line(&m.content)),
+            preview: last.map_or_else(String::new, preview),
             preview_mine: last.is_some_and(|m| m.author.as_ref().is_some_and(|a| self.is_me(a.id))),
             at_ms: last.map(|m| m.created_at.timestamp_millis()),
             unread: self.unread_in(dm),
@@ -834,6 +873,8 @@ impl State {
             typing: ui::typing_label(&names),
             blocked,
             draft: self.drafts.get(&channel).cloned().unwrap_or_default(),
+            attached: chat_images(self.attached_to(channel)),
+            room: u32::try_from(self.room(channel)).unwrap_or(u32::MAX),
         })
     }
 
@@ -865,7 +906,8 @@ impl State {
                 photo: m.author.as_ref().and_then(|a| photo(a.id)),
                 initials: ui::initials(&author),
                 author,
-                text: m.content.clone(),
+                text: m.text().to_owned(),
+                images: chat_images(&m.images),
                 at_ms: m.created_at.timestamp_millis(),
                 mine: m.author.as_ref().is_some_and(|a| self.is_me(a.id)),
                 starts_group: ui::starts_group(previous, m),
@@ -887,6 +929,7 @@ impl State {
                 author: me.clone(),
                 photo: my_photo.clone(),
                 text: o.text.clone(),
+                images: chat_images(&o.images),
                 at_ms: o.at.timestamp_millis(),
                 mine: true,
                 starts_group: !rows.last().is_some_and(|r| r.mine),
@@ -933,7 +976,20 @@ fn sort_people<T>(list: &mut [T], person: impl Fn(&T) -> &Person) {
     });
 }
 
-/// O texto numa linha só, para a lista de conversas.
+fn chat_images(images: &[MessageImage]) -> Vec<ChatImage> {
+    images.iter().map(ChatImage::from).collect()
+}
+
+/// O que a lista de conversas mostra de uma mensagem.
+fn preview(message: &Message) -> String {
+    match (message.text(), message.images.len()) {
+        ("", 1) => "Imagem".to_owned(),
+        ("", count @ 2..) => format!("{count} imagens"),
+        (text, _) => one_line(text),
+    }
+}
+
+/// O texto numa linha só.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect()
 }

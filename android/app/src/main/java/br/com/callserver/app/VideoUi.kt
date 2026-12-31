@@ -72,7 +72,7 @@ import uniffi.call_mobile.VideoKind
 data class Shown(val user: String, val kind: VideoKind)
 
 private const val LARGEST_ZOOM = 6f
-private const val TAP_ZOOM = 2.5f
+const val TAP_ZOOM = 2.5f
 private const val CONTROLS_MS = 3_000L
 
 /** O pedaço da imagem à vista na tela cheia. `offset` é quanto ela anda a partir do centro. */
@@ -261,27 +261,29 @@ fun FullVideo(
         VideoBox(store, shown, place.fillMaxSize(), zoom) { picture = it }
         if (controls && !floating) {
             OnVideo {
-                Row(
-                    Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.6f))
-                        .windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(
-                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
-                            ),
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    GlyphButton(R.drawable.ic_back, "Sair da tela cheia", onClick = onClose)
-                    Box(Modifier.weight(1f)) { Title(title) }
-                    buttons()
-                }
+                FullBar(title, "Sair da tela cheia", onClose, buttons)
             }
         }
     }
 }
 
+/** A barra por cima de uma imagem na tela inteira. */
+@Composable
+fun FullBar(title: String, back: String, onClose: () -> Unit, buttons: @Composable () -> Unit) =
+    Row(
+        Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.6f)).windowInsetsPadding(
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlyphButton(R.drawable.ic_back, back, onClick = onClose)
+        Box(Modifier.weight(1f)) { Title(title) }
+        buttons()
+    }
+
 /** Esconde as barras do sistema e, para uma imagem larga, deita a tela. Desfaz ao sair. */
 @Composable
-private fun WholeScreen(wide: Boolean) {
+fun WholeScreen(wide: Boolean) {
     val activity = LocalActivity.current ?: return
     DisposableEffect(activity) {
         val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)

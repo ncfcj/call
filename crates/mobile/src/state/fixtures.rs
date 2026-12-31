@@ -2,8 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use proto::{
-    Channel, ChannelId, ChannelKind, Dm, Guild, GuildId, Member, Message, MessageId, MessageKind,
-    Relation, Relationship, Role, User, UserId,
+    Channel, ChannelId, ChannelKind, Dm, Guild, GuildId, ImageId, Member, Message, MessageId,
+    MessageImage, MessageKind, Relation, Relationship, Role, User, UserId,
 };
 use uuid::Uuid;
 
@@ -90,6 +90,11 @@ pub fn friend(n: u128, online: bool) -> Relationship {
 
 pub fn dm(channel: u128, person: u128, last: Option<u128>) -> Dm {
     Dm { channel_id: cid(channel), user: user(person), last_message_id: last.map(mid) }
+}
+
+/// A imagem `n`, com `n` pixels de altura.
+pub fn picture(n: u32) -> MessageImage {
+    MessageImage { id: ImageId(Uuid::from_u128(n.into())), width: 40, height: n }
 }
 
 /// A mensagem `n`, escrita no segundo `n`.

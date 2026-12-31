@@ -67,6 +67,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -213,6 +214,7 @@ private fun Messages(store: Store, nav: Nav, chat: Chat) {
                         selected = selected == message.id,
                         onSelect = { selected = message.id.takeIf { it != selected } },
                         onCard = message.authorId?.let { { nav.card(it, chat.guild) } },
+                        onImage = { nav.images(chat.channel, message.id, it) },
                         store,
                     )
                 }
@@ -290,6 +292,7 @@ private fun MessageRow(
     onSelect: () -> Unit,
     /** `null` numa conta apagada, que não tem perfil. */
     onCard: (() -> Unit)?,
+    onImage: (index: Int) -> Unit,
     store: Store,
 ) {
     val context = LocalContext.current
@@ -312,7 +315,7 @@ private fun MessageRow(
     ) {
         Row(
             Modifier.semantics(mergeDescendants = true) {
-                contentDescription = "${message.author}, $time: ${message.text}$state"
+                contentDescription = "${message.author}, $time: ${message.spoken()}$state"
             },
             Arrangement.spacedBy(12.dp),
         ) {
@@ -341,7 +344,7 @@ private fun MessageRow(
                         )
                     }
                 }
-                Row(
+                if (message.text.isNotEmpty()) Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -356,6 +359,7 @@ private fun MessageRow(
                         },
                     )
                 }
+                MessageImages(message, onImage)
             }
         }
         if (message.delivery == Delivery.FAILED) {
@@ -368,10 +372,12 @@ private fun MessageRow(
         if (selected) {
             Actions {
                 Text(time, color = Colors.muted)
-                TextButton({
-                    context.copy(message.text)
-                    onSelect()
-                }) { Text("Copiar") }
+                if (message.text.isNotEmpty()) {
+                    TextButton({
+                        context.copy(message.text)
+                        onSelect()
+                    }) { Text("Copiar") }
+                }
                 if (onCard != null) TextButton(onCard) { Text("Ver perfil") }
             }
         }
@@ -392,8 +398,11 @@ private fun Composer(store: Store, chat: Chat) {
     var value by rememberSaveable(chat.channel, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(chat.draft, TextRange(chat.draft.length)))
     }
+    val opening = store.opening.collectAsStateWithLifecycle().value[chat.channel] ?: 0
+    // Enquanto uma imagem abre, a mensagem espera por ela.
+    val ready = opening == 0 && (value.text.isNotBlank() || chat.attached.isNotEmpty())
     fun send() {
-        if (value.text.isBlank()) return
+        if (!ready) return
         try {
             store.app.send(chat.channel, value.text)
             value = TextFieldValue()
@@ -402,44 +411,48 @@ private fun Composer(store: Store, chat: Chat) {
         }
     }
     Surface(color = Colors.panel) {
-        Row(
-            Modifier.fillMaxWidth().padding(8.dp),
-            Arrangement.spacedBy(4.dp),
-            Alignment.Bottom,
-        ) {
-            TextField(
-                value,
-                {
-                    if (it.text != value.text) store.app.draft(chat.channel, it.text)
-                    value = it
-                },
-                Modifier.weight(1f).border(1.dp, Colors.fieldBorder, CORNER).onPreviewKeyEvent {
-                    // Só num teclado de verdade (DeX, Bluetooth): no da tela, Enter quebra linha.
-                    val typed = it.nativeKeyEvent.deviceId > KeyCharacterMap.VIRTUAL_KEYBOARD &&
-                        it.key == Key.Enter && !it.isShiftPressed
-                    if (typed && it.type == KeyEventType.KeyDown) send()
-                    typed
-                },
-                placeholder = { Text("Mensagem") },
-                maxLines = 5,
-                shape = CORNER,
-                keyboardOptions =
-                    KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Colors.raised,
-                    unfocusedContainerColor = Colors.raised,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-            )
-            GlyphButton(
-                R.drawable.ic_send,
-                "Enviar",
-                Modifier.padding(bottom = 4.dp),
-                enabled = value.text.isNotBlank(),
-                tint = Colors.accentText,
-                onClick = ::send,
-            )
+        Column {
+            Tray(chat.attached, opening) { store.app.detach(chat.channel, it) }
+            Row(
+                Modifier.fillMaxWidth().padding(8.dp),
+                Arrangement.spacedBy(4.dp),
+                Alignment.Bottom,
+            ) {
+                AttachButton(store, chat, Modifier.padding(bottom = 4.dp))
+                TextField(
+                    value,
+                    {
+                        if (it.text != value.text) store.app.draft(chat.channel, it.text)
+                        value = it
+                    },
+                    Modifier.weight(1f).border(1.dp, Colors.fieldBorder, CORNER).onPreviewKeyEvent {
+                        // Só num teclado de verdade (DeX, Bluetooth): no da tela, Enter quebra linha.
+                        val typed = it.nativeKeyEvent.deviceId > KeyCharacterMap.VIRTUAL_KEYBOARD &&
+                            it.key == Key.Enter && !it.isShiftPressed
+                        if (typed && it.type == KeyEventType.KeyDown) send()
+                        typed
+                    },
+                    placeholder = { Text("Mensagem") },
+                    maxLines = 5,
+                    shape = CORNER,
+                    keyboardOptions =
+                        KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Colors.raised,
+                        unfocusedContainerColor = Colors.raised,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                )
+                GlyphButton(
+                    R.drawable.ic_send,
+                    "Enviar",
+                    Modifier.padding(bottom = 4.dp),
+                    enabled = ready,
+                    tint = Colors.accentText,
+                    onClick = ::send,
+                )
+            }
         }
     }
 }

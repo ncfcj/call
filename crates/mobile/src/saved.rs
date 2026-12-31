@@ -10,12 +10,13 @@ use std::{
 
 use call_core::{MessageLog, ReadMarks};
 use proto::{
-    Channel, ChannelId, Dm, Guild, GuildId, Member, Message, MessageId, Relationship, User, UserId,
+    Channel, ChannelId, Dm, Guild, GuildId, Member, Message, MessageId, MessageImage, Relationship,
+    User, UserId,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    pictures,
+    attached, pictures,
     state::{Outgoing, State},
 };
 
@@ -55,6 +56,9 @@ struct Saved {
     /// Ausente num arquivo da 0.4.0.
     #[serde(default)]
     screen_volumes: HashMap<UserId, u32>,
+    /// Ausente num arquivo da 0.4.1.
+    #[serde(default)]
+    attached: HashMap<ChannelId, Vec<MessageImage>>,
 }
 
 /// O texto a gravar, ou `None` sem ninguém na conta.
@@ -82,6 +86,7 @@ pub fn encode(state: &State) -> Option<String> {
         screen_volumes: state.screen_volumes.clone(),
         own_cleaning: state.own_cleaning,
         video_on_mobile: state.video_on_mobile,
+        attached: state.attached.clone(),
     };
     serde_json::to_string(&saved).ok()
 }
@@ -95,6 +100,7 @@ pub fn write(dir: &Path, text: &str) -> io::Result<()> {
 
 pub fn erase(dir: &Path) {
     pictures::erase(dir);
+    attached::erase(dir);
     let _ = fs::remove_file(dir.join(FILE));
 }
 
@@ -128,6 +134,7 @@ pub fn read(dir: &Path) -> Option<State> {
         screen_volumes: saved.screen_volumes,
         own_cleaning: saved.own_cleaning,
         video_on_mobile: saved.video_on_mobile,
+        attached: saved.attached,
         ..State::default()
     })
 }
@@ -148,7 +155,9 @@ mod tests {
         state.marks.arrived(cid(10), mid(9));
         state.marks.saw(cid(20), Some(mid(4)));
         state.synced = true;
+        state.attach(cid(20), picture(1));
         state.enqueue(cid(20), "indo".into(), at(1));
+        state.attach(cid(20), picture(2));
         state.drafts.insert(cid(20), "quase".into());
         state.set_volume(uid(ANA), 50);
         state.set_screen_volume(uid(ANA), 30);

@@ -285,6 +285,24 @@ pub struct Chat {
     /// Por que você não pode escrever aqui, se não pode.
     pub blocked: Option<String>,
     pub draft: String,
+    /// As imagens que vão na próxima mensagem.
+    pub attached: Vec<ChatImage>,
+    /// Quantas ainda cabem nela.
+    pub room: u32,
+}
+
+/// Uma imagem numa mensagem. O tamanho vem junto para a conversa reservar o lugar dela.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatImage {
+    pub id: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl From<&proto::MessageImage> for ChatImage {
+    fn from(image: &proto::MessageImage) -> Self {
+        Self { id: image.id.to_string(), width: image.width, height: image.height }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -297,7 +315,9 @@ pub struct ChatMessage {
     pub initials: String,
     /// A foto de agora, também nas mensagens antigas.
     pub photo: Option<String>,
+    /// Vazio numa mensagem só com imagens.
     pub text: String,
+    pub images: Vec<ChatImage>,
     pub at_ms: i64,
     pub mine: bool,
     /// Mostra o autor e a hora: mudou quem fala, ou passou um tempo.

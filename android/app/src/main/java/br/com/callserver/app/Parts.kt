@@ -69,7 +69,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniffi.call_mobile.Connection
 import uniffi.call_mobile.Person
-import uniffi.call_mobile.PictureKind
 import uniffi.call_mobile.Status
 
 @Composable
@@ -163,7 +162,7 @@ fun Avatar(
     status: Status? = null,
 ) = Box(Modifier.clearAndSetSemantics {}) {
     val shape = if (size > 50.dp) BIG_CORNER else CORNER
-    val picture = rememberPicture(PictureKind.PHOTO, photo)
+    val picture = rememberPicture(Picture.PHOTO, photo)
     if (picture != null) {
         Image(
             picture, null, Modifier.size(size).clip(shape),

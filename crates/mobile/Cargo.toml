@@ -34,7 +34,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 uniffi = "0.33"
-uuid.workspace = true
+uuid = { workspace = true, features = ["v4"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # O que o Rust anota vai para o logcat.
@@ -45,6 +45,7 @@ ndk = { version = "0.9", default-features = false, features = ["audio", "api-lev
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 call-server = { path = "../../server" }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # Os testes da chamada sobem um Nexus de verdade em 127.0.0.1.
 nexus-proto.workspace = true
 nexus-sfu.workspace = true

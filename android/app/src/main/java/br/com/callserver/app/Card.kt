@@ -51,7 +51,6 @@ import uniffi.call_mobile.CallAppInterface
 import uniffi.call_mobile.Card
 import uniffi.call_mobile.Friendship
 import uniffi.call_mobile.Person
-import uniffi.call_mobile.PictureKind
 import uniffi.call_mobile.Profile
 import uniffi.call_mobile.Status
 
@@ -94,7 +93,7 @@ fun StatusMark(status: Status, size: Dp = 12.dp) {
 /** O banner de alguém ou, sem ele, uma faixa na cor da pessoa. */
 @Composable
 fun Banner(person: String, banner: String?, modifier: Modifier = Modifier) {
-    val picture = rememberPicture(PictureKind.BANNER, banner)
+    val picture = rememberPicture(Picture.BANNER, banner)
     val box = modifier.fillMaxWidth().aspectRatio(3f).clip(BIG_CORNER)
     if (picture != null) {
         Image(picture, null, box, contentScale = ContentScale.Crop)

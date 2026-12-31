@@ -73,6 +73,11 @@ class Nav(tab: Int = 0, screens: List<String> = emptyList()) {
 
     fun chat(channel: String) = push("$CHAT$channel")
     fun guild(guild: String) = push("$GUILD$guild")
+
+    /** As imagens de uma mensagem na tela inteira, a partir da de número `index`. */
+    fun images(channel: String, message: String, index: Int) =
+        push("$IMAGES$channel/$message/$index")
+
     fun members(guild: String) = push("$MEMBERS$guild")
 
     fun call() = push(CALL)
@@ -104,6 +109,7 @@ class Nav(tab: Int = 0, screens: List<String> = emptyList()) {
     companion object {
         const val CHAT = "chat/"
         const val GUILD = "servidor/"
+        const val IMAGES = "imagens/"
         const val MEMBERS = "membros/"
         const val ADD_FRIEND = "adicionar"
         const val JOIN = "convite"
@@ -225,6 +231,8 @@ private fun TopScreen(
                 nav.call()
             }
         }
+
+        top.startsWith(Nav.IMAGES) -> ImagesScreen(store, nav, top.removePrefix(Nav.IMAGES))
 
         top.startsWith(Nav.GUILD) -> GuildScreen(store, nav, top.removePrefix(Nav.GUILD), home) {
             join {

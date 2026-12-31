@@ -124,7 +124,11 @@ class UpdaterTest {
         assertEquals(1, releases.requests)
         releases.publish(6)
         clock += 1
-        updater.front()
+        // A primeira procura ainda pode estar terminando.
+        while (updater.state.value is Update.Latest) {
+            updater.front()
+            Thread.sleep(5)
+        }
         assertEquals("0.6.0", until<Update.Available>().release.name)
         assertEquals("- um\n- dois", until<Update.Available>().release.notes)
     }
@@ -149,7 +153,10 @@ class UpdaterTest {
         until<Update.Available>()
 
         releases.files["/android.json"] = "não é json"
-        updater.check()
+        while (updater.state.value is Update.Available) {
+            updater.check()
+            Thread.sleep(5)
+        }
         until<Update.CheckFailed>()
     }
 

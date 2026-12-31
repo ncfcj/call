@@ -13,7 +13,8 @@ use proto::{
 
 use crate::{
     app::{AppResult, CallApp, id, known, on_runtime},
-    lock, pictures,
+    lock,
+    pictures::{self, Shelf},
     view::{Card, Profile, ProfileTexts, Status},
 };
 
@@ -105,7 +106,8 @@ impl CallApp {
     pub async fn picture(&self, kind: PictureKind, picture: String) -> AppResult<Vec<u8>> {
         let id: AvatarId = known(&picture)?;
         let core = self.core.clone();
-        let kept = on_runtime(async move { Ok(pictures::read(&core.dir, id)) }).await?;
+        let kept =
+            on_runtime(async move { Ok(pictures::read(&core.dir, Shelf::Profiles, id.0)) }).await?;
         if let Some(jpeg) = kept {
             return Ok(jpeg);
         }
@@ -114,7 +116,7 @@ impl CallApp {
                 PictureKind::Photo => session.api.avatar(id).await?,
                 PictureKind::Banner => session.api.banner(id).await?,
             };
-            core.keep_picture(&session, id, &jpeg);
+            core.keep_picture(&session, Shelf::Profiles, id.0, &jpeg);
             Ok(jpeg)
         })
         .await

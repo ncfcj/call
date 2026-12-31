@@ -1,6 +1,6 @@
 # Envio de imagens nos canais de texto
 
-Status: feito no servidor e no app do Windows (0.36.0); falta o Android
+Status: feito no servidor, no app do Windows (0.36.0) e no Android (0.5.0)
 
 > **Como ficou (31/12/2026).** Esta seção vale mais que o resto do texto, que é a proposta de 09/12/2026.
 >
@@ -14,8 +14,11 @@ Status: feito no servidor e no app do Windows (0.36.0); falta o Android
 > - **Entrou a mais:** colar com Ctrl+V.
 > - **Ficou de fora:** GIF animado, apagar mensagem (e a imagem com ela), nome do arquivo, cache em disco no app
 >   e o fuzzing. O app web não existe mais.
-> - **Android:** ver e enviar ficam para um PR próprio. Até lá, o celular mostra `[imagem]`.
-> - **Ordem de publicação:** o servidor antes do app. A migração só acrescenta tabelas.
+> - **Android:** vê, abre com zoom, salva na galeria (`Pictures/Call`) e envia até 4, pelo seletor do sistema, que
+>   não pede permissão. O Kotlin abre e reduz (`Attaching.kt`); o miolo guarda as escolhidas no celular até saírem
+>   (`attached.rs`), e por isso o rascunho e a mensagem não enviada sobrevivem ao app fechar. De fora: tirar foto na
+>   hora, colar pelo teclado e compartilhar de outro app. De um GIF vai só o primeiro quadro.
+> - **Ordem de publicação:** o servidor antes dos apps. A migração só acrescenta tabelas.
 >
 > **Conferir no Windows** (a nuvem não alcança):
 >
@@ -25,6 +28,14 @@ Status: feito no servidor e no app do Windows (0.36.0); falta o Android
 > 4. Uma foto de celular tirada de lado aparece em pé.
 > 5. Abrir a imagem, ampliar com a roda, arrastar, salvar e fechar com Esc.
 > 6. Numa chamada, mandar 4 fotos grandes: a voz não pode picotar.
+>
+> **Conferir num celular** (os testes usam um Android simulado):
+>
+> 1. O botão abre o seletor do sistema, numera a ordem e para no que ainda cabe.
+> 2. Uma foto da câmera em HDR, uma em HEIC, uma de 200 MP e uma tirada de lado: vão, em pé e com as cores certas.
+> 3. Aproximar com dois dedos, arrastar, e passar para a imagem ao lado sem aumento.
+> 4. Salvar: a imagem aparece na galeria, no álbum Call.
+> 5. Escolher imagens, fechar o app e abrir de novo: elas seguem na bandeja.
 
 Prioridade: média (10; importante, não urgente) — a mais pedida num chat; o ADR 0003 de armazenamento abre também os arquivos (33)
 Depende de: o ADR 0003 de armazenamento de arquivos (issue 01 de `arquivos-no-chat`), que decide
