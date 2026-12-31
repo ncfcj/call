@@ -28,7 +28,8 @@ do [11](11-decisoes-e-diagnostico.md).
 ## Armadilhas deste projeto
 
 1. **A "latest" é do Windows.** O app do Windows se atualiza por ela. Qualquer outra release, como a do
-   Android, precisa de `--latest=false`, e o fluxo deve conferir depois.
+   Android, precisa de `--latest=false`, e o fluxo deve marcar a do Windows de novo no fim e conferir. Só o
+   `--latest=false` não bastou na `android-v0.4.1`. [medido em 31/12/2026]
 2. **Releases imutáveis e uma release móvel não convivem.** Se o Android tiver uma release fixa cujos arquivos
    são trocados a cada versão, ligar a imutabilidade quebra a publicação dele. Resolva o link fixo antes.
 3. **`environment: producao` num job criaria um deployment**, e o servidor lê o mais novo daquele ambiente sem
