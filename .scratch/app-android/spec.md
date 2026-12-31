@@ -123,7 +123,8 @@ começa nele e o modo de voz do áudio nativo (AAudio) começa no 9. Alvo: Andro
 | Transmitir a sua tela | Não: o celular só assiste (decidido em 24/12) | — |
 | Moderação, criar servidor e canal, gerar convite | Expulsar, silenciar e tirar da chamada na 2; o resto depois | 2 e 6 |
 | Trocar os próprios sons, restrições de canal, transferir servidor | Pelo desktop até a etapa 6 | 6 |
-| Imagens e arquivos no chat, e-mail e código | Ainda não existem no servidor. Entram no Android junto com o desktop | quando existirem |
+| Imagens no chat | Igual, com o seletor de fotos do sistema | feito (0.5.0) |
+| Arquivos no chat | Ainda não existem no servidor. Entram no Android junto com o desktop | quando existirem |
 
 **Não fazem sentido no celular:** tecla global, ponto na barra de tarefas, bandeja, escolha de
 janela para transmitir e a correção do volume dos outros apps no Windows.

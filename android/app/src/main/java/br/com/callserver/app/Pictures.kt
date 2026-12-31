@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.util.LruCache
@@ -29,13 +30,18 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.call_mobile.AppException
 import uniffi.call_mobile.Framed
-import uniffi.call_mobile.PictureKind
 import uniffi.call_mobile.Size
 
-/** As fotos e os banners prontos para desenhar. O miolo guarda os arquivos; aqui, só os abertos. */
+/** As imagens que o app mostra pequenas. */
+enum class Picture { PHOTO, BANNER, THUMB }
+
+/**
+ * As fotos, os banners e as miniaturas prontos para desenhar. O miolo guarda os arquivos; aqui, só
+ * os abertos.
+ */
 class Pictures(
     private val working: CoroutineDispatcher = Dispatchers.Default,
-    private val load: suspend (PictureKind, String) -> ByteArray,
+    private val load: suspend (Picture, String) -> ByteArray,
 ) {
     private val kept = object : LruCache<String, ImageBitmap>(MEMORY) {
         override fun sizeOf(id: String, picture: ImageBitmap) = picture.width * picture.height * 4
@@ -47,7 +53,7 @@ class Pictures(
     fun ready(id: String): ImageBitmap? = kept[id]
 
     /** `null` se não veio agora, ou se não é uma imagem que dê para abrir. */
-    suspend fun get(kind: PictureKind, id: String): ImageBitmap? = withContext(working) {
+    suspend fun get(kind: Picture, id: String): ImageBitmap? = withContext(working) {
         queues[Math.floorMod(id.hashCode(), queues.size)].withLock {
             kept[id] ?: try {
                 open(load(kind, id))?.also { kept.put(id, it) }
@@ -70,8 +76,8 @@ class Pictures(
     }
 
     private companion object {
-        /** Umas 60 fotos, ou 20 banners. */
-        const val MEMORY = 16 * 1024 * 1024
+        /** Umas 30 miniaturas, ou 190 fotos. */
+        const val MEMORY = 48 * 1024 * 1024
         const val LARGEST = 1024
     }
 }
@@ -80,7 +86,7 @@ val LocalPictures = staticCompositionLocalOf<Pictures?> { null }
 
 /** A imagem `id`, assim que ela vier. Sem rede, tenta de novo cada vez mais devagar. */
 @Composable
-fun rememberPicture(kind: PictureKind, id: String?): ImageBitmap? {
+fun rememberPicture(kind: Picture, id: String?): ImageBitmap? {
     val pictures = LocalPictures.current
     if (id == null || pictures == null) return null
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -98,17 +104,26 @@ fun rememberPicture(kind: PictureKind, id: String?): ImageBitmap? {
     return picture
 }
 
-/** O maior lado da imagem escolhida enquanto a pessoa a recorta. */
-private const val WORKING_SIDE = 2_048
+/** O tamanho `width` por `height`, reduzido para o maior lado não passar de `side`. */
+fun shrink(width: Int, height: Int, side: Int): Size {
+    val largest = maxOf(width, height, side).toLong()
+    fun fit(v: Int) = (v * side / largest).coerceAtLeast(1).toUInt()
+    return Size(fit(width), fit(height))
+}
 
 /** Cabe a foto de 200 megapixels de um celular; mais que isso é um arquivo feito para travar. */
 private const val MOST_PIXELS = 250_000_000L
 
 /**
- * Abre a imagem escolhida, já em pé e num tamanho que cabe na memória. O que é transparente ganha a
- * cor [behind], como os outros vão ver.
+ * Abre a imagem escolhida, já em pé e no tamanho que [fit] der para o dela. O que é transparente
+ * ganha a cor [behind], como os outros vão ver.
  */
-suspend fun openChosen(resolver: ContentResolver, uri: Uri, behind: Int): Bitmap? =
+suspend fun openChosen(
+    resolver: ContentResolver,
+    uri: Uri,
+    behind: Int,
+    fit: (width: Int, height: Int) -> Size,
+): Bitmap? =
     withContext(Dispatchers.IO) {
         try {
             val source = ImageDecoder.createSource(resolver, uri)
@@ -117,12 +132,10 @@ suspend fun openChosen(resolver: ContentResolver, uri: Uri, behind: Int): Bitmap
                 if (width.toLong() * height > MOST_PIXELS) throw IOException("imagem grande demais")
                 // Na memória da placa de vídeo, não daria para ler os pixels.
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                val largest = maxOf(width, height)
-                if (largest > WORKING_SIDE) {
-                    fun fit(side: Int) =
-                        (side.toLong() * WORKING_SIDE / largest).toInt().coerceAtLeast(1)
-                    decoder.setTargetSize(fit(width), fit(height))
-                }
+                // As cores mais vivas de algumas câmeras sairiam trocadas no aparelho dos outros.
+                decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+                val target = fit(width, height)
+                decoder.setTargetSize(target.width.toInt(), target.height.toInt())
             }
             if (opened.hasAlpha()) opened.over(behind) else opened
         } catch (_: IOException) {

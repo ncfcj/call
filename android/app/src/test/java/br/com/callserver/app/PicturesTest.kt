@@ -21,7 +21,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import uniffi.call_mobile.AppException
 import uniffi.call_mobile.Framed
-import uniffi.call_mobile.PictureKind
 import uniffi.call_mobile.Size
 
 fun picture(width: Int, height: Int, color: Int): Bitmap =
@@ -34,7 +33,9 @@ fun Bitmap.bytes(format: Bitmap.CompressFormat = Bitmap.CompressFormat.PNG): Byt
 @Config(application = android.app.Application::class)
 class PicturesTest {
     private val resolver get() = RuntimeEnvironment.getApplication().contentResolver
-    private val photo = PictureKind.PHOTO
+    private val photo = Picture.PHOTO
+
+    private fun small(width: Int, height: Int) = shrink(width, height, 2_048)
 
     private fun file(bytes: ByteArray) =
         File.createTempFile("escolhida", "").apply { writeBytes(bytes) }.toUri()
@@ -73,14 +74,14 @@ class PicturesTest {
     @Test
     fun `a imagem escolhida cabe na memoria e nao tem transparencia`() = runBlocking {
         val clear = file(picture(40, 20, Color.TRANSPARENT).bytes())
-        val opened = openChosen(resolver, clear, Color.BLUE)!!
+        val opened = openChosen(resolver, clear, Color.BLUE, ::small)!!
         assertEquals(Color.BLUE, opened.getPixel(10, 10))
         val long = file(picture(4_096, 100, Color.RED).bytes())
-        val small = openChosen(resolver, long, Color.BLUE)!!
+        val small = openChosen(resolver, long, Color.BLUE, ::small)!!
         assertEquals(2_048 to 50, small.width to small.height)
         assertEquals(Color.RED, small.getPixel(9, 9))
-        assertNull(openChosen(resolver, file("não é imagem".toByteArray()), Color.BLUE))
-        assertNull(openChosen(resolver, "file:///nao/existe".toUri(), Color.BLUE))
+        assertNull(openChosen(resolver, file("não é imagem".toByteArray()), Color.BLUE, ::small))
+        assertNull(openChosen(resolver, "file:///nao/existe".toUri(), Color.BLUE, ::small))
     }
 
     @Test

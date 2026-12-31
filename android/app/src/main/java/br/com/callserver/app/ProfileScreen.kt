@@ -238,6 +238,9 @@ private fun Box(
     ),
 )
 
+/** O maior lado da imagem escolhida enquanto a pessoa a recorta. */
+private const val WORKING_SIDE = 2_048
+
 /** Posicionar a imagem escolhida: arrastar, e aproximar com dois dedos ou com a barra. */
 @Composable
 private fun FramingScreen(
@@ -254,7 +257,7 @@ private fun FramingScreen(
     val asking = rememberAsking()
     var picture by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(uri) {
-        val opened = openChosen(resolver, uri, behind)
+        val opened = openChosen(resolver, uri, behind) { w, h -> shrink(w, h, WORKING_SIDE) }
         if (opened == null) {
             store.notice("Não consegui abrir essa imagem.")
             onCancel()

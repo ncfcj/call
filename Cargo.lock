@@ -916,6 +916,7 @@ dependencies = [
  "call-voice",
  "chrono",
  "futures",
+ "image",
  "log",
  "ndk",
  "nexus-cliente",

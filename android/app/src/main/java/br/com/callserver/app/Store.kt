@@ -21,6 +21,7 @@ import uniffi.call_mobile.AppException
 import uniffi.call_mobile.Call
 import uniffi.call_mobile.CallAppInterface
 import uniffi.call_mobile.Person
+import uniffi.call_mobile.PictureKind
 import uniffi.call_mobile.Watcher
 
 /**
@@ -69,12 +70,21 @@ class Store(
     /** Vídeo nos dados móveis, só até o fim desta chamada. */
     val mobileVideo = MutableStateFlow(false)
 
+    /** Quantas imagens escolhidas ainda estão abrindo, por conversa. */
+    val opening = MutableStateFlow<Map<String, Int>>(emptyMap())
+
     /** `null` até o miolo abrir: com uma conta guardada, ele já avisa de mudanças enquanto abre. */
     @Volatile private var opened: CallAppInterface? = null
 
     val app: CallAppInterface = open(vault.read(), this).also { opened = it }
 
-    val pictures = Pictures(reading) { kind, id -> app.picture(kind, id) }
+    val pictures = Pictures(reading) { kind, id ->
+        when (kind) {
+            Picture.PHOTO -> app.picture(PictureKind.PHOTO, id)
+            Picture.BANNER -> app.picture(PictureKind.BANNER, id)
+            Picture.THUMB -> app.thumb(id)
+        }
+    }
 
     init {
         callChanged()

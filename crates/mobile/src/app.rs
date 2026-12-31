@@ -1,6 +1,7 @@
 //! O que o Kotlin chama: ações, e retratos para desenhar.
 
 use std::{
+    io,
     path::PathBuf,
     sync::{
         Arc, LazyLock, Mutex,
@@ -12,19 +13,22 @@ use std::{
 use api_client::{ApiClient, ApiError, Entry};
 use chrono::Utc;
 use proto::{
-    AvatarId, ChannelId, ClientEvent, CodeSent, GuildId, MessagesQuery, User, UserId,
-    message::{MESSAGES_PAGE_MAX, validate_message_content},
+    ChannelId, ClientEvent, CodeSent, GuildId, Message, MessageImage, MessagesQuery, User, UserId,
+    message::{MESSAGES_PAGE_MAX, message_content},
 };
 use tokio::{
     runtime::Runtime,
     sync::{Notify, mpsc},
 };
+use uuid::Uuid;
 
 use crate::{
+    attached,
     call::{GIVE_UP, RING_OUT, RoomEvent},
     film::Film,
     gateway::{self, Command, Event, Timing},
-    lock, pictures,
+    lock,
+    pictures::{self, Shelf},
     room::{self, Phone},
     saved,
     state::{Effect, Outgoing, Page, State},
@@ -45,7 +49,7 @@ static RUNTIME: LazyLock<Runtime> = LazyLock::new(|| {
 /// Quanto esperar para juntar várias mudanças numa gravação só.
 const SAVE_AFTER: Duration = Duration::from_millis(700);
 
-const OFFLINE: &str = "Sem conexão com o Call. Confira a internet e tente de novo.";
+pub(crate) const OFFLINE: &str = "Sem conexão com o Call. Confira a internet e tente de novo.";
 
 /// Quem desenha as telas. As chamadas vêm de threads do Rust: não faça nada demorado nelas.
 #[uniffi::export(with_foreign)]
@@ -69,7 +73,7 @@ pub enum AppError {
 
 pub(crate) type AppResult<T> = Result<T, AppError>;
 
-fn refused(text: impl Into<String>) -> AppError {
+pub(crate) fn refused(text: impl Into<String>) -> AppError {
     AppError::Refused { text: text.into() }
 }
 
@@ -87,7 +91,7 @@ fn explain(err: &ApiError) -> AppError {
 /// mexe na nova.
 pub(crate) struct Session {
     pub(crate) api: ApiClient,
-    state: Mutex<State>,
+    pub(crate) state: Mutex<State>,
     commands: mpsc::UnboundedSender<Command>,
     ended: AtomicBool,
     unsaved: Notify,
@@ -112,7 +116,7 @@ pub(crate) struct Core {
 }
 
 impl Core {
-    fn session(&self) -> Option<Arc<Session>> {
+    pub(crate) fn session(&self) -> Option<Arc<Session>> {
         lock(&self.session).clone()
     }
 
@@ -137,6 +141,7 @@ impl Core {
             awake: AtomicBool::new(true),
         });
         *lock(&self.session) = Some(session.clone());
+        self.tidy(&session);
         let (core, open) = (self.clone(), session.clone());
         RUNTIME.spawn(gateway::run(api, queue, Timing::default(), move |event| {
             core.on_event(&open, event);
@@ -450,16 +455,20 @@ impl Core {
 
     async fn deliver(self: Arc<Self>, session: Arc<Session>, outgoing: Outgoing) {
         let sent = if session.api.signed_in() {
-            session.api.send_message(outgoing.channel, &outgoing.text).await.map(Some)
+            self.upload(&session, &outgoing).await
         } else {
             // O app abriu sem rede: a sessão ainda nem foi renovada.
             Ok(None)
         };
         match sent {
-            Ok(Some(message)) => self.update(&session, |s| {
-                s.sent(outgoing.id, message);
-                Vec::new()
-            }),
+            Ok(Some(message)) => {
+                self.keep_thumbs(&session, &outgoing, &message);
+                self.update(&session, |s| {
+                    s.sent(outgoing.id, message);
+                    Vec::new()
+                });
+                self.tidy(&session);
+            }
             Ok(None) => self.undelivered(&session, outgoing.id),
             Err(err) => {
                 self.undelivered(&session, outgoing.id);
@@ -469,6 +478,40 @@ impl Core {
                 self.check_session(&session, &err);
             }
         }
+    }
+
+    /// Sobe as imagens, uma de cada vez, e depois a mensagem. `None` se uma já não está no celular.
+    async fn upload(
+        &self,
+        session: &Session,
+        outgoing: &Outgoing,
+    ) -> Result<Option<Message>, ApiError> {
+        let mut ids = Vec::with_capacity(outgoing.images.len());
+        for image in &outgoing.images {
+            let Some(jpeg) = attached::read(&self.dir, image.id) else {
+                self.watcher
+                    .notice("Uma imagem se perdeu. Apague a mensagem e envie outra.".into());
+                return Ok(None);
+            };
+            ids.push(session.api.upload_image(outgoing.channel, jpeg).await?.id);
+        }
+        session.api.send_with_images(outgoing.channel, &outgoing.text, ids).await.map(Some)
+    }
+
+    /// As miniaturas das imagens que você acabou de mandar não precisam descer.
+    fn keep_thumbs(&self, session: &Session, outgoing: &Outgoing, message: &Message) {
+        for (mine, theirs) in outgoing.images.iter().zip(&message.images) {
+            if let Some(jpeg) = attached::read_thumb(&self.dir, mine.id) {
+                self.keep_picture(session, Shelf::Thumbs, theirs.id.0, &jpeg);
+            }
+        }
+    }
+
+    /// Apaga do celular as imagens que já saíram dele, ou de que a pessoa desistiu.
+    pub(crate) fn tidy(&self, session: &Session) {
+        let _disk = lock(&self.disk);
+        let unsent = lock(&session.state).unsent_images();
+        attached::keep_only(&self.dir, &unsent);
     }
 
     fn undelivered(self: &Arc<Self>, session: &Arc<Session>, id: u64) {
@@ -518,7 +561,7 @@ impl CallApp {
         f(&state)
     }
 
-    fn change(&self, f: impl FnOnce(&mut State) -> Vec<Effect>) {
+    pub(crate) fn change(&self, f: impl FnOnce(&mut State) -> Vec<Effect>) {
         if let Some(session) = self.core.session() {
             self.core.update(&session, f);
         }
@@ -850,12 +893,17 @@ impl CallApp {
         }
     }
 
-    /// Envia. A mensagem aparece na conversa na hora, e o resultado chega nela.
+    /// Envia, com as imagens anexadas. A mensagem aparece na conversa na hora, e o resultado chega
+    /// nela.
     pub fn send(&self, channel: &str, text: String) -> AppResult<()> {
         let channel: ChannelId = known(channel)?;
-        validate_message_content(&text).map_err(refused)?;
         let session = self.core.session().ok_or_else(|| refused(OFFLINE))?;
-        let outgoing = lock(&session.state).enqueue(channel, text, Utc::now());
+        let outgoing = {
+            let mut state = lock(&session.state);
+            message_content(&text, state.attached_to(channel).len()).map_err(refused)?;
+            let text = if text.trim().is_empty() { String::new() } else { text };
+            state.enqueue(channel, text, Utc::now())
+        };
         self.dispatch(session, outgoing);
         Ok(())
     }
@@ -878,6 +926,7 @@ impl CallApp {
                 s.discard(id);
                 Vec::new()
             });
+            self.tidy();
         }
     }
 
@@ -992,6 +1041,12 @@ impl CallApp {
 }
 
 impl CallApp {
+    pub(crate) fn tidy(&self) {
+        if let Some(session) = self.core.session() {
+            self.core.tidy(&session);
+        }
+    }
+
     fn dispatch(&self, session: Arc<Session>, outgoing: Outgoing) {
         self.core.update(&session, |_| Vec::new());
         RUNTIME.spawn(self.core.clone().deliver(session, outgoing));
@@ -1007,12 +1062,34 @@ impl Core {
         });
     }
 
-    pub(crate) fn keep_picture(&self, session: &Session, id: AvatarId, jpeg: &[u8]) {
+    pub(crate) fn keep_picture(&self, session: &Session, shelf: Shelf, id: Uuid, jpeg: &[u8]) {
         let _disk = lock(&self.disk);
         if !session.ended.load(SeqCst) {
             // Sem espaço no celular, ela desce de novo da próxima vez.
-            let _ = pictures::write(&self.dir, id, jpeg);
+            let _ = pictures::write(&self.dir, shelf, id, jpeg);
         }
+    }
+
+    /// Guarda uma imagem escolhida e a põe na próxima mensagem. `false` se não cabe mais nenhuma.
+    pub(crate) fn attach(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        channel: ChannelId,
+        image: MessageImage,
+        jpeg: &[u8],
+        thumb: &[u8],
+    ) -> io::Result<bool> {
+        let added = {
+            // Preso até o fim: a faxina apagaria uma imagem que ainda não está em mensagem nenhuma.
+            let _disk = lock(&self.disk);
+            if session.ended.load(SeqCst) || lock(&session.state).room(channel) == 0 {
+                return Ok(false);
+            }
+            attached::write(&self.dir, image.id, jpeg, thumb)?;
+            lock(&session.state).attach(channel, image)
+        };
+        self.update(session, |_| Vec::new());
+        Ok(added)
     }
 
     fn relate(self: &Arc<Self>, session: &Arc<Session>, relationship: proto::Relationship) {

@@ -332,6 +332,67 @@ fn the_others_hear_you_are_typing_once_every_eight_seconds() {
     assert!(state.draft(cid(20), "e".into(), at(42)), "mensagem nova");
 }
 
+#[test]
+fn chosen_images_go_with_the_next_message() {
+    let mut state = talking();
+    let chat = |s: &State| s.chat(cid(20), at(0)).unwrap();
+    for n in 1..=4 {
+        assert_eq!(chat(&state).room, 5 - n);
+        assert!(state.attach(cid(20), picture(n)));
+    }
+    assert!(!state.attach(cid(20), picture(5)), "só cabem quatro");
+    assert_eq!(state.room(cid(21)), 4, "cada conversa tem as suas");
+    state.detach(cid(20), picture(2).id);
+    state.detach(cid(21), picture(1).id);
+    let heights = |images: &[ChatImage]| images.iter().map(|i| i.height).collect::<Vec<_>>();
+    assert_eq!(heights(&chat(&state).attached), [1, 3, 4]);
+
+    let sending = state.enqueue(cid(20), String::new(), at(9));
+    state.attach(cid(20), picture(6));
+    assert_eq!(heights(&chat(&state).attached), [6]);
+    assert_eq!(heights(&chat(&state).messages.last().unwrap().images), [1, 3, 4]);
+    let all = [1, 3, 4, 6].map(|n| picture(n).id);
+    assert_eq!(state.unsent_images(), HashSet::from(all));
+
+    // A resposta se perdeu, mas a mensagem chegou: ela é a que estava na fila.
+    state.enqueue(cid(20), String::new(), at(10));
+    let arrived = |n, images: &[u32]| Message {
+        content: proto::image::IMAGE_ONLY.into(),
+        images: images.iter().map(|&n| picture(n)).collect(),
+        ..msg(n, 20, ME)
+    };
+    state.page(cid(20), Page::After, vec![arrived(6, &[7, 8])]);
+    assert_eq!(state.outbox.len(), 2, "outra, com duas imagens");
+    state.page(cid(20), Page::After, vec![arrived(7, &[7, 8, 9])]);
+    assert!(state.outbox.iter().all(|o| o.id != sending.id));
+    assert_eq!(state.outbox.len(), 1);
+}
+
+#[test]
+fn an_image_never_shows_as_its_stand_in_text() {
+    let mut state = talking();
+    let mut seen = |n, content: &str, images: u32| {
+        let images = (1..=images).map(picture).collect();
+        let message = Message { content: content.into(), images, ..msg(n, 20, ANA) };
+        state.apply(ServerEvent::MessageCreate(message), at(6));
+        let preview = state.home().unwrap().conversations.remove(0).preview;
+        (texts(&state, 20).pop().unwrap(), preview)
+    };
+    let stand_in = proto::image::IMAGE_ONLY;
+    assert_eq!(seen(6, stand_in, 1), (String::new(), "Imagem".into()));
+    assert_eq!(seen(7, stand_in, 3), (String::new(), "3 imagens".into()));
+    assert_eq!(seen(8, "olha", 2), ("olha".into(), "olha".into()));
+    assert_eq!(seen(9, stand_in, 0).1, stand_in, "alguém escreveu isso");
+}
+
+#[test]
+fn leaving_a_guild_drops_its_chosen_images() {
+    let mut state = in_guild();
+    state.attach(cid(10), picture(1));
+    state.forget_guild(gid(1));
+    assert!(state.unsent_images().is_empty());
+}
+
 // --- Envio ----------------------------------------------------------------------------------
 
 #[test]

@@ -10,7 +10,6 @@ antes; **depois** vale, mas sem pressa.
 
 | # | O quê | Onde | Quando |
 | --- | --- | --- | --- |
-| 10 | Imagens no app Android: ver e enviar. O servidor e o Windows estão no PR 247 | `imagens-no-chat/spec.md` | Fazer: até lá o celular mostra `[imagem]` |
 | 34 | Links clicáveis nas mensagens | `links-no-chat/spec.md` | Fazer: pequeno e esperado em qualquer chat |
 | 52 | Editar e apagar as próprias mensagens | sem spec; Plano de MVP, "Pendências conhecidas" | Fazer: hoje não há como apagar nem uma imagem enviada por engano |
 | 33 | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | Fazer, depois das imagens |
@@ -64,7 +63,7 @@ Nada a programar, a não ser que o teste ache algum defeito.
 | Música na sala (46) | 0.34.0 | Dois PCs em redes diferentes, com caixa de som |
 | Ícone ao lado do relógio (32), perfil (9) e YouTube no painel (46) | 0.35.0, ainda não publicada | Uso no Windows |
 | Android: câmera, parar de assistir e volumes (42) | 0.4.1 | Aparelho real |
-| Android: perfil (9) | 0.5.0, ainda não publicada | Aparelho real |
+| Android: perfil (9) e imagens nas conversas (10) | 0.5.0, ainda não publicada | Aparelho real |
 
 ## Com data
 
