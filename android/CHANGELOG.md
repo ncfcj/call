@@ -9,6 +9,7 @@ atualizar.
 
 - Perfil: em Você > Perfil, escolha a sua foto e um banner, escreva sobre você e conte os seus jogos favoritos e o seu nome na Steam. As fotos aparecem no app inteiro.
 - Toque na foto de alguém para ver o perfil dela. Em Você > Status, diga se está disponível, ausente ou ocupado, ou fique invisível.
+- Ícone novo, o mesmo do computador.
 
 ## 0.4.1
 

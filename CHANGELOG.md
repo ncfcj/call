@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão do `Cargo.toml` e falha se ela não
 existir.
 
+## 0.36.0
+
+- Ícone novo: um C feito das barras que aparecem quando alguém fala.
+
 ## 0.35.0
 
 - O Call agora fica ao lado do relógio do Windows. Fechar no X só esconde a janela, e as mensagens e chamadas continuam chegando: um clique no ícone traz o Call de volta, e o botão direito nele tem "Fechar o Call". Prefere o X como antes? Mude em Configurações > Notificações. E abrir o Call de novo traz a janela que já existe, em vez de abrir outra.
