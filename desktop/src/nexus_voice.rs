@@ -33,7 +33,7 @@ use tokio::sync::mpsc::{
 
 use crate::{
     nexus_screen::Watcher,
-    remote::{self, Asks, Grant, Guest, Host, News, OnAir},
+    remote::{self, Asks, Bar, Grant, Guest, Host, News, OnAir},
     turn::Turn,
     voice::{BOARD_VOLUME_KEY, Event, MUSIC_VOLUME_KEY, Prefs, stream_volume_key},
 };
@@ -305,20 +305,31 @@ impl Room {
         }
     }
 
+    /// A barra de quem transmite, enquanto ninguém controla.
+    pub fn bar(&self, on_air: OnAir) -> Bar {
+        Bar::open(on_air, self.changes())
+    }
+
+    /// Leva ao app o que a pessoa muda na transmissão pela faixa.
+    fn changes(&self) -> impl Fn(remote::Change) + Send + 'static {
+        let events = self.events_tx.clone();
+        move |change| {
+            if let Some(events) = events.upgrade() {
+                let _ = events.send(Event::Change(change));
+            }
+        }
+    }
+
     /// O que a faixa pede: o corte, também pelo atalho, e as mudanças na transmissão.
     fn asks(self: &Arc<Self>) -> Asks {
-        let (room, events) = (Arc::downgrade(self), self.events_tx.clone());
+        let room = Arc::downgrade(self);
         Asks {
             cut: Box::new(move || {
                 if let Some(room) = room.upgrade() {
                     room.take_back();
                 }
             }),
-            change: Box::new(move |change| {
-                if let Some(events) = events.upgrade() {
-                    let _ = events.send(Event::Change(change));
-                }
-            }),
+            change: Box::new(self.changes()),
             release: None,
         }
     }

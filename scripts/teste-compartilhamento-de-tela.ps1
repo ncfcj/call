@@ -75,6 +75,19 @@ Write-Host "   Escolha o navegador na lista de janelas, confira que 'Com o som d
 Confirm-Step "na $bia, a tela virou o navegador sozinha, com o som do vídeo, sem parar de assistir"
 
 Write-Host ""
+Write-Host "3b. A barra no alto da tela." -ForegroundColor Cyan
+Write-Host "   Na $ana, troque para a Tela 1 e espere 5 segundos sem mexer no mouse."
+Confirm-Step "apareceu 'Você está transmitindo' no alto da Tela 1, e a barra sumiu sozinha"
+Write-Host "   Passe o mouse rápido pelo alto da tela, e depois pare num canto de cima."
+Confirm-Step "a barra não apareceu"
+Write-Host "   Pare o mouse no meio do alto da tela. Pela barra, troque a qualidade e depois escolha uma janela."
+Confirm-Step "a $bia viu as duas trocas sem parar de assistir, e a barra foi para o monitor da janela"
+Write-Host "   Com um jogo em tela cheia, transmita e jogue um pouco, levando o mouse para cima."
+Confirm-Step "a barra não minimizou o jogo nem atrapalhou o mouse"
+Write-Host "   Pela barra, clique em 'Parar de transmitir' e, depois, transmita a Tela 1 de novo."
+Confirm-Step "a transmissão parou e a barra sumiu; ao transmitir de novo, ela voltou"
+
+Write-Host ""
 Write-Host "4. O volume da transmissão." -ForegroundColor Cyan
 Write-Host "   Na $bia, clique com o botão direito na $ana embaixo do canal 'Geral', na coluna da esquerda."
 Confirm-Step "o menu tem 'Volume do usuário' e, embaixo, 'Volume da transmissão'"
