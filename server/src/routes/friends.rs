@@ -31,10 +31,8 @@ fn relation(me: UserId, requester: Uuid, accepted: bool) -> Relation {
 
 #[derive(sqlx::FromRow)]
 struct RelationRow {
-    id: Uuid,
-    username: String,
-    display_name: String,
-    avatar_id: Option<Uuid>,
+    #[sqlx(flatten)]
+    user: UserRow,
     requester_id: Uuid,
     accepted: bool,
 }
@@ -45,7 +43,7 @@ pub async fn list(
     AuthUser(me): AuthUser,
 ) -> AppResult<Json<Vec<Relationship>>> {
     let rows: Vec<RelationRow> = sqlx::query_as(
-        "SELECT u.id, u.username, u.display_name, u.avatar_id, f.requester_id, f.accepted
+        "SELECT u.id, u.username, u.display_name, u.avatar_id, u.status, f.requester_id, f.accepted
          FROM friendships f
          JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id
                                      ELSE f.requester_id END
@@ -59,13 +57,8 @@ pub async fn list(
         .into_iter()
         .map(|row| {
             let relation = relation(me, row.requester_id, row.accepted);
-            let user = User::from(UserRow {
-                id: row.id,
-                username: row.username,
-                display_name: row.display_name,
-                avatar_id: row.avatar_id,
-            });
-            let online = shows_online(relation, state.hub.is_online(user.id));
+            let user = User::from(row.user);
+            let online = shows_online(relation, state.hub.seems_online(user.id));
             Relationship { user, relation, online }
         })
         .collect();
@@ -81,7 +74,7 @@ pub async fn request(
 ) -> AppResult<(StatusCode, Json<Relationship>)> {
     state.limits.friend_request.check(me)?;
     let row: Option<UserRow> = sqlx::query_as(
-        "SELECT id, username, display_name, avatar_id FROM users WHERE username = $1",
+        "SELECT id, username, display_name, avatar_id, status FROM users WHERE username = $1",
     )
     .bind(normalize_username(&req.username))
     .fetch_optional(&state.db)
@@ -226,13 +219,13 @@ fn tell(state: &AppState, me: &User, them: &User, mine: Relation) -> Relationshi
     let for_them = Relationship {
         user: me.clone(),
         relation: mine.flipped(),
-        online: shows_online(mine, state.hub.is_online(me.id)),
+        online: shows_online(mine, state.hub.seems_online(me.id)),
     };
     state.hub.send_to(&[them.id], &ServerEvent::FriendUpdate(for_them));
     let for_me = Relationship {
         user: them.clone(),
         relation: mine,
-        online: shows_online(mine, state.hub.is_online(them.id)),
+        online: shows_online(mine, state.hub.seems_online(them.id)),
     };
     state.hub.send_to(&[me.id], &ServerEvent::FriendUpdate(for_me.clone()));
     for_me

@@ -175,6 +175,7 @@ mod tests {
             username: format!("u{n}"),
             display_name: format!("U{n}"),
             avatar: None,
+            status: Default::default(),
         };
         Member { user, is_owner: n == OWNER, role, timeout_until: None }
     }

@@ -12,7 +12,10 @@ use common::{Reply, call, invite_path, register, router, state};
 use http_body_util::BodyExt;
 use proto::{
     UserId,
-    profile::{ABOUT_MAX, AVATAR_BYTES, AVATAR_SIDE},
+    profile::{
+        ABOUT_MAX, AVATAR_BYTES, AVATAR_SIDE, BANNER_BYTES, BANNER_HEIGHT, BANNER_WIDTH, GAME_MAX,
+        STEAM_MAX,
+    },
 };
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -149,6 +152,10 @@ async fn every_route_needs_a_login(db: PgPool) {
         ("PUT", "/users/@me/avatar"),
         ("DELETE", "/users/@me/avatar"),
         ("PATCH", "/users/@me/profile"),
+        ("PUT", "/users/@me/status"),
+        ("PUT", "/users/@me/banner"),
+        ("DELETE", "/users/@me/banner"),
+        ("GET", "/banners/00000000-0000-0000-0000-000000000000"),
         ("GET", photo.as_str()),
         ("GET", profile.as_str()),
     ] {
@@ -173,7 +180,7 @@ async fn too_many_changes_have_to_wait(db: PgPool) {
 async fn an_upload_waits_for_a_free_slot(db: PgPool) {
     let s = Server::new(db);
     let ana = s.user("ana").await;
-    let slots = s.state.avatar_uploads.clone();
+    let slots = s.state.picture_uploads.clone();
     let all = u32::try_from(slots.available_permits()).unwrap();
     let busy = slots.acquire_many(all).await.unwrap();
     let mut upload = std::pin::pin!(s.set_avatar(&ana, color([1, 2, 3])));
@@ -271,8 +278,10 @@ async fn a_new_photo_is_announced_only_to_who_sees_the_person(db: PgPool) {
 async fn about_is_plain_text_with_a_limit(db: PgPool) {
     let s = Server::new(db);
     let ana = s.user("ana").await;
-    let save =
-        |about: String| s.send(&ana, "PATCH", "/users/@me/profile", Some(json!({"about": about})));
+    let save = |about: String| {
+        let details = json!({"about": about, "games": [], "steam": ""});
+        s.send(&ana, "PATCH", "/users/@me/profile", Some(details))
+    };
     let profile = format!("/users/{}/profile", ana.id);
     assert_eq!(s.send(&ana, "GET", &profile, None).await.body["about"], "");
 
@@ -286,4 +295,137 @@ async fn about_is_plain_text_with_a_limit(db: PgPool) {
     assert_eq!(save("a\n".repeat(7) + "a").await.status, StatusCode::UNPROCESSABLE_ENTITY);
     let seen = s.send(&ana, "GET", &profile, None).await.body;
     assert_eq!(seen["about"], "é".repeat(ABOUT_MAX), "o recusado não troca nada");
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn games_steam_and_age_come_with_the_profile(db: PgPool) {
+    let s = Server::new(db);
+    let ana = s.user("ana").await;
+    let profile = format!("/users/{}/profile", ana.id);
+    let new = s.send(&ana, "GET", &profile, None).await.body;
+    assert_eq!((&new["games"], &new["steam"]), (&json!([]), &json!("")));
+    let since: chrono::DateTime<chrono::Utc> = new["since"].as_str().unwrap().parse().unwrap();
+    let age = chrono::Utc::now() - since;
+    assert!(age.num_seconds().abs() < 60, "{since}");
+
+    let save = |games: Value, steam: String| {
+        let details = json!({"about": "", "games": games, "steam": steam});
+        s.send(&ana, "PATCH", "/users/@me/profile", Some(details))
+    };
+    let r = save(json!([" Hades ", "", "Celeste", "hades"]), " Zé  Tiro\u{202e} ".into()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    let seen = s.send(&ana, "GET", &profile, None).await.body;
+    assert_eq!(seen, r.body);
+    assert_eq!((&seen["games"], &seen["steam"]), (&json!(["Hades", "Celeste"]), &json!("Zé Tiro")));
+
+    for (games, steam) in [
+        (json!(["a", "b", "c", "d", "e", "f", "g"]), String::new()),
+        (json!(["x".repeat(GAME_MAX + 1)]), String::new()),
+        (json!([]), "x".repeat(STEAM_MAX + 1)),
+    ] {
+        assert_eq!(save(games, steam).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    assert_eq!(s.send(&ana, "GET", &profile, None).await.body, seen, "o recusado não troca nada");
+    let max = json!(["a", "b", "c", "d", "e", "é".repeat(GAME_MAX)]);
+    assert_eq!(save(max, "é".repeat(STEAM_MAX)).await.status, StatusCode::OK, "cabe no banco");
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn the_banner_follows_the_rules_of_the_photo(db: PgPool) {
+    let s = Server::new(db);
+    let (ana, bia) = (s.user("ana").await, s.user("bia").await);
+    let put = |body: Vec<u8>| s.raw(Some(&ana), "PUT", "/users/@me/banner", body);
+    for size in [0, AVATAR_BYTES, BANNER_BYTES - 1, BANNER_BYTES + 1] {
+        assert_eq!(put(vec![0; size]).await.0, StatusCode::UNPROCESSABLE_ENTITY, "{size} bytes");
+    }
+    let (status, _, body) = put([200, 40, 10].repeat(BANNER_BYTES / 3)).await;
+    assert_eq!(status, StatusCode::OK);
+    let mine: Value = serde_json::from_slice(&body).unwrap();
+    assert!(mine["user"].get("avatar").is_none(), "a foto não muda: {mine}");
+    let banner = format!("/banners/{}", mine["banner"].as_str().unwrap());
+
+    let (status, headers, jpeg) = s.raw(Some(&ana), "GET", &banner, vec![]).await;
+    assert_eq!(
+        (status, &headers[header::CONTENT_TYPE]),
+        (StatusCode::OK, &"image/jpeg".parse().unwrap())
+    );
+    let image = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).unwrap();
+    assert_eq!((image.width(), image.height()), (BANNER_WIDTH, BANNER_HEIGHT));
+
+    assert_eq!(s.sees(&bia, &banner, &ana).await, BLIND);
+    s.send(&ana, "POST", "/friends/requests", Some(json!({"username": "bia"}))).await;
+    assert_eq!(s.sees(&bia, &banner, &ana).await, SEES);
+
+    let r = s.send(&ana, "DELETE", "/users/@me/banner", None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.body.get("banner").is_none(), "{}", r.body);
+    assert_eq!(s.sees(&ana, &banner, &ana).await, (StatusCode::NOT_FOUND, StatusCode::OK));
+}
+
+/// O que há na fila de uma conexão, sem o que não interessa aqui.
+fn events(queue: &mut tokio::sync::mpsc::Receiver<call_server::ws::hub::Outbound>) -> Vec<Value> {
+    std::iter::from_fn(|| queue.try_recv().ok())
+        .map(|json| serde_json::from_str(&json).unwrap())
+        .collect()
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn the_status_reaches_the_others_but_never_as_invisible(db: PgPool) {
+    let s = Server::new(db);
+    let (ana, bia) = (s.user("ana").await, s.user("bia").await);
+    s.send(&ana, "POST", "/friends/requests", Some(json!({"username": "bia"}))).await;
+    let accept = format!("/friends/requests/{}/accept", ana.id);
+    s.send(&bia, "POST", &accept, None).await;
+    let id = |u: &User| UserId(u.id.parse().unwrap());
+    let (_, mut mine) = s.state.hub.register(id(&ana), None);
+    let (_, mut hers) = s.state.hub.register(id(&bia), None);
+    let set = |status: &'static str| {
+        s.send(&ana, "PUT", "/users/@me/status", Some(json!({"status": status})))
+    };
+    let friend = || async { s.send(&bia, "GET", "/friends", None).await.body[0].clone() };
+    let profile = format!("/users/{}/profile", ana.id);
+
+    let r = set("busy").await;
+    assert_eq!((r.status, &r.body["status"]), (StatusCode::OK, &json!("busy")));
+    for queue in [&mut mine, &mut hers] {
+        let events = events(queue);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(
+            (&events[0]["t"], &events[0]["d"]["status"]),
+            (&json!("USER_UPDATE"), &json!("busy"))
+        );
+    }
+    let seen = friend().await;
+    assert_eq!((&seen["user"]["status"], &seen["online"]), (&json!("busy"), &json!(true)));
+
+    // Invisível: para a amiga, ela só saiu.
+    assert_eq!(set("invisible").await.body["status"], "invisible");
+    assert_eq!(events(&mut mine)[0]["d"]["status"], "invisible");
+    let left = json!([{"t": "FRIEND_PRESENCE", "d": {"user_id": ana.id, "status": "offline"}}]);
+    assert_eq!(json!(events(&mut hers)), left);
+    set("invisible").await;
+    s.set_avatar(&ana, color([1, 2, 3])).await;
+    let said = events(&mut hers);
+    assert_eq!(said.len(), 1, "repetir não avisa nada; a foto, sim: {said:?}");
+    let profile_of_ana = s.send(&bia, "GET", &profile, None).await.body;
+    let seen = friend().await;
+    assert_eq!(seen["online"], false);
+    for text in [json!(said), profile_of_ana, seen] {
+        assert!(!text.to_string().contains("invisible"), "{text}");
+    }
+    let own = s.send(&ana, "GET", &profile, None).await.body;
+    assert_eq!(own["user"]["status"], "invisible");
+    assert_eq!(s.send(&ana, "GET", "/users/@me", None).await.body["status"], "invisible");
+
+    // De volta: primeiro o status novo, depois o online.
+    set("away").await;
+    let back = events(&mut hers);
+    assert_eq!((&back[0]["t"], &back[0]["d"]["status"]), (&json!("USER_UPDATE"), &json!("away")));
+    assert_eq!(
+        (&back[1]["t"], &back[1]["d"]["status"]),
+        (&json!("FRIEND_PRESENCE"), &json!("online"))
+    );
+
+    let wrong = s.send(&ana, "PUT", "/users/@me/status", Some(json!({"status": "dono"}))).await;
+    assert!(wrong.status.is_client_error());
 }

@@ -1,31 +1,65 @@
-//! O perfil: a aba das Configurações, o recorte da foto e o cartão que abre ao clicar em alguém.
+//! A aba Perfil das Configurações, com o recorte da foto e do banner.
 
 use std::path::PathBuf;
 
-use call_core::crop::{Crop, Square, ZOOM_MAX};
+use call_core::crop::{Area, Crop, ZOOM_MAX};
 use iced::{
     mouse::{Interaction, ScrollDelta},
     widget::{column, image},
 };
 use proto::{
     AvatarId, Profile,
-    profile::{ABOUT_MAX, ABOUT_MAX_LINES, clean_about},
+    profile::{
+        ABOUT_MAX, ABOUT_MAX_LINES, AVATAR_SIDE, BANNER_HEIGHT, BANNER_WIDTH, GAMES_MAX,
+        ProfileDetails, clean_about, clean_games, clean_steam,
+    },
 };
 
-use super::*;
+use super::{
+    card::{BANNER_RATIO, banner},
+    *,
+};
 use crate::photos::{self, Faces, Picture};
 
-/// O lado do quadro do recorte na tela.
-const FRAME: f32 = 280.0;
-const CARD_WIDTH: f32 = 288.0;
+/// O que se escolhe de um arquivo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Photo,
+    Banner,
+}
+
+impl Shape {
+    /// O tamanho em pixels que vai para o servidor.
+    fn pixels(self) -> (u32, u32) {
+        match self {
+            Self::Photo => (AVATAR_SIDE, AVATAR_SIDE),
+            Self::Banner => (BANNER_WIDTH, BANNER_HEIGHT),
+        }
+    }
+
+    fn ratio(self) -> f32 {
+        match self {
+            Self::Photo => 1.0,
+            Self::Banner => BANNER_RATIO,
+        }
+    }
+
+    /// A largura do quadro do recorte na tela.
+    fn frame(self) -> f32 {
+        match self {
+            Self::Photo => 280.0,
+            Self::Banner => 480.0,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum ProfileMsg {
     /// O seu perfil, para a aba.
     Mine(Res<Profile>),
-    Pick,
-    Picked(Option<PathBuf>),
-    Opened(Result<Arc<Picture>, String>),
+    Pick(Shape),
+    Picked(Shape, Option<PathBuf>),
+    Opened(Shape, Result<Arc<Picture>, String>),
     Zoom(f32),
     /// Segurou (`true`) ou soltou a foto no quadro.
     Hold(bool),
@@ -35,19 +69,21 @@ pub enum ProfileMsg {
     UseCrop,
     RemovePhoto,
     PhotoSaved(Res<User>),
+    RemoveBanner,
+    BannerSaved(Res<Profile>),
     Edit(text_editor::Action),
-    SaveAbout,
-    AboutSaved(Res<Profile>),
-    /// Abre o cartão de alguém onde está o mouse.
-    Card(UserId),
-    CardLoaded(UserId, Res<Profile>),
+    Games(String),
+    Steam(String),
+    Save,
+    Saved(Res<Profile>),
     /// Alguma tela desenhou alguém com uma foto que ainda não desceu.
     PhotosWanted,
     PhotoFetched(AvatarId, Option<Faces>),
 }
 
-/// A foto escolhida, no diálogo do recorte.
+/// A imagem escolhida, no diálogo do recorte.
 struct Cropping {
+    shape: Shape,
     picture: Arc<Picture>,
     crop: Crop,
     held: bool,
@@ -57,9 +93,12 @@ struct Cropping {
 
 #[derive(Default)]
 pub(super) struct ProfilePage {
-    /// O "sobre" guardado no servidor; `None`: ainda não chegou.
-    about: Option<Result<String, String>>,
-    draft: text_editor::Content,
+    /// O que está guardado no servidor; `None`: ainda não chegou.
+    saved: Option<Result<Profile, String>>,
+    about: text_editor::Content,
+    /// Os jogos, separados por vírgulas.
+    games: String,
+    steam: String,
     cropping: Option<Cropping>,
     busy: bool,
     said: Option<Result<&'static str, String>>,
@@ -75,51 +114,69 @@ impl ProfilePage {
         *self = Self { busy: self.busy, ..Self::default() };
     }
 
-    fn load(&mut self, profile: &Profile) {
-        self.draft = text_editor::Content::with_text(&profile.about);
-        self.about = Some(Ok(profile.about.clone()));
+    fn load(&mut self, profile: Profile) {
+        self.about = text_editor::Content::with_text(&profile.details.about);
+        self.games = profile.details.games.join(", ");
+        self.steam.clone_from(&profile.details.steam);
+        self.saved = Some(Ok(profile));
     }
 
-    /// O texto a salvar, se ele mudou e cabe.
-    fn changed(&self) -> Option<String> {
-        let saved = self.about.as_ref()?.as_ref().ok()?;
-        clean_about(&self.draft.text()).ok().filter(|about| about != saved)
+    fn typed(&self) -> ProfileDetails {
+        ProfileDetails {
+            about: self.about.text(),
+            games: self.games.split(',').map(str::to_owned).collect(),
+            steam: self.steam.clone(),
+        }
     }
-}
 
-/// O cartão de perfil aberto em alguém.
-pub(super) struct Card {
-    user: User,
-    at: Point,
-    /// `None`: ainda não chegou.
-    about: Option<Result<String, &'static str>>,
+    /// Os textos a salvar, se algum mudou e todos cabem.
+    fn changed(&self) -> Option<ProfileDetails> {
+        let saved = self.saved.as_ref()?.as_ref().ok()?;
+        self.typed().clean().ok().filter(|details| *details != saved.details)
+    }
+
+    /// Algo saiu errado: no recorte aberto, a frase aparece nele.
+    fn failed(&mut self, why: String) {
+        self.busy = false;
+        match &mut self.cropping {
+            Some(cropping) => cropping.error = Some(why),
+            None => self.said = Some(Err(why)),
+        }
+    }
 }
 
 impl Chat {
     pub(super) fn on_profile(&mut self, msg: ProfileMsg) -> Task<Msg> {
         let page = &mut self.profile;
         match msg {
-            ProfileMsg::Mine(Ok(profile)) => page.load(&profile),
+            ProfileMsg::Mine(Ok(profile)) => {
+                page.load(profile.clone());
+                return self.learn_profile(profile);
+            }
             ProfileMsg::Mine(Err(err)) => {
-                page.about = Some(Err(err.to_string()));
+                page.saved = Some(Err(err.to_string()));
                 self.expired |= err.is_unauthorized();
             }
-            ProfileMsg::Pick => {
+            ProfileMsg::Pick(shape) => {
                 page.said = None;
+                let title = match shape {
+                    Shape::Photo => "Escolha a sua foto",
+                    Shape::Banner => "Escolha o seu banner",
+                };
                 return Task::perform(
-                    async {
+                    async move {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Escolha a sua foto")
+                            .set_title(title)
                             .add_filter("Imagem", &flash::EXTENSIONS)
                             .pick_file()
                             .await
                             .map(|file| file.path().to_owned())
                     },
-                    |path| Msg::Profile(ProfileMsg::Picked(path)),
+                    move |path| Msg::Profile(ProfileMsg::Picked(shape, path)),
                 );
             }
-            ProfileMsg::Picked(None) => {}
-            ProfileMsg::Picked(Some(path)) => {
+            ProfileMsg::Picked(_, None) => {}
+            ProfileMsg::Picked(shape, Some(path)) => {
                 page.busy = true;
                 let back = theme::person(self.me.id);
                 return Task::perform(
@@ -128,10 +185,10 @@ impl Chat {
                             .await
                             .unwrap_or_else(|err| Err(err.to_string()))
                     },
-                    |res| Msg::Profile(ProfileMsg::Opened(res)),
+                    move |res| Msg::Profile(ProfileMsg::Opened(shape, res)),
                 );
             }
-            ProfileMsg::Opened(res) => {
+            ProfileMsg::Opened(shape, res) => {
                 page.busy = false;
                 // A aba fechou enquanto a imagem abria.
                 if self.audio_dialog.is_none() || self.section != Section::Profile {
@@ -141,8 +198,9 @@ impl Chat {
                     Ok(picture) => {
                         let (width, height) = picture.size();
                         page.cropping = Some(Cropping {
+                            shape,
                             picture,
-                            crop: Crop::new(width, height),
+                            crop: Crop::new(width, height, shape.ratio()),
                             held: false,
                             mouse: Point::ORIGIN,
                             error: None,
@@ -166,7 +224,7 @@ impl Chat {
                     let moved = to - cropping.mouse;
                     cropping.mouse = to;
                     if cropping.held {
-                        cropping.crop.drag(moved.x, moved.y, FRAME);
+                        cropping.crop.drag(moved.x, moved.y, cropping.shape.frame());
                     }
                 }
             }
@@ -179,15 +237,23 @@ impl Chat {
                 };
                 cropping.error = None;
                 page.busy = true;
-                let (picture, square) = (cropping.picture.clone(), cropping.crop.square());
-                return self.call(
-                    move |api| async move {
-                        // Sem os pixels (nunca acontece), o servidor recusa e o erro aparece.
-                        let pixels = tokio::task::spawn_blocking(move || picture.cut(square));
-                        api.set_avatar(pixels.await.unwrap_or_default()).await
-                    },
-                    |res| Msg::Profile(ProfileMsg::PhotoSaved(res)),
-                );
+                let (picture, area) = (cropping.picture.clone(), cropping.crop.area());
+                let (width, height) = cropping.shape.pixels();
+                let cut = async move {
+                    // Sem os pixels (nunca acontece), o servidor recusa e o erro aparece.
+                    let pixels = move || picture.cut(area, width, height);
+                    tokio::task::spawn_blocking(pixels).await.unwrap_or_default()
+                };
+                return match cropping.shape {
+                    Shape::Photo => self.call(
+                        |api| async move { api.set_avatar(cut.await).await },
+                        |res| Msg::Profile(ProfileMsg::PhotoSaved(res)),
+                    ),
+                    Shape::Banner => self.call(
+                        |api| async move { api.set_banner(cut.await).await },
+                        |res| Msg::Profile(ProfileMsg::BannerSaved(res)),
+                    ),
+                };
             }
             ProfileMsg::RemovePhoto => {
                 page.busy = true;
@@ -202,64 +268,60 @@ impl Chat {
                 page.cropping = None;
                 let words = if me.avatar.is_some() { "Foto trocada." } else { "Foto removida." };
                 page.said = Some(Ok(words));
-                self.me = me;
+                self.update_user(&me);
             }
-            ProfileMsg::PhotoSaved(Err(err)) => {
+            ProfileMsg::RemoveBanner => {
+                page.busy = true;
+                page.said = None;
+                return self.call(
+                    |api| async move { api.remove_banner().await },
+                    |res| Msg::Profile(ProfileMsg::BannerSaved(res)),
+                );
+            }
+            ProfileMsg::BannerSaved(Ok(profile)) => {
                 page.busy = false;
+                page.cropping = None;
+                let changed = profile.banner.is_some();
+                page.said = Some(Ok(if changed { "Banner trocado." } else { "Banner removido." }));
+                page.saved = Some(Ok(profile.clone()));
+                return self.learn_profile(profile);
+            }
+            ProfileMsg::PhotoSaved(Err(err))
+            | ProfileMsg::BannerSaved(Err(err))
+            | ProfileMsg::Saved(Err(err)) => {
+                page.failed(err.to_string());
                 self.expired |= err.is_unauthorized();
-                match &mut page.cropping {
-                    Some(cropping) => cropping.error = Some(err.to_string()),
-                    None => page.said = Some(Err(err.to_string())),
-                }
             }
             ProfileMsg::Edit(action) => {
                 if action.is_edit() {
                     page.said = None;
                 }
-                page.draft.perform(action);
+                page.about.perform(action);
             }
-            ProfileMsg::SaveAbout => {
-                let Some(about) = page.changed().filter(|_| !page.busy) else {
+            ProfileMsg::Games(typed) => {
+                page.said = None;
+                page.games = typed;
+            }
+            ProfileMsg::Steam(typed) => {
+                page.said = None;
+                page.steam = typed;
+            }
+            ProfileMsg::Save => {
+                let Some(details) = page.changed().filter(|_| !page.busy) else {
                     return Task::none();
                 };
                 page.busy = true;
                 return self.call(
-                    |api| async move { api.update_profile(about).await },
-                    |res| Msg::Profile(ProfileMsg::AboutSaved(res)),
+                    |api| async move { api.update_profile(&details).await },
+                    |res| Msg::Profile(ProfileMsg::Saved(res)),
                 );
             }
-            ProfileMsg::AboutSaved(res) => {
+            // O que foi digitado enquanto salvava continua nas caixas.
+            ProfileMsg::Saved(Ok(profile)) => {
                 page.busy = false;
-                match res {
-                    // O que foi digitado enquanto salvava continua na caixa.
-                    Ok(profile) => {
-                        page.about = Some(Ok(profile.about));
-                        page.said = Some(Ok("Texto salvo."));
-                    }
-                    Err(err) => {
-                        page.said = Some(Err(err.to_string()));
-                        self.expired |= err.is_unauthorized();
-                    }
-                }
-            }
-            ProfileMsg::Card(id) => {
-                let Some(user) = self.find_user(id).cloned() else { return Task::none() };
-                let at = self.cursor;
-                let _ = self.handle(Msg::CloseMenu);
-                self.card = Some(Card { user, at, about: None });
-                return self.load_profile(id, move |res| ProfileMsg::CardLoaded(id, res));
-            }
-            ProfileMsg::CardLoaded(id, res) => {
-                self.expired |= res.as_ref().is_err_and(|err| err.is_unauthorized());
-                if let Some(card) = self.card.as_mut().filter(|card| card.user.id == id) {
-                    card.about = Some(match res {
-                        Ok(profile) => {
-                            card.user = profile.user;
-                            Ok(profile.about)
-                        }
-                        Err(_) => Err("Não consegui carregar o perfil."),
-                    });
-                }
+                page.said = Some(Ok("Perfil salvo."));
+                page.saved = Some(Ok(profile.clone()));
+                return self.learn_profile(profile);
             }
             ProfileMsg::PhotosWanted => return self.fetch_photos(),
             ProfileMsg::PhotoFetched(id, faces) => {
@@ -270,20 +332,9 @@ impl Chat {
         Task::none()
     }
 
-    /// Busca o "sobre" para a aba Perfil.
+    /// Busca o que está guardado, para a aba Perfil.
     pub(super) fn load_my_profile(&self) -> Task<Msg> {
-        self.load_profile(self.me.id, ProfileMsg::Mine)
-    }
-
-    fn load_profile(
-        &self,
-        id: UserId,
-        done: impl Fn(Res<Profile>) -> ProfileMsg + Send + 'static,
-    ) -> Task<Msg> {
-        self.call(
-            move |api| async move { api.profile(id).await },
-            move |res| Msg::Profile(done(res)),
-        )
+        self.load_profile(self.me.id, |res| Msg::Profile(ProfileMsg::Mine(res)))
     }
 
     fn fetch_photos(&self) -> Task<Msg> {
@@ -302,16 +353,6 @@ impl Chat {
         }))
     }
 
-    /// Alguém que já apareceu em alguma lista ou conversa.
-    fn find_user(&self, id: UserId) -> Option<&User> {
-        std::iter::once(&self.me)
-            .chain(self.members.values().flatten().map(|m| &m.user))
-            .chain(self.friends.iter().map(|r| &r.user))
-            .chain(self.dms.iter().map(|d| &d.user))
-            .chain(self.logs.values().flat_map(|l| l.messages()).filter_map(|m| m.author.as_ref()))
-            .find(|user| user.id == id)
-    }
-
     pub(super) fn profile_settings(&self) -> Element<'_, Msg> {
         let muted = theme::c().muted;
         let page = &self.profile;
@@ -325,7 +366,9 @@ impl Chat {
                 text(&self.me.display_name).size(18).font(bold()),
                 text!("@{}", self.me.username).size(13).color(muted),
                 space().height(4),
-                row![small_button(pick, press(ProfileMsg::Pick))].push(remove).spacing(8),
+                row![small_button(pick, press(ProfileMsg::Pick(Shape::Photo)))]
+                    .push(remove)
+                    .spacing(8),
             ]
             .spacing(4)
             .width(Length::Fill),
@@ -333,33 +376,54 @@ impl Chat {
         .spacing(16)
         .align_y(iced::Alignment::Center);
 
-        let about: Element<'_, Msg> = match &page.about {
+        let rest: Element<'_, Msg> = match &page.saved {
             None => text("Carregando…").color(muted).into(),
             Some(Err(why)) => {
                 let again = Msg::Settings(Some(Section::Profile));
                 let again = small_button("Tentar de novo", Some(again));
-                setting("Não consegui carregar o texto", why.clone(), again)
+                setting("Não consegui carregar o perfil", why.clone(), again)
             }
-            Some(Ok(_)) => page.about_editor(),
+            Some(Ok(profile)) => {
+                column![self.banner_setting(profile), page.texts()].spacing(8).into()
+            }
         };
         let body = column![
             container(photo).padding([12, 0]),
-            settings_title("Sobre você"),
-            about,
+            settings_title("Status"),
+            self.status_picker(true),
+            rest,
             text(
-                "A foto e este texto aparecem para os seus amigos, para quem está num \
-                  grupo ou já conversou com você e para quem recebe um pedido de amizade seu."
+                "O perfil aparece para os seus amigos, para quem está num grupo ou já conversou \
+                 com você e para quem recebe um pedido de amizade seu."
             )
             .size(12)
             .color(muted),
         ]
-        // No fim: entrando no meio, ele empurraria a caixa de texto, que perderia o foco.
-        .push(said(page.said.as_ref()))
         .spacing(8);
-        scroll(body).spacing(8).height(Length::Fill).into()
+        // O aviso fica fora do que rola: ele fala tanto da foto, no topo, quanto dos textos.
+        column![scroll(body).spacing(8).height(Length::Fill)]
+            .push(said(page.said.as_ref()))
+            .spacing(8)
+            .into()
     }
 
-    /// O recorte da foto, por cima das Configurações. A camada inteira segue o mouse, para o
+    fn banner_setting<'a>(&'a self, profile: &'a Profile) -> Element<'a, Msg> {
+        let press = |msg| (!self.profile.busy).then_some(Msg::Profile(msg));
+        let has = profile.banner.is_some();
+        let pick = if has { "Trocar banner" } else { "Escolher banner" };
+        let shown = banner(self.me.id, self.cards.banner(Some(profile)), 192.0);
+        let words = column![
+            text("A imagem no topo do seu perfil.").size(12).color(theme::c().muted),
+            row![small_button(pick, press(ProfileMsg::Pick(Shape::Banner)))]
+                .push(has.then(|| small_button("Remover", press(ProfileMsg::RemoveBanner))))
+                .spacing(8),
+        ]
+        .spacing(8);
+        let line = row![shown, words].spacing(16).align_y(iced::Alignment::Center);
+        column![settings_title("Banner"), line].into()
+    }
+
+    /// O recorte da imagem, por cima das Configurações. A camada inteira segue o mouse, para o
     /// arrasto continuar fora do quadro.
     pub(super) fn crop_layer(&self) -> Option<Element<'_, Msg>> {
         let cropping = self.profile.cropping.as_ref()?;
@@ -368,103 +432,38 @@ impl Chat {
             .on_release(Msg::Profile(ProfileMsg::Hold(false)));
         Some(layer.into())
     }
-
-    /// O cartão de quem foi clicado, no lugar do mouse.
-    pub(super) fn card_view(&self) -> Option<Element<'_, Msg>> {
-        let card = self.card.as_ref()?;
-        // Na letra mais larga cabem 21 por linha.
-        let lines = match &card.about {
-            Some(Ok(about)) => about.lines().map(|line| 1 + line.chars().count() / 21).sum(),
-            _ => 1,
-        };
-        #[allow(clippy::cast_precision_loss)] // até 250 caracteres
-        let height = 206.0 + 20.0 * lines as f32;
-        Some(float_at(card.at, iced::Size::new(CARD_WIDTH, height), 16, move || self.card(card)))
-    }
-
-    fn card<'a>(&'a self, card: &'a Card) -> Element<'a, Msg> {
-        let muted = theme::c().muted;
-        let user = &card.user;
-        let member = self
-            .selected_guild
-            .filter(|_| !self.friends_open)
-            .and_then(|guild| self.member(guild, user.id));
-        let name = user.display_name.as_str();
-        let who = column![
-            text(name).size(18).font(theme::TITLE).wrapping(text::Wrapping::WordOrGlyph),
-            text!("@{}", user.username).size(13).color(muted),
-        ]
-        .push(member.and_then(role_name).map(pill))
-        .spacing(4)
-        .width(Length::Fill);
-        let about = match &card.about {
-            None => Some(text("Carregando…").size(13).color(muted)),
-            Some(Err(why)) => Some(text(*why).size(13).color(muted)),
-            Some(Ok(about)) if about.is_empty() => None,
-            Some(Ok(about)) => Some(text(about).line_height(iced::Pixels(20.0))),
-        };
-        // Uma palavra enorme quebra no meio em vez de sair do cartão.
-        let about = about.map(|about| about.wrapping(text::Wrapping::WordOrGlyph));
-        column![
-            row![avatar(user.id, name, 72.0, false), who]
-                .spacing(12)
-                .align_y(iced::Alignment::Center)
-        ]
-        .push(about)
-        .push(self.card_actions(user))
-        .spacing(12)
-        .into()
-    }
-
-    fn card_actions(&self, user: &User) -> Element<'_, Msg> {
-        let id = user.id;
-        let buttons = row![].spacing(8);
-        if id == self.me.id {
-            let edit = Msg::Settings(Some(Section::Profile));
-            return buttons
-                .push(action(SETTINGS, "Editar perfil", Some(edit), Tone::Neutral))
-                .into();
-        }
-        match friends::relation_with(&self.friends, id) {
-            Relation::Friend => buttons
-                .push(action(CHAT, "Enviar mensagem", Some(Msg::MessageUser(id)), Tone::Primary))
-                .push(
-                    self.can_call(id)
-                        .then(|| action(PHONE, "Ligar", Some(Msg::CallUser(id)), Tone::Neutral)),
-                ),
-            Relation::Incoming => buttons
-                .push(action(CHECK, "Aceitar amizade", Some(Msg::AcceptFriend(id)), Tone::Primary))
-                .push(action(X, "Recusar", Some(Msg::CancelFriend(id)), Tone::Neutral)),
-            Relation::Outgoing => buttons.push(action(
-                X,
-                "Cancelar pedido de amizade",
-                Some(Msg::CancelFriend(id)),
-                Tone::Neutral,
-            )),
-            Relation::None => buttons.push(action(
-                PERSON_PLUS,
-                "Adicionar amigo",
-                Some(Msg::AddFriend(user.username.clone())),
-                Tone::Neutral,
-            )),
-        }
-        .into()
-    }
 }
 
 impl ProfilePage {
-    fn about_editor(&self) -> Element<'_, Msg> {
+    fn texts(&self) -> Element<'_, Msg> {
         let c = theme::c();
-        let typed = self.draft.text();
-        let count = typed.trim().chars().count();
-        let hint = match clean_about(&typed) {
+        let about = self.about.text();
+        let count = about.trim().chars().count();
+        let hint = match clean_about(&about) {
             Err(_) if count <= ABOUT_MAX => text!("Até {ABOUT_MAX_LINES} linhas").color(c.danger),
             Err(_) => text!("{count}/{ABOUT_MAX}").color(c.danger),
             Ok(_) => text!("{count}/{ABOUT_MAX}").color(c.muted),
         };
+        let typed = self.typed();
+        let games = match clean_games(&typed.games) {
+            Ok(_) => text!("Até {GAMES_MAX}, separados por vírgulas").color(c.muted),
+            Err(why) => text(sentence(why)).color(c.danger),
+        };
+        let steam = match clean_steam(&typed.steam) {
+            Ok(_) => text("O nome que os outros procuram para achar você lá").color(c.muted),
+            Err(why) => text(sentence(why)).color(c.danger),
+        };
+        let field = |hint, value, typed: fn(String) -> ProfileMsg| {
+            text_input(hint, value)
+                .on_input(move |value| Msg::Profile(typed(value)))
+                .on_submit(Msg::Profile(ProfileMsg::Save))
+                .padding([8, 12])
+                .style(field_style)
+        };
         let save = self.changed().filter(|_| !self.busy);
         column![
-            text_editor(&self.draft)
+            settings_title("Sobre você"),
+            text_editor(&self.about)
                 .placeholder("Conte algo sobre você")
                 .on_action(|action| Msg::Profile(ProfileMsg::Edit(action)))
                 .padding([8, 12])
@@ -472,32 +471,49 @@ impl ProfilePage {
                 .line_height(iced::Pixels(20.0))
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .style(editor_style),
+            hint.size(12),
+            settings_title("Jogos favoritos"),
+            field("Counter-Strike 2, Minecraft", &self.games, ProfileMsg::Games),
+            games.size(12),
+            settings_title("Nome na Steam"),
+            field("", &self.steam, ProfileMsg::Steam),
+            steam.size(12),
             row![
-                hint.size(12).width(Length::Fill),
+                space().width(Length::Fill),
                 button(text("Salvar").font(bold()))
                     .padding([8, 14])
-                    .on_press_maybe(save.map(|_| Msg::Profile(ProfileMsg::SaveAbout)))
+                    .on_press_maybe(save.map(|_| Msg::Profile(ProfileMsg::Save)))
                     .style(theme::primary_button),
-            ]
-            .align_y(iced::Alignment::Center),
+            ],
         ]
         .spacing(8)
         .into()
     }
 }
 
+/// A frase do `proto` com cara de frase.
+fn sentence(why: &str) -> String {
+    let mut chars = why.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
 impl Cropping {
     fn view(&self, busy: bool) -> Element<'_, Msg> {
-        let Square { x, y, side } = self.crop.square();
-        let region = iced::Rectangle { x, y, width: side, height: side };
+        let Area { x, y, width, height } = self.crop.area();
+        let region = iced::Rectangle { x, y, width, height };
+        let frame = self.shape.frame();
+        let (title, using) = match self.shape {
+            Shape::Photo => ("Ajustar a foto", "Usar esta foto"),
+            Shape::Banner => ("Ajustar o banner", "Usar este banner"),
+        };
         let photo = image(self.picture.handle.clone())
             .crop(region)
             .content_fit(iced::ContentFit::Fill)
-            .width(FRAME)
-            .height(FRAME)
+            .width(frame)
+            .height(frame / self.shape.ratio())
             .border_radius(theme::RADIUS_BIG);
         let zoom = self.crop.zoom();
-        let frame = mouse_area(photo)
+        let photo = mouse_area(photo)
             .on_press(Msg::Profile(ProfileMsg::Hold(true)))
             .on_scroll(move |delta| {
                 let up = match delta {
@@ -519,18 +535,18 @@ impl Cropping {
                 .padding([8, 14])
                 .on_press_maybe(press(ProfileMsg::CancelCrop))
                 .style(theme::ghost_button),
-            button(text(if busy { "Enviando…" } else { "Usar esta foto" }).font(bold()))
+            button(text(if busy { "Enviando…" } else { using }).font(bold()))
                 .padding([8, 14])
                 .on_press_maybe(press(ProfileMsg::UseCrop))
                 .style(theme::primary_button),
         ]
         .spacing(8);
         let content = column![
-            text("Ajustar a foto").size(20).font(theme::TITLE),
+            text(title).size(20).font(theme::TITLE),
             text("Arraste para posicionar e use a roda do mouse para aproximar.")
                 .size(13)
                 .color(c.muted),
-            frame,
+            photo,
             row![
                 text("Zoom").size(13),
                 slider(1.0..=ZOOM_MAX, zoom, |zoom| Msg::Profile(ProfileMsg::Zoom(zoom)))
@@ -542,7 +558,7 @@ impl Cropping {
         .push(error)
         .push(buttons)
         .spacing(12)
-        .width(FRAME);
+        .width(frame);
         container(content).padding(24).style(|_| card_style()).into()
     }
 }
@@ -556,16 +572,6 @@ pub(super) fn role_name(member: &Member) -> Option<&'static str> {
     }
 }
 
-/// O que abre o cartão de `user` com um clique.
-pub(super) fn opens_card<'a>(
-    user: UserId,
-    content: impl Into<Element<'a, Msg>>,
-) -> iced::widget::MouseArea<'a, Msg> {
-    mouse_area(content)
-        .on_press(Msg::Profile(ProfileMsg::Card(user)))
-        .interaction(Interaction::Pointer)
-}
-
 /// Aprende as fotos de quem vem nesta mensagem.
 pub(super) fn learn_photos(msg: &Msg) {
     match msg {
@@ -577,7 +583,7 @@ pub(super) fn learn_photos(msg: &Msg) {
         Msg::Page(_, _, Ok(list)) => photos::learn(list.iter().filter_map(|m| m.author.as_ref())),
         Msg::Sent(_, Ok(message)) => photos::learn(&message.author),
         Msg::Profile(ProfileMsg::PhotoSaved(Ok(user))) => photos::learn([user]),
-        Msg::Profile(ProfileMsg::Mine(Ok(p)) | ProfileMsg::CardLoaded(_, Ok(p))) => {
+        Msg::Profile(ProfileMsg::Mine(Ok(p))) | Msg::Card(CardMsg::Loaded(_, Ok(p))) => {
             photos::learn([&p.user]);
         }
         Msg::Gateway(gateway::Event::Server(event)) => match event {
@@ -594,18 +600,25 @@ pub(super) fn learn_photos(msg: &Msg) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use uuid::Uuid;
 
     use super::*;
 
-    fn user(id: u128, name: &str) -> User {
+    pub fn user(id: u128, name: &str) -> User {
         let (username, display_name) = (name.to_lowercase(), name.to_owned());
-        User { id: UserId(Uuid::from_u128(id)), username, display_name, avatar: None }
+        User {
+            id: UserId(Uuid::from_u128(id)),
+            username,
+            display_name,
+            avatar: None,
+            status: Default::default(),
+        }
     }
 
-    fn profile(user: User, about: &str) -> Profile {
-        Profile { user, about: about.into() }
+    pub fn profile(user: User, about: &str) -> Profile {
+        let details = ProfileDetails { about: about.into(), ..Default::default() };
+        Profile { user, details, banner: None, since: chrono::DateTime::UNIX_EPOCH }
     }
 
     /// Na aba Perfil, com o "sobre" já carregado. As tarefas não rodam: só o estado muda.
@@ -625,7 +638,7 @@ mod tests {
         let _ = chat.on_profile(ProfileMsg::Edit(text_editor::Action::Edit(paste)));
     }
 
-    fn api_error() -> Arc<ApiError> {
+    pub fn api_error() -> Arc<ApiError> {
         Arc::new(ApiError::Status(500))
     }
 
@@ -634,37 +647,69 @@ mod tests {
     }
 
     #[test]
-    fn about_is_saved_only_when_it_changed_and_fits() {
+    fn texts_are_saved_only_when_they_changed_and_fit() {
         let mut chat = chat();
-        assert_eq!(chat.profile.changed(), None);
+        let changed = |chat: &Chat| chat.profile.changed();
+        assert_eq!(changed(&chat), None);
         type_text(&mut chat, "  ");
-        assert_eq!(chat.profile.changed(), None, "só um espaço no fim");
+        let _ = chat.on_profile(ProfileMsg::Games(" , ".into()));
+        assert_eq!(changed(&chat), None, "só espaços e vírgulas");
         type_text(&mut chat, "tudo bem?");
-        assert_eq!(chat.profile.changed().as_deref(), Some("oi  tudo bem?"));
-        let _ = chat.on_profile(ProfileMsg::SaveAbout);
+        let _ = chat.on_profile(ProfileMsg::Games("Celeste, Hades,".into()));
+        let _ = chat.on_profile(ProfileMsg::Steam(" ana ".into()));
+        let details = ProfileDetails {
+            about: "oi  tudo bem?".into(),
+            games: vec!["Celeste".into(), "Hades".into()],
+            steam: "ana".into(),
+        };
+        assert_eq!(changed(&chat), Some(details.clone()));
+        let _ = chat.on_profile(ProfileMsg::Save);
         assert!(chat.profile.busy);
-        let _ = chat.on_profile(ProfileMsg::AboutSaved(Err(api_error())));
-        assert!(!chat.profile.busy && chat.profile.changed().is_some(), "dá para tentar de novo");
-        let saved = profile(user(9, "Ana"), "oi  tudo bem?");
-        let _ = chat.on_profile(ProfileMsg::AboutSaved(Ok(saved)));
-        assert_eq!(chat.profile.changed(), None);
+        let _ = chat.on_profile(ProfileMsg::Saved(Err(api_error())));
+        assert!(!chat.profile.busy && changed(&chat).is_some(), "dá para tentar de novo");
+        let saved = Profile { details, ..profile(user(9, "Ana"), "") };
+        let _ = chat.on_profile(ProfileMsg::Saved(Ok(saved)));
+        assert_eq!(changed(&chat), None);
 
+        let _ = chat.on_profile(ProfileMsg::Games("a,b,c,d,e,f,g".into()));
+        assert_eq!(changed(&chat), None, "jogos demais");
+        let _ = chat.on_profile(ProfileMsg::Games("a,b".into()));
+        assert!(changed(&chat).is_some());
         type_text(&mut chat, &"a".repeat(ABOUT_MAX));
-        assert_eq!(chat.profile.changed(), None, "comprido demais");
+        assert_eq!(changed(&chat), None, "comprido demais");
         drop(chat.profile_settings());
+    }
+
+    #[test]
+    fn the_banner_has_its_own_crop() {
+        let mut chat = chat();
+        let _ = chat.on_profile(ProfileMsg::Opened(Shape::Banner, Ok(picture())));
+        let area = chat.profile.cropping.as_ref().unwrap().crop.area();
+        assert_eq!(area, Area { x: 0, y: 34, width: 400, height: 133 });
+        let _ = chat.on_profile(ProfileMsg::UseCrop);
+        type_text(&mut chat, " e tchau");
+        let banner = Some(AvatarId(Uuid::nil()));
+        let saved = Profile { banner, ..profile(user(9, "Ana"), "oi") };
+        let _ = chat.on_profile(ProfileMsg::BannerSaved(Ok(saved)));
+        assert!(!chat.profile.cropping() && !chat.profile.busy);
+        assert!(chat.profile.changed().is_some(), "o texto não salvo continua");
+        let _ = chat.on_profile(ProfileMsg::RemoveBanner);
+        let _ = chat.on_profile(ProfileMsg::BannerSaved(Err(api_error())));
+        assert!(matches!(chat.profile.said, Some(Err(_))));
     }
 
     #[test]
     fn the_photo_goes_through_the_crop() {
         let mut chat = chat();
-        let _ = chat.on_profile(ProfileMsg::Opened(Ok(picture())));
-        let square = |chat: &Chat| chat.profile.cropping.as_ref().unwrap().crop.square();
+        let _ = chat.on_profile(ProfileMsg::Opened(Shape::Photo, Ok(picture())));
+        let square = |chat: &Chat| chat.profile.cropping.as_ref().unwrap().crop.area();
         assert_eq!(square(&chat).x, 100);
         // O mouse só arrasta com o botão apertado em cima da foto.
         let _ = chat.on_profile(ProfileMsg::Moved(Point::new(50.0, 50.0)));
         assert_eq!(square(&chat).x, 100);
         let _ = chat.on_profile(ProfileMsg::Hold(true));
-        let _ = chat.on_profile(ProfileMsg::Moved(Point::new(50.0 + FRAME / 4.0, 50.0)));
+        let _ =
+            chat.on_profile(ProfileMsg::Moved(Point::new(50.0 + Shape::Photo.frame() / 4.0, 50.0)));
         assert_eq!(square(&chat).x, 50);
         let _ = chat.on_profile(ProfileMsg::Hold(false));
         let _ = chat.on_profile(ProfileMsg::Moved(Point::new(0.0, 0.0)));
@@ -686,39 +731,14 @@ mod tests {
     #[test]
     fn escape_closes_the_crop_before_the_settings() {
         let mut chat = chat();
-        let _ = chat.on_profile(ProfileMsg::Opened(Ok(picture())));
+        let _ = chat.on_profile(ProfileMsg::Opened(Shape::Photo, Ok(picture())));
         let _ = chat.escape();
         assert!(!chat.profile.cropping() && chat.audio_dialog.is_some());
         let _ = chat.escape();
         assert!(chat.audio_dialog.is_none());
         // Uma imagem que termina de abrir depois não volta para a tela.
-        let _ = chat.on_profile(ProfileMsg::Opened(Ok(picture())));
+        let _ = chat.on_profile(ProfileMsg::Opened(Shape::Photo, Ok(picture())));
         assert!(!chat.profile.cropping());
-    }
-
-    #[test]
-    fn the_card_shows_who_was_clicked_and_ignores_late_answers() {
-        let mut chat = chat();
-        let (bia, caio) = (user(2, "Bia"), user(3, "Caio"));
-        for user in [&bia, &caio] {
-            let user = user.clone();
-            let relation = Relation::Friend;
-            friends::upsert(&mut chat.friends, Relationship { user, relation, online: true });
-        }
-        let _ = chat.on_profile(ProfileMsg::Card(UserId(Uuid::from_u128(77))));
-        assert!(chat.card.is_none(), "ninguém que o app conheça");
-
-        let _ = chat.on_profile(ProfileMsg::Card(bia.id));
-        let _ = chat.on_profile(ProfileMsg::Card(caio.id));
-        let _ = chat.on_profile(ProfileMsg::CardLoaded(bia.id, Ok(profile(bia, "bia"))));
-        assert!(chat.card.as_ref().is_some_and(|c| c.user.id == caio.id && c.about.is_none()));
-        let _ = chat.on_profile(ProfileMsg::CardLoaded(caio.id, Ok(profile(caio, "sou o caio"))));
-        assert!(
-            matches!(&chat.card.as_ref().unwrap().about, Some(Ok(about)) if about == "sou o caio")
-        );
-        assert!(chat.card_view().is_some());
-        let _ = chat.handle(Msg::CloseMenu);
-        assert!(chat.card.is_none());
     }
 
     #[test]

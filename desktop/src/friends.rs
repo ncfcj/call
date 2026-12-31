@@ -75,6 +75,7 @@ mod tests {
             username: name.into(),
             display_name: name.into(),
             avatar: None,
+            status: Default::default(),
         };
         Relationship { user, relation, online }
     }

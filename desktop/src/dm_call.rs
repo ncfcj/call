@@ -63,6 +63,7 @@ mod tests {
             username: "bia".into(),
             display_name: "Bia".into(),
             avatar: None,
+            status: Default::default(),
         }
     }
 

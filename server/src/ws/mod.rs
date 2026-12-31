@@ -17,7 +17,8 @@ use axum::{
     response::Response,
 };
 use proto::{
-    ClientEvent, ErrorCode, PresenceStatus, ServerEvent, UserId, WsQuery, WsTicketResponse,
+    ClientEvent, ErrorCode, PresenceStatus, ServerEvent, Status, User, UserId, WsQuery,
+    WsTicketResponse,
 };
 use tokio::time::Instant;
 
@@ -27,7 +28,7 @@ use crate::{
     auth::{jwt::Access, refresh},
     calls,
     error::{AppError, AppResult},
-    routes::{MAX_BODY, flashbangs, friends},
+    routes::{MAX_BODY, flashbangs, friends, users::find_me},
     state::AppState,
 };
 use hub::ConnId;
@@ -82,8 +83,11 @@ async fn run(state: AppState, access: Access, mut socket: WebSocket) {
     let (conn, mut queue) = state.hub.register(user, access.session);
     // Depois do `register`: um logout que chega agora fecha a conexão pelo hub, e um que chegou
     // antes aparece aqui.
-    match session_active(&state, access).await {
-        Ok(true) => {}
+    match who_connects(&state, access).await {
+        // Antes de se inscrever em qualquer servidor: ninguém chega a ver o invisível.
+        Ok(Some(me)) => {
+            state.hub.set_hidden(user, me.status == Status::Invisible);
+        }
         result => {
             if let Err(err) = result {
                 tracing::error!(error = ?err, "não conferi a sessão do WS");
@@ -94,7 +98,7 @@ async fn run(state: AppState, access: Access, mut socket: WebSocket) {
     }
     tracing::info!(conn, %user, "WS conectado");
     // A primeira conexão deixa o usuário online para os amigos.
-    if state.hub.connections(user) == 1 {
+    if state.hub.connections(user) == 1 && state.hub.seems_online(user) {
         friends::announce(&state, user, PresenceStatus::Online).await;
     }
 
@@ -148,11 +152,26 @@ async fn run(state: AppState, access: Access, mut socket: WebSocket) {
 
     state.hub.unregister(conn);
     state.voice_states.disconnected(user, conn);
-    if !state.hub.is_online(user) {
+    if !state.hub.is_online(user) && !invisible(&state, user).await {
         friends::announce(&state, user, PresenceStatus::Offline).await;
     }
     let _ = socket.send(WsMessage::Close(None)).await;
     tracing::info!(conn, %user, "WS desconectado");
+}
+
+/// Quem abriu a conexão, se a sessão ainda vale.
+async fn who_connects(state: &AppState, access: Access) -> AppResult<Option<User>> {
+    if session_active(state, access).await? {
+        find_me(&state.db, access.user).await
+    } else {
+        Ok(None)
+    }
+}
+
+/// Os amigos já viam a pessoa offline. Lido do banco: o hub só sabe de quem está conectado.
+async fn invisible(state: &AppState, user: UserId) -> bool {
+    let me = find_me(&state.db, user).await;
+    me.is_ok_and(|me| me.is_some_and(|me| me.status == Status::Invisible))
 }
 
 /// Quem conecta enquanto uma chamada toca para ele recebe o `CALL_RING` logo depois do `HELLO`.
