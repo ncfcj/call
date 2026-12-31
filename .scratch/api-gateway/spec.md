@@ -1,6 +1,6 @@
 # API gateway na frente do servidor
 
-Status: needs-triage
+Status: wontfix (descartada pelo Nilton em 31/12/2026)
 Prioridade: média (36; importante, não urgente) — o túnel do Cloudflare já cobre parte; sobe para alta se o app abrir para fora do grupo de amigos ou se houver um ataque de verdade
 Depende de: nada. O resultado é um ADR em `docs/adr/`, e não código.
 Mexe com: `limites` (os limites de hoje), o deploy (`render.yaml` e `deploy/`), `nome-de-login`

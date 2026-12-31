@@ -1,7 +1,7 @@
 # Som de mensagem nova
 
 Status: ready-for-human
-Prioridade: média (42)
+Prioridade: média (47)
 Depende de: nada. Reaproveita o som de entrada e saída (`desktop/src/chime.rs`) e a aba
 Notificações.
 

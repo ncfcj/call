@@ -1,6 +1,6 @@
 # Mídia própria: voz, tela e câmera sem o LiveKit
 
-Status: needs-triage
+Status: resolved (o Nexus substituiu o LiveKit na v0.27.0; a etapa 8 é a `jogo-remoto`)
 Prioridade: baixa (nem urgente nem importante agora) — projeto grande e de longo prazo; o Nilton
 disse que o tempo não é problema. Vira média quando a tela estiver estável e a decisão da Etapa 0
 for tomada.
