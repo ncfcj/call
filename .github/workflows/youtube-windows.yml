@@ -33,3 +33,34 @@ jobs:
           chave: ${{ secrets.NEXUS_SSH }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: "cargo test --locked -p call-desktop --bin call-desktop youtube:: -- --include-ignored --test-threads=1"
+      - run: cargo build --locked -p call-desktop
+      - shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type -Name U -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.IntPtr e);'
+          New-Item -ItemType Directory fotos | Out-Null
+          function Foto($nome) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+            $i.Save("$pwd\fotos\$nome.png")
+          }
+          function Clique($x, $y) {
+            [W.U]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -m 200
+            [W.U]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -m 80; [W.U]::mouse_event(4, 0, 0, 0, 0); Start-Sleep -m 700
+          }
+          $env:CALL_DEMO = "1"
+          $app = Start-Process target\debug\call-desktop.exe -PassThru -RedirectStandardError fotos\erros.txt
+          Start-Sleep 5; Clique 60 45; [System.Windows.Forms.SendKeys]::SendWait("antes ")
+          Start-Sleep 15; Foto 1-painel
+          Clique 340 280; Foto 2-clicou
+          [System.Windows.Forms.SendKeys]::SendWait("depois"); Start-Sleep 1; Foto 3-escreveu
+          Start-Sleep 28; Foto 4-pequeno
+          Start-Sleep 14; Foto 5-coberto
+          $app.HasExited
+          Stop-Process $app
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: fotos
+          path: fotos

@@ -9,6 +9,7 @@ mod camera;
 mod capture;
 mod chat;
 mod chime;
+mod demo;
 mod dm_call;
 mod ducking;
 mod entrance;
@@ -67,6 +68,9 @@ fn main() -> iced::Result {
     *LOGGER.file.lock().unwrap() = open_log();
     log::set_logger(&LOGGER).ok();
     log::set_max_level(log::LevelFilter::Info);
+    if std::env::var_os("CALL_DEMO").is_some() {
+        return demo::run();
+    }
     if remote::run_helper() {
         return Ok(());
     }
