@@ -88,9 +88,14 @@ fn tooltip(status: &Status) -> String {
 #[cfg(any(windows, test))]
 fn icon_pixels(side: u32, dot: bool) -> Vec<u8> {
     use image::{RgbaImage, imageops};
-    let icon = RgbaImage::from_raw(64, 64, include_bytes!("../assets/icon-64.rgba").to_vec())
-        .expect("o ícone tem 64 × 64");
-    let mut icon = imageops::resize(&icon, side, side, imageops::FilterType::Triangle);
+    // Até 24 px as barras do desenho grande se misturam.
+    let svg = if side <= 24 {
+        include_str!("../assets/icon-small.svg")
+    } else {
+        include_str!("../assets/icon.svg")
+    };
+    let mut icon = RgbaImage::from_raw(side, side, crate::taskbar::svg_pixels(svg, side))
+        .expect("o ícone tem o lado pedido");
     if dot {
         // Pequeno demais para o número, que fica na dica.
         let small = side * 5 / 8;
@@ -257,6 +262,19 @@ mod tests {
             assert_eq!(pixel(&dotted, center, center), [0xF2, 0x3F, 0x43, 0xFF]);
             assert_ne!(pixel(&plain, center, center), [0xF2, 0x3F, 0x43, 0xFF]);
             assert_eq!(pixel(&dotted, side / 4, side / 4), pixel(&plain, side / 4, side / 4));
+        }
+    }
+
+    #[test]
+    fn the_smallest_icon_has_sharp_bars() {
+        let pixels = icon_pixels(16, false);
+        let row = |x: usize| &pixels[(8 * 16 + x) * 4..][..4];
+        // As duas barras inteiras do C e os vãos dos lados, sem meio-tom.
+        for x in [2, 3, 5, 6] {
+            assert_eq!(row(x), [0xE8, 0x74, 0x3B, 0xFF], "coluna {x}");
+        }
+        for x in [1, 4, 7] {
+            assert_eq!(row(x), [0x17, 0x15, 0x13, 0xFF], "coluna {x}");
         }
     }
 }
