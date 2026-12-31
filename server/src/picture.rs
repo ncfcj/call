@@ -4,18 +4,17 @@
 use std::io::Cursor;
 
 use image::{
-    DynamicImage, ImageDecoder, Limits, RgbImage,
+    DynamicImage, ImageDecoder, RgbImage,
     codecs::jpeg::{JpegDecoder, JpegEncoder},
     imageops::{self, FilterType},
 };
 use proto::image::{JPEG_QUALITY, MAX_BYTES, THUMB_SIDE, fits};
 
-/// A memória de uma imagem de `MAX_PIXELS`, com folga para o decodificador.
-const DECODE_BYTES: u64 = 64 * 1024 * 1024;
 /// O maior arquivo gerado. Ele é parecido com o que chegou, a não ser num feito para inchar.
 const OUT_BYTES: usize = MAX_BYTES * 2;
 
 const NOT_A_PICTURE: &str = "não consegui ler essa imagem";
+const TOO_BIG: &str = "a imagem é grande demais";
 
 /// A imagem refeita, em JPEG, e a miniatura dela.
 pub struct Picture {
@@ -30,31 +29,29 @@ pub fn remake(sent: &[u8]) -> Result<Picture, &'static str> {
     if !is_plain_jpeg(sent) {
         return Err(NOT_A_PICTURE);
     }
-    let mut decoder = JpegDecoder::new(Cursor::new(sent)).map_err(|_| NOT_A_PICTURE)?;
+    let decoder = JpegDecoder::new(Cursor::new(sent)).map_err(|_| NOT_A_PICTURE)?;
     let (width, height) = decoder.dimensions();
+    // O decodificador reserva a memória pelo que o cabeçalho diz: esta é a única barreira.
     if !fits(width, height) {
-        return Err("a imagem é grande demais");
+        return Err(TOO_BIG);
     }
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(DECODE_BYTES);
-    decoder.set_limits(limits).map_err(|_| NOT_A_PICTURE)?;
     let pixels = DynamicImage::from_decoder(decoder).map_err(|_| NOT_A_PICTURE)?.into_rgb8();
     let jpeg = encode(&pixels)?;
-    if jpeg.len() > OUT_BYTES {
-        return Err("a imagem é grande demais");
+    if !can_keep(jpeg.len()) {
+        return Err(TOO_BIG);
     }
-    let thumb = if width.max(height) > THUMB_SIDE {
-        let (w, h) = thumb_size(width, height);
-        encode(&imageops::resize(&pixels, w, h, FilterType::Triangle))?
-    } else {
-        jpeg.clone()
-    };
+    let (w, h) = thumb_size(width, height);
+    let thumb = encode(&imageops::resize(&pixels, w, h, FilterType::Triangle))?;
     Ok(Picture { width, height, jpeg, thumb })
 }
 
-/// O tamanho da miniatura de uma imagem maior que ela, com a mesma proporção.
+fn can_keep(bytes: usize) -> bool {
+    bytes <= OUT_BYTES
+}
+
+/// O tamanho da miniatura: na proporção da imagem, e o dela mesma se já for pequena.
 fn thumb_size(width: u32, height: u32) -> (u32, u32) {
-    let longest = width.max(height);
+    let longest = width.max(height).max(THUMB_SIDE);
     let side = |v: u32| (v * THUMB_SIDE / longest).max(1);
     (side(width), side(height))
 }
@@ -169,8 +166,14 @@ mod tests {
         // O quadro (0xffc0) guarda a altura e a largura depois do tamanho e da precisão.
         let mut bomb = jpeg(16, 16);
         let frame = bomb.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
-        bomb[frame + 5..frame + 9].copy_from_slice(&[0xea, 0x60, 0xea, 0x60]);
-        assert_eq!(remake(&bomb).err(), Some("a imagem é grande demais"));
+        bomb[frame + 5..frame + 9].copy_from_slice(&[0x13, 0x88, 0x13, 0x88]);
+        assert_eq!(remake(&bomb).err(), Some(TOO_BIG), "5000 x 5000");
+    }
+
+    #[test]
+    fn a_picture_that_swells_when_remade_is_refused() {
+        assert!(can_keep(MAX_BYTES + MAX_BYTES / 2), "crescer um pouco é normal");
+        assert!(can_keep(OUT_BYTES) && !can_keep(OUT_BYTES + 1) && !can_keep(OUT_BYTES * 2));
     }
 
     #[test]

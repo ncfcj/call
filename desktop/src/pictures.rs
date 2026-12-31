@@ -11,7 +11,7 @@ use arboard::Clipboard;
 use call_core::picture::upload_size;
 use iced::widget::image::Handle;
 use image::{
-    DynamicImage, ImageFormat, ImageReader, Limits, RgbImage, RgbaImage,
+    DynamicImage, ImageFormat, ImageReader, RgbImage, RgbaImage,
     codecs::jpeg::JpegEncoder,
     imageops::{self, FilterType},
 };
@@ -24,8 +24,6 @@ use crate::photos;
 
 /// O lado da prévia na caixa de mensagem, com folga para a escala do Windows.
 const PREVIEW_SIDE: u32 = 160;
-/// A memória de uma imagem do maior tamanho, com folga para o decodificador.
-const OPEN_BYTES: u64 = 128 * 1024 * 1024;
 const UNREADABLE: &str = "Não consegui preparar essa imagem.";
 
 /// Uma imagem pronta para subir, no formato de `proto::image`.
@@ -131,12 +129,10 @@ pub fn open_full(jpeg: &[u8], wanted: MessageImage) -> Result<Handle, String> {
 
 /// Só JPEG, e só até o tamanho combinado: o arquivo vem de outra pessoa.
 fn decode(jpeg: &[u8]) -> Result<DynamicImage, String> {
-    let mut reader = ImageReader::with_format(Cursor::new(jpeg), ImageFormat::Jpeg);
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(OPEN_BYTES);
-    reader.limits(limits);
+    let reader = ImageReader::with_format(Cursor::new(jpeg), ImageFormat::Jpeg);
     let decoder = reader.into_decoder().map_err(|err| err.to_string())?;
     let (width, height) = image::ImageDecoder::dimensions(&decoder);
+    // O decodificador reserva a memória pelo que o cabeçalho diz: a conferência vem antes.
     if !fits(width, height) {
         return Err(format!("{width} por {height} pixels"));
     }
