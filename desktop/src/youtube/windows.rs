@@ -35,14 +35,15 @@ use windows::{
         },
         UI::{
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::SetFocus,
+            Input::KeyboardAndMouse::{GetFocus, SetFocus},
             Shell::SHCreateMemStream,
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-                GetMessageW, IDC_ARROW, LoadCursorW, MSG, PostMessageW, PostQuitMessage,
-                RegisterClassExW, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer,
-                SetWindowPos, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_DESTROY,
-                WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN,
+                GetMessageW, GetParent, IDC_ARROW, IsChild, LoadCursorW, MSG, PostMessageW,
+                PostQuitMessage, RegisterClassExW, SW_HIDE, SWP_NOACTIVATE, SWP_NOZORDER,
+                SWP_SHOWWINDOW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
+                WINDOW_EX_STYLE, WM_APP, WM_DESTROY, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CHILD,
+                WS_CLIPCHILDREN,
             },
         },
     },
@@ -122,7 +123,6 @@ fn run(parent: isize, shared: &Arc<Shared>, events: &UnboundedSender<Event>) -> 
     protect(&page)?;
     listen(&page, events)?;
     serve(&page, &environment)?;
-    keep_focus(&controller, parent)?;
 
     let view = View { controller: controller.clone(), page: page.clone(), shared: shared.clone() };
     VIEW.set(Some(view));
@@ -227,19 +227,26 @@ fn follow(window: HWND, page: &ICoreWebView2, shared: &Shared, tick: bool) {
         return;
     };
     place(window, at);
-    if tick && let Some(order) = order(&show, Instant::now()) {
+    if !tick {
+        return;
+    }
+    give_focus_back(window);
+    if let Some(order) = order(&show, Instant::now()) {
         let _ = unsafe { page.PostWebMessageAsString(&HSTRING::from(order)) };
     }
 }
 
-/// Um clique no vídeo vale, mas o teclado continua do Call: o iced não o pediria de volta.
-fn keep_focus(controller: &ICoreWebView2Controller, parent: HWND) -> Result<()> {
-    let handler = FocusChangedEventHandler::create(Box::new(move |_, _| {
-        let _ = unsafe { SetFocus(Some(parent)) };
-        Ok(())
-    }));
-    let mut token = 0;
-    unsafe { controller.add_GotFocus(&handler, &raw mut token) }
+/// Um clique no vídeo vale, mas o teclado volta para o Call: o iced não o pediria de volta. O evento de foco do
+/// WebView2 chega antes de o navegador terminar de pegá-lo, então isto é conferido a cada tique.
+fn give_focus_back(window: HWND) {
+    // As duas janelas dividem a fila de entrada: aqui aparece o foco de qualquer uma, e o do navegador.
+    let focused = unsafe { GetFocus() };
+    if unsafe { IsChild(window, focused) }.as_bool()
+        && let Ok(parent) = unsafe { GetParent(window) }
+    {
+        let had = unsafe { SetFocus(Some(parent)) };
+        log::info!("foco: {focused:?} {had:?} agora {:?} call {parent:?}", unsafe { GetFocus() });
+    }
 }
 
 /// Um erro da ponte do WebView2 como erro do Windows.
