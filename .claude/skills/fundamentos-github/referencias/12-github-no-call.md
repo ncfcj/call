@@ -9,7 +9,7 @@ do [11](11-decisoes-e-diagnostico.md).
 | Peça | Como é | Arquivo |
 |---|---|---|
 | Portão de merge | Um check, `ci-ok`, que resume os outros com `if: always()` | `.github/workflows/ci.yml` |
-| Release do Windows | Push de tag `vX.Y.Z` igual à versão do `Cargo.toml`; instalador assinado e `latest.json` | `.github/workflows/release.yml` |
+| Release do Windows | Workflow manual na `main`; a versão é a do `Cargo.toml`, e a tag `vX.Y.Z` nasce no fim. Instalador assinado e `latest.json` | `.github/workflows/release.yml` |
 | Novidades | Seção da versão no `CHANGELOG.md`, acima da lista automática de PRs | `scripts/notas-da-versao.ps1` |
 | Atualizador do Windows | Lê `/releases/latest/download/latest.json` e confere a assinatura com a chave do app | `desktop/src/update.rs` |
 | Deploy do servidor | Workflow manual confere o commit e **cria um deployment**; o servidor puxa | `deploy-servidor.yml`, `deploy/wsl/deploy-github.sh` |
@@ -49,9 +49,6 @@ São sugestões desta pesquisa, **sem decisão tomada**:
 
 1. Regra de tag: `v*` não move nem some. Um minuto, sem efeito no dia a dia.
 2. `actions.lock`, a começar pelo `release.yml`, que tem a chave de assinatura.
-3. Release por `workflow_dispatch`, com a tag criada no fim: publica pelo navegador ou pelo celular, e um build
-   que falha não deixa tag órfã.
-4. Chave do atualizador num ambiente `release`, restrito às tags `v*` (ou à `main`, se adotar o item 3).
-5. Separar a release em dois jobs: um compila sem segredo, outro assina e publica.
-6. Atestado de origem no instalador, já que o repositório é público.
-7. Subir o `X-GitHub-Api-Version` do `deploy-github.sh` antes de março de 2028. Ele não usa nada que mudou.
+3. Chave do atualizador num ambiente `release`, restrito à `main`.
+4. Atestado de origem no instalador, já que o repositório é público.
+5. Subir o `X-GitHub-Api-Version` do `deploy-github.sh` antes de março de 2028. Ele não usa nada que mudou.

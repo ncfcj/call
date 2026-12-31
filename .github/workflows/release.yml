@@ -1,22 +1,27 @@
-# Release do app desktop: numa tag `vX.Y.Z`, gera o instalador do Windows, assina para o
-# atualizador e publica numa release do GitHub com o `latest.json` que o app consulta.
-# As novidades vêm da seção da versão no CHANGELOG.md: vão no `notes` do `latest.json` e no topo
-# do texto da release, acima das notas automáticas do GitHub.
+# Release do app desktop. Rode à mão, na main: Actions > Release Windows > Run workflow. Gera o
+# instalador, assina para o atualizador e publica numa release do GitHub com o `latest.json` que o
+# app consulta.
 #
-# A versão da tag precisa ser a do `[workspace.package]` do Cargo.toml, e o commit dela precisa
-# estar na main com o ci-ok verde (scripts/confere-commit.sh). Se a CI da main ainda estiver
-# rodando, a release compila enquanto isso e espera o resultado antes de publicar.
+# Não crie tag nem release à mão: a versão é a do `[workspace.package]` do Cargo.toml, e a tag
+# `vX.Y.Z` nasce no fim, junto com a release, no commit que foi compilado. Se algo falhar antes,
+# nada fica para trás.
+#
+# As novidades vêm da seção da versão no CHANGELOG.md: vão no `notes` do `latest.json` e no topo
+# do texto da release, acima das notas automáticas do GitHub. O commit precisa do ci-ok verde
+# (scripts/confere-commit.sh). Se a CI da main ainda estiver rodando, a release compila enquanto
+# isso e espera o resultado antes de publicar.
 #
 # São dois jobs: o `windows` compila, e só o `publicar` tem a chave de assinatura e pode criar a
 # release. Assim o código das dependências, que roda na compilação, não alcança nenhuma das duas.
 # Segredos: UPDATER_PRIVATE_KEY e UPDATER_PRIVATE_KEY_PASSWORD (de `cargo packager signer generate`).
-name: Release
+name: Release Windows
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
-  
+
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -25,31 +30,39 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 120
+    outputs:
+      tag: ${{ steps.versao.outputs.tag }}
     steps:
+      - name: Só a main vira release
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "::error::A release sai só da main. Em Run workflow, escolha a branch main."
+          exit 1
       - uses: actions/checkout@v7
-      - name: O commit da tag está na main
+      - name: Versão do Cargo.toml, ainda não publicada
+        id: versao
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/confere-commit.sh main "$GITHUB_SHA"
+        run: |
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          ./scripts/confere-commit.sh tag "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Novidades da versão (seção do CHANGELOG.md)
+        shell: pwsh
+        env:
+          TAG: ${{ steps.versao.outputs.tag }}
+        run: |
+          ./scripts/notas-da-versao.ps1 -Versao $env:TAG -Arquivo CHANGELOG.md |
+            Set-Content notas.md -Encoding utf8NoBOM
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
       - uses: ./.github/actions/nexus
         with:
           chave: ${{ secrets.NEXUS_SSH }}
-      - name: A tag bate com a versão do Cargo.toml
-        shell: pwsh
-        run: |
-          $versao = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).packages |
-            Where-Object name -eq "call-desktop" | Select-Object -ExpandProperty version
-          if ("v$versao" -ne "${{ github.ref_name }}") { throw "tag ${{ github.ref_name }}, Cargo.toml v$versao" }
-      - name: Novidades da versão (seção do CHANGELOG.md)
-        shell: pwsh
-        run: |
-          ./scripts/notas-da-versao.ps1 -Versao "${{ github.ref_name }}" -Arquivo CHANGELOG.md |
-            Set-Content notas.md -Encoding utf8NoBOM
-          if ($LASTEXITCODE -ne 0) { exit 1 }
       - run: cargo install cargo-packager --locked --version 0.11.8
       - name: Instalador, ainda sem assinatura
         run: cargo packager --release -p call-desktop
@@ -90,8 +103,9 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.windows.outputs.tag }}
         run: |
-          $tag = "${{ github.ref_name }}"
+          $tag = $env:TAG
           $setup = Get-ChildItem instalador/target/release -Filter "*-setup.exe" | Select-Object -First 1
           New-Item -ItemType Directory -Force dist | Out-Null
           $sig = Get-Content "$($setup.FullName).sig" -Raw
@@ -107,6 +121,6 @@ jobs:
             notes    = (Get-Content instalador/notas.md -Raw).Trim()
           } | ConvertTo-Json | Set-Content dist/latest.json -Encoding utf8NoBOM
           # As notas automáticas partem da release anterior do Windows, e não de uma do Android.
-          $anterior = gh release list --limit 100 --json tagName --jq '[.[].tagName | select(startswith("v"))][0]'
+          $anterior = gh release list --exclude-drafts --limit 100 --json tagName --jq '[.[].tagName | select(startswith("v"))][0]'
           $desde = if ($anterior) { @("--notes-start-tag", $anterior) } else { @() }
-          gh release create $tag "dist/$nome" dist/latest.json --latest --title "Call $tag" --notes-file instalador/notas.md --generate-notes @desde
+          gh release create $tag "dist/$nome" dist/latest.json --target $env:GITHUB_SHA --latest --title "Call $tag" --notes-file instalador/notas.md --generate-notes @desde
