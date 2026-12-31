@@ -90,3 +90,27 @@ async fn the_invisible_looks_offline_to_the_others(db: PgPool) {
     ana.app.set_status(Status::Available).await.unwrap();
     bia.until("de volta", |a| seen(a) == (true, Status::Available)).await;
 }
+
+/// Sem a conexão dos avisos, só a resposta do pedido pode contar a mudança.
+#[sqlx::test(migrator = "MIGRATIONS")]
+async fn your_changes_show_without_waiting_for_the_event(db: PgPool) {
+    let server = Server::start(db).await;
+    let ana = Device::registered(&server, "ana").await;
+    server.silent.store(true, SeqCst);
+    let ana = ana.reopen(&server);
+    ana.until("a sessão renovar", |a| {
+        matches!(a.home().unwrap().connection, Connection::Waiting { .. })
+    })
+    .await;
+    let me = || ana.app.home().unwrap().me;
+
+    ana.app.set_status(Status::Busy).await.unwrap();
+    assert_eq!(me().status, Status::Busy);
+    let photo = PictureKind::Photo;
+    let id = ana.app.set_picture(photo, pixels(photo, 200)).await.unwrap();
+    assert!(id.is_some());
+    assert_eq!(me().photo, id);
+    ana.app.remove_picture(photo).await.unwrap();
+    assert_eq!(me().photo, None);
+    assert_ne!(ana.app.home().unwrap().connection, Connection::Online);
+}
