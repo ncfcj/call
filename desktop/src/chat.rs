@@ -54,6 +54,7 @@ use crate::{
 mod account;
 mod bar;
 mod board;
+mod card;
 mod list;
 mod messages;
 mod music;
@@ -66,10 +67,11 @@ mod share;
 use account::{AccountMsg, AccountPage};
 use bar::Place;
 use board::{Board, BoardMsg, call_panel};
+use card::{CardMsg, Cards, opens_card, peeks};
 use list::{SIDE_WIDTH, nav_row, side_clamp};
 use music::{Music, MusicMsg};
 pub(crate) use pieces::*;
-use profile::{ProfileMsg, ProfilePage, opens_card, role_name};
+use profile::{ProfileMsg, ProfilePage, role_name};
 use share::SharePicker;
 
 /// O `ApiError` não é `Clone`, e as mensagens do iced precisam ser.
@@ -210,6 +212,7 @@ pub enum Msg {
     Account(AccountMsg),
     /// O perfil: a aba, o recorte da foto, o cartão de alguém e as fotos que descem.
     Profile(ProfileMsg),
+    Card(CardMsg),
     /// Um som baixado do servidor e, com `Some`, para tocar agora.
     SoundFetched(SoundId, Option<Chime>, Res<Vec<u8>>),
     ThresholdSaved,
@@ -621,8 +624,8 @@ pub struct Chat {
     music: Music,
     account: AccountPage,
     profile: ProfilePage,
-    /// O cartão de perfil aberto.
-    card: Option<profile::Card>,
+    /// O cartão de perfil aberto e o mini perfil.
+    cards: Cards,
     /// O último som de entrada ou saída de cada pessoa.
     chime_throttle: chime::Throttle<UserId>,
     /// O último som de mensagem nova de cada conversa ou canal.
@@ -818,7 +821,7 @@ impl Chat {
             music: Music::default(),
             account: AccountPage::default(),
             profile: ProfilePage::default(),
-            card: None,
+            cards: Cards::default(),
             chime_throttle: chime::Throttle::default(),
             message_throttle: chime::Throttle::default(),
             typing: Typing::default(),
@@ -2028,7 +2031,7 @@ impl Chat {
             Msg::MessageUser(user) => {
                 self.member_menu = None;
                 self.volume_open = None;
-                self.card = None;
+                self.cards.close();
                 let _ = self.handle(Msg::OpenFriends);
                 return self.handle(Msg::OpenDm(user));
             }
@@ -2086,7 +2089,7 @@ impl Chat {
                 self.board.close_edit();
                 self.account.close_edit();
                 self.profile.close_edit();
-                self.card = None;
+                self.cards.close();
                 if let Some(section) = section {
                     self.section = section;
                     self.audio_dialog = Some(voice::devices());
@@ -2247,6 +2250,7 @@ impl Chat {
             Msg::Music(msg) => return self.on_music(msg),
             Msg::Account(msg) => return self.on_account(msg),
             Msg::Profile(msg) => return self.on_profile(msg),
+            Msg::Card(msg) => return self.on_card(msg),
             Msg::SoundFetched(id, chime, res) => {
                 let clip = match res {
                     Ok(pcm) => Some(Arc::new(chime::from_pcm(&pcm))),
@@ -2308,6 +2312,7 @@ impl Chat {
             }
             Msg::Cursor(at) => {
                 self.cursor = at;
+                self.cards.moved();
                 if self.resizing_side {
                     self.side_width = side_clamp(at.x, self.window.width);
                 }
@@ -2431,7 +2436,7 @@ impl Chat {
                 }
             }
             Msg::CloseMenu => {
-                self.card = None;
+                self.cards.close();
                 self.share_menu = None;
                 self.shortcut_menu = None;
                 self.guild_menu = None;
@@ -3020,6 +3025,7 @@ impl Chat {
                 && self.selected_channel == Some(channel)
                 && self.chat_visible(channel),
             deafened: self.controls.deafened,
+            busy: self.me.status == proto::profile::Status::Busy,
         };
         if chime::message_sounds(self.alerts, incoming)
             && self.message_throttle.allow(channel, Instant::now())
@@ -3244,12 +3250,8 @@ impl Chat {
                 self.message_ttl_days = message_ttl_days;
                 self.admin = admin;
             }
-            // A foto nova já foi aprendida no `learn_photos`; falta o que é só seu.
-            ServerEvent::UserUpdate(user) => {
-                if user.id == self.me.id {
-                    self.me = user;
-                }
-            }
+            // A foto nova já foi aprendida no `learn_photos`.
+            ServerEvent::UserUpdate(user) => self.update_user(&user),
             // A imagem desce antes: o clarão e ela aparecem sem espera no meio.
             ServerEvent::Flashbang { id } => {
                 return self
@@ -3870,7 +3872,10 @@ impl Chat {
             None => self.app_view(),
         };
         // O mouse é seguido para os menus do botão direito abrirem no cursor (e para o arrasto).
-        let base = mouse_area(base).on_move(Msg::Cursor).on_release(Msg::DragEnd);
+        let base = mouse_area(base)
+            .on_move(Msg::Cursor)
+            .on_exit(Msg::Card(CardMsg::Left))
+            .on_release(Msg::DragEnd);
         // Os diálogos ficam por cima do app, um sobre o outro: Configurações, a lista de
         // transferência e o "tem certeza?".
         let mut layers: Vec<Element<'_, Msg>> = vec![base.into()];
@@ -3946,6 +3951,9 @@ impl Chat {
                 .on_right_press(Msg::CloseMenu);
             layers.push(opaque(close));
             layers.push(menu);
+        }
+        if layers.len() == 1 {
+            layers.extend(self.peek_view());
         }
         if let Some(query) = &self.jump {
             layers.push(modal(self.jump_dialog(query)));
@@ -5172,7 +5180,7 @@ impl Chat {
                         col = col.push(menu_entry(
                             PEOPLE,
                             "Ver perfil",
-                            Msg::Profile(ProfileMsg::Card(user)),
+                            Msg::Card(CardMsg::Open(user)),
                             false,
                         ));
                         if flash {

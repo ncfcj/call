@@ -1002,3 +1002,37 @@ async fn a_stolen_refresh_token_closes_the_session(db: PgPool) {
     assert_eq!(refresh(&first).await.status, StatusCode::UNAUTHORIZED);
     ws.assert_closed().await;
 }
+
+#[sqlx::test(migrations = "../migrations")]
+async fn an_invisible_person_connects_and_leaves_unseen(db: PgPool) {
+    let server = serve(db).await;
+    let (ana, bia) = (user(&server, "ana").await, user(&server, "bia").await);
+    rest(&server, &ana, "POST", "/friends/requests", Some(json!({"username": "bia"}))).await;
+    let accept = format!("/friends/requests/{}/accept", ana.id);
+    rest(&server, &bia, "POST", &accept, None).await;
+    let guild = rest(&server, &ana, "POST", "/guilds", Some(json!({"name": "A"}))).await;
+    let invite = invite_path(&server.app, &ana.token, &guild).await;
+    rest(&server, &bia, "POST", &invite, None).await;
+    let subscribe = json!({"t": "SUBSCRIBE", "d": {"guild_id": guild["id"]}});
+    let mut hers = Client::connect(&server, &bia).await;
+    hers.send(subscribe.clone()).await;
+    assert_eq!(hers.next().await["t"], "SUBSCRIBED");
+
+    let status = |status: &str| Some(json!({"status": status}));
+    rest(&server, &ana, "PUT", "/users/@me/status", status("invisible")).await;
+    let mut mine = Client::connect(&server, &ana).await;
+    mine.send(subscribe.clone()).await;
+    let online = mine.next().await["d"]["online"].clone();
+    assert_eq!(online.as_array().unwrap().len(), 2, "ela se vê, e vê a amiga");
+    mine.socket.close(None).await.unwrap();
+    hers.assert_silent().await;
+
+    // Ausente, ela volta a aparecer, e a saída também.
+    rest(&server, &ana, "PUT", "/users/@me/status", status("away")).await;
+    assert_eq!(hers.next().await["t"], "USER_UPDATE");
+    let mut mine = Client::connect(&server, &ana).await;
+    let seen = hers.next().await;
+    assert_eq!((&seen["t"], &seen["d"]["status"]), (&json!("FRIEND_PRESENCE"), &json!("online")));
+    mine.socket.close(None).await.unwrap();
+    assert_eq!(hers.next().await["d"]["status"], "offline");
+}

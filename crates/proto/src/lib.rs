@@ -39,7 +39,7 @@ pub use message::{
     CreateMessageRequest, MarkReadRequest, Message, MessageKind, MessagesQuery, ReadState,
 };
 pub use music::{MusicCommand, MusicPlayer, MusicTrack, QueueItem, Video};
-pub use profile::{Profile, UpdateProfileRequest};
+pub use profile::{Profile, ProfileDetails, SetStatusRequest, Status};
 pub use sound::{MySound, MySounds, SoundKind, UserSounds};
 pub use soundboard::{GuildSound, RenameSoundRequest};
 pub use voice::{VoiceState, VoiceTokenResponse};

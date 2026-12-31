@@ -26,8 +26,9 @@ pub const EMPTY_ROOM_GRACE: Duration = Duration::from_secs(20);
 /// Quantas músicas o servidor recebe ao mesmo tempo: cada uma ocupa até 9,6 MB de memória.
 const MUSIC_UPLOADS: usize = 3;
 
-/// Quantas fotos de perfil o servidor recebe ao mesmo tempo: cada uma ocupa 192 KB até virar JPEG.
-const AVATAR_UPLOADS: usize = 8;
+/// Quantas fotos de perfil e banners o servidor recebe ao mesmo tempo: cada um ocupa até 576 KB
+/// antes de virar JPEG.
+const PICTURE_UPLOADS: usize = 8;
 
 /// Estado compartilhado entre os handlers. Clonar é barato (tudo pesado está atrás de `Arc`).
 #[derive(Clone)]
@@ -58,8 +59,8 @@ pub struct AppState {
     pub players: Arc<Players>,
     /// As vagas de envio de música.
     pub music_uploads: Arc<Semaphore>,
-    /// As vagas para receber uma foto de perfil.
-    pub avatar_uploads: Arc<Semaphore>,
+    /// As vagas para receber uma foto de perfil ou um banner.
+    pub picture_uploads: Arc<Semaphore>,
     pub limits: Arc<Limits>,
     /// Quantos servidores e canais cada pessoa pode ter, e o espaço das músicas.
     pub caps: Caps,
@@ -101,7 +102,7 @@ impl AppState {
             calls: Arc::default(),
             players: Arc::default(),
             music_uploads: Arc::new(Semaphore::new(MUSIC_UPLOADS)),
-            avatar_uploads: Arc::new(Semaphore::new(AVATAR_UPLOADS)),
+            picture_uploads: Arc::new(Semaphore::new(PICTURE_UPLOADS)),
             limits: Arc::default(),
             caps: Caps::default(),
             client_ip_header: None,

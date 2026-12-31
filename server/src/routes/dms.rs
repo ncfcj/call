@@ -2,7 +2,7 @@
 //! pelas rotas de `messages`, que entregam o `MESSAGE_CREATE` só aos dois.
 
 use axum::{Json, extract::State};
-use proto::{ChannelId, Dm, MessageId, OpenDmRequest, User, UserId};
+use proto::{ChannelId, Dm, MessageId, OpenDmRequest, UserId};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -16,24 +16,16 @@ use crate::{
 #[derive(sqlx::FromRow)]
 struct DmRow {
     channel_id: Uuid,
-    id: Uuid,
-    username: String,
-    display_name: String,
-    avatar_id: Option<Uuid>,
+    #[sqlx(flatten)]
+    user: UserRow,
     last_message_id: Option<Uuid>,
 }
 
 impl From<DmRow> for Dm {
     fn from(row: DmRow) -> Self {
-        let user = User::from(UserRow {
-            id: row.id,
-            username: row.username,
-            display_name: row.display_name,
-            avatar_id: row.avatar_id,
-        });
         Self {
             channel_id: ChannelId(row.channel_id),
-            user,
+            user: row.user.into(),
             last_message_id: row.last_message_id.map(MessageId),
         }
     }
@@ -42,7 +34,7 @@ impl From<DmRow> for Dm {
 /// As conversas de `$1` (ou só a do canal `$2`), com a outra pessoa e a última mensagem.
 /// O id da conversa e o das mensagens são UUIDv7: a mais recente tem o maior.
 const SELECT_DMS: &str = "SELECT * FROM (
-        SELECT d.channel_id, u.id, u.username, u.display_name, u.avatar_id,
+        SELECT d.channel_id, u.id, u.username, u.display_name, u.avatar_id, u.status,
             (SELECT m.id FROM messages m WHERE m.channel_id = d.channel_id
              ORDER BY m.id DESC LIMIT 1) AS last_message_id
         FROM dm_channels d

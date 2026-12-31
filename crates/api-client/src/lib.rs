@@ -18,10 +18,10 @@ use proto::{
     CreateMessageRequest, Dm, ErrorResponse, FlashId, ForgotPasswordRequest, FriendRequest, Guild,
     GuildId, GuildSound, HealthResponse, Invite, LoginRequest, MarkReadRequest, Member, Message,
     MessageId, MessagesQuery, MusicCommand, MusicTrack, MySounds, OpenDmRequest, Profile,
-    ReadState, RegisterRequest, Relationship, RenameSoundRequest, ResendCodeRequest,
-    ResetPasswordRequest, Role, Session, SetRoleRequest, SoundId, SoundKind, TimeoutDuration,
-    TimeoutRequest, TrackId, TransferOwnershipRequest, UpdateModerationRequest,
-    UpdateProfileRequest, User, UserId, VerifyCodeRequest, VoiceTokenResponse, WsTicketResponse,
+    ProfileDetails, ReadState, RegisterRequest, Relationship, RenameSoundRequest,
+    ResendCodeRequest, ResetPasswordRequest, Role, Session, SetRoleRequest, SetStatusRequest,
+    SoundId, SoundKind, Status, TimeoutDuration, TimeoutRequest, TrackId, TransferOwnershipRequest,
+    UpdateModerationRequest, User, UserId, VerifyCodeRequest, VoiceTokenResponse, WsTicketResponse,
     auth::DEVICE_HEADER,
 };
 use reqwest::{Method, StatusCode, header::HeaderValue};
@@ -469,15 +469,35 @@ impl ApiClient {
         Ok(resp.bytes().await?.to_vec())
     }
 
+    /// `PUT /users/@me/banner`: `rgb` no tamanho do banner.
+    pub async fn set_banner(&self, rgb: Vec<u8>) -> ApiResult<Profile> {
+        Ok(self.send_bytes(Method::PUT, "/users/@me/banner", rgb).await?.json().await?)
+    }
+
+    /// `DELETE /users/@me/banner`
+    pub async fn remove_banner(&self) -> ApiResult<Profile> {
+        self.json(Method::DELETE, "/users/@me/banner", None::<&()>).await
+    }
+
+    /// `GET /banners/{id}`: o JPEG do banner.
+    pub async fn banner(&self, id: AvatarId) -> ApiResult<Vec<u8>> {
+        let resp = self.send(Method::GET, &format!("/banners/{id}"), None::<&()>).await?;
+        Ok(resp.bytes().await?.to_vec())
+    }
+
     /// `GET /users/{id}/profile`
     pub async fn profile(&self, user: UserId) -> ApiResult<Profile> {
         self.get(&format!("/users/{user}/profile")).await
     }
 
     /// `PATCH /users/@me/profile`
-    pub async fn update_profile(&self, about: String) -> ApiResult<Profile> {
-        let body = UpdateProfileRequest { about };
-        self.json(Method::PATCH, "/users/@me/profile", Some(&body)).await
+    pub async fn update_profile(&self, details: &ProfileDetails) -> ApiResult<Profile> {
+        self.json(Method::PATCH, "/users/@me/profile", Some(details)).await
+    }
+
+    /// `PUT /users/@me/status`
+    pub async fn set_status(&self, status: Status) -> ApiResult<User> {
+        self.json(Method::PUT, "/users/@me/status", Some(&SetStatusRequest { status })).await
     }
 
     // --- Quadro de áudios ---------------------------------------------------------------------

@@ -205,7 +205,7 @@ impl Chat {
         let status = status
             .map(|s| text(s).size(12).color(theme::c().warning).wrapping(text::Wrapping::None));
         let me = row![
-            avatar(self.me.id, &self.me.display_name, 28.0, false),
+            self.face(&self.me, 28.0),
             column![name].push(status).width(Length::Fill).clip(true),
         ]
         .spacing(10)

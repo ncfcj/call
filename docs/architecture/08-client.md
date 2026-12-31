@@ -69,6 +69,9 @@ memória guarda até 128 pessoas. Enquanto a foto não vem, ou se falhar, ficam 
 foto (`call_core::crop`) é feito no app, que manda só os pixels ao servidor
 ([ADR 0005](../adr/0005-foto-de-perfil-em-pixels.md)).
 
+O resto do perfil só desce quando alguém abre o cartão ou para o mouse na pessoa (`desktop/src/chat/card.rs`).
+O que já foi visto fica na memória, com um teto, e o cartão abre com isso enquanto a resposta nova não vem.
+
 ## Mensagens
 
 Uma mensagem chega por três caminhos que se sobrepõem: a página inicial do histórico, o

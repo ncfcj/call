@@ -75,7 +75,7 @@ impl Chat {
         .width(Length::Fill);
         let call = (friend.online && self.can_call(user.id))
             .then(|| icon_button(PHONE, "Ligar", Some(Msg::CallUser(user.id)), Tone::Neutral));
-        let line = row![avatar(user.id, name, 36.0, false), words]
+        let line = row![self.face(user, 36.0), words]
             .push((unread > 0).then(|| count_badge(unread)))
             .push(call)
             .spacing(12)
@@ -87,7 +87,7 @@ impl Chat {
             .padding([0, 12])
             .on_press(Msg::OpenDm(user.id))
             .style(theme::ghost_button);
-        mouse_area(line).on_right_press(Msg::FriendMenu(user.id)).into()
+        peeks(user.id, line).on_right_press(Msg::FriendMenu(user.id)).into()
     }
 
     /// Embaixo do nome: a mensagem nova, a sala em que a pessoa está, a última mensagem já
@@ -147,7 +147,7 @@ impl Chat {
             self.dm_call.as_ref().is_none_or(|c| c.channel == dm.channel_id && c.ringing_me());
         let place = (friends && free).then_some(Msg::PlaceCall(dm.channel_id));
         let profile = row![
-            avatar(user, &person.display_name, 24.0, false),
+            self.face(person, 24.0),
             text!("@{}", person.username).size(12).color(theme::c().muted),
         ]
         .spacing(6)

@@ -257,7 +257,7 @@ impl TryFrom<MemberRow> for Member {
 }
 
 /// O `SELECT` de um [`MemberRow`] (`m` é `guild_members`, `u` é `users`, `g` é `guilds`).
-const MEMBER_COLUMNS: &str = "u.id, u.username, u.display_name, u.avatar_id, (u.id = g.owner_id) AS is_owner, m.role, \
+const MEMBER_COLUMNS: &str = "u.id, u.username, u.display_name, u.avatar_id, u.status, (u.id = g.owner_id) AS is_owner, m.role, \
      CASE WHEN m.timeout_until > now() THEN m.timeout_until END AS timeout_until";
 
 /// `GET /guilds/{id}/members`

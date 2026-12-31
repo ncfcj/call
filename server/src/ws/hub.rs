@@ -37,6 +37,8 @@ struct Conn {
     session: Option<Uuid>,
     tx: mpsc::Sender<Outbound>,
     guilds: HashSet<GuildId>,
+    /// A pessoa está invisível: os outros não a veem online. Igual em todas as conexões dela.
+    hidden: bool,
 }
 
 #[derive(Default)]
@@ -53,12 +55,16 @@ impl Inner {
         })
     }
 
-    /// Tira `conn` de `guild`. Devolve o evento de offline, se era a última conexão do usuário.
+    fn is_hidden(&self, user: UserId) -> bool {
+        self.conns.values().any(|c| c.user == user && c.hidden)
+    }
+
+    /// Tira `conn` de `guild`. Devolve o evento de offline, se era a última conexão do usuário e
+    /// os outros o viam online.
     fn leave(&mut self, conn: ConnId, guild: GuildId) -> Option<ServerEvent> {
-        let user = self.conns.get_mut(&conn)?.user;
-        if let Some(c) = self.conns.get_mut(&conn) {
-            c.guilds.remove(&guild);
-        }
+        let c = self.conns.get_mut(&conn)?;
+        c.guilds.remove(&guild);
+        let (user, hidden) = (c.user, c.hidden);
         let set = self.guilds.get_mut(&guild)?;
         if !set.remove(&conn) {
             return None;
@@ -66,7 +72,7 @@ impl Inner {
         if set.is_empty() {
             self.guilds.remove(&guild);
         }
-        (self.user_conns_in(guild, user) == 0).then_some(ServerEvent::PresenceUpdate {
+        (!hidden && self.user_conns_in(guild, user) == 0).then_some(ServerEvent::PresenceUpdate {
             guild_id: guild,
             user_id: user,
             status: PresenceStatus::Offline,
@@ -121,8 +127,9 @@ impl Hub {
     ) -> (ConnId, mpsc::Receiver<Outbound>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
-        let conn = Conn { user, session, tx, guilds: HashSet::new() };
-        self.inner.lock().unwrap().conns.insert(id, conn);
+        let mut inner = self.inner.lock().unwrap();
+        let hidden = inner.is_hidden(user);
+        inner.conns.insert(id, Conn { user, session, tx, guilds: HashSet::new(), hidden });
         (id, rx)
     }
 
@@ -142,16 +149,16 @@ impl Hub {
     }
 
     /// Inscreve a conexão no servidor. Quem checa se o usuário é membro é quem chama.
-    /// Devolve quem está online no servidor, incluindo o próprio usuário.
+    /// Devolve quem está online no servidor, incluindo o próprio usuário e sem os invisíveis.
     pub fn subscribe(&self, conn: ConnId, guild: GuildId) -> Vec<UserId> {
         let mut inner = self.inner.lock().unwrap();
-        let Some(user) = inner.conns.get_mut(&conn).map(|c| {
+        let Some((user, hidden)) = inner.conns.get_mut(&conn).map(|c| {
             c.guilds.insert(guild);
-            c.user
+            (c.user, c.hidden)
         }) else {
             return Vec::new();
         };
-        let came_online = inner.user_conns_in(guild, user) == 0;
+        let came_online = !hidden && inner.user_conns_in(guild, user) == 0;
         inner.guilds.entry(guild).or_default().insert(conn);
 
         if came_online {
@@ -166,7 +173,9 @@ impl Hub {
 
         let mut online: Vec<UserId> = inner.guilds[&guild]
             .iter()
-            .filter_map(|id| inner.conns.get(id).map(|c| c.user))
+            .filter_map(|id| inner.conns.get(id))
+            .filter(|c| !c.hidden || c.user == user)
+            .map(|c| c.user)
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
@@ -186,9 +195,39 @@ impl Hub {
         self.inner.lock().unwrap().conns.values().filter(|c| c.user == user).count()
     }
 
-    /// Tem alguma conexão aberta: é o online que os amigos veem.
+    /// Tem alguma conexão aberta.
     pub fn is_online(&self, user: UserId) -> bool {
         self.connections(user) > 0
+    }
+
+    /// O online que os amigos veem: conectado, e não invisível.
+    pub fn seems_online(&self, user: UserId) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.conns.values().any(|c| c.user == user && !c.hidden)
+    }
+
+    /// Esconde (ou volta a mostrar) o usuário, e avisa os servidores em que ele está. Devolve se
+    /// isso mudou o que os amigos veem.
+    pub fn set_hidden(&self, user: UserId, hidden: bool) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        let mut guilds = HashSet::new();
+        let mut changed = false;
+        for conn in inner.conns.values_mut().filter(|c| c.user == user && c.hidden != hidden) {
+            conn.hidden = hidden;
+            changed = true;
+            guilds.extend(conn.guilds.iter().copied());
+        }
+        let status = if hidden { PresenceStatus::Offline } else { PresenceStatus::Online };
+        let mut slow = Vec::new();
+        for guild_id in guilds {
+            let event = ServerEvent::PresenceUpdate { guild_id, user_id: user, status };
+            // Para si mesmo, ele continua online.
+            let others = inner.guilds.get(&guild_id).into_iter().flatten().copied();
+            let others = others.filter(|id| inner.conns.get(id).is_some_and(|c| c.user != user));
+            slow.extend(inner.enqueue(others, &event));
+        }
+        Self::drop_slow(&mut inner, slow);
+        changed
     }
 
     /// Envia o evento a todas as conexões de cada um de `users`, sem inscrição (ADR 0001).
@@ -439,6 +478,56 @@ mod tests {
         assert!(hub.is_online(user(1)), "ainda tem uma conexão");
         hub.unregister(a2);
         assert!(!hub.is_online(user(1)));
+    }
+
+    #[test]
+    fn hiding_looks_like_leaving_and_showing_like_arriving() {
+        let hub = Hub::new();
+        let guild = GuildId(Uuid::from_u128(9));
+        let (a, mut rx_a) = hub.register(user(1), None);
+        let (b1, mut rx_b1) = hub.register(user(2), None);
+        let (b2, _rx_b2) = hub.register(user(2), None);
+        for conn in [a, b1, b2] {
+            hub.subscribe(conn, guild);
+        }
+        drain(&mut rx_a);
+        drain(&mut rx_b1);
+
+        assert!(hub.set_hidden(user(2), true));
+        assert!(!hub.set_hidden(user(2), true), "já estava");
+        let events = drain(&mut rx_a);
+        assert_eq!(events.len(), 1, "uma vez só, com duas conexões: {events:?}");
+        assert_eq!(
+            (&events[0]["d"]["status"], &events[0]["t"]),
+            (&"offline".into(), &"PRESENCE_UPDATE".into())
+        );
+        assert!(drain(&mut rx_b1).is_empty(), "para si, continua online");
+        assert!(hub.is_online(user(2)) && !hub.seems_online(user(2)));
+        assert!(hub.seems_online(user(1)));
+
+        assert!(hub.set_hidden(user(2), false));
+        assert_eq!(drain(&mut rx_a)[0]["d"]["status"], "online");
+        assert!(hub.seems_online(user(2)));
+        assert!(!hub.set_hidden(user(3), true), "sem conexão, nada muda");
+    }
+
+    #[test]
+    fn a_hidden_user_comes_and_goes_without_anyone_knowing() {
+        let hub = Hub::new();
+        let guild = GuildId(Uuid::from_u128(9));
+        let (a, mut rx_a) = hub.register(user(1), None);
+        hub.subscribe(a, guild);
+        let (b1, _rx_b1) = hub.register(user(2), None);
+        hub.set_hidden(user(2), true);
+        assert_eq!(hub.subscribe(b1, guild), vec![user(1), user(2)], "ele se vê");
+        assert_eq!(hub.subscribe(a, guild), vec![user(1)], "os outros, não");
+        // O outro aparelho já entra escondido.
+        let (b2, _rx_b2) = hub.register(user(2), None);
+        hub.subscribe(b2, guild);
+        assert!(!hub.seems_online(user(2)));
+        hub.unregister(b1);
+        hub.unregister(b2);
+        assert!(drain(&mut rx_a).is_empty());
     }
 
     #[test]

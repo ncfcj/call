@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{AvatarId, UserId};
+use crate::{AvatarId, Status, UserId};
 
 /// Usuário como os outros o veem. Nunca inclui o hash da senha nem o login: o `username` é o
 /// nome público (`@nome`), e o login é só da pessoa.
@@ -19,6 +19,10 @@ pub struct User {
     /// A foto (`GET /avatars/{id}`); `None` mostra as iniciais. O id muda a cada troca.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<AvatarId>,
+    /// O que a pessoa escolheu mostrar; só vale com ela online. Nunca chega `invisible` a outra
+    /// pessoa: ela aparece offline. Ausente num servidor antigo, e no autor de uma mensagem.
+    #[serde(default, skip_serializing_if = "Status::is_default")]
+    pub status: Status,
 }
 
 /// `POST /auth/register`

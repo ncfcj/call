@@ -25,8 +25,13 @@ const USER: UserId = UserId(Uuid::from_u128(2));
 const CHANNEL: ChannelId = ChannelId(Uuid::from_u128(3));
 
 fn member(role: Role) -> Member {
-    let user =
-        User { id: USER, username: "caio".into(), display_name: "Caio".into(), avatar: None };
+    let user = User {
+        id: USER,
+        username: "caio".into(),
+        display_name: "Caio".into(),
+        avatar: None,
+        status: Default::default(),
+    };
     Member { user, is_owner: false, role, timeout_until: None }
 }
 

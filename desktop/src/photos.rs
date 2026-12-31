@@ -1,5 +1,5 @@
-//! As fotos de perfil: abrir e recortar a que a pessoa escolhe, e guardar as dos outros para os
-//! avatares de todas as telas.
+//! As fotos e os banners de perfil: abrir e recortar a imagem que a pessoa escolhe, e guardar as
+//! fotos dos outros para os avatares de todas as telas.
 //!
 //! As telas pedem a foto pelo id da pessoa ([`face`]), e só o que foi desenhado é baixado.
 
@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use call_core::crop::Square;
+use call_core::crop::Area;
 use iced::{futures::Stream, widget::image::Handle};
 use image::{
     DynamicImage, ImageFormat, ImageReader, Limits, Rgb, RgbImage, RgbaImage,
@@ -19,7 +19,7 @@ use image::{
 };
 use proto::{
     AvatarId, User, UserId,
-    profile::{AVATAR_BYTES, AVATAR_SIDE},
+    profile::{AVATAR_SIDE, BANNER_HEIGHT, BANNER_WIDTH},
 };
 use tokio::sync::Notify;
 
@@ -58,11 +58,10 @@ impl Picture {
         self.pixels.dimensions()
     }
 
-    /// O recorte no formato de `proto::profile`.
-    pub fn cut(&self, square: Square) -> Vec<u8> {
-        let Square { x, y, side } = square;
-        let cut = imageops::crop_imm(&self.pixels, x, y, side, side);
-        let small = imageops::resize(&*cut, AVATAR_SIDE, AVATAR_SIDE, FilterType::CatmullRom);
+    /// O recorte com `width` por `height` pixels, no formato de `proto::profile`.
+    pub fn cut(&self, area: Area, width: u32, height: u32) -> Vec<u8> {
+        let cut = imageops::crop_imm(&self.pixels, area.x, area.y, area.width, area.height);
+        let small = imageops::resize(&*cut, width, height, FilterType::CatmullRom);
         DynamicImage::from(small).into_rgb8().into_raw()
     }
 }
@@ -93,6 +92,27 @@ pub fn open(path: &Path, back: iced::Color) -> Result<Picture, String> {
     Ok(Picture::new(image, back))
 }
 
+/// Abre o JPEG que o servidor mandou; só vale o formato e o tamanho combinados.
+fn decode(jpeg: &[u8], width: u32, height: u32) -> Result<RgbaImage, String> {
+    let mut reader = ImageReader::with_format(Cursor::new(jpeg), ImageFormat::Jpeg);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(width);
+    limits.max_image_height = Some(height);
+    limits.max_alloc = Some(u64::from(width) * u64::from(height) * 24);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|err| err.to_string())?;
+    if (image.width(), image.height()) != (width, height) {
+        return Err(format!("{} por {} pixels", image.width(), image.height()));
+    }
+    Ok(image.into_rgba8())
+}
+
+/// O banner de alguém, a partir do JPEG do servidor.
+pub fn banner(jpeg: &[u8]) -> Result<Handle, String> {
+    let image = decode(jpeg, BANNER_WIDTH, BANNER_HEIGHT)?;
+    Ok(Handle::from_rgba(BANNER_WIDTH, BANNER_HEIGHT, image.into_raw()))
+}
+
 // --- As fotos dos outros ---------------------------------------------------------------------
 
 /// Os tamanhos guardados. Reduzir uma imagem grande na hora de desenhar deixa a foto serrilhada.
@@ -110,19 +130,9 @@ const AT_ONCE: usize = 6;
 pub struct Faces([Handle; SIDES.len()]);
 
 impl Faces {
-    /// Abre o JPEG que o servidor mandou; só vale o formato e o tamanho combinados.
+    /// A partir do JPEG do servidor.
     pub fn decode(jpeg: &[u8]) -> Result<Self, String> {
-        let mut reader = ImageReader::with_format(Cursor::new(jpeg), ImageFormat::Jpeg);
-        let mut limits = Limits::default();
-        limits.max_image_width = Some(AVATAR_SIDE);
-        limits.max_image_height = Some(AVATAR_SIDE);
-        limits.max_alloc = Some(AVATAR_BYTES as u64 * 8);
-        reader.limits(limits);
-        let image = reader.decode().map_err(|err| err.to_string())?;
-        if (image.width(), image.height()) != (AVATAR_SIDE, AVATAR_SIDE) {
-            return Err(format!("{} por {} pixels", image.width(), image.height()));
-        }
-        let image = image.into_rgba8();
+        let image = decode(jpeg, AVATAR_SIDE, AVATAR_SIDE)?;
         Ok(Self(SIDES.map(|side| {
             let side = u32::from(side);
             let small = imageops::resize(&image, side, side, FilterType::Triangle);
@@ -291,6 +301,7 @@ pub fn wanted() -> impl Stream<Item = ()> {
 #[cfg(test)]
 mod tests {
     use image::{ExtendedColorType, Rgba, codecs::jpeg::JpegEncoder};
+    use proto::profile::{AVATAR_BYTES, BANNER_BYTES};
     use uuid::Uuid;
 
     use super::*;
@@ -307,14 +318,19 @@ mod tests {
             username: "u".into(),
             display_name: "U".into(),
             avatar: avatar.map(|id| AvatarId(Uuid::from_u128(id))),
+            status: Default::default(),
         }
     }
 
-    fn jpeg(side: u32) -> Vec<u8> {
+    fn jpeg_of(width: u32, height: u32) -> Vec<u8> {
         let mut out = Vec::new();
-        let rgb = [200, 30, 30].repeat((side * side) as usize);
-        JpegEncoder::new(&mut out).encode(&rgb, side, side, ExtendedColorType::Rgb8).unwrap();
+        let rgb = [200, 30, 30].repeat((width * height) as usize);
+        JpegEncoder::new(&mut out).encode(&rgb, width, height, ExtendedColorType::Rgb8).unwrap();
         out
+    }
+
+    fn jpeg(side: u32) -> Vec<u8> {
+        jpeg_of(side, side)
     }
 
     fn faces() -> Faces {
@@ -331,6 +347,9 @@ mod tests {
         let mut png = Cursor::new(Vec::new());
         RgbaImage::new(AVATAR_SIDE, AVATAR_SIDE).write_to(&mut png, ImageFormat::Png).unwrap();
         assert!(Faces::decode(png.get_ref()).is_err(), "outro formato");
+        assert!(banner(&jpeg_of(BANNER_WIDTH, BANNER_HEIGHT)).is_ok());
+        assert!(banner(&jpeg_of(BANNER_HEIGHT, BANNER_WIDTH)).is_err(), "em pé");
+        assert!(banner(&jpeg(AVATAR_SIDE)).is_err(), "uma foto no lugar");
     }
 
     #[test]
@@ -419,11 +438,14 @@ mod tests {
         });
         let picture = Picture::new(DynamicImage::from(half), BACK);
         assert_eq!(picture.size(), (300, 100));
-        let left = picture.cut(Square { x: 0, y: 0, side: 100 });
+        let area = |x| Area { x, y: 0, width: 100, height: 100 };
+        let left = picture.cut(area(0), AVATAR_SIDE, AVATAR_SIDE);
         assert_eq!(left.len(), AVATAR_BYTES);
         assert!(left.as_chunks::<3>().0.iter().all(|p| *p == [90, 60, 30]));
-        let right = picture.cut(Square { x: 200, y: 0, side: 100 });
+        let right = picture.cut(area(200), AVATAR_SIDE, AVATAR_SIDE);
         assert!(right.as_chunks::<3>().0.iter().all(|p| *p == [10, 200, 30]));
+        let whole = Area { x: 0, y: 0, width: 300, height: 100 };
+        assert_eq!(picture.cut(whole, BANNER_WIDTH, BANNER_HEIGHT).len(), BANNER_BYTES);
     }
 
     #[test]
