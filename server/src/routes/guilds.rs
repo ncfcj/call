@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use proto::{
     ChannelId, ChannelKind, CreateGuildRequest, CreateInviteRequest, Guild, GuildId, Invite,
     Member, Moderation, Role, ServerEvent, SetRoleRequest, TimeoutDuration, TimeoutRequest,
-    TransferOwnershipRequest, UpdateGuildRequest, UpdateModerationRequest, User, UserId,
+    TransferOwnershipRequest, UpdateGuildRequest, UpdateModerationRequest, UserId,
     guild::{clean_invite_note, validate_guild_name, validate_max_uses},
 };
 use rand::RngExt;
@@ -18,6 +18,7 @@ use crate::{
     access::{Action, Target, guild_member},
     auth::AuthUser,
     error::{AppError, AppResult},
+    routes::users::UserRow,
     state::AppState,
 };
 
@@ -238,9 +239,8 @@ pub async fn delete(
 
 #[derive(sqlx::FromRow)]
 struct MemberRow {
-    id: Uuid,
-    username: String,
-    display_name: String,
+    #[sqlx(flatten)]
+    user: UserRow,
     is_owner: bool,
     role: String,
     timeout_until: Option<DateTime<Utc>>,
@@ -252,17 +252,12 @@ impl TryFrom<MemberRow> for Member {
     fn try_from(r: MemberRow) -> AppResult<Self> {
         let role = Role::parse(&r.role)
             .ok_or_else(|| anyhow::anyhow!("guild_members.role desconhecido: {}", r.role))?;
-        Ok(Self {
-            user: User { id: UserId(r.id), username: r.username, display_name: r.display_name },
-            is_owner: r.is_owner,
-            role,
-            timeout_until: r.timeout_until,
-        })
+        Ok(Self { user: r.user.into(), is_owner: r.is_owner, role, timeout_until: r.timeout_until })
     }
 }
 
 /// O `SELECT` de um [`MemberRow`] (`m` é `guild_members`, `u` é `users`, `g` é `guilds`).
-const MEMBER_COLUMNS: &str = "u.id, u.username, u.display_name, (u.id = g.owner_id) AS is_owner, m.role, \
+const MEMBER_COLUMNS: &str = "u.id, u.username, u.display_name, u.avatar_id, (u.id = g.owner_id) AS is_owner, m.role, \
      CASE WHEN m.timeout_until > now() THEN m.timeout_until END AS timeout_until";
 
 /// `GET /guilds/{id}/members`

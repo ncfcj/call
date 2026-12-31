@@ -425,6 +425,7 @@ mod tests {
             id: UserId(Uuid::from_u128(9)),
             username: "ana".into(),
             display_name: "Ana".into(),
+            avatar: None,
         };
         let mut chat = Chat::new(ApiClient::new("http://localhost"), me).0;
         chat.section = Section::Account;

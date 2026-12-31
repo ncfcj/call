@@ -74,6 +74,7 @@ mod tests {
             id: UserId(Uuid::from_u128(n)),
             username: name.into(),
             display_name: name.into(),
+            avatar: None,
         };
         Relationship { user, relation, online }
     }

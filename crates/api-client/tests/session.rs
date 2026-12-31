@@ -48,8 +48,12 @@ impl Fake {
 type Shared = Arc<Fake>;
 
 fn auth_body(token: &str) -> serde_json::Value {
-    let user =
-        User { id: UserId(uuid::Uuid::nil()), username: "ana".into(), display_name: "Ana".into() };
+    let user = User {
+        id: UserId(uuid::Uuid::nil()),
+        username: "ana".into(),
+        display_name: "Ana".into(),
+        avatar: None,
+    };
     json!({"access_token": token, "expires_in": 900, "user": user})
 }
 

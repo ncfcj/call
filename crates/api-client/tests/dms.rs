@@ -17,7 +17,7 @@ type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
 const BIA: UserId = UserId(Uuid::from_u128(2));
 
 fn dm() -> Dm {
-    let user = User { id: BIA, username: "bia".into(), display_name: "Bia".into() };
+    let user = User { id: BIA, username: "bia".into(), display_name: "Bia".into(), avatar: None };
     Dm { channel_id: ChannelId(Uuid::from_u128(9)), user, last_message_id: None }
 }
 

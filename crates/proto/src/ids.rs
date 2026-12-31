@@ -33,6 +33,7 @@ id_type!(MessageId);
 id_type!(SoundId);
 id_type!(FlashId);
 id_type!(TrackId);
+id_type!(AvatarId);
 
 #[cfg(test)]
 mod tests {

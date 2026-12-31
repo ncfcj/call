@@ -306,7 +306,12 @@ mod tests {
         Message {
             id: MessageId(Uuid::from_u128(n)),
             channel_id: ChannelId(Uuid::nil()),
-            author: Some(User { id: author, username: "u".into(), display_name: "U".into() }),
+            author: Some(User {
+                id: author,
+                username: "u".into(),
+                display_name: "U".into(),
+                avatar: None,
+            }),
             content: "oi".into(),
             created_at: chrono::Utc::now(),
             edited_at: None,
