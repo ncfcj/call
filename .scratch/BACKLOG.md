@@ -3,12 +3,12 @@
 Revisado em 31/12/2026, com a v0.34.0 publicada e a 0.35.0 pronta na `main`. Aqui fica só o que falta
 fazer. O que já saiu está no `CHANGELOG.md`, nos PRs e nas specs com `Status: resolved`.
 
-O número identifica o item e não é reaproveitado. A coluna "Sugestão" é do agente e espera a decisão do
-Nilton: **fazer**, **depois** (vale, sem pressa) ou **descartar**.
+O número identifica o item e não é reaproveitado. O Nilton decidiu em 31/12/2026 o que fica. **Fazer** vem
+antes; **depois** vale, mas sem pressa.
 
 ## Conversas
 
-| # | O quê | Onde | Sugestão |
+| # | O quê | Onde | Quando |
 | --- | --- | --- | --- |
 | 10 | Imagens no app Android: ver e enviar. O servidor e o Windows estão no PR 247 | `imagens-no-chat/spec.md` | Fazer: até lá o celular mostra `[imagem]` |
 | 34 | Links clicáveis nas mensagens | `links-no-chat/spec.md` | Fazer: pequeno e esperado em qualquer chat |
@@ -19,47 +19,37 @@ Nilton: **fazer**, **depois** (vale, sem pressa) ou **descartar**.
 
 ## Chamada, tela e som
 
-| # | O quê | Onde | Sugestão |
+| # | O quê | Onde | Quando |
 | --- | --- | --- | --- |
 | 17 | Escolher a câmera e a qualidade nas Configurações | `chamada-de-video/issues/03` | Fazer: não há opção para quem tem duas câmeras |
 | 11 | A duração no registro da chamada privada atendida | `chamada-privada/issues/03` | Fazer: pequeno |
 | 43 | Assistir a tela sem a imagem passar pela memória, da decodificação ao desenho | `atraso-da-tela/spec.md`, item 5 | Depois, se o atraso medido no uso real pedir |
 | 25 | Controle remoto, segunda versão: copiar e colar entre os dois PCs, e o cursor sem o atraso do vídeo | `acesso-a-tela-compartilhada/spec.md` | Depois |
 | 46 | Música na sala: playlists salvas e ouvir no Android | `musica-na-sala/spec.md` | Depois |
-| 54 | Música na sala: Audius e rádios como fontes | `musica-na-sala/spec.md` | Descartar: o YouTube já cobre |
-| 55 | Limite de câmeras por sala, conforme a internet do servidor | `chamada-de-video/issues/04` | Descartar: ninguém chegou perto do limite |
-| 18 | Atalho global para parar de transmitir | `compartilhamento-de-tela/issues/03` | Descartar: a barra no alto da tela já faz isso |
-| 30 | Medidor do microfone sempre ligado nas Configurações | `limiar-do-microfone/issues/03` | Descartar: o "Testar microfone" cobre |
-| 22 | Clipes de áudio: salvar os últimos segundos da chamada | `clipes-de-audio/spec.md` | Descartar |
-| 31 | O toque de espera que quem liga ouve, escolhido por quem recebe | `chamada-privada/issues/04` | Descartar: muito trabalho para pouco ganho |
-| 26 | Jogo remoto com controle, estilo Parsec | `jogo-remoto/spec.md` | Descartar: o maior de todos, e pede driver no Windows |
+| 22 | Clipes de áudio: salvar os últimos segundos da chamada | `clipes-de-audio/spec.md` | Depois |
+| 26 | Jogo remoto com controle, estilo Parsec | `jogo-remoto/spec.md` | Depois: o maior de todos, e pede driver no Windows |
 
 ## Conta, visual e Android
 
-| # | O quê | Onde | Sugestão |
+| # | O quê | Onde | Quando |
 | --- | --- | --- | --- |
 | 42 | Android: avisos de mensagem e de chamada com o app fechado (push) | `app-android/spec.md`, etapa 1 | Fazer: sem isso o celular não toca. Depende de o Nilton criar o projeto no Firebase |
 | 48 | Trocar o nome exibido, o `@` e o login; cadastro sem o nome exibido | `nome-exibido/spec.md` | Fazer: hoje ninguém consegue trocar |
 | 15 | Lembrar o tamanho e a posição da janela | Plano de MVP, Fase 6 (6c) | Fazer: pequeno |
 | 56 | Android: o que só existe no desktop (gestão do grupo) e tablets | `app-android/spec.md`, etapa 6 | Depois |
-| 9 | Estilo do nome: fonte, cor e sublinhado | `perfil/spec.md` | Descartar |
-| 23 | Cada um escolher as cores e as fontes do próprio app | `aparencia/spec.md` | Descartar: já há o tema claro e o escuro |
-| 53 | Página de perfil e de grupo personalizada com HTML | `refatoracao-visual/spec.md`, seção 5 | Descartar: o perfil novo cobre quase tudo |
-| 24 | App em outros idiomas | `selecao-de-idioma/spec.md` | Descartar: todos falam português |
+| 24 | App em outros idiomas | `selecao-de-idioma/spec.md` | Depois |
 
 ## Servidor, segurança e instalação
 
-| # | O quê | Onde | Sugestão |
+| # | O quê | Onde | Quando |
 | --- | --- | --- | --- |
 | 27 | Alertas de erro e métricas do servidor e do banco. Junta o 39 (Elastic): os logs já saem pelo Loki | `servidor-em-casa/issues/11` e Plano de MVP, Fase 3 | Depois |
 | 7 | Instalador assinado, sem o aviso de "Editor desconhecido" | `assinatura-do-instalador/spec.md` | Depois: o certificado é pago |
-| 16 | Criptografia das mensagens guardadas (nível A) ou de ponta a ponta (nível B) | Plano de MVP, Fase 7 | Descartar por ora: o servidor é do Nilton |
-| 36 | Avaliar um API gateway ou um firewall na frente do servidor | `api-gateway/spec.md` | Descartar: o Cloudflare e os limites do servidor cobrem um grupo de amigos |
-| 37 | Deixar o repositório privado | `repo-privado/spec.md` | Descartar: quebra a atualização do app e passa a custar |
+| 16 | Criptografia das mensagens guardadas (nível A) ou de ponta a ponta (nível B) | Plano de MVP, Fase 7 | Depois: falta escolher o nível |
 
 ## Temas do Nilton, sem spec no repositório
 
-Só os nomes são conhecidos aqui; os textos estão no PC dele.
+Só os nomes são conhecidos aqui; os textos estão no PC dele. Falta ele dizer se ainda quer cada um.
 
 | # | O quê |
 | --- | --- |
@@ -95,5 +85,10 @@ Nada a programar, a não ser que o teste ache algum defeito.
 - Pelo Nilton, em 25/12/2026: a versão web.
 - Pelo Nilton, em 26/12/2026: o monitor externo do `/health` (38), o teste de aceite com cinco pessoas (5)
   e o som dos outros apps que abaixa na chamada (40).
+- Pelo Nilton, em 31/12/2026: estilo do nome (9), atalho para parar de transmitir (18), cores e fontes de
+  cada um (23), medidor do microfone sempre ligado (30), toque de espera (31), API gateway (36), repositório
+  privado (37), HTML no perfil e no grupo (53), Audius e rádios (54) e limite de câmeras por sala (55).
+- Não se repete desde a v0.14.1: o clique fora do lugar ao trocar a resolução (issue 10 de
+  `desktop-ajustes`). Reabrir se voltar.
 - Sem objeto, em 31/12/2026: o `/health` conferindo o LiveKit (14), porque o LiveKit saiu e o monitor foi
   descartado; e o amigo sem áudio (issue 06 de `desktop-ajustes`), que era da voz pelo LiveKit.

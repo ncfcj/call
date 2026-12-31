@@ -1,6 +1,6 @@
 # Perfis de qualidade, miniaturas no seletor e atalho para parar
 
-Status: needs-triage
+Status: wontfix (descartada pelo Nilton em 31/12/2026)
 Prioridade: baixa (18; nem urgente nem importante)
 Depende de: 01.
 
