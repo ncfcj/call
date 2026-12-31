@@ -25,6 +25,7 @@ mod music;
 mod nexus_screen;
 mod nexus_voice;
 mod pace;
+mod photos;
 mod ptt;
 mod remote;
 mod ringtone;

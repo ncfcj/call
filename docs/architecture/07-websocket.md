@@ -56,6 +56,7 @@ Formato no fio: `{"t": "<TIPO>", "d": {...}}`.
 | `MESSAGE_CREATE` | a `Message` inteira | Depois de `POST /channels/{id}/messages` gravar a mensagem |
 | `TYPING_START` | `guild_id`, `channel_id`, `user_id` | Alguém começou a digitar |
 | `PRESENCE_UPDATE` | `guild_id`, `user_id`, `status` | Alguém ficou `online` ou `offline` no servidor |
+| `USER_UPDATE` | o `User` inteiro | Alguém que você vê trocou ou tirou a foto; vai também aos outros aparelhos da pessoa. A imagem vem de `GET /avatars/{id}` |
 | `FLASHBANG` | `id` | O administrador (`ADMIN_LOGIN`) jogou uma flashbang em você; a imagem vem de `GET /flashbangs/{id}` |
 | `MUSIC_UPDATE` | `guild_id`, `channel_id`, `player` | O player de uma sala mudou, com o estado inteiro; `null` quando acaba. O `SUBSCRIBED` traz os que já tocam, em `music` |
 | `GUILD_MUSIC_UPDATE` | `guild_id` | A biblioteca de músicas mudou: o app a pede de novo |

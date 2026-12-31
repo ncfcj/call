@@ -19,6 +19,7 @@ struct DmRow {
     id: Uuid,
     username: String,
     display_name: String,
+    avatar_id: Option<Uuid>,
     last_message_id: Option<Uuid>,
 }
 
@@ -28,6 +29,7 @@ impl From<DmRow> for Dm {
             id: row.id,
             username: row.username,
             display_name: row.display_name,
+            avatar_id: row.avatar_id,
         });
         Self {
             channel_id: ChannelId(row.channel_id),
@@ -40,7 +42,7 @@ impl From<DmRow> for Dm {
 /// As conversas de `$1` (ou só a do canal `$2`), com a outra pessoa e a última mensagem.
 /// O id da conversa e o das mensagens são UUIDv7: a mais recente tem o maior.
 const SELECT_DMS: &str = "SELECT * FROM (
-        SELECT d.channel_id, u.id, u.username, u.display_name,
+        SELECT d.channel_id, u.id, u.username, u.display_name, u.avatar_id,
             (SELECT m.id FROM messages m WHERE m.channel_id = d.channel_id
              ORDER BY m.id DESC LIMIT 1) AS last_message_id
         FROM dm_channels d

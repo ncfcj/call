@@ -378,14 +378,6 @@ impl AccountPage {
     }
 }
 
-fn said<'a>(said: Option<&'a Result<&'static str, String>>) -> Option<Element<'a, Msg>> {
-    let (glyph, words, color) = match said? {
-        Ok(words) => (CHECK, *words, theme::c().text),
-        Err(why) => (ALERT, why.as_str(), theme::c().danger),
-    };
-    Some(row![icon(glyph, 18.0, color), text(words).color(color)].spacing(8).into())
-}
-
 fn field<'a>(label: &'a str, value: &'a str, field: Field, first: bool) -> Element<'a, Msg> {
     let mut input = text_input("", value)
         .on_input(move |typed| Msg::Account(AccountMsg::Typed(field, typed)))
@@ -425,6 +417,7 @@ mod tests {
             id: UserId(Uuid::from_u128(9)),
             username: "ana".into(),
             display_name: "Ana".into(),
+            avatar: None,
         };
         let mut chat = Chat::new(ApiClient::new("http://localhost"), me).0;
         chat.section = Section::Account;

@@ -9,6 +9,7 @@ mod guilds;
 mod health;
 pub(crate) mod messages;
 mod music;
+mod profile;
 mod reads;
 mod soundboard;
 pub(crate) mod sounds;
@@ -66,6 +67,11 @@ pub fn router(state: AppState) -> Router {
                 .delete(sounds::reset),
         )
         .route("/user-sounds/{id}", get(sounds::get))
+        // Como a da música, esta rota lê o corpo ela mesma.
+        .route("/users/@me/avatar", put(profile::set_avatar).delete(profile::remove_avatar))
+        .route("/users/@me/profile", patch(profile::update))
+        .route("/users/{id}/profile", get(profile::get))
+        .route("/avatars/{id}", get(profile::avatar))
         // O mesmo caminho: no `POST`, o id é o da pessoa; no `GET`, o da flashbang.
         .route(
             "/flashbangs/{id}",

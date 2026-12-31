@@ -301,6 +301,34 @@ pub async fn message_place(
     }
 }
 
+/// Quem vê o perfil de `$1`: a própria pessoa, quem tem um servidor em comum, os amigos, quem
+/// recebeu um pedido de amizade dela (o contrário não vale, senão um pedido abriria o perfil de
+/// qualquer um) e quem já conversou com ela em particular.
+const WHO_SEES: &str = "SELECT $1::uuid AS id
+    UNION SELECT b.user_id FROM guild_members a JOIN guild_members b ON b.guild_id = a.guild_id
+        WHERE a.user_id = $1
+    UNION SELECT addressee_id FROM friendships WHERE requester_id = $1
+    UNION SELECT requester_id FROM friendships WHERE addressee_id = $1 AND accepted
+    UNION SELECT CASE WHEN user_low = $1 THEN user_high ELSE user_low END
+        FROM dm_channels WHERE $1 IN (user_low, user_high)";
+
+/// Todos que veem o perfil de `user`, inclusive ele.
+pub async fn who_sees(db: &PgPool, user: UserId) -> sqlx::Result<Vec<UserId>> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(WHO_SEES).bind(user.0).fetch_all(db).await?;
+    Ok(ids.into_iter().map(UserId).collect())
+}
+
+/// Exige que `viewer` veja o perfil de `user`; para quem não vê, ele não existe.
+pub async fn require_visible(db: &PgPool, user: UserId, viewer: UserId) -> AppResult<()> {
+    let visible: bool =
+        sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM ({WHO_SEES}) s WHERE id = $2)"))
+            .bind(user.0)
+            .bind(viewer.0)
+            .fetch_one(db)
+            .await?;
+    if visible { Ok(()) } else { Err(AppError::NotFound) }
+}
+
 #[derive(sqlx::FromRow)]
 struct RestrictionRow {
     channel_id: Uuid,

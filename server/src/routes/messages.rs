@@ -5,8 +5,8 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use proto::{
-    ChannelId, CreateMessageRequest, Message, MessageId, MessageKind, MessagesQuery, ServerEvent,
-    User, UserId,
+    AvatarId, ChannelId, CreateMessageRequest, Message, MessageId, MessageKind, MessagesQuery,
+    ServerEvent, User, UserId,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
 };
 use uuid::Uuid;
@@ -31,13 +31,15 @@ struct MessageRow {
     author_id: Option<Uuid>,
     username: Option<String>,
     display_name: Option<String>,
+    avatar_id: Option<Uuid>,
 }
 
 impl From<MessageRow> for Message {
     fn from(row: MessageRow) -> Self {
         let author = match (row.author_id, row.username, row.display_name) {
             (Some(id), Some(username), Some(display_name)) => {
-                Some(User { id: UserId(id), username, display_name })
+                let avatar = row.avatar_id.map(AvatarId);
+                Some(User { id: UserId(id), username, display_name, avatar })
             }
             _ => None,
         };
@@ -81,7 +83,7 @@ fn page(q: &MessagesQuery) -> AppResult<(u32, Cursor)> {
 }
 
 const SELECT_MESSAGE: &str = "SELECT m.id, m.channel_id, m.content, m.created_at, m.edited_at,
-        m.kind, u.id AS author_id, u.username, u.display_name
+        m.kind, u.id AS author_id, u.username, u.display_name, u.avatar_id
     FROM messages m LEFT JOIN users u ON u.id = m.author_id";
 
 /// Canal (de texto, ou o chat de um canal de voz) em que o usuário é membro, ou conversa privada
@@ -190,7 +192,7 @@ async fn insert(
             RETURNING id, channel_id, author_id, content, created_at, edited_at, kind
         )
         SELECT m.id, m.channel_id, m.content, m.created_at, m.edited_at, m.kind,
-            u.id AS author_id, u.username, u.display_name
+            u.id AS author_id, u.username, u.display_name, u.avatar_id
         FROM m LEFT JOIN users u ON u.id = m.author_id",
     )
     .bind(Uuid::now_v7())
@@ -270,6 +272,7 @@ mod tests {
             author_id: author.0.map(Uuid::from_u128),
             username: author.1.map(Into::into),
             display_name: author.2.map(Into::into),
+            avatar_id: None,
         }
     }
 

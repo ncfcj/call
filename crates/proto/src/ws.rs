@@ -185,6 +185,10 @@ pub enum ServerEvent {
     GuildMusicUpdate {
         guild_id: GuildId,
     },
+    /// Alguém que você vê (de um servidor em comum, amigo ou conversa privada), ou você em outro
+    /// aparelho, mudou a foto: troque a pessoa por esta onde ela aparece. Chega sem inscrição.
+    /// Clients antigos ignoram.
+    UserUpdate(User),
     /// Um evento do client foi recusado. A conexão continua aberta.
     Error {
         code: ErrorCode,
