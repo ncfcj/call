@@ -5,7 +5,10 @@
 //! [`GIVE_UP`] sem conseguir voltar. Uma queda ou uma troca de rede entra de novo na sala sozinha.
 //! Cada entrada é uma tentativa numerada: o que chega de uma antiga não conta.
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use call_core::{CallPhase, CallState, RING_TIMEOUT_MS, VoiceControls, ui};
 use chrono::{DateTime, Utc};
@@ -85,6 +88,8 @@ pub struct Tuning {
     pub camera: bool,
     /// O volume da voz de cada um, de 0 a 2.
     pub gains: Vec<(ParticipanteId, f32)>,
+    /// Idem, o do som da tela de cada um.
+    pub screen_gains: Vec<(ParticipanteId, f32)>,
 }
 
 impl State {
@@ -401,11 +406,12 @@ impl State {
 
     /// O volume da voz de `user` para você, de 0 a 200.
     pub fn set_volume(&mut self, user: UserId, volume: u32) -> Vec<Effect> {
-        match volume.min(VOLUME_MAX) {
-            VOLUME_NORMAL => self.volumes.remove(&user),
-            volume => self.volumes.insert(user, volume),
-        };
-        vec![Effect::Tune]
+        keep_volume(&mut self.volumes, user, volume)
+    }
+
+    /// O volume do som da tela de `user` para você, separado do da voz.
+    pub fn set_screen_volume(&mut self, user: UserId, volume: u32) -> Vec<Effect> {
+        keep_volume(&mut self.screen_volumes, user, volume)
     }
 
     fn controls_changed(&self) -> Vec<Effect> {
@@ -433,17 +439,17 @@ impl State {
     }
 
     pub fn tuning(&self) -> Tuning {
-        let volume = |p: &Participante| {
-            let user = uuid::Uuid::parse_str(&p.identidade).ok().map(UserId);
-            user.and_then(|u| self.volumes.get(&u)).copied().unwrap_or(VOLUME_NORMAL)
+        #[allow(clippy::cast_precision_loss, reason = "até 200")]
+        let gains = |volumes| {
+            let people = self.call.iter().flat_map(|c| &c.people);
+            people.map(|p| (p.id, volume_of(volumes, &p.identidade) as f32 / 100.0)).collect()
         };
-        let people = self.call.iter().flat_map(|c| &c.people);
         Tuning {
             mic_open: self.controls.mic_open() && !self.held,
             silent: self.controls.deafened || self.held,
             camera: self.filming(),
-            #[allow(clippy::cast_precision_loss, reason = "até 200")]
-            gains: people.map(|p| (p.id, volume(p) as f32 / 100.0)).collect(),
+            gains: gains(&self.volumes),
+            screen_gains: gains(&self.screen_volumes),
         }
     }
 
@@ -522,25 +528,26 @@ impl State {
         let shows = |p: Option<&Participante>, kind| {
             p.is_some_and(|p| p.publicacoes.iter().any(|x| x.tipo == kind))
         };
-        let one =
-            |id: &str, name: &str, controls: VoiceControls, volume, p: Option<&Participante>| {
-                view::CallPerson {
-                    id: id.to_owned(),
-                    name: name.to_owned(),
-                    initials: ui::initials(name),
-                    me: p.is_none(),
-                    speaking: call.speaking.contains(id),
-                    muted: controls.mic_shown_muted(),
-                    deafened: controls.deafened,
-                    away: controls.away,
-                    volume,
-                    screen: shows(p, TipoDePublicacao::Tela),
-                    camera: match p {
-                        Some(_) => shows(p, TipoDePublicacao::Camera),
-                        None => self.camera,
-                    },
-                }
-            };
+        let one = |id: &str, name: &str, controls: VoiceControls, p: Option<&Participante>| {
+            view::CallPerson {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                initials: ui::initials(name),
+                me: p.is_none(),
+                speaking: call.speaking.contains(id),
+                muted: controls.mic_shown_muted(),
+                deafened: controls.deafened,
+                away: controls.away,
+                volume: volume_of(&self.volumes, id),
+                screen_volume: volume_of(&self.screen_volumes, id),
+                screen: shows(p, TipoDePublicacao::Tela),
+                screen_sound: shows(p, TipoDePublicacao::SomDaTela),
+                camera: match p {
+                    Some(_) => shows(p, TipoDePublicacao::Camera),
+                    None => self.camera,
+                },
+            }
+        };
         let mut others: Vec<_> = call
             .people
             .iter()
@@ -552,12 +559,11 @@ impl State {
                     deafened: s.deafened,
                     away: s.away_ms.is_some(),
                 });
-                let volume = user.and_then(|u| self.volumes.get(&u)).copied();
-                one(&p.identidade, &p.nome, controls, volume.unwrap_or(VOLUME_NORMAL), Some(p))
+                one(&p.identidade, &p.nome, controls, Some(p))
             })
             .collect();
         others.sort_by_cached_key(|p| p.name.to_lowercase());
-        let mine = one(&me.id.to_string(), &me.display_name, self.controls, VOLUME_NORMAL, None);
+        let mine = one(&me.id.to_string(), &me.display_name, self.controls, None);
         std::iter::once(mine).chain(others).collect()
     }
 }
@@ -588,6 +594,20 @@ impl Private {
     pub(crate) fn waits_answer(&self) -> bool {
         !self.mine && self.state.phase == CallPhase::Ringing
     }
+}
+
+/// Guarda o volume de `user`, de 0 a 200; o normal não ocupa lugar.
+fn keep_volume(volumes: &mut HashMap<UserId, u32>, user: UserId, volume: u32) -> Vec<Effect> {
+    match volume.min(VOLUME_MAX) {
+        VOLUME_NORMAL => volumes.remove(&user),
+        volume => volumes.insert(user, volume),
+    };
+    vec![Effect::Tune]
+}
+
+fn volume_of(volumes: &HashMap<UserId, u32>, id: &str) -> u32 {
+    let user = uuid::Uuid::parse_str(id).ok().map(UserId);
+    user.and_then(|u| volumes.get(&u)).copied().unwrap_or(VOLUME_NORMAL)
 }
 
 fn end_notice(reason: CallEndReason, i_called: bool, peer: &str) -> Option<Effect> {

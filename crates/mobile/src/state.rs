@@ -115,6 +115,8 @@ pub struct State {
     pub(crate) controls: VoiceControls,
     /// O volume da voz de cada um para você; quem não está aqui, 100.
     pub volumes: HashMap<UserId, u32>,
+    /// Idem, o do som da tela de cada um.
+    pub screen_volumes: HashMap<UserId, u32>,
     pub(crate) clocks: CallClocks,
     /// Uma ligação da operadora tomou o lugar da chamada.
     pub(crate) held: bool,

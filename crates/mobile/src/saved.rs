@@ -49,6 +49,9 @@ struct Saved {
     own_cleaning: bool,
     #[serde(default)]
     video_on_mobile: bool,
+    /// Ausente num arquivo da 0.4.0.
+    #[serde(default)]
+    screen_volumes: HashMap<UserId, u32>,
 }
 
 /// O texto a gravar, ou `None` sem ninguém na conta.
@@ -73,6 +76,7 @@ pub fn encode(state: &State) -> Option<String> {
         outbox: state.outbox.clone(),
         synced: state.synced,
         volumes: state.volumes.clone(),
+        screen_volumes: state.screen_volumes.clone(),
         own_cleaning: state.own_cleaning,
         video_on_mobile: state.video_on_mobile,
     };
@@ -117,6 +121,7 @@ pub fn read(dir: &Path) -> Option<State> {
         outbox,
         synced: saved.synced,
         volumes: saved.volumes,
+        screen_volumes: saved.screen_volumes,
         own_cleaning: saved.own_cleaning,
         video_on_mobile: saved.video_on_mobile,
         ..State::default()
@@ -141,6 +146,8 @@ mod tests {
         state.synced = true;
         state.enqueue(cid(20), "indo".into(), at(1));
         state.drafts.insert(cid(20), "quase".into());
+        state.set_volume(uid(ANA), 50);
+        state.set_screen_volume(uid(ANA), 30);
         state
     }
 

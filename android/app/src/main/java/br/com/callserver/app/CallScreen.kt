@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -28,8 +29,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -44,7 +47,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -117,8 +120,13 @@ fun CallScreen(store: Store, line: PhoneLine, nav: Nav) {
     val floating by store.floating.collectAsStateWithLifecycle()
     val stage = rememberStage(store, call)
     if (stage == null) full = false
+    call.people.find { it.id == adjusting && !floating }?.let { person ->
+        VolumeDialog(store.app, person) { adjusting = null }
+    }
     if (stage != null && (full || floating)) {
-        FullVideo(store, stage.shown, stage.title, floating) { full = false }
+        FullVideo(store, stage.shown, stage.title, floating, { full = false }) {
+            StageButtons(store, stage) { adjusting = it }
+        }
         return
     }
     val videos = rememberVideos(store) { shown, whole ->
@@ -129,7 +137,7 @@ fun CallScreen(store: Store, line: PhoneLine, nav: Nav) {
         Column(Modifier.fillMaxSize().padding(padding)) {
             CallStatus(call, line)
             if (stage != null) {
-                StageVideo(store, stage, { full = true }) { store.watching.value = null }
+                StageVideo(store, stage, { full = true }) { adjusting = it }
             }
             if (call.phase == CallPhase.OUTGOING || call.people.isEmpty()) {
                 Column(
@@ -142,9 +150,6 @@ fun CallScreen(store: Store, line: PhoneLine, nav: Nav) {
             }
             CallControls(store, line, call)
         }
-    }
-    call.people.find { it.id == adjusting }?.let { person ->
-        VolumeDialog(person, { adjusting = null }) { store.app.setVolume(person.id, it) }
     }
 }
 
@@ -199,11 +204,18 @@ private fun rememberVideos(store: Store, open: (Shown, Boolean) -> Unit): Videos
 
 /** A imagem em destaque, no alto. Um toque a leva para a tela inteira. */
 @Composable
-private fun StageVideo(store: Store, stage: Stage, onFull: () -> Unit, onClose: () -> Unit) = Column {
-    val most = LocalWindowInfo.current.containerDpSize.height * 0.45f
+private fun StageVideo(
+    store: Store,
+    stage: Stage,
+    onFull: () -> Unit,
+    onVolume: (String) -> Unit,
+) = Column {
+    val window = LocalWindowInfo.current.containerDpSize
+    // Deitado, sobra pouca altura: o que está embaixo, com o Sair, precisa caber.
+    val most = window.height * if (window.width > window.height) 0.3f else 0.45f
     VideoBox(
         store, stage.shown,
-        Modifier.floatsFrom(store).fillMaxWidth().heightIn(max = most).aspectRatio(16f / 9f)
+        Modifier.floatsFrom(store).fillMaxWidth().height(min(window.width * 9 / 16, most))
             .clickable(onClickLabel = "ver na tela inteira", onClick = onFull)
             .semantics { contentDescription = stage.title },
     )
@@ -213,7 +225,16 @@ private fun StageVideo(store: Store, stage: Stage, onFull: () -> Unit, onClose: 
     ) {
         Text(stage.title, Modifier.weight(1f), Colors.muted, maxLines = 1)
         GlyphButton(R.drawable.ic_full, "Ver na tela inteira", onClick = onFull)
-        GlyphButton(R.drawable.ic_close, "Parar de ver", onClick = onClose)
+        StageButtons(store, stage, onVolume)
+    }
+}
+
+/** O que se faz com o vídeo em destaque, na chamada e na tela cheia. */
+@Composable
+private fun StageButtons(store: Store, stage: Stage, onVolume: (String) -> Unit) {
+    GlyphButton(R.drawable.ic_speaker, "Ajustar o volume") { onVolume(stage.shown.user) }
+    TextButton({ store.watching.value = null }) {
+        Text("Parar", Modifier.semantics { contentDescription = "Parar de assistir" })
     }
 }
 
@@ -377,7 +398,10 @@ private fun CallPersonLine(person: CallPerson, onVolume: () -> Unit) {
         },
         onClickLabel = "ajustar o volume",
         onClick = onVolume.takeUnless { person.me },
-    ) { StateGlyph(person) }
+    ) {
+        StateGlyph(person)
+        if (!person.me) Text("Volume", color = Colors.accentText)
+    }
 }
 
 /** O que o anel e os ícones dizem, para quem ouve a tela. */
@@ -532,33 +556,46 @@ private fun RoundButton(
     )
 }
 
+/** O volume da voz de alguém e, se a pessoa mostra a tela, o do som dela. Muda enquanto se arrasta. */
 @Composable
-private fun VolumeDialog(person: CallPerson, onDismiss: () -> Unit, onChange: (UInt) -> Unit) {
-    var volume by remember(person.id) { mutableFloatStateOf(person.volume.toFloat()) }
+private fun VolumeDialog(app: CallAppInterface, person: CallPerson, onDismiss: () -> Unit) {
+    val setVoice = { volume: UInt -> app.setVolume(person.id, volume) }
+    val setScreen = { volume: UInt -> app.setScreenVolume(person.id, volume) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Volume de ${person.name}") },
         text = {
-            Column {
-                Text("${volume.roundToInt()}%")
-                Slider(
-                    volume,
-                    { volume = it },
-                    Modifier.semantics { contentDescription = "volume" },
-                    onValueChangeFinished = { onChange(volume.roundToInt().toUInt()) },
-                    valueRange = 0f..200f,
-                    // De 10 em 10: dá para voltar aos 100% certinhos com o dedo.
-                    steps = 19,
-                )
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                VolumeSlider("Voz", person.volume, setVoice)
+                when {
+                    person.screenSound -> VolumeSlider("Transmissão", person.screenVolume, setScreen)
+                    person.screen -> Text("A transmissão está sem som.")
+                }
             }
         },
         confirmButton = { TextButton(onDismiss) { Text("Pronto") } },
         dismissButton = {
             TextButton({
-                volume = 100f
-                onChange(100u)
+                setVoice(100u)
+                if (person.screenSound) setScreen(100u)
             }) { Text("Voltar a 100%") }
         },
+    )
+}
+
+@Composable
+private fun VolumeSlider(label: String, volume: UInt, onChange: (UInt) -> Unit) = Column {
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+        Text(label)
+        Text("$volume%")
+    }
+    Slider(
+        volume.toFloat(),
+        { onChange(it.roundToInt().toUInt()) },
+        Modifier.semantics { contentDescription = "Volume: $label" },
+        valueRange = 0f..200f,
+        // De 10 em 10: dá para voltar aos 100% certinhos com o dedo.
+        steps = 19,
     )
 }
 
