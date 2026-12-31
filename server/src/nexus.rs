@@ -377,8 +377,12 @@ mod tests {
     #[test]
     fn token_tem_o_que_o_nexus_le() {
         let nexus = Nexus::new("wss://nexus.exemplo/rtc", SEGREDO);
-        let user =
-            User { id: UserId(Uuid::nil()), username: "ana".into(), display_name: "Ana".into() };
+        let user = User {
+            id: UserId(Uuid::nil()),
+            username: "ana".into(),
+            display_name: "Ana".into(),
+            avatar: None,
+        };
         let canal = ChannelId(Uuid::from_u128(7));
         let token = nexus.join_token(&user, canal).unwrap();
         let p = jsonwebtoken::decode::<Permissao>(

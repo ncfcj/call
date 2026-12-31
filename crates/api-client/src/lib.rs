@@ -13,15 +13,16 @@ use std::sync::{
 };
 
 use proto::{
-    Account, AuthResponse, ChangeEmailRequest, ChangePasswordRequest, Channel, ChannelId,
+    Account, AuthResponse, AvatarId, ChangeEmailRequest, ChangePasswordRequest, Channel, ChannelId,
     ChannelRestriction, CodeSent, CreateChannelRequest, CreateGuildRequest, CreateInviteRequest,
     CreateMessageRequest, Dm, ErrorResponse, FlashId, ForgotPasswordRequest, FriendRequest, Guild,
     GuildId, GuildSound, HealthResponse, Invite, LoginRequest, MarkReadRequest, Member, Message,
-    MessageId, MessagesQuery, MusicCommand, MusicTrack, MySounds, OpenDmRequest, ReadState,
-    RegisterRequest, Relationship, RenameSoundRequest, ResendCodeRequest, ResetPasswordRequest,
-    Role, Session, SetRoleRequest, SoundId, SoundKind, TimeoutDuration, TimeoutRequest, TrackId,
-    TransferOwnershipRequest, UpdateModerationRequest, User, UserId, VerifyCodeRequest,
-    VoiceTokenResponse, WsTicketResponse, auth::DEVICE_HEADER,
+    MessageId, MessagesQuery, MusicCommand, MusicTrack, MySounds, OpenDmRequest, Profile,
+    ReadState, RegisterRequest, Relationship, RenameSoundRequest, ResendCodeRequest,
+    ResetPasswordRequest, Role, Session, SetRoleRequest, SoundId, SoundKind, TimeoutDuration,
+    TimeoutRequest, TrackId, TransferOwnershipRequest, UpdateModerationRequest,
+    UpdateProfileRequest, User, UserId, VerifyCodeRequest, VoiceTokenResponse, WsTicketResponse,
+    auth::DEVICE_HEADER,
 };
 use reqwest::{Method, StatusCode, header::HeaderValue};
 use serde::{Serialize, de::DeserializeOwned};
@@ -197,14 +198,14 @@ impl ApiClient {
         path: &str,
         body: Option<&(impl Serialize + ?Sized)>,
     ) -> ApiResult<reqwest::Response> {
-        let mut req = self.request(method, path);
+        let mut req = self.request(method.clone(), path);
         if let Some(token) = self.token() {
             req = req.bearer_auth(token);
         }
         if let Some(body) = body {
             req = req.json(body);
         }
-        checked(req.send().await?).await
+        answer(&method, path, req).await
     }
 
     /// Como o [`Self::send`], com o corpo bruto (o PCM de um som, uma música).
@@ -222,7 +223,7 @@ impl ApiClient {
             let req = req
                 .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
                 .body(body.clone());
-            async move { checked(req.send().await?).await }
+            answer(&method, path, req)
         })
         .await
     }
@@ -334,7 +335,10 @@ impl ApiClient {
     /// `POST /auth/refresh`: troca o cookie por um access token novo. Ao abrir o app, é o que
     /// diz se ainda existe uma sessão.
     pub async fn refresh(&self) -> ApiResult<User> {
-        let resp = self.request(Method::POST, "/auth/refresh").send().await?;
+        let path = "/auth/refresh";
+        let failed = |err: &ApiError| log_failure(&Method::POST, path, err);
+        let sent = self.request(Method::POST, path).send().await;
+        let resp = sent.map_err(ApiError::from).inspect_err(failed)?;
         if resp.status().is_success() {
             return self.open_session(resp).await;
         }
@@ -342,7 +346,7 @@ impl ApiClient {
         if resp.status() == StatusCode::UNAUTHORIZED {
             self.set_token(None);
         }
-        Err(ApiError::Status(resp.status().as_u16()))
+        Err(ApiError::Status(resp.status().as_u16())).inspect_err(failed)
     }
 
     /// `POST /auth/logout`
@@ -445,6 +449,35 @@ impl ApiClient {
     pub async fn user_sound(&self, id: SoundId) -> ApiResult<Vec<u8>> {
         let resp = self.send(Method::GET, &format!("/user-sounds/{id}"), None::<&()>).await?;
         Ok(resp.bytes().await?.to_vec())
+    }
+
+    // --- Perfil -------------------------------------------------------------------------------
+
+    /// `PUT /users/@me/avatar`: `rgb` no formato de `proto::profile`.
+    pub async fn set_avatar(&self, rgb: Vec<u8>) -> ApiResult<User> {
+        Ok(self.send_bytes(Method::PUT, "/users/@me/avatar", rgb).await?.json().await?)
+    }
+
+    /// `DELETE /users/@me/avatar`: volta às iniciais.
+    pub async fn remove_avatar(&self) -> ApiResult<User> {
+        self.json(Method::DELETE, "/users/@me/avatar", None::<&()>).await
+    }
+
+    /// `GET /avatars/{id}`: o JPEG da foto.
+    pub async fn avatar(&self, id: AvatarId) -> ApiResult<Vec<u8>> {
+        let resp = self.send(Method::GET, &format!("/avatars/{id}"), None::<&()>).await?;
+        Ok(resp.bytes().await?.to_vec())
+    }
+
+    /// `GET /users/{id}/profile`
+    pub async fn profile(&self, user: UserId) -> ApiResult<Profile> {
+        self.get(&format!("/users/{user}/profile")).await
+    }
+
+    /// `PATCH /users/@me/profile`
+    pub async fn update_profile(&self, about: String) -> ApiResult<Profile> {
+        let body = UpdateProfileRequest { about };
+        self.json(Method::PATCH, "/users/@me/profile", Some(&body)).await
     }
 
     // --- Quadro de áudios ---------------------------------------------------------------------
@@ -821,6 +854,54 @@ fn encode(value: &str) -> String {
         .collect()
 }
 
+/// Manda o pedido. Se falhar, a falha vai para o log do app.
+async fn answer(
+    method: &Method,
+    path: &str,
+    req: reqwest::RequestBuilder,
+) -> ApiResult<reqwest::Response> {
+    let result = match req.send().await {
+        Ok(resp) => checked(resp).await,
+        Err(err) => Err(err.into()),
+    };
+    if let Err(err) = &result {
+        log_failure(method, path, err);
+    }
+    result
+}
+
+/// O 401 fica de fora: é o access token que venceu, e o cliente o renova sozinho.
+fn log_failure(method: &Method, path: &str, err: &ApiError) {
+    if !err.is_unauthorized() {
+        log::warn!("{method} {}: {}", route(path), cause(err));
+    }
+}
+
+/// O erro para o log. O texto do `reqwest` traz a URL, e a mensagem da API é para a tela: nenhum
+/// dos dois entra.
+fn cause(err: &ApiError) -> String {
+    match err {
+        ApiError::Api { status, body } => format!("{status} ({:?})", body.code),
+        ApiError::Status(status) => format!("{status}, sem o motivo"),
+        ApiError::Network(err) if err.is_timeout() => "o prazo acabou".to_owned(),
+        ApiError::Network(err) if err.is_connect() => "não conectou".to_owned(),
+        ApiError::Network(_) => "a conexão falhou no meio".to_owned(),
+    }
+}
+
+/// O caminho sem o que é de alguém: a query (nomes de arquivo), os ids e o código do convite.
+fn route(path: &str) -> String {
+    let path = path.split_once('?').map_or(path, |(path, _)| path);
+    let mut last = "";
+    let segments = path.split('/').map(|segment| {
+        let fixed =
+            last != "invites" && segment.bytes().all(|b| matches!(b, b'a'..=b'z' | b'-' | b'@'));
+        last = segment;
+        if fixed { segment } else { "{}" }
+    });
+    segments.collect::<Vec<_>>().join("/")
+}
+
 /// A resposta, ou o erro da API nela.
 async fn checked(resp: reqwest::Response) -> ApiResult<reqwest::Response> {
     if resp.status().is_success() {
@@ -879,6 +960,34 @@ mod tests {
         assert!(ApiError::Status(401).is_unauthorized());
         assert!(!api(403, proto::ErrorCode::Forbidden).is_unauthorized());
         assert!(!ApiError::Status(500).is_unauthorized());
+    }
+
+    #[test]
+    fn the_logged_route_has_no_ids_codes_or_names() {
+        let id = Uuid::from_u128(1);
+        assert_eq!(route(&format!("/flashbangs/{id}")), "/flashbangs/{}");
+        assert_eq!(route(&format!("/guilds/{id}/members/@me")), "/guilds/{}/members/@me");
+        assert_eq!(route(&format!("/guilds/{id}/music?title=segredo")), "/guilds/{}/music");
+        // Um código só de letras minúsculas parece uma palavra da rota.
+        assert_eq!(route("/invites/abcdefgh"), "/invites/{}");
+        assert_eq!(route("/ws/ticket"), "/ws/ticket");
+    }
+
+    #[tokio::test]
+    async fn the_logged_cause_tells_a_slow_server_from_a_broken_connection() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+
+        // Ninguém atende: a conexão fica na fila do sistema.
+        let limit = std::time::Duration::from_millis(50);
+        let http = reqwest::Client::builder().timeout(limit).build().unwrap();
+        let slow = http.get(url.as_str()).send().await.unwrap_err();
+        assert_eq!(cause(&slow.into()), "o prazo acabou");
+
+        // Atende e desliga sem responder.
+        tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+        let broken = reqwest::get(url).await.unwrap_err();
+        assert_eq!(cause(&broken.into()), "a conexão falhou no meio");
     }
 
     #[test]

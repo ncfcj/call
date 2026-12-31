@@ -1,8 +1,9 @@
 //! As peças que se repetem nas telas: ícones, botões, avatares, dicas, campos, menus e cartões.
 
-use iced::widget::column;
+use iced::widget::{column, image};
 
 use super::*;
+use crate::photos;
 
 /// Os ícones são do Lucide (`assets/lucide-LICENSE.txt`), em traço, tingidos por [`icon`].
 macro_rules! icons {
@@ -149,27 +150,33 @@ pub(super) fn action<'a>(
     .into()
 }
 
-/// O quadrado arredondado com as iniciais de alguém, na cor da pessoa. `lit` é quem está falando.
+/// O quadrado arredondado de alguém: a foto ou, sem ela, as iniciais na cor da pessoa. `lit` é
+/// quem está falando.
 pub(crate) fn avatar<'a, M: 'a>(user: UserId, name: &str, side: f32, lit: bool) -> Element<'a, M> {
     let radius = match side {
         ..24.0 => theme::RADIUS_SMALL,
         ..=50.0 => theme::RADIUS,
         _ => theme::RADIUS_BIG,
     };
-    // Abaixo de 24 px, só uma letra é legível.
-    let mut letters = initials(name);
-    if side < 24.0 {
-        letters.truncate(letters.chars().next().map_or(0, char::len_utf8));
-    }
-    let face = container(
-        text(letters).size((side * 0.38).max(11.0)).font(bold()).color(iced::Color::WHITE),
-    )
-    .center(side)
-    .style(move |_| container::Style {
-        background: Some(theme::person(user).into()),
-        border: Border::default().rounded(radius),
-        ..container::Style::default()
-    });
+    let face: Element<'a, M> = match photos::face(user, side) {
+        Some(photo) => image(photo).width(side).height(side).border_radius(radius).into(),
+        None => {
+            // Abaixo de 24 px, só uma letra é legível.
+            let mut letters = initials(name);
+            if side < 24.0 {
+                letters.truncate(letters.chars().next().map_or(0, char::len_utf8));
+            }
+            let letters = text(letters).size((side * 0.38).max(11.0)).font(bold());
+            container(letters.color(iced::Color::WHITE))
+                .center(side)
+                .style(move |_| container::Style {
+                    background: Some(theme::person(user).into()),
+                    border: Border::default().rounded(radius),
+                    ..container::Style::default()
+                })
+                .into()
+        }
+    };
     // O anel fica por fora: o espaço dele existe sempre, para nada pular quando alguém fala.
     container(face)
         .padding(2)
@@ -342,6 +349,22 @@ pub(crate) fn field_style(theme: &iced::Theme, status: text_input::Status) -> te
     }
 }
 
+/// O mesmo para um campo de várias linhas.
+pub(super) fn editor_style(theme: &iced::Theme, status: text_editor::Status) -> text_editor::Style {
+    let c = theme::c();
+    let focused = matches!(status, text_editor::Status::Focused { .. });
+    text_editor::Style {
+        background: c.raised.into(),
+        border: Border {
+            color: if focused { c.accent_text } else { c.field_border },
+            width: if focused { 2.0 } else { 1.0 },
+            radius: theme::RADIUS.into(),
+        },
+        placeholder: c.muted,
+        ..text_editor::default(theme, status)
+    }
+}
+
 pub(super) fn dropdown(theme: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
     let hovered = !matches!(status, pick_list::Status::Active);
     pick_list::Style {
@@ -457,18 +480,34 @@ pub(super) fn heading_count<'a>(label: &'a str, count: usize) -> Element<'a, Msg
     container(line).padding(iced::Padding { top: 12.0, ..iced::Padding::ZERO }).into()
 }
 
-/// Um menu do botão direito: abre no cursor, mas sem sair da janela (`height` é a altura
-/// estimada do conteúdo).
+/// Um menu do botão direito: abre no cursor (`height` é a altura estimada do conteúdo).
 pub(super) fn menu_at<'a>(
     at: Point,
     height: f32,
     content: impl Fn() -> Element<'a, Msg> + 'a,
 ) -> Element<'a, Msg> {
+    float_at(at, iced::Size::new(MENU_WIDTH, height), 8, content)
+}
+
+/// Um cartão flutuante que abre em `at`, sem sair da janela. A altura em `size` pode ser
+/// estimada para mais: ela só decide se o cartão cabe abaixo de `at` ou encosta no pé da janela.
+pub(super) fn float_at<'a>(
+    at: Point,
+    size: iced::Size,
+    padding: u16,
+    content: impl Fn() -> Element<'a, Msg> + 'a,
+) -> Element<'a, Msg> {
     responsive(move |area| {
-        let card = container(content()).padding(8).width(MENU_WIDTH).style(|_| float_style());
-        let x = at.x.min(area.width - MENU_WIDTH).max(0.0);
-        let y = at.y.min(area.height - height).max(0.0);
-        pin(opaque(card)).x(x).y(y).into()
+        let card = container(content()).padding(padding).width(size.width).style(|_| float_style());
+        let x = at.x.min(area.width - size.width - EDGE).max(0.0);
+        if at.y + size.height + EDGE <= area.height {
+            return pin(opaque(card)).x(x).y(at.y).into();
+        }
+        container(opaque(card))
+            .padding(iced::Padding::ZERO.left(x).bottom(EDGE))
+            .height(Length::Fill)
+            .align_y(iced::Alignment::End)
+            .into()
     })
     .into()
 }
@@ -518,6 +557,8 @@ pub(super) fn modal(card: Element<'_, Msg>) -> Element<'_, Msg> {
 }
 
 const MENU_WIDTH: f32 = 232.0;
+/// O respiro entre um cartão flutuante e a borda da janela.
+const EDGE: f32 = 8.0;
 /// A altura de um item de menu.
 pub(super) const MENU_ROW: f32 = 32.0;
 
@@ -651,6 +692,15 @@ pub(super) fn setting<'a>(
     )
     .padding([6, 0])
     .into()
+}
+
+/// O que deu certo ou não na última ação de uma aba das Configurações.
+pub(super) fn said<'a>(said: Option<&'a Result<&'static str, String>>) -> Option<Element<'a, Msg>> {
+    let (glyph, words, color) = match said? {
+        Ok(words) => (CHECK, *words, theme::c().text),
+        Err(why) => (ALERT, why.as_str(), theme::c().danger),
+    };
+    Some(row![icon(glyph, 18.0, color), text(words).color(color)].spacing(8).into())
 }
 
 /// O título de um grupo de ajustes.

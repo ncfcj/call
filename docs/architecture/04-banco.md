@@ -27,6 +27,9 @@ erDiagram
         TEXT login UK "o nome de entrar, privado"
         TEXT email UK "confirmado; nulo até adicionar"
         TEXT password_hash "Argon2id"
+        TEXT about "até 250 caracteres"
+        UUID avatar_id UK "novo a cada troca; nulo sem foto"
+        BYTEA avatar "JPEG de 256x256, gerado pelo servidor"
         TIMESTAMPTZ created_at
     }
     guilds {
@@ -118,5 +121,7 @@ erDiagram
   Defina o comportamento na Fase 1 (transferir o servidor ou bloquear a exclusão).
 - **Retenção:** o servidor apaga as mensagens com mais de `MESSAGE_TTL_DAYS` dias (padrão 30) na
   subida e a cada 6 h, em lotes de 1000, pelo tempo contido no próprio id (`retention.rs`).
+- **Foto de perfil:** fica em `users.avatar`, fora da linha (TOAST): nunca peça `SELECT *` de
+  `users`, e só a rota `GET /avatars/{id}` lê essa coluna ([ADR 0005](../adr/0005-foto-de-perfil-em-pixels.md)).
 - **Músicas:** `music_tracks` é a única tabela que o backup diário leva vazia (`deploy/wsl/backup.sh`).
 - O fluxo dos refresh tokens está em [05-auth.md](05-auth.md).

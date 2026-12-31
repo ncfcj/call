@@ -146,12 +146,16 @@ impl Chat {
         let free =
             self.dm_call.as_ref().is_none_or(|c| c.channel == dm.channel_id && c.ringing_me());
         let place = (friends && free).then_some(Msg::PlaceCall(dm.channel_id));
-        let actions = row![
+        let profile = row![
+            avatar(user, &person.display_name, 24.0, false),
             text!("@{}", person.username).size(12).color(theme::c().muted),
-            action(PHONE, "Ligar", place, Tone::Neutral),
         ]
-        .spacing(12)
+        .spacing(6)
         .align_y(iced::Alignment::Center);
+        let actions =
+            row![opens_card(user, profile), action(PHONE, "Ligar", place, Tone::Neutral),]
+                .spacing(12)
+                .align_y(iced::Alignment::Center);
         Some(column![page_header(CHAT, &person.display_name, actions), chat].into())
     }
 

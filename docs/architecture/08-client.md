@@ -61,6 +61,14 @@ O heartbeat sai a cada `heartbeat_interval_ms` do `HELLO`.
 Cada login tem um `epoch` novo. O loop do WebSocket é uma `Subscription` do iced: no logout, o iced a
 derruba, e o socket fecha junto.
 
+## Fotos de perfil
+
+O `desktop/src/photos.rs` guarda as fotos de todas as telas. Todo `User` que chega ensina qual é a foto
+atual da pessoa, e o avatar a pede ao ser desenhado: só desce o que apareceu na tela, 6 por vez, e a
+memória guarda até 128 pessoas. Enquanto a foto não vem, ou se falhar, ficam as iniciais. O recorte da sua
+foto (`call_core::crop`) é feito no app, que manda só os pixels ao servidor
+([ADR 0005](../adr/0005-foto-de-perfil-em-pixels.md)).
+
 ## Mensagens
 
 Uma mensagem chega por três caminhos que se sobrepõem: a página inicial do histórico, o

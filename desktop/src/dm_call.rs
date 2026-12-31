@@ -58,7 +58,12 @@ mod tests {
     use uuid::Uuid;
 
     fn bia() -> User {
-        User { id: UserId(Uuid::from_u128(2)), username: "bia".into(), display_name: "Bia".into() }
+        User {
+            id: UserId(Uuid::from_u128(2)),
+            username: "bia".into(),
+            display_name: "Bia".into(),
+            avatar: None,
+        }
     }
 
     #[test]

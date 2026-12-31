@@ -624,6 +624,7 @@ mod tests {
             id: UserId(Uuid::from_u128(9)),
             username: "ana".into(),
             display_name: "Ana".into(),
+            avatar: None,
         };
         let (mut chat, _) = Chat::new(ApiClient::new("http://localhost:1"), me);
         chat.call = Some(Call::new(Some(GUILD), CHANNEL, 1));
