@@ -3,24 +3,22 @@
 # teste que saiu. Não faz parte do ci-ok: uma mutação que sobrevive aqui não barra PR nem deploy.
 #
 # Fica fora do ci.yml porque um push na main cancelava a rodada, e dividido em fatias porque os
-# mais de 2.200 mutantes passavam dos 90 min num job só.
+# mutantes (3.843 em 28/12/2026) não cabem nos 90 min de um job.
 #
 # Roda sempre nos runners do GitHub: são horas de compilação, e no servidor de casa as fatias
-# formariam fila na frente da CI da main.
+# formariam fila na frente da CI da main. E não roda em PR: o Dependabot muda este arquivo a cada
+# action nova, e a rodada inteira segurava quatro máquinas na frente da CI dos outros PRs. Mudou
+# algo aqui? Rode à mão na sua branch.
 name: Mutação completa
 
 on:
   schedule:
     - cron: "0 9 * * 1"
   workflow_dispatch:
-  # Quem muda este arquivo vê a rodada inteira no próprio PR.
-  pull_request:
-    paths:
-      - ".github/workflows/mutacao-completa.yml"
 
 concurrency:
   group: mutacao-completa-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -37,9 +35,11 @@ jobs:
     strategy:
       # Uma fatia com sobrevivente não cancela as outras: a lista precisa sair inteira.
       fail-fast: false
+      # Quatro por vez, para sobrar máquina para os PRs.
+      max-parallel: 4
       matrix:
         # Ao mudar o número de fatias, mude também o total no --shard.
-        fatia: [0, 1, 2, 3]
+        fatia: [0, 1, 2, 3, 4, 5, 6, 7]
     services:
       postgres:
         # O mesmo espelho do ci.yml (o Docker Hub recusa os downloads anônimos do CI).
@@ -65,7 +65,7 @@ jobs:
           chave: ${{ secrets.NEXUS_SSH }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # As quatro fatias compilam o mesmo: um cache só.
+          # As fatias compilam o mesmo: um cache só.
           shared-key: mutacao-completa
       - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
@@ -77,7 +77,7 @@ jobs:
       - name: Mutação
         run: >-
           cargo mutants --workspace --no-shuffle -j 2 --timeout 300
-          --shard ${{ matrix.fatia }}/4 --sharding round-robin
+          --shard ${{ matrix.fatia }}/8 --sharding round-robin
       - name: Sobreviventes
         if: failure()
         run: |

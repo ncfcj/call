@@ -42,7 +42,7 @@ O `cargo-mutants` troca operadores, devolve valores fixos e apaga chamadas, uma 
 e roda os testes. Se nenhum teste falhar, a mutação "sobreviveu": é um comportamento que nenhum
 teste verifica. Em PRs, o CI testa só as linhas alteradas (`--in-diff`).
 
-O workspace inteiro roda toda segunda, dividido em quatro fatias, no workflow **Mutação completa**
+O workspace inteiro roda toda segunda, dividido em oito fatias, no workflow **Mutação completa**
 (`.github/workflows/mutacao-completa.yml`), que também dá para rodar à mão. Ele não faz parte do
 `ci-ok`: um sobrevivente aparece no Summary da fatia e não barra PR nem deploy. Se uma fatia chegar
 perto dos 90 minutos do job, aumente o número delas.
