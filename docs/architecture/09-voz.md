@@ -92,7 +92,7 @@ memória (`server/src/music.rs`): a fila, o item atual e o ponto. Cada app baixa
 - **O fim de cada faixa é do server:** uma tarefa dorme até a próxima acabar e avança a fila. Numa sala
   vazia, o player acaba. Se o server reinicia, as filas se perdem.
 - **Um item da fila pode ser um vídeo do YouTube** (`QueueItem::video`): o app o mostra no player oficial,
-  numa janela com WebView2 (`desktop/src/youtube.rs`, ADR 0003), e conta a duração ao server. O som dele
+  com WebView2, dentro do painel Música (`desktop/src/youtube.rs`, ADR 0003), e conta a duração ao server. O som dele
   não passa pela mistura da chamada.
 
 ## No app desktop

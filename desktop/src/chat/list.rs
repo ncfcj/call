@@ -83,7 +83,8 @@ impl Chat {
             .on_press(Msg::Dialog(true))
             .style(theme::ghost_button),
         );
-        container(column![scroll(list).height(Length::Fill), divider(), self.me_row()])
+        let foot = column![divider(), self.me_row()];
+        container(column![scroll(list).height(Length::Fill)].push(self.small_video()).push(foot))
             .width(self.side_width)
             .height(Length::Fill)
             .style(|_| panel(theme::c().panel))
