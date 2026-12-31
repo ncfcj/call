@@ -5,6 +5,13 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.35.0
+
+- Transmitindo a tela ou uma janela, uma barra no alto dela troca a qualidade e o que você transmite, ou para a transmissão, sem abrir o Call. Ela some sozinha: para ver de novo, pare o mouse no alto da tela.
+- Na sala, o botão direito numa pessoa agora mostra, além dos volumes, as mesmas opções da lista de membros: ligar, enviar mensagem, adicionar amigo e o que o seu cargo permite moderar.
+- Perfil com foto: em Configurações > Perfil, escolha uma foto, ajuste o recorte e escreva algo sobre você. Clicar no nome ou na foto de alguém abre o cartão dessa pessoa, com atalhos para mandar mensagem, ligar ou adicionar como amigo.
+- O vídeo do YouTube agora toca dentro do painel Música, junto da fila e dos controles. Com o painel fechado, ele fica pequeno no pé da lista de grupos. O botão Esconder tira o vídeo e o som dele, só para você.
+
 ## 0.34.0
 
 - Sua conta agora tem e-mail: para entrar num aparelho novo, além da senha, o Call pede um código que chega nele, e outro código troca a senha esquecida. Quem já está dentro continua dentro, e só precisa dizer o e-mail uma vez.

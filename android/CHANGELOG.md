@@ -5,6 +5,12 @@ fica em `gradle.properties` (`callVersao`) e não segue a do Windows. A release
 (`.github/workflows/release-android.yml`) publica a seção da versão, e o app a mostra antes de
 atualizar.
 
+## 0.4.1
+
+- Assistindo a uma transmissão, o botão Parar fica sempre à vista, também na tela cheia, e você continua na chamada.
+- A transmissão agora tem volume próprio, separado do da voz: toque no alto-falante ao lado do vídeo.
+- Para mudar o volume de uma pessoa, toque em Volume, ao lado do nome dela. O som muda enquanto você arrasta.
+
 ## 0.4.0
 
 - Sua conta agora tem e-mail: para entrar num aparelho novo, além da senha, o Call pede um código que chega nele. Quem já está dentro continua dentro, e só precisa dizer o e-mail uma vez.

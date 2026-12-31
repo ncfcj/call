@@ -152,10 +152,16 @@ pub async fn get(
     Ok(audio_response(pcm.ok_or(AppError::NotFound)?))
 }
 
-/// O áudio de um som ou de uma música, que nunca muda para o mesmo endereço.
+/// O áudio de um som ou de uma música.
 pub(super) fn audio_response(audio: Vec<u8>) -> Response {
+    file_response("application/octet-stream", audio)
+}
+
+/// Um arquivo que veio de alguém e nunca muda para o mesmo endereço. Nenhum navegador o abre como
+/// página, nem de outro site.
+pub(super) fn file_response(content_type: &'static str, bytes: Vec<u8>) -> Response {
     let headers = [
-        (header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")),
+        (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
         (header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
         (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox")),
         (header::CONTENT_DISPOSITION, HeaderValue::from_static("attachment")),
@@ -165,7 +171,7 @@ pub(super) fn audio_response(audio: Vec<u8>) -> Response {
             HeaderValue::from_static("same-origin"),
         ),
     ];
-    (headers, audio).into_response()
+    (headers, bytes).into_response()
 }
 
 /// Leva o pico a [`PEAK`] e limita a energia a [`MAX_RMS`].

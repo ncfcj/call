@@ -59,6 +59,10 @@ const OUT_OF_REACH_FOR: Duration = Duration::from_secs(15);
 const STRIP_FIRST: Duration = Duration::from_secs(5);
 /// Quanto ela fica depois que o mouse sai dela, como os controles da tela cheia.
 const STRIP_LINGER: Duration = Duration::from_secs(3);
+/// Sem ninguém controlando, quanto o mouse precisa parar na beirada para chamar a barra: quem só
+/// passa por ali (as abas do navegador, um jogo) não a vê.
+#[cfg_attr(not(windows), allow(dead_code))]
+const BAR_DWELL: Duration = Duration::from_millis(400);
 /// O intervalo mínimo entre dois movimentos.
 pub const MOVE_EVERY: Duration = Duration::from_millis(8);
 
@@ -937,21 +941,28 @@ pub enum Admin {
 /// tem algo a perguntar. Escondida, o atalho do corte continua valendo.
 #[cfg_attr(not(windows), allow(dead_code))]
 struct Reveal {
+    /// Quanto o ponteiro precisa ficar perto para chamá-la.
+    dwell: Duration,
+    /// Desde quando ele está perto.
+    arrived: Option<Instant>,
     near: bool,
     until: Instant,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
 impl Reveal {
-    fn new(now: Instant) -> Self {
-        Self { near: false, until: now + STRIP_FIRST }
+    fn new(now: Instant, dwell: Duration) -> Self {
+        Self { dwell, arrived: None, near: false, until: now + STRIP_FIRST }
     }
 
     /// Se a faixa fica à vista agora. `near`: o ponteiro está na beirada de cima ou na faixa.
     /// `by_host`: quem mexe é o host. O convidado não a chama, senão ela cobriria o que ele usa no
     /// alto da tela. `asking`: a faixa fala das janelas de administrador.
     fn shown(&mut self, near: bool, by_host: bool, asking: bool, now: Instant) -> bool {
-        self.near = near && (by_host || self.near);
+        self.arrived = near.then(|| self.arrived.unwrap_or(now));
+        let stayed = self.arrived.is_some_and(|at| now.duration_since(at) >= self.dwell);
+        let calls = by_host && (stayed || now < self.until);
+        self.near = near && (calls || self.near);
         if self.near || asking {
             self.until = self.until.max(now + STRIP_LINGER);
         }
@@ -1172,6 +1183,35 @@ impl Drop for Host {
     }
 }
 
+/// A barra de quem transmite sem ninguém controlando: a mesma faixa, só com o que muda a transmissão.
+/// Largar fecha.
+pub struct Bar {
+    shared: Arc<Shared>,
+    /// Quem espera a faixa abrir. Largado antes disso, ela nem aparece.
+    _opening: Option<platform::Opening>,
+}
+
+impl Bar {
+    /// Não espera a barra abrir. Sem ela a transmissão segue, e o app tem os mesmos controles.
+    pub fn open(on_air: OnAir, change: impl Fn(Change) + Send + 'static) -> Self {
+        let shared = Shared::new(on_air);
+        let asks = Asks { cut: Box::new(|| {}), change: Box::new(change), release: None };
+        let opening = platform::Strip::start(None, std::process::id(), shared.clone(), asks);
+        let opening = opening.inspect_err(|err| log::warn!("tela: sem a barra ({err})")).ok();
+        Self { shared, _opening: opening }
+    }
+
+    pub fn show_on_air(&self, on_air: OnAir) {
+        self.shared.set_on_air(on_air);
+    }
+}
+
+impl Drop for Bar {
+    fn drop(&mut self) {
+        self.shared.cut.store(true, Ordering::SeqCst);
+    }
+}
+
 /// O app aberto pelo próprio Call como administrador ([`ADMIN_ARG`]): aplica as ações que ele
 /// manda e sai. `false` se este não é o caso.
 pub fn run_helper() -> bool {
@@ -1330,7 +1370,7 @@ mod tests {
     fn the_strip_hides_and_returns_when_the_host_reaches_for_it() {
         let start = Instant::now();
         let at = |secs| start + Duration::from_secs(secs);
-        let mut strip = Reveal::new(start);
+        let mut strip = Reveal::new(start, Duration::ZERO);
         assert!(strip.shown(false, true, false, at(4)));
         assert!(!strip.shown(false, true, false, at(5)), "some sozinha");
         assert!(!strip.shown(true, false, false, at(6)), "o convidado não a chama");
@@ -1341,10 +1381,27 @@ mod tests {
     }
 
     #[test]
+    fn a_pointer_just_passing_by_does_not_call_the_bar() {
+        let start = Instant::now();
+        let at = |ms| start + STRIP_FIRST + Duration::from_millis(ms);
+        let mut bar = Reveal::new(start, BAR_DWELL);
+        assert!(!bar.shown(true, true, false, at(0)));
+        assert!(!bar.shown(true, true, false, at(399)));
+        assert!(!bar.shown(false, true, false, at(400)));
+        assert!(!bar.shown(true, true, false, at(500)), "a conta recomeça");
+        assert!(bar.shown(true, true, false, at(900)));
+        // À vista, basta o ponteiro voltar para ela ficar.
+        assert!(bar.shown(false, true, false, at(1000)));
+        assert!(bar.shown(true, true, false, at(3800)));
+        assert!(bar.shown(false, true, false, at(6700)));
+        assert!(!bar.shown(false, true, false, at(6800)));
+    }
+
+    #[test]
     fn the_strip_stays_while_it_asks_about_an_admin_window() {
         let start = Instant::now();
         let at = |secs| start + Duration::from_secs(secs);
-        let mut strip = Reveal::new(start);
+        let mut strip = Reveal::new(start, Duration::ZERO);
         assert!(!strip.shown(false, false, false, at(10)));
         assert!(strip.shown(false, false, true, at(11)));
         assert!(strip.shown(false, false, true, at(30)));

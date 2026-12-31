@@ -96,7 +96,10 @@ impl Phone {
         let sound = &self.line.sound;
         sound.mic_open.store(tuning.mic_open, Relaxed);
         sound.deafened.store(tuning.silent, Relaxed);
-        lock(&sound.mixer).gains = tuning.gains.iter().copied().collect();
+        let mut mixer = lock(&sound.mixer);
+        mixer.gains = tuning.gains.iter().copied().collect();
+        mixer.screen_gains = tuning.screen_gains.iter().copied().collect();
+        drop(mixer);
         self.film.want(tuning.camera);
     }
 

@@ -85,7 +85,7 @@ fn fit(image: (u32, u32), room: (u32, u32)) -> (u32, u32) {
 }
 
 /// Abre a imagem com limites, já virada como a câmera do celular pediu (EXIF).
-fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<DynamicImage, String> {
     let mut reader =
         ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut limits = Limits::default();

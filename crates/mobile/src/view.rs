@@ -192,8 +192,12 @@ pub struct CallPerson {
     pub away: bool,
     /// O volume da voz dela para você, de 0 a 200.
     pub volume: u32,
+    /// O volume do som da tela dela para você, de 0 a 200.
+    pub screen_volume: u32,
     /// Mostra a tela do computador.
     pub screen: bool,
+    /// A tela vem com som.
+    pub screen_sound: bool,
     /// A sua fica ligada também enquanto pausa fora do app.
     pub camera: bool,
 }

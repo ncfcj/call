@@ -110,7 +110,7 @@ pub enum Event {
     Uplink(bool),
     /// O controle remoto mudou.
     Control(remote::News),
-    /// Você mudou a sua transmissão pela faixa do controle remoto.
+    /// Você mudou a sua transmissão pela faixa no alto da tela.
     Change(remote::Change),
 }
 
@@ -129,6 +129,8 @@ pub struct Call {
     mic_open: bool,
     /// A sua tela no ar.
     share: Option<Share>,
+    /// A barra dela no alto da tela ([`sync_bar`](Self::sync_bar)).
+    bar: Option<remote::Bar>,
     /// A sua câmera no ar.
     camera: Option<Camera>,
     /// De quem é a tela que você assiste (identidade). Só ela é baixada.
@@ -165,6 +167,7 @@ impl Call {
             handle: None,
             mic_open: false,
             share: None,
+            bar: None,
             camera: None,
             watching: None,
             rejoin: None,
@@ -308,6 +311,17 @@ impl Call {
             old.stop();
         }
         self.announce_control();
+    }
+
+    /// Abre, atualiza ou fecha a barra da transmissão, que a muda ou para sem abrir o app. Com
+    /// alguém controlando, quem está no alto da tela é a faixa do controle.
+    pub fn sync_bar(&mut self) {
+        let on_air = self.share().filter(|_| !self.control.hosting()).map(Share::on_air);
+        match (on_air, &self.bar) {
+            (Some(on_air), Some(bar)) => bar.show_on_air(on_air),
+            (Some(on_air), None) => self.bar = self.nexus_room().map(|room| room.bar(on_air)),
+            (None, _) => self.bar = None,
+        }
     }
 
     /// O que você tem no ar, para outra pessoa controlar.

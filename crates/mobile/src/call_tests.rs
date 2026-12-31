@@ -353,7 +353,10 @@ fn coming_back_online_repeats_what_the_server_may_have_forgotten() {
 #[test]
 fn mute_and_deafen_reach_the_sound_and_the_others() {
     let mut s = live();
-    assert_eq!(s.tuning(), Tuning { mic_open: true, silent: false, camera: false, gains: vec![] });
+    assert_eq!(
+        s.tuning(),
+        Tuning { mic_open: true, silent: false, camera: false, ..Tuning::default() }
+    );
     assert_eq!(s.toggle_mute(), [Effect::Tune, tell(Some(ROOM), true, false)]);
     assert!(!s.tuning().mic_open && !s.tuning().silent && call(&s).muted);
     assert_eq!(s.set_muted(true), [], "já está");
@@ -392,6 +395,21 @@ fn each_voice_has_its_volume() {
     assert_eq!(call(&s).people.iter().map(|p| p.volume).collect::<Vec<_>>(), [100, 200, 100]);
     s.set_volume(uid(ANA), 100);
     assert!(s.volumes.is_empty(), "o normal não ocupa lugar");
+}
+
+#[test]
+fn the_sound_of_a_screen_has_its_own_volume() {
+    let mut s = live();
+    s.on_room(1, RoomEvent::People(vec![in_room(5, ANA), in_room(6, BIA)]), at(0));
+    s.set_volume(uid(ANA), 50);
+    assert_eq!(s.set_screen_volume(uid(ANA), 30), [Effect::Tune]);
+    assert_eq!(s.tuning().gains, [(ParticipanteId(5), 0.5), (ParticipanteId(6), 1.0)]);
+    assert_eq!(s.tuning().screen_gains, [(ParticipanteId(5), 0.3), (ParticipanteId(6), 1.0)]);
+    let volumes =
+        |s: &State| call(s).people.iter().map(|p| (p.volume, p.screen_volume)).collect::<Vec<_>>();
+    assert_eq!(volumes(&s), [(100, 100), (50, 30), (100, 100)]);
+    s.set_screen_volume(uid(ANA), 900);
+    assert_eq!(volumes(&s)[1], (50, 200));
 }
 
 #[test]
@@ -498,11 +516,17 @@ fn each_one_shows_only_what_they_publish() {
         publicacoes: vec![Publicacao { id: PublicacaoId(id), tipo }],
         ..in_room(id, n)
     };
-    let people =
-        vec![showing(5, ANA, TipoDePublicacao::Tela), showing(6, BIA, TipoDePublicacao::Camera)];
-    s.on_room(1, RoomEvent::People(people), at(0));
+    let mut ana = showing(5, ANA, TipoDePublicacao::Tela);
+    let bia = showing(6, BIA, TipoDePublicacao::Camera);
+    s.on_room(1, RoomEvent::People(vec![ana.clone(), bia.clone()]), at(0));
     let shown: Vec<_> = call(&s).people.iter().map(|p| (p.screen, p.camera)).collect();
     assert_eq!(shown, [(false, false), (true, false), (false, true)]);
+
+    let sound = |s: &State| call(s).people.iter().map(|p| p.screen_sound).collect::<Vec<_>>();
+    assert_eq!(sound(&s), [false; 3], "uma tela pode vir sem som");
+    ana.publicacoes.push(Publicacao { id: PublicacaoId(7), tipo: TipoDePublicacao::SomDaTela });
+    s.on_room(1, RoomEvent::People(vec![ana, bia]), at(0));
+    assert_eq!(sound(&s), [false, true, false]);
 }
 
 /// Quem entra depois vê há quanto tempo a chamada anda, não desde quando entrou.

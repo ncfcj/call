@@ -117,16 +117,20 @@ async fn a_voice_channel_shows_who_is_in_it(db: PgPool) {
     ana.in_call("o mudo da Bia", |c| c.people.get(1).is_some_and(|p| p.muted)).await;
     let id = ana.app.call().unwrap().people[1].id.clone();
     ana.app.set_volume(&id, 30);
+    ana.app.set_screen_volume(&id, 60);
     assert_eq!(ana.app.call().unwrap().people[1].volume, 30);
     ana.app.hang_up();
     bia.in_call("a Ana sair", |c| c.people.len() == 1).await;
 
-    // O volume fica guardado no celular.
+    // Os volumes ficam guardados no celular.
     let ana = ana.reopen(&server);
     ana.online().await;
     ana.until("o canal", |a| a.guild(&guild).is_some_and(|g| !g.voice.is_empty())).await;
     ana.app.join_voice(&voice);
-    ana.in_call("a Bia", |c| c.people.get(1).is_some_and(|p| p.volume == 30)).await;
+    ana.in_call("a Bia", |c| {
+        c.people.get(1).is_some_and(|p| (p.volume, p.screen_volume) == (30, 60))
+    })
+    .await;
 }
 
 #[sqlx::test(migrator = "MIGRATIONS")]

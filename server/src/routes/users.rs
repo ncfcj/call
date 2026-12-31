@@ -1,5 +1,5 @@
 use axum::{Json, extract::State};
-use proto::{User, UserId};
+use proto::{AvatarId, User, UserId};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -14,17 +14,23 @@ pub struct UserRow {
     pub id: Uuid,
     pub username: String,
     pub display_name: String,
+    pub avatar_id: Option<Uuid>,
 }
 
 impl From<UserRow> for User {
     fn from(row: UserRow) -> Self {
-        Self { id: UserId(row.id), username: row.username, display_name: row.display_name }
+        Self {
+            id: UserId(row.id),
+            username: row.username,
+            display_name: row.display_name,
+            avatar: row.avatar_id.map(AvatarId),
+        }
     }
 }
 
 pub async fn find_user(db: &PgPool, id: UserId) -> AppResult<Option<User>> {
     let row: Option<UserRow> =
-        sqlx::query_as("SELECT id, username, display_name FROM users WHERE id = $1")
+        sqlx::query_as("SELECT id, username, display_name, avatar_id FROM users WHERE id = $1")
             .bind(id.0)
             .fetch_optional(db)
             .await?;

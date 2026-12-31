@@ -108,6 +108,7 @@ mod tests {
                 id: UserId(Uuid::from_u128(author)),
                 username: "u".into(),
                 display_name: "U".into(),
+                avatar: None,
             }),
             ..msg(n)
         };

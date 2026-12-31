@@ -114,6 +114,7 @@ mod tests {
                 id: UserId(Uuid::from_u128(n)),
                 username: format!("u{n}"),
                 display_name: format!("U{n}"),
+                avatar: None,
             }),
             content: "oi".into(),
             created_at: Utc.timestamp_opt(1_800_000_000, 0).unwrap() + Duration::minutes(minute),

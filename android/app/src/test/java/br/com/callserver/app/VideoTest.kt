@@ -5,15 +5,19 @@ import android.net.ConnectivityManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -92,7 +96,7 @@ class VideoTest {
         ui.onNodeWithContentDescription("Tela de Ana").assertIsDisplayed()
         ui.onAllNodesWithText("Ana está mostrando a tela").assertCountEquals(0)
         assertTrue("a janela flutuante vale", store.looking.value)
-        tapIcon("Parar de ver")
+        tapIcon("Parar de assistir")
         assertNull(store.watching.value)
         assertFalse(store.looking.value)
 
@@ -121,6 +125,60 @@ class VideoTest {
         ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         ui.waitForIdle()
         ui.onNodeWithContentDescription("Sair da chamada").assertIsDisplayed()
+    }
+
+    @Test
+    fun `da tela cheia da para parar de assistir sem sair da chamada`() {
+        start()
+        tap("Ana está mostrando a tela")
+        tapIcon("Ver na tela inteira")
+        ui.onNodeWithContentDescription("Sair da tela cheia").assertIsDisplayed()
+        tapIcon("Parar de assistir")
+        assertNull(store.watching.value)
+        ui.onNodeWithText("Ana está mostrando a tela").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Sair da chamada").assertIsDisplayed()
+        assertTrue("desligar" !in app.did)
+    }
+
+    @Test
+    @Config(qualifiers = "w824dp-h384dp-land")
+    fun `com o celular deitado o destaque nao aperta os botoes`() {
+        start()
+        tap("Ana está mostrando a tela")
+        ui.onNodeWithContentDescription("Parar de assistir").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Sair da chamada").assertIsDisplayed()
+            .assertHeightIsEqualTo(64.dp)
+    }
+
+    @Test
+    fun `a transmissao tem o volume dela, separado do da voz`() {
+        start()
+        tap("Ana está mostrando a tela")
+        tapIcon("Ajustar o volume")
+        ui.onNodeWithText("A transmissão está sem som.").assertIsDisplayed()
+        change { callNow = room.copy(people = room.people.map { it.copy(screenSound = it.screen) }) }
+        ui.onAllNodesWithText("A transmissão está sem som.").assertCountEquals(0)
+        ui.onNodeWithContentDescription("Volume: Transmissão")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(30f) }
+        ui.waitForIdle()
+        assertEquals("volume da tela de ana: 30", app.did.last())
+        tap("Voltar a 100%")
+        assertEquals(
+            listOf("volume de ana: 100", "volume da tela de ana: 100"), app.did.takeLast(2),
+        )
+    }
+
+    @Test
+    fun `na tela cheia os botoes esperam o menu do volume fechar`() {
+        start()
+        tap("Ana está mostrando a tela")
+        tapIcon("Ver na tela inteira")
+        tapIcon("Ajustar o volume")
+        ui.mainClock.advanceTimeBy(5_000)
+        ui.onNodeWithText("Volume de Ana").assertIsDisplayed()
+        ui.activityRule.scenario.onActivity { store.watching.value = null }
+        ui.waitForIdle()
+        ui.onAllNodesWithText("Volume de Ana").assertCountEquals(0)
     }
 
     @Test

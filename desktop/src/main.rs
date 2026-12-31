@@ -25,6 +25,7 @@ mod music;
 mod nexus_screen;
 mod nexus_voice;
 mod pace;
+mod photos;
 mod ptt;
 mod remote;
 mod ringtone;
@@ -669,14 +670,14 @@ fn view(state: &State) -> Element<'_, Message> {
         Screen::Auth(entrance) => entrance.view().map(Message::Auth),
         Screen::Home(chat) => {
             let epoch = state.epoch;
-            chat.view(update_status(
+            let update = update_status(
                 state.update.as_ref().map(|found| found.version.as_str()),
                 &state.fetch,
                 &state.search,
                 state.install_when_ready.is_some(),
                 chat.in_call(),
-            ))
-            .map(move |msg| Message::Chat(epoch, msg))
+            );
+            chat.view(update, state.notes.is_some()).map(move |msg| Message::Chat(epoch, msg))
         }
     };
     let page = match &state.update {

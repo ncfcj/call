@@ -59,6 +59,7 @@ mod messages;
 mod music;
 mod people;
 mod pieces;
+mod profile;
 mod room;
 mod share;
 
@@ -68,6 +69,7 @@ use board::{Board, BoardMsg, call_panel};
 use list::{SIDE_WIDTH, nav_row, side_clamp};
 use music::{Music, MusicMsg};
 pub(crate) use pieces::*;
+use profile::{ProfileMsg, ProfilePage, opens_card, role_name};
 use share::SharePicker;
 
 /// O `ApiError` não é `Clone`, e as mensagens do iced precisam ser.
@@ -206,6 +208,8 @@ pub enum Msg {
     Music(MusicMsg),
     /// A aba Conta das Configurações.
     Account(AccountMsg),
+    /// O perfil: a aba, o recorte da foto, o cartão de alguém e as fotos que descem.
+    Profile(ProfileMsg),
     /// Um som baixado do servidor e, com `Some`, para tocar agora.
     SoundFetched(SoundId, Option<Chime>, Res<Vec<u8>>),
     ThresholdSaved,
@@ -443,18 +447,28 @@ pub enum Section {
     About,
     /// Quem está conectado e sair da conta.
     Account,
+    /// A sua foto e o "sobre".
+    Profile,
     /// O tema claro ou escuro.
     Look,
 }
 
 impl Section {
     /// Na ordem em que aparecem.
-    const ALL: [Self; 6] =
-        [Self::Account, Self::Audio, Self::Alerts, Self::Look, Self::Server, Self::About];
+    const ALL: [Self; 7] = [
+        Self::Account,
+        Self::Profile,
+        Self::Audio,
+        Self::Alerts,
+        Self::Look,
+        Self::Server,
+        Self::About,
+    ];
 
     fn name(self) -> &'static str {
         match self {
             Self::Account => "Conta",
+            Self::Profile => "Perfil",
             Self::Audio => "Áudio",
             Self::Alerts => "Notificações",
             Self::Look => "Aparência",
@@ -606,6 +620,9 @@ pub struct Chat {
     board: Board,
     music: Music,
     account: AccountPage,
+    profile: ProfilePage,
+    /// O cartão de perfil aberto.
+    card: Option<profile::Card>,
     /// O último som de entrada ou saída de cada pessoa.
     chime_throttle: chime::Throttle<UserId>,
     /// O último som de mensagem nova de cada conversa ou canal.
@@ -769,6 +786,8 @@ const INVITE_TOAST_TTL: Duration = Duration::from_secs(30);
 
 impl Chat {
     pub fn new(api: ApiClient, me: User) -> (Self, Task<Msg>) {
+        crate::photos::clear();
+        crate::photos::learn([&me]);
         let saved = settings::load();
         voice::set_input_mode(saved.input_mode);
         voice::set_noise_mode(saved.noise);
@@ -798,6 +817,8 @@ impl Chat {
             board: Board::default(),
             music: Music::default(),
             account: AccountPage::default(),
+            profile: ProfilePage::default(),
+            card: None,
             chime_throttle: chime::Throttle::default(),
             message_throttle: chime::Throttle::default(),
             typing: Typing::default(),
@@ -933,12 +954,16 @@ impl Chat {
     }
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
+        profile::learn_photos(&msg);
         let task = self.handle(msg);
         // Quem você assistia parou (ou você saiu da voz): a tela cheia acaba junto.
         let windowed = self.set_fullscreen(self.fullscreen);
         let feeds = self.follow_screens();
         let task = Task::batch([task, self.sync_read(), windowed, feeds]);
         self.sync_video_volume();
+        if let Some(call) = &mut self.call {
+            call.sync_bar();
+        }
         let messages = self
             .selected_channel
             .and_then(|c| self.logs.get(&c))
@@ -1154,6 +1179,7 @@ impl Chat {
             }
             Msg::AddFriend(username) => {
                 self.member_menu = None;
+                self.volume_open = None;
                 return self.call(
                     move |api| async move { api.request_friend(&username).await },
                     Msg::FriendAdded,
@@ -1198,6 +1224,7 @@ impl Chat {
             Msg::CancelFriend(user) => {
                 self.friend_menu = None;
                 self.member_menu = None;
+                self.volume_open = None;
                 return self.call(
                     move |api| async move { api.cancel_friend_request(user).await },
                     move |res| Msg::FriendRemoved(user, res),
@@ -2000,6 +2027,8 @@ impl Chat {
             }
             Msg::MessageUser(user) => {
                 self.member_menu = None;
+                self.volume_open = None;
+                self.card = None;
                 let _ = self.handle(Msg::OpenFriends);
                 return self.handle(Msg::OpenDm(user));
             }
@@ -2056,6 +2085,8 @@ impl Chat {
                 self.mic_level = None;
                 self.board.close_edit();
                 self.account.close_edit();
+                self.profile.close_edit();
+                self.card = None;
                 if let Some(section) = section {
                     self.section = section;
                     self.audio_dialog = Some(voice::devices());
@@ -2064,6 +2095,9 @@ impl Chat {
                     }
                     if section == Section::Account {
                         return self.on_account(AccountMsg::Load);
+                    }
+                    if section == Section::Profile {
+                        return self.load_my_profile();
                     }
                 }
             }
@@ -2212,6 +2246,7 @@ impl Chat {
             Msg::Board(msg) => return self.on_board(msg),
             Msg::Music(msg) => return self.on_music(msg),
             Msg::Account(msg) => return self.on_account(msg),
+            Msg::Profile(msg) => return self.on_profile(msg),
             Msg::SoundFetched(id, chime, res) => {
                 let clip = match res {
                     Ok(pcm) => Some(Arc::new(chime::from_pcm(&pcm))),
@@ -2338,6 +2373,7 @@ impl Chat {
             }
             Msg::Flash(user) => {
                 self.member_menu = None;
+                self.volume_open = None;
                 self.friend_menu = None;
                 return Task::perform(
                     async {
@@ -2386,9 +2422,16 @@ impl Chat {
             Msg::MenuStep(step) => {
                 if let Some(menu) = &mut self.member_menu {
                     menu.step = step;
+                } else if let Some((identity, at)) = self.volume_open.take() {
+                    // No menu de alguém da chamada, o passo seguinte abre no lugar dele.
+                    let guild = self.call.as_ref().and_then(|c| c.guild);
+                    self.member_menu = guild
+                        .zip(identity.parse().ok().map(UserId))
+                        .map(|(guild, user)| MemberMenu { guild, user, at, step });
                 }
             }
             Msg::CloseMenu => {
+                self.card = None;
                 self.share_menu = None;
                 self.shortcut_menu = None;
                 self.guild_menu = None;
@@ -3088,6 +3131,8 @@ impl Chat {
             Msg::CloseModeration
         } else if self.transfer.is_some() {
             Msg::CloseTransfer
+        } else if self.profile.cropping() {
+            Msg::Profile(ProfileMsg::CancelCrop)
         } else if self.audio_dialog.is_some() {
             Msg::Settings(None)
         } else if self.restrictions.is_some() {
@@ -3143,7 +3188,9 @@ impl Chat {
             true => iced::event::listen_with(share_key),
             false => iced::Subscription::none(),
         };
-        iced::Subscription::batch([call, held, capture, meter, escape, share])
+        let photos = iced::Subscription::run(crate::photos::wanted)
+            .map(|()| Msg::Profile(ProfileMsg::PhotosWanted));
+        iced::Subscription::batch([call, held, capture, meter, escape, share, photos])
     }
 
     // --- WebSocket --------------------------------------------------------------------------
@@ -3196,6 +3243,12 @@ impl Chat {
             ServerEvent::Hello { message_ttl_days, admin, .. } => {
                 self.message_ttl_days = message_ttl_days;
                 self.admin = admin;
+            }
+            // A foto nova já foi aprendida no `learn_photos`; falta o que é só seu.
+            ServerEvent::UserUpdate(user) => {
+                if user.id == self.me.id {
+                    self.me = user;
+                }
             }
             // A imagem desce antes: o clarão e ela aparecem sem espera no meio.
             ServerEvent::Flashbang { id } => {
@@ -3809,7 +3862,8 @@ impl Chat {
     }
 
     /// `update` é o que a aba Sobre mostra do atualizador.
-    pub fn view(&self, update: UpdateStatus) -> Element<'_, Msg> {
+    /// `covered`: o `main` mostra um diálogo por cima.
+    pub fn view(&self, update: UpdateStatus, covered: bool) -> Element<'_, Msg> {
         // Na tela cheia, a tela assistida ocupa tudo; os menus e diálogos continuam por cima.
         let base = match self.fullscreen.then(|| self.full_screen_view()).flatten() {
             Some(screen) => screen,
@@ -3832,6 +3886,7 @@ impl Chat {
         if let Some((inputs, outputs)) = &self.audio_dialog {
             layers.push(modal(self.settings_dialog(inputs, outputs, update)));
         }
+        layers.extend(self.crop_layer());
         if let Some((guild, chosen)) = self.transfer {
             layers.push(modal(self.transfer_dialog(guild, chosen)));
         }
@@ -3876,7 +3931,13 @@ impl Chat {
             .or_else(|| self.share_menu_view())
             .or_else(|| self.shortcut_menu_view())
             .or_else(|| self.board_panel())
-            .or_else(|| self.music_panel());
+            .or_else(|| self.card_view());
+        // O vídeo fica por cima de tudo na janela: some enquanto algo que não seja o painel dele abre.
+        let panel = menu.is_none().then(|| self.music_panel()).flatten();
+        let small = panel.is_none() && menu.is_none() && !self.fullscreen;
+        let clear = !covered && layers.len() == 1 && self.jump.is_none();
+        self.music.cover_video(!(clear && (panel.is_some() || small)));
+        let menu = menu.or(panel);
         if layers.len() == 1
             && let Some(menu) = menu
         {
@@ -3898,15 +3959,13 @@ impl Chat {
         if let Some((message, _)) = &self.toast {
             toasts = toasts.push(toast_card(message));
         }
-        layers.push(
-            container(toasts)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding(iced::Padding::new(16.0).top(108))
-                .align_right(Length::Fill)
-                .align_top(Length::Fill)
-                .into(),
-        );
+        let toasts = container(toasts).padding(iced::Padding::new(16.0).top(108));
+        let toasts = toasts.align_right(Length::Fill);
+        // Com o vídeo no painel, que os cobriria, vão para o pé da tela.
+        layers.push(match self.music.panel.is_some() && self.music.watching() {
+            true => toasts.align_bottom(Length::Fill).into(),
+            false => toasts.align_top(Length::Fill).into(),
+        });
         Stack::with_children(layers).into()
     }
 
@@ -3944,12 +4003,14 @@ impl Chat {
     }
 
     /// O menu do botão direito numa pessoa da chamada, como o do Discord: o volume dela, de 0% a
-    /// 200%, só para você, e "Remover da chamada" para quem pode.
+    /// 200%, só para você, e as mesmas ações da lista de membros, com "Remover da chamada" para
+    /// quem pode.
     fn volume_menu(&self) -> Option<Element<'_, Msg>> {
         let call = self.call.as_ref()?;
         let (identity, at) = self.volume_open.clone()?;
         let name = call.participants.iter().find(|p| p.identity == identity)?.name.clone();
-        let remove = identity.parse().ok().map(UserId).and_then(|user| {
+        let user = identity.parse().ok().map(UserId);
+        let remove = user.and_then(|user| {
             let gid = call.guild?;
             let guild = self.guilds.iter().find(|g| g.id == gid)?;
             let target = self.member(gid, user)?;
@@ -3978,9 +4039,17 @@ impl Chat {
             .and_then(|p| p.id)
             .filter(|_| call.shared_target().is_some() && !call.control.hosting())
             .map(Msg::OfferControl);
-        let items = [remove.is_some(), watch.is_some(), offer.is_some()];
+        let mut entries = Vec::new();
+        entries.extend(watch.map(watch_entry));
+        entries.extend(offer.map(|msg| Entry::new(POINTER, "Oferecer o controle", msg)));
+        entries.extend(user.map(|user| self.social_entries(call.guild, user)).unwrap_or_default());
+        entries.extend(remove.map(|msg| Entry::danger(HANGUP, "Remover da chamada", msg)));
+        if let Some((guild, user)) = call.guild.zip(user) {
+            entries.extend(self.moderation_entries(guild, user));
+        }
+        entries.extend(user.filter(|_| self.admin).map(flash_entry));
         let height = 96.0
-            + (MENU_ROW + 4.0) * f32::from(items.into_iter().map(u8::from).sum::<u8>())
+            + (MENU_ROW + 4.0) * entries.len() as f32
             + if stream.is_some() { 52.0 } else { 0.0 };
         let level = |key: &str| self.volumes.get(key).copied().unwrap_or(100);
         let volume = level(&identity);
@@ -3997,16 +4066,7 @@ impl Chat {
                     .push(heading("Volume da transmissão"))
                     .push(volume_slider(key.clone(), *level));
             }
-            if let Some(msg) = watch.clone() {
-                col = col.push(watch_entry(msg));
-            }
-            if let Some(msg) = offer.clone() {
-                col = col.push(menu_entry(POINTER, "Oferecer o controle", msg, false));
-            }
-            if let Some(msg) = remove.clone() {
-                col = col.push(menu_entry(HANGUP, "Remover da chamada", msg, true));
-            }
-            col.into()
+            col.extend(entries.iter().map(Entry::view)).into()
         }))
     }
 
@@ -4046,6 +4106,41 @@ impl Chat {
         }))
     }
 
+    /// O que os menus de uma pessoa oferecem entre vocês dois: ligar, conversar e a amizade.
+    /// `guild` é o servidor em comum; numa chamada privada, não há.
+    fn social_entries(&self, guild: Option<GuildId>, user: UserId) -> Vec<Entry> {
+        let member = guild.and_then(|guild| self.member(guild, user));
+        social_entries(
+            user,
+            friends::relation_with(&self.friends, user),
+            self.can_call(user),
+            member
+                .filter(|_| friends::can_add(&self.friends, self.me.id, user))
+                .map(|m| m.user.username.as_str()),
+        )
+    }
+
+    /// As ações de moderação que você pode fazer sobre `user` no servidor.
+    fn moderation_entries(&self, guild: GuildId, user: UserId) -> Vec<Entry> {
+        let moderate = |action| Msg::Moderate(guild, user, action);
+        self.menu_items(guild, user)
+            .into_iter()
+            .map(|item| match item {
+                Item::Kick => Entry::danger(BOOT, "Expulsar", Msg::MenuStep(MenuStep::ConfirmKick)),
+                Item::Timeout => Entry::new(CLOCK, "Dar timeout", Msg::MenuStep(MenuStep::Timeout)),
+                Item::ClearTimeout => {
+                    Entry::new(CLOCK, "Tirar timeout", moderate(Mod::ClearTimeout))
+                }
+                Item::Promote => {
+                    Entry::new(CROWN, "Nomear moderador", moderate(Mod::SetRole(Role::Moderator)))
+                }
+                Item::Demote => {
+                    Entry::new(CROWN, "Destituir moderador", moderate(Mod::SetRole(Role::Member)))
+                }
+            })
+            .collect()
+    }
+
     /// O menu do botão direito num membro da lista: as ações de moderação que você pode fazer,
     /// a escolha do prazo do timeout ou a confirmação da expulsão.
     fn member_menu_view(&self) -> Option<Element<'_, Msg>> {
@@ -4053,93 +4148,24 @@ impl Chat {
         let guild = menu.guild;
         let name = self.member(guild, menu.user)?.user.display_name.clone();
         let (user, step) = (menu.user, menu.step);
-        let items = self.menu_items(guild, user);
-        let add = friends::can_add(&self.friends, self.me.id, user)
-            .then(|| self.member(guild, user).map(|m| m.user.username.clone()))
-            .flatten();
-        let cancel = friends::relation_with(&self.friends, user) == Relation::Outgoing;
-        let friend = friends::relation_with(&self.friends, user) == Relation::Friend;
-        let can_call = friend && self.can_call(user);
-        let admin = self.admin;
-        let watch = self.streaming(guild, user).then_some(Msg::WatchUser(guild, user));
+        let mut entries = Vec::new();
+        if step == MenuStep::Actions {
+            let watch = self.streaming(guild, user).then_some(Msg::WatchUser(guild, user));
+            entries.extend(watch.map(watch_entry));
+            entries.extend(self.social_entries(Some(guild), user));
+            entries.extend(self.moderation_entries(guild, user));
+            entries.extend(self.admin.then(|| flash_entry(user)));
+        }
         let moderate = move |action| Msg::Moderate(guild, user, action);
         let rows = match step {
-            MenuStep::Actions => {
-                items.len()
-                    + usize::from(watch.is_some())
-                    + usize::from(add.is_some())
-                    + usize::from(cancel)
-                    + usize::from(friend)
-                    + usize::from(can_call)
-                    + usize::from(admin)
-            }
+            MenuStep::Actions => entries.len(),
             MenuStep::Timeout => TIMEOUTS.len() + 1,
             MenuStep::ConfirmKick => 3,
         };
         Some(menu_at(menu.at, 44.0 + (MENU_ROW + 2.0) * rows as f32, move || {
             let mut col = column![text(name.clone()).font(bold())].spacing(2);
             match step {
-                MenuStep::Actions => {
-                    if let Some(msg) = watch.clone() {
-                        col = col.push(watch_entry(msg));
-                    }
-                    if friend {
-                        col = col.push(person_items(user, can_call));
-                    }
-                    if let Some(username) = &add {
-                        col = col.push(menu_entry(
-                            PERSON_PLUS,
-                            "Adicionar amigo",
-                            Msg::AddFriend(username.clone()),
-                            false,
-                        ));
-                    }
-                    if cancel {
-                        col = col.push(menu_entry(
-                            X,
-                            "Cancelar pedido",
-                            Msg::CancelFriend(user),
-                            true,
-                        ));
-                    }
-                    for item in &items {
-                        col = col.push(match item {
-                            Item::Kick => menu_entry(
-                                BOOT,
-                                "Expulsar",
-                                Msg::MenuStep(MenuStep::ConfirmKick),
-                                true,
-                            ),
-                            Item::Timeout => menu_entry(
-                                CLOCK,
-                                "Dar timeout",
-                                Msg::MenuStep(MenuStep::Timeout),
-                                false,
-                            ),
-                            Item::ClearTimeout => menu_entry(
-                                CLOCK,
-                                "Tirar timeout",
-                                moderate(Mod::ClearTimeout),
-                                false,
-                            ),
-                            Item::Promote => menu_entry(
-                                CROWN,
-                                "Nomear moderador",
-                                moderate(Mod::SetRole(Role::Moderator)),
-                                false,
-                            ),
-                            Item::Demote => menu_entry(
-                                CROWN,
-                                "Destituir moderador",
-                                moderate(Mod::SetRole(Role::Member)),
-                                false,
-                            ),
-                        });
-                    }
-                    if admin {
-                        col = col.push(flash_entry(user));
-                    }
-                }
+                MenuStep::Actions => col = col.extend(entries.iter().map(Entry::view)),
                 MenuStep::Timeout => {
                     col = col.push(heading("Timeout por"));
                     for (label, duration) in TIMEOUTS {
@@ -4267,6 +4293,7 @@ impl Chat {
             (Section::Alerts, _) => (Section::Alerts, self.alerts_settings()),
             (Section::Look, _) => (Section::Look, self.look_settings()),
             (Section::Account, _) => (Section::Account, self.account_settings()),
+            (Section::Profile, _) => (Section::Profile, self.profile_settings()),
             (Section::About, _) => (Section::About, about_settings(update)),
         };
         let mut nav = column![
@@ -5129,8 +5156,8 @@ impl Chat {
         let flash = self.admin && relation == Relation::Friend;
         let rows = match relation {
             Relation::Incoming => 2.0,
-            Relation::Friend if can_call => 3.0,
-            Relation::Friend => 2.0,
+            Relation::Friend if can_call => 4.0,
+            Relation::Friend => 3.0,
             _ => 1.0,
         };
         Some(menu_at(
@@ -5140,9 +5167,16 @@ impl Chat {
                 let mut col = column![text(name.clone()).font(bold())].spacing(2);
                 match relation {
                     Relation::Friend => {
-                        col = col.push(person_items(user, can_call));
+                        let talk = social_entries(user, relation, can_call, None);
+                        col = col.extend(talk.iter().map(Entry::view));
+                        col = col.push(menu_entry(
+                            PEOPLE,
+                            "Ver perfil",
+                            Msg::Profile(ProfileMsg::Card(user)),
+                            false,
+                        ));
                         if flash {
-                            col = col.push(flash_entry(user));
+                            col = col.push(flash_entry(user).view());
                         }
                         col = col.push(menu_entry(
                             X,
@@ -5240,23 +5274,62 @@ fn volume_slider<'a>(key: String, volume: u16) -> Element<'a, Msg> {
     .into()
 }
 
-/// "Ligar" (sem ele, se já estão em chamada) e "Enviar mensagem", no menu de um amigo.
-fn person_items<'a>(user: UserId, can_call: bool) -> Element<'a, Msg> {
-    let mut col = Column::new().spacing(2);
-    if can_call {
-        col = col.push(menu_entry(PHONE, "Ligar", Msg::CallUser(user), false));
+/// Um item do menu de uma pessoa. A lista deles dá também a altura do menu.
+struct Entry {
+    glyph: &'static [u8],
+    label: &'static str,
+    msg: Msg,
+    danger: bool,
+}
+
+impl Entry {
+    fn new(glyph: &'static [u8], label: &'static str, msg: Msg) -> Self {
+        Self { glyph, label, msg, danger: false }
     }
-    col.push(menu_entry(CHAT, "Enviar mensagem", Msg::MessageUser(user), false)).into()
+
+    /// O que tira algo de alguém ou não tem volta.
+    fn danger(glyph: &'static [u8], label: &'static str, msg: Msg) -> Self {
+        Self { danger: true, ..Self::new(glyph, label, msg) }
+    }
+
+    fn view<'a>(&self) -> Element<'a, Msg> {
+        menu_entry(self.glyph, self.label, self.msg.clone(), self.danger)
+    }
+}
+
+/// "Ligar" (sem ele, se já estão em chamada) e "Enviar mensagem" para um amigo; para quem não é,
+/// pedir amizade (`add` é o nome de usuário, se dá para pedir) ou cancelar o pedido.
+fn social_entries(
+    user: UserId,
+    relation: Relation,
+    can_call: bool,
+    add: Option<&str>,
+) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    if relation == Relation::Friend {
+        if can_call {
+            entries.push(Entry::new(PHONE, "Ligar", Msg::CallUser(user)));
+        }
+        entries.push(Entry::new(CHAT, "Enviar mensagem", Msg::MessageUser(user)));
+    }
+    if let Some(username) = add {
+        let msg = Msg::AddFriend(username.to_owned());
+        entries.push(Entry::new(PERSON_PLUS, "Adicionar amigo", msg));
+    }
+    if relation == Relation::Outgoing {
+        entries.push(Entry::danger(X, "Cancelar pedido", Msg::CancelFriend(user)));
+    }
+    entries
 }
 
 /// "Assistir à transmissão", com o monitor, no menu de quem compartilha a tela.
-fn watch_entry<'a>(msg: Msg) -> Element<'a, Msg> {
-    menu_entry(SCREEN, "Assistir à transmissão", msg, false)
+fn watch_entry(msg: Msg) -> Entry {
+    Entry::new(SCREEN, "Assistir à transmissão", msg)
 }
 
 /// "Flashbang…", no menu de uma pessoa, só para o administrador do Call.
-fn flash_entry<'a>(user: UserId) -> Element<'a, Msg> {
-    menu_entry(FLASH, "Flashbang…", Msg::Flash(user), false)
+fn flash_entry(user: UserId) -> Entry {
+    Entry::new(FLASH, "Flashbang…", Msg::Flash(user))
 }
 
 /// O que um convite gerado aceita e até quando, numa linha.
@@ -5814,6 +5887,20 @@ mod tests {
             edited_at: None,
             kind: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_person_menu_offers_what_the_relation_allows() {
+        let labels = |relation, can_call, add| {
+            let entries = social_entries(UserId(Uuid::nil()), relation, can_call, add);
+            entries.iter().map(|e| e.label).collect::<Vec<_>>()
+        };
+        assert_eq!(labels(Relation::Friend, true, None), ["Ligar", "Enviar mensagem"]);
+        // Já em chamada privada com a pessoa.
+        assert_eq!(labels(Relation::Friend, false, None), ["Enviar mensagem"]);
+        assert_eq!(labels(Relation::None, true, Some("marcos")), ["Adicionar amigo"]);
+        assert_eq!(labels(Relation::Outgoing, true, None), ["Cancelar pedido"]);
+        assert!(labels(Relation::Incoming, true, None).is_empty());
     }
 
     #[test]

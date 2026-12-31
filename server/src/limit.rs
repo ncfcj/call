@@ -100,6 +100,12 @@ pub struct Limits {
     pub invite_create: RateLimit<UserId>,
     /// Trocar o som de entrada ou de saída: 10 por hora.
     pub user_sound: RateLimit<UserId>,
+    /// Trocar ou tirar a foto de perfil: 10 por hora.
+    pub avatar: RateLimit<UserId>,
+    /// Baixar fotos. Folga para o app, que pede de uma vez as de um servidor que abriu.
+    pub avatar_download: RateLimit<UserId>,
+    /// Mudar o texto do perfil.
+    pub profile: RateLimit<UserId>,
     /// Adicionar um som ao quadro de áudios: 10 por hora.
     pub guild_sound: RateLimit<UserId>,
     /// Tocar um som do quadro: um a cada [`PLAY_EVERY_SECS`].
@@ -142,6 +148,9 @@ impl Default for Limits {
             channel_create: RateLimit::new(30, secs(120)),
             invite_create: RateLimit::new(10, secs(30)),
             user_sound: RateLimit::new(10, secs(360)),
+            avatar: RateLimit::new(10, secs(360)),
+            avatar_download: RateLimit::new(300, Duration::from_millis(200)),
+            profile: RateLimit::new(10, secs(30)),
             guild_sound: RateLimit::new(10, secs(360)),
             sound_play: RateLimit::new(1, secs(PLAY_EVERY_SECS)),
             music_track: RateLimit::new(100, secs(60)),

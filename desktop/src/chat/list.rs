@@ -83,7 +83,8 @@ impl Chat {
             .on_press(Msg::Dialog(true))
             .style(theme::ghost_button),
         );
-        container(column![scroll(list).height(Length::Fill), divider(), self.me_row()])
+        let foot = column![divider(), self.me_row()];
+        container(column![scroll(list).height(Length::Fill)].push(self.small_video()).push(foot))
             .width(self.side_width)
             .height(Length::Fill)
             .style(|_| panel(theme::c().panel))
@@ -203,10 +204,15 @@ impl Chat {
         };
         let status = status
             .map(|s| text(s).size(12).color(theme::c().warning).wrapping(text::Wrapping::None));
+        let me = row![
+            avatar(self.me.id, &self.me.display_name, 28.0, false),
+            column![name].push(status).width(Length::Fill).clip(true),
+        ]
+        .spacing(10)
+        .align_y(iced::Alignment::Center);
         container(
             row![
-                avatar(self.me.id, &self.me.display_name, 28.0, false),
-                column![name].push(status).width(Length::Fill).clip(true),
+                opens_card(self.me.id, me),
                 icon_button(
                     SETTINGS,
                     "Configurações",
@@ -420,9 +426,10 @@ fn voice_member<'a>(guild: GuildId, person: VoiceRow) -> Element<'a, Msg> {
     .spacing(6)
     .align_y(iced::Alignment::Center);
     let line = container(line).padding(iced::Padding::ZERO.left(42).right(8)).center_y(28);
+    let line = opens_card(person.user, line);
     match (person.remote, person.member) {
-        (Some(identity), _) => mouse_area(line).on_right_press(Msg::VolumeOpen(identity)).into(),
-        (None, Some(user)) => mouse_area(line).on_right_press(Msg::MemberMenu(guild, user)).into(),
+        (Some(identity), _) => line.on_right_press(Msg::VolumeOpen(identity)).into(),
+        (None, Some(user)) => line.on_right_press(Msg::MemberMenu(guild, user)).into(),
         (None, None) => line.into(),
     }
 }
