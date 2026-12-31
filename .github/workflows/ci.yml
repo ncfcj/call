@@ -85,7 +85,7 @@ jobs:
         with:
           chave: ${{ secrets.NEXUS_SSH }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: cargo-llvm-cov
       - name: Cabeçalhos do ALSA (o cpal do app desktop compila contra eles)
@@ -118,7 +118,7 @@ jobs:
       - uses: ./.github/actions/nexus
         with:
           chave: ${{ secrets.NEXUS_SSH }}
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: cargo-deny
       - run: cargo deny check advisories bans licenses sources
@@ -161,7 +161,7 @@ jobs:
         with:
           chave: ${{ secrets.NEXUS_SSH }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
         with:
           tool: cargo-mutants
       - name: Cabeçalhos do ALSA (o cpal do app desktop compila contra eles)
