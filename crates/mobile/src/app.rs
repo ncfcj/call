@@ -826,6 +826,13 @@ impl CallApp {
         }
     }
 
+    /// O volume do som da tela de alguém para você, de 0 a 200.
+    pub fn set_screen_volume(&self, user: &str, volume: u32) {
+        if let Some(user) = id(user) {
+            self.change(|s| s.set_screen_volume(user, volume));
+        }
+    }
+
     // --- Mensagens --------------------------------------------------------------------------
 
     /// A conversa que está na tela, ou nenhuma. O que chega nela conta como lido.

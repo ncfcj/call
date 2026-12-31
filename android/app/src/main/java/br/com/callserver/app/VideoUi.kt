@@ -201,16 +201,27 @@ fun SelfVideo(camera: SelfCamera, modifier: Modifier = Modifier) = AndroidView(
     modifier,
 )
 
-/** A imagem na tela inteira, com pinça para aumentar. Na janela flutuante, só a imagem. */
+/**
+ * A imagem na tela inteira, com pinça para aumentar e `buttons` ao lado do título, que somem
+ * sozinhos, menos em uso (`busy`). Na janela flutuante, só a imagem.
+ */
 @Composable
-fun FullVideo(store: Store, shown: Shown, title: String, floating: Boolean, onClose: () -> Unit) {
+fun FullVideo(
+    store: Store,
+    shown: Shown,
+    title: String,
+    floating: Boolean,
+    busy: Boolean,
+    onClose: () -> Unit,
+    buttons: @Composable () -> Unit,
+) {
     BackHandler(onBack = onClose)
     var zoom by remember(shown, floating) { mutableStateOf(Zoom()) }
     var picture by remember { mutableStateOf(Size.Zero) }
     var controls by remember { mutableStateOf(true) }
     if (!floating) WholeScreen(wide = picture.width >= picture.height)
-    LaunchedEffect(controls) {
-        if (controls) {
+    LaunchedEffect(controls, busy) {
+        if (controls && !busy) {
             delay(CONTROLS_MS)
             controls = false
         }
@@ -260,7 +271,8 @@ fun FullVideo(store: Store, shown: Shown, title: String, floating: Boolean, onCl
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     GlyphButton(R.drawable.ic_back, "Sair da tela cheia", onClick = onClose)
-                    Title(title)
+                    Box(Modifier.weight(1f)) { Title(title) }
+                    buttons()
                 }
             }
         }

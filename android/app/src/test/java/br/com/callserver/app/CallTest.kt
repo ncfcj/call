@@ -8,6 +8,7 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -34,8 +35,8 @@ import uniffi.call_mobile.CallPerson
 import uniffi.call_mobile.CallPhase
 
 fun inCall(name: String, me: Boolean = false, speaking: Boolean = false) = CallPerson(
-    name.lowercase(), name, name.take(2).uppercase(), me, speaking, false, false, false, 100u,
-    screen = false, camera = false,
+    name.lowercase(), name, name.take(2).uppercase(), me, speaking, false, false, false, 100u, 100u,
+    screen = false, screenSound = false, camera = false,
 )
 
 /** Há pouco mais de um minuto, seja quando for que o teste rode. */
@@ -142,15 +143,14 @@ class CallTest {
         joinRoom()
         ui.onNodeWithContentDescription("Ana, falando").performClick()
         ui.onNodeWithText("Volume de Ana").assertIsDisplayed()
-        ui.onNodeWithContentDescription("volume")
+        ui.onAllNodesWithText("Transmissão").assertCountEquals(0)
+        ui.onNodeWithContentDescription("Volume: Voz")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(150f) }
         ui.waitForIdle()
         assertEquals("volume de ana: 150", app.did.last())
         tap("Voltar a 100%")
         assertEquals("volume de ana: 100", app.did.last())
-        tap("Pronto")
-        ui.onNodeWithContentDescription("Eu").performClick()
-        ui.onAllNodesWithText("Volume de Eu").assertCountEquals(0)
+        ui.onNodeWithContentDescription("Eu").assertHasNoClickAction()
     }
 
     @Test

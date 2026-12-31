@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use call_core::level_db;
 use call_voice::{FRAME, RATE};
-use nexus_cliente::TipoDePublicacao;
+use nexus_cliente::{ParticipanteId, TipoDePublicacao};
 use nexus_proto::token::{Permissao, assinar};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -152,6 +152,18 @@ async fn the_voice_goes_through_and_survives_a_new_connection() {
 
     ana.phone.close();
     bia.sees(&[]).await;
+}
+
+#[test]
+fn the_voice_and_the_screen_of_someone_have_separate_volumes() {
+    let (phone, bia) = (Phone::default(), ParticipanteId(5));
+    phone.tune(&Tuning {
+        gains: vec![(bia, 0.5)],
+        screen_gains: vec![(bia, 0.3)],
+        ..Tuning::default()
+    });
+    let mixer = lock(&phone.line.sound.mixer);
+    assert_eq!((mixer.gains[&bia], mixer.screen_gains[&bia]), (0.5, 0.3));
 }
 
 /// Um quadro H.264 de mentira, com o número dele no fim.

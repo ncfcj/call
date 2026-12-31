@@ -124,6 +124,7 @@ class FakeApp : CallAppInterface {
     override fun setMuted(muted: Boolean) = note("mudo: $muted")
     override fun hold(held: Boolean) = note("espera: $held")
     override fun setVolume(user: String, volume: UInt) = note("volume de $user: $volume")
+    override fun setScreenVolume(user: String, volume: UInt) = note("volume da tela de $user: $volume")
     override fun showChat(channel: String?) = note("na tela: $channel")
     override fun draft(channel: String, text: String) = note("rascunho: $text")
     override fun send(channel: String, text: String) = note("enviar: $text")
