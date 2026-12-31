@@ -3,7 +3,7 @@
 Status: ready-for-human
 Prioridade: média (32; importante, não urgente)
 Pedido do dono em 09/12/2026 (o ícone com abrir e sair da conta) e em 31/12/2026 (fazer agora, com
-uma instância só: abrir de novo traz a que já existe). Revista e feita em 31/12/2026, na 0.36.0. A
+uma instância só: abrir de novo traz a que já existe). Revista e feita em 31/12/2026, na 0.35.0. A
 versão antiga desta spec está no histórico do git.
 Ajuda: `chamada-privada` (a chamada toca mesmo com a janela fechada).
 

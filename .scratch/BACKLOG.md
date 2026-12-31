@@ -40,7 +40,7 @@ confirmar ou trocar.
 | 33 | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | Divide a tabela, as rotas e o ADR com o 10; sai logo depois dele, ou junto. needs-triage |
 | 9 | Perfil: foto, banner, status, sobre, jogos, Steam, cartão e mini perfil no Windows (feitos na 0.35.0); faltam o Android e o estilo do nome | `perfil/spec.md` | O estilo do nome sai junto do nome exibido |
 | 9 | Nome exibido editável nas Configurações; cadastro sem ele; trocar o `@` e o login | `nome-exibido/spec.md` | Junto do perfil; o login separado já saiu na v0.23.0. needs-triage |
-| 32 | App na bandeja do sistema: abrir o Call e sair da conta pelo ícone perto do relógio | `bandeja-do-sistema/spec.md` | Pedido seu; sem ela, fechar a janela perde mensagens e chamadas. Feito na 0.36.0, com a instância única e o X que esconde a janela; falta conferir no Windows (ready-for-human) |
+| 32 | App na bandeja do sistema: abrir o Call e sair da conta pelo ícone perto do relógio | `bandeja-do-sistema/spec.md` | Pedido seu; sem ela, fechar a janela perde mensagens e chamadas. Feito na 0.35.0, com a instância única e o X que esconde a janela; falta conferir no Windows (ready-for-human) |
 | 42 | Som de mensagem nova | `som-de-mensagem/spec.md` | Pedido seu em 21/12. A 01 (o som e os interruptores) sai na v0.28.0 e espera o teste no Windows; a 02 (som próprio e silenciar) é needs-triage |
 | 44 | Contador de tempo da chamada | `contador-da-chamada/spec.md` | Pedido seu em 22/12. Sai na v0.28.0 e espera o teste no Windows |
 | 45 | Ausente na chamada ("volto logo"), pelo botão ou com o PC parado | `status-ausente/spec.md` | Pedido seu em 25/12. Pronto no código, sai na v0.32.0; faltam o deploy do servidor e o teste no Windows |
