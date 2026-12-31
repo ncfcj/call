@@ -1,6 +1,6 @@
 # Visual dos canais de texto e de voz
 
-Status: needs-triage
+Status: resolved (entregue com o visual novo, v0.32.0)
 Prioridade: alta (29; urgente e importante) para a issue 2 da proposta (contraste e textos: texto que hoje reprova no contraste, pequena e sem depender da paleta); média (29; importante, não urgente) para o resto, depois das escolhas do 28 [palpite]
 Depende de: a spec da refatoração visual do app inteiro (tema, paleta, fontes e ordem das
 funcionalidades), só para a issue 05. As issues 01 a 04 não dependem dela. Combina com `aparencia` (a issue 01 daqui é a base da 01 de lá) e com

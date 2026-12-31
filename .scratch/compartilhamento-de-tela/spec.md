@@ -1,6 +1,6 @@
 # Compartilhamento de tela
 
-Status: ready-for-agent
+Status: ready-for-human (feito; falta conferir o som entre dois PCs)
 Prioridade: baixa (18; nem urgente nem importante) — a 01 saiu; a 02 (som) foi feita em 26/12; sobra a 03
 Depende de: nada (triado em 05/12: vem antes da `chamada-de-video`, que reusa o vídeo daqui)
 Bloqueia: `acesso-a-tela-compartilhada`, `jogo-remoto`

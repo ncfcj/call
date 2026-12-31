@@ -1,6 +1,6 @@
 # Limiar de acionamento do microfone (sensibilidade de entrada)
 
-Status: ready-for-agent
+Status: resolved
 Prioridade: média (30; rápido, de passagem) — 01 e 02 entregues; sobra a issue 03
 Depende de: nada. Mexe na porta do microfone do patch em `vendor/webrtc-sys` (issue 04 dos ajustes
 do desktop).

@@ -306,6 +306,8 @@ Para nada ficar no visual antigo:
 
 ## 5. Personalização de perfis e servidores com HTML (notas exploratórias)
 
+**Descartada pelo Nilton em 31/12/2026.**
+
 Não é design fechado: são as possibilidades e o que a proteção precisa garantir, para decidir se
 vale. Nada disto entra antes de `perfil` (pipeline de imagem) e `imagens-no-chat` (armazenamento).
 
