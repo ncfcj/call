@@ -319,6 +319,11 @@ porta do roteador abre. O token do túnel fica num arquivo só dele, `~/call-env
 
 O firewall do Windows não precisa de regra nova, e nada de `netsh portproxy`.
 
+O túnel fala HTTP/2 com o Cloudflare (`TUNNEL_TRANSPORT_PROTOCOL` no `compose.yaml`): sai pela porta
+7844 em TCP. Mudou o protocolo? O `atualizar.sh` não recria o `cloudflared`; rode o comando do passo 3.
+O log deve mostrar quatro linhas `Registered tunnel connection` com `protocol=http2`. O Call fica
+alguns segundos sem conexão, e os apps voltam sozinhos.
+
 Para trocar o token (por exemplo, se ele vazar: no painel, o túnel → **Refresh token**), repita o
 passo 2 e rode `COMPOSE_PROFILES=tunel docker compose up -d --force-recreate cloudflared`.
 
