@@ -54,7 +54,8 @@ async fn images_go_to_the_friend_and_leave_the_phone(db: PgPool) {
 
     ana.app.send(&channel, " \n".into()).unwrap();
     assert!(attached(&ana).is_empty());
-    let last = |d: &Device| d.app.chat(&channel).unwrap().messages.pop();
+    // A conversa nova pode ainda não ter chegado ao celular da bia.
+    let last = |d: &Device| d.app.chat(&channel)?.messages.pop();
     ana.until("entregar", |_| last(&ana).is_some_and(|m| m.delivery == Delivery::Sent)).await;
     bia.until("receber", |_| last(&bia).is_some()).await;
     let message = last(&bia).unwrap();
