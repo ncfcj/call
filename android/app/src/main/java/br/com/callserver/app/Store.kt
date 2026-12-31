@@ -74,6 +74,8 @@ class Store(
 
     val app: CallAppInterface = open(vault.read(), this).also { opened = it }
 
+    val pictures = Pictures(reading) { kind, id -> app.picture(kind, id) }
+
     init {
         callChanged()
     }

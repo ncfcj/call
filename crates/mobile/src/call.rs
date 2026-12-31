@@ -16,7 +16,7 @@ use nexus_cliente::{Participante, ParticipanteId, TipoDePublicacao};
 use proto::{CallEndReason, ChannelId, ClientEvent, GuildId, User, UserId, VoiceState};
 
 use crate::{
-    state::{Effect, State, person},
+    state::{Effect, State, person, photo_of},
     view,
 };
 
@@ -57,7 +57,7 @@ enum Link {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Private {
     pub channel: ChannelId,
-    peer: User,
+    pub(crate) peer: User,
     state: CallState,
     /// Este celular ligou ou atendeu, e não outro aparelho seu: só ele entra na sala.
     mine: bool,
@@ -528,11 +528,16 @@ impl State {
         let shows = |p: Option<&Participante>, kind| {
             p.is_some_and(|p| p.publicacoes.iter().any(|x| x.tipo == kind))
         };
-        let one = |id: &str, name: &str, controls: VoiceControls, p: Option<&Participante>| {
+        let one = |id: &str,
+                   name: &str,
+                   user: Option<&User>,
+                   controls: VoiceControls,
+                   p: Option<&Participante>| {
             view::CallPerson {
                 id: id.to_owned(),
                 name: name.to_owned(),
                 initials: ui::initials(name),
+                photo: user.and_then(photo_of),
                 me: p.is_none(),
                 speaking: call.speaking.contains(id),
                 muted: controls.mic_shown_muted(),
@@ -559,11 +564,11 @@ impl State {
                     deafened: s.deafened,
                     away: s.away_ms.is_some(),
                 });
-                one(&p.identidade, &p.nome, controls, Some(p))
+                one(&p.identidade, &p.nome, user.and_then(|u| self.user(u)), controls, Some(p))
             })
             .collect();
         others.sort_by_cached_key(|p| p.name.to_lowercase());
-        let mine = one(&me.id.to_string(), &me.display_name, self.controls, None);
+        let mine = one(&me.id.to_string(), &me.display_name, Some(me), self.controls, None);
         std::iter::once(mine).chain(others).collect()
     }
 }

@@ -3,11 +3,12 @@
 //!
 //! - [`app`]: o que o Kotlin chama ([`app::CallApp`]).
 //! - [`account`]: entrar, e a conta de quem entrou.
+//! - [`profile`]: a foto, o banner, o status e o resto do perfil.
 //! - [`state`]: as regras, sem rede nem relógio.
 //! - [`call`]: as regras da chamada; [`room`], a sala do Nexus e o som dela;
 //!   [`video`], as telas e as câmeras à vista.
 //! - [`gateway`]: a conexão com o servidor, que dorme e acorda com o app.
-//! - [`saved`]: o que fica no celular entre uma abertura e outra.
+//! - [`saved`]: o que fica no celular entre uma abertura e outra; [`pictures`], as fotos.
 
 // O UniFFI gera as funções `extern "C"` que o Kotlin chama, com `unsafe` dentro delas.
 #![allow(unsafe_code)]
@@ -18,6 +19,8 @@ mod audio;
 pub mod call;
 pub mod film;
 pub mod gateway;
+pub mod pictures;
+pub mod profile;
 pub mod room;
 pub mod saved;
 pub mod state;

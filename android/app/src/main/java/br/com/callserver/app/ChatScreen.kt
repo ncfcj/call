@@ -4,6 +4,7 @@ import android.view.KeyCharacterMap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -97,7 +98,7 @@ fun ChatScreen(
         return
     }
     Screen(
-        { ChatTitle(chat) },
+        { ChatTitle(chat, nav) },
         nav::back,
         actions = {
             if (chat.person != null && chat.blocked == null) {
@@ -116,7 +117,7 @@ fun ChatScreen(
                         Empty("Nada por aqui ainda", "Mande a primeira mensagem.")
                     }
 
-                    else -> Messages(store, chat)
+                    else -> Messages(store, nav, chat)
                 }
             }
             Text(
@@ -140,18 +141,19 @@ fun ChatScreen(
 }
 
 @Composable
-private fun ChatTitle(chat: Chat) {
+private fun ChatTitle(chat: Chat, nav: Nav) {
     val person = chat.person
     if (person == null) {
         Title("# ${chat.title}")
         return
     }
     Row(
-        Modifier.semantics(mergeDescendants = true) { heading() },
+        Modifier.clickable(onClickLabel = "ver o perfil") { nav.card(person.id) }
+            .semantics { heading() },
         Arrangement.spacedBy(12.dp),
         Alignment.CenterVertically,
     ) {
-        Avatar(person.id, person.initials, person.online, 36.dp)
+        Avatar(person, 36.dp)
         Column {
             Text(
                 chat.title,
@@ -160,7 +162,7 @@ private fun ChatTitle(chat: Chat) {
                 style = MaterialTheme.typography.titleMedium,
             )
             Text(
-                if (person.online) "online" else "@${person.username}",
+                person.presence ?: "@${person.username}",
                 color = Colors.muted,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
@@ -173,7 +175,7 @@ private fun ChatTitle(chat: Chat) {
 private const val NEAR = 10
 
 @Composable
-private fun Messages(store: Store, chat: Chat) {
+private fun Messages(store: Store, nav: Nav, chat: Chat) {
     // De baixo para cima: a mais nova fica presa ao pé, e o teclado não a esconde.
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -210,6 +212,7 @@ private fun Messages(store: Store, chat: Chat) {
                         header = message.startsGroup || newDay,
                         selected = selected == message.id,
                         onSelect = { selected = message.id.takeIf { it != selected } },
+                        onCard = message.authorId?.let { { nav.card(it, chat.guild) } },
                         store,
                     )
                 }
@@ -285,6 +288,8 @@ private fun MessageRow(
     header: Boolean,
     selected: Boolean,
     onSelect: () -> Unit,
+    /** `null` numa conta apagada, que não tem perfil. */
+    onCard: (() -> Unit)?,
     store: Store,
 ) {
     val context = LocalContext.current
@@ -311,7 +316,13 @@ private fun MessageRow(
             },
             Arrangement.spacedBy(12.dp),
         ) {
-            if (header) Avatar(message.authorId, message.initials) else Spacer(Modifier.width(40.dp))
+            when {
+                !header -> Spacer(Modifier.width(40.dp))
+                onCard == null -> Avatar(null, message.initials)
+                else -> CardAvatar(message.author, onCard) {
+                    Avatar(message.authorId, message.initials, message.photo)
+                }
+            }
             Column(Modifier.weight(1f)) {
                 if (header) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -361,6 +372,7 @@ private fun MessageRow(
                     context.copy(message.text)
                     onSelect()
                 }) { Text("Copiar") }
+                if (onCard != null) TextButton(onCard) { Text("Ver perfil") }
             }
         }
     }

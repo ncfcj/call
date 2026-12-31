@@ -1,5 +1,6 @@
 package br.com.callserver.app
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,17 +49,31 @@ fun YouScreen(store: Store, nav: Nav, home: Home) {
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
             ConnectionBar(home.connection, store.app::networkChanged)
             Row(
-                Modifier.fillMaxWidth().padding(16.dp),
+                Modifier.fillMaxWidth()
+                    .clickable(onClickLabel = "ver o seu perfil") { nav.card(home.me.id) }
+                    .padding(16.dp),
                 Arrangement.spacedBy(16.dp),
                 Alignment.CenterVertically,
             ) {
-                Avatar(home.me.id, home.me.initials, home.me.online, 64.dp)
+                Avatar(home.me, 64.dp)
                 Column {
                     Text(home.me.name, style = MaterialTheme.typography.titleLarge)
                     Text("@${home.me.username}", color = Colors.muted)
                 }
             }
             HorizontalDivider()
+            Line(
+                "Status",
+                subtitle = home.me.status.label,
+                onClickLabel = "mudar",
+                onClick = { nav.status = true },
+            ) { StatusMark(home.me.status, 16.dp) }
+            Line(
+                "Perfil",
+                subtitle = "Foto, banner, sobre você e jogos",
+                onClickLabel = "editar",
+                onClick = nav::profile,
+            )
             Line(
                 "Conta",
                 subtitle = "E-mail, senha e aparelhos",

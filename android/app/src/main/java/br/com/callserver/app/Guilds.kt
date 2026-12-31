@@ -164,14 +164,14 @@ fun MembersScreen(store: Store, nav: Nav, id: String) {
             for ((title, people) in listOf("Online" to online, "Offline" to offline)) {
                 if (people.isEmpty()) continue
                 item { Section(title, people.size) }
-                items(people, { it.person.id }) { MemberLine(it, store, nav) }
+                items(people, { it.person.id }) { MemberLine(it, id, store, nav) }
             }
         }
     }
 }
 
 @Composable
-private fun MemberLine(member: GuildMember, store: Store, nav: Nav) {
+private fun MemberLine(member: GuildMember, guild: String, store: Store, nav: Nav) {
     val person = member.person
     val detail = listOfNotNull(
         member.role,
@@ -182,7 +182,7 @@ private fun MemberLine(member: GuildMember, store: Store, nav: Nav) {
             Friendship.FRIEND, Friendship.STRANGER -> null
         },
     ).joinToString(" · ").ifEmpty { null }
-    PersonLine(person, detail = detail) {
+    PersonLine(person, "ver o perfil", { nav.card(person.id, guild) }, detail) {
         when (member.friendship) {
             Friendship.FRIEND -> GlyphButton(R.drawable.ic_chat, "Conversar com ${person.name}") {
                 store.act { nav.chat(openDm(person.id)) }

@@ -9,9 +9,9 @@ use std::{
 use call_core::{CallClocks, MessageLog, ReadMarks, Typing, VoiceControls, ui, unread_count};
 use chrono::{DateTime, Duration, Utc};
 use proto::{
-    Channel, ChannelId, ChannelKind, ClientEvent, Dm, Guild, GuildId, Member, Message, MessageId,
-    MessageKind, PresenceStatus, ReadState, Relation, Relationship, Role, ServerEvent, User,
-    UserId, VoiceState,
+    AvatarId, Channel, ChannelId, ChannelKind, ClientEvent, Dm, Guild, GuildId, Member, Message,
+    MessageId, MessageKind, PresenceStatus, ReadState, Relation, Relationship, Role, ServerEvent,
+    User, UserId, VoiceState,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX},
 };
 use serde::{Deserialize, Serialize};
@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     call::{Call, Private},
     view::{
-        Chat, ChatMessage, Connection, Conversation, Delivery, Friendship, GuildItem, GuildMember,
-        GuildPage, Home, Kind, Person, TextChannel, VoiceChannel,
+        Card, Chat, ChatMessage, Connection, Conversation, Delivery, Friendship, GuildItem,
+        GuildMember, GuildPage, Home, Kind, Person, TextChannel, VoiceChannel,
     },
 };
 
@@ -269,10 +269,10 @@ impl State {
             ServerEvent::CallEnded { channel_id, reason } => {
                 return self.on_ended(channel_id, reason);
             }
-            // A foto de perfil, o quadro de áudios e a música ainda não têm tela no Android. O servidor
-            // recusar um evento não muda a tela.
+            ServerEvent::UserUpdate(user) => self.update_user(&user),
+            // O quadro de áudios e a música ainda não têm tela no Android. O servidor recusar um
+            // evento não muda a tela.
             ServerEvent::Flashbang { .. }
-            | ServerEvent::UserUpdate(_)
             | ServerEvent::SoundPlay { .. }
             | ServerEvent::GuildSoundsUpdate { .. }
             | ServerEvent::MusicUpdate { .. }
@@ -316,6 +316,68 @@ impl State {
         self.merge(channel, vec![message]);
         self.settle();
         effects
+    }
+
+    // --- Pessoas ----------------------------------------------------------------------------
+
+    /// Alguém mudou de foto ou de status: vale em todas as listas.
+    pub fn update_user(&mut self, user: &User) {
+        let lists = (self.me.iter_mut())
+            .chain(self.friends.iter_mut().map(|f| &mut f.user))
+            .chain(self.members.values_mut().flatten().map(|m| &mut m.user))
+            .chain(self.dms.iter_mut().map(|d| &mut d.user))
+            .chain(self.private.iter_mut().map(|p| &mut p.peer));
+        for known in lists.filter(|known| known.id == user.id) {
+            known.clone_from(user);
+        }
+    }
+
+    /// Alguém como está agora. O autor de uma mensagem fica de fora: ele vem como era quando a
+    /// página chegou.
+    pub(crate) fn user(&self, id: UserId) -> Option<&User> {
+        (self.me.iter())
+            .chain(self.friends.iter().map(|f| &f.user))
+            .chain(self.members.values().flatten().map(|m| &m.user))
+            .chain(self.dms.iter().map(|d| &d.user))
+            .find(|user| user.id == id)
+    }
+
+    fn connected_now(&self) -> bool {
+        self.connection == Some(Connection::Online)
+    }
+
+    /// O cartão de alguém que já apareceu em alguma tela, aberto no grupo `guild` ou fora de um.
+    pub fn card(&self, id: UserId, guild: Option<GuildId>) -> Option<Card> {
+        let author = || {
+            let messages = self.logs.values().flat_map(MessageLog::messages);
+            messages.filter_map(|m| m.author.as_ref()).find(|a| a.id == id)
+        };
+        let user = self.user(id).or_else(author)?;
+        let friendship = self.friendship(id);
+        let in_a_guild = self.members.values().flatten().any(|m| m.user.id == id);
+        let online = if friendship == Friendship::Myself {
+            self.connected_now()
+        } else {
+            self.friend_online(id) || self.online.values().any(|people| people.contains(&id))
+        };
+        Some(Card {
+            person: person(user, online),
+            seen: in_a_guild || matches!(friendship, Friendship::Myself | Friendship::Friend),
+            role: guild.and_then(|g| self.member(g, id)).and_then(role_name),
+            friendship,
+        })
+    }
+
+    fn friendship(&self, user: UserId) -> Friendship {
+        if self.is_me(user) {
+            return Friendship::Myself;
+        }
+        match self.relation(user) {
+            Relation::Friend => Friendship::Friend,
+            Relation::Incoming => Friendship::Incoming,
+            Relation::Outgoing => Friendship::Outgoing,
+            Relation::None => Friendship::Stranger,
+        }
     }
 
     // --- Mensagens --------------------------------------------------------------------------
@@ -633,7 +695,7 @@ impl State {
         let pending = conversations.iter().map(|c| c.unread).sum::<u32>()
             + u32::try_from(incoming.len()).unwrap_or(u32::MAX);
         Some(Home {
-            me: person(me, self.connection == Some(Connection::Online)),
+            me: person(me, self.connected_now()),
             connection: self.connection.unwrap_or(Connection::Connecting),
             conversations,
             friends: by(Relation::Friend),
@@ -680,22 +742,13 @@ impl State {
             .into_iter()
             .flatten()
             .map(|m| GuildMember {
-                person: person(&m.user, online.is_some_and(|o| o.contains(&m.user.id))),
-                role: match (m.is_owner, m.role) {
-                    (true, _) => Some("Dono".to_owned()),
-                    (false, Role::Moderator) => Some("Moderador".to_owned()),
-                    (false, Role::Member) => None,
+                // O servidor não conta a ninguém que alguém está invisível, nem a você.
+                person: match self.me.as_ref().filter(|me| me.id == m.user.id) {
+                    Some(me) => person(me, self.connected_now()),
+                    None => person(&m.user, online.is_some_and(|o| o.contains(&m.user.id))),
                 },
-                friendship: if self.is_me(m.user.id) {
-                    Friendship::Myself
-                } else {
-                    match self.relation(m.user.id) {
-                        Relation::Friend => Friendship::Friend,
-                        Relation::Incoming => Friendship::Incoming,
-                        Relation::Outgoing => Friendship::Outgoing,
-                        Relation::None => Friendship::Stranger,
-                    }
-                },
+                role: role_name(m),
+                friendship: self.friendship(m.user.id),
             })
             .collect();
         sort_people(&mut members, |m| &m.person);
@@ -742,8 +795,9 @@ impl State {
 
     pub fn chat(&self, channel: ChannelId, now: DateTime<Utc>) -> Option<Chat> {
         let typing = self.typing.active(channel, millis(now));
-        let (title, person, names, blocked);
+        let (guild, title, person, names, blocked);
         if let Some(dm) = self.dms.iter().find(|d| d.channel_id == channel) {
+            guild = None;
             title = dm.user.display_name.clone();
             person = Some(self::person(&dm.user, self.friend_online(dm.user.id)));
             names = typing.iter().map(|_| dm.user.display_name.clone()).collect::<Vec<_>>();
@@ -751,6 +805,7 @@ impl State {
                 .then(|| "Vocês precisam ser amigos para conversar.".to_owned());
         } else {
             let c = self.channel(channel)?;
+            guild = Some(c.guild_id.to_string());
             title = c.name.clone();
             person = None;
             names = typing.iter().map(|&u| self.name_in(c.guild_id, u)).collect();
@@ -770,6 +825,7 @@ impl State {
         let log = self.logs.get(&channel);
         Some(Chat {
             channel: channel.to_string(),
+            guild,
             title,
             person,
             messages: self.rows(channel),
@@ -781,8 +837,23 @@ impl State {
         })
     }
 
+    /// A foto de quem escreveu `messages`. De quem não está em lista nenhuma (saiu do grupo), vale a
+    /// da mensagem mais nova.
+    fn photos(&self, messages: &[Message]) -> HashMap<UserId, Option<AvatarId>> {
+        let mut photos: HashMap<_, _> =
+            messages.iter().filter_map(|m| m.author.as_ref()).map(|a| (a.id, a.avatar)).collect();
+        for (&id, photo) in &mut photos {
+            if let Some(user) = self.user(id) {
+                *photo = user.avatar;
+            }
+        }
+        photos
+    }
+
     fn rows(&self, channel: ChannelId) -> Vec<ChatMessage> {
         let messages = self.logs.get(&channel).map(MessageLog::messages).unwrap_or_default();
+        let photos = self.photos(messages);
+        let photo = |id: UserId| photos.get(&id).copied().flatten().map(|id| id.to_string());
         let mut rows = Vec::with_capacity(messages.len());
         let mut previous = None;
         for m in messages {
@@ -791,6 +862,7 @@ impl State {
             rows.push(ChatMessage {
                 id: m.id.to_string(),
                 author_id: m.author.as_ref().map(|a| a.id.to_string()),
+                photo: m.author.as_ref().and_then(|a| photo(a.id)),
                 initials: ui::initials(&author),
                 author,
                 text: m.content.clone(),
@@ -806,12 +878,14 @@ impl State {
             previous = Some(m);
         }
         let me = self.me.as_ref().map(|me| me.display_name.clone()).unwrap_or_default();
+        let my_photo = self.me.as_ref().and_then(photo_of);
         for o in self.outbox.iter().filter(|o| o.channel == channel) {
             rows.push(ChatMessage {
                 id: format!("envio-{}", o.id),
                 author_id: self.my_id().map(|me| me.to_string()),
                 initials: ui::initials(&me),
                 author: me.clone(),
+                photo: my_photo.clone(),
                 text: o.text.clone(),
                 at_ms: o.at.timestamp_millis(),
                 mine: true,
@@ -824,6 +898,18 @@ impl State {
     }
 }
 
+fn role_name(member: &Member) -> Option<String> {
+    match (member.is_owner, member.role) {
+        (true, _) => Some("Dono".to_owned()),
+        (false, Role::Moderator) => Some("Moderador".to_owned()),
+        (false, Role::Member) => None,
+    }
+}
+
+pub(crate) fn photo_of(user: &User) -> Option<String> {
+    user.avatar.map(|id| id.to_string())
+}
+
 /// Uma página cheia: ainda há mais antigas.
 const PAGE: usize = MESSAGES_PAGE_DEFAULT as usize;
 
@@ -833,7 +919,9 @@ pub(crate) fn person(user: &User, online: bool) -> Person {
         name: user.display_name.clone(),
         username: user.username.clone(),
         initials: ui::initials(&user.display_name),
+        photo: photo_of(user),
         online,
+        status: user.status.into(),
     }
 }
 

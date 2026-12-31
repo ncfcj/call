@@ -10,6 +10,7 @@ private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
 private val SHORT = DateTimeFormatter.ofPattern("dd/MM")
 private val SHORT_YEAR = DateTimeFormatter.ofPattern("dd/MM/yy")
 private val LONG = DateTimeFormatter.ofPattern("d 'de' MMMM", Locale.forLanguageTag("pt-BR"))
+private val MONTH = DateTimeFormatter.ofPattern("MMMM 'de' yyyy", Locale.forLanguageTag("pt-BR"))
 private val LONG_YEAR =
     DateTimeFormatter.ofPattern("d 'de' MMMM 'de' yyyy", Locale.forLanguageTag("pt-BR"))
 
@@ -20,6 +21,9 @@ class Times(private val zone: ZoneId = ZoneId.systemDefault(), private val now: 
     fun day(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
 
     fun clock(ms: Long): String = CLOCK.format(Instant.ofEpochMilli(ms).atZone(zone))
+
+    /** "dezembro de 2026". */
+    fun month(ms: Long): String = MONTH.format(day(ms))
 
     /** Na lista de conversas: a hora de hoje, "ontem", ou a data. */
     fun brief(ms: Long): String {

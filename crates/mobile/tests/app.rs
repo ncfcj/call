@@ -34,6 +34,8 @@ use tokio::task::JoinHandle;
 
 #[path = "app/call.rs"]
 mod call;
+#[path = "app/profile.rs"]
+mod profile;
 
 static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
@@ -43,6 +45,8 @@ struct Server {
     task: JoinHandle<std::io::Result<()>>,
     /// Recusa todos os pedidos, como com a sessão acabada.
     refuse: Arc<AtomicBool>,
+    /// Atende os pedidos, mas não aceita a conexão por onde vão os avisos.
+    silent: Arc<AtomicBool>,
 }
 
 impl Server {
@@ -60,12 +64,16 @@ impl Server {
         let mut state = AppState::new(db.clone(), secret, false, None, 30);
         adjust(&mut state);
         let refuse = Arc::<AtomicBool>::default();
-        let flag = refuse.clone();
+        let silent = Arc::<AtomicBool>::default();
+        let (flag, hush) = (refuse.clone(), silent.clone());
         let gate = middleware::from_fn(move |request: Request, next: Next| {
             let refused = flag.load(SeqCst);
+            let hushed = hush.load(SeqCst) && request.uri().path() == "/ws";
             async move {
                 if refused {
                     StatusCode::UNAUTHORIZED.into_response()
+                } else if hushed {
+                    StatusCode::SERVICE_UNAVAILABLE.into_response()
                 } else {
                     next.run(request).await
                 }
@@ -76,7 +84,7 @@ impl Server {
         let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
         let addr = listener.local_addr().unwrap();
         let task = tokio::spawn(axum::serve(listener, app).into_future());
-        Self { db, addr, task, refuse }
+        Self { db, addr, task, refuse, silent }
     }
 
     fn url(&self) -> String {
@@ -405,6 +413,7 @@ async fn nothing_is_lost_while_the_network_is_away(db: PgPool) {
         addr,
         task: tokio::spawn(async { Ok(()) }),
         refuse: Arc::default(),
+        silent: Arc::default(),
     };
     let ana = ana.reopen(&offline);
     assert_eq!(ana.texts(&channel), ["antes"], "o que já estava no celular aparece");
@@ -522,8 +531,13 @@ async fn coming_to_the_front_tries_again_at_once(db: PgPool) {
     let ana = Device::registered(&server, "ana").await;
     server.task.abort();
     let _ = server.task.await;
-    let refuse = Arc::default();
-    let offline = Server { db: db.clone(), addr, task: tokio::spawn(async { Ok(()) }), refuse };
+    let offline = Server {
+        db: db.clone(),
+        addr,
+        task: tokio::spawn(async { Ok(()) }),
+        refuse: Arc::default(),
+        silent: Arc::default(),
+    };
     let ana = ana.reopen(&offline);
     ana.until("esperar mais", |a| {
         a.home().unwrap().connection == Connection::Waiting { in_secs: 3 }
