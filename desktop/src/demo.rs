@@ -44,7 +44,10 @@ fn boot() -> (Demo, Task<Message>) {
 
 fn update(demo: &mut Demo, message: Message) {
     match message {
-        Message::Typed(typed) => demo.typed = typed,
+        Message::Typed(typed) => {
+            log::warn!("campo: {typed}");
+            demo.typed = typed;
+        }
         Message::Tick => {}
         Message::Player(event) => demo.log = format!("{event:?}"),
     }

@@ -59,6 +59,7 @@ jobs:
           Start-Sleep 14; Foto 5-coberto
           $app.HasExited
           Stop-Process $app
+          Start-Sleep 1; Get-Content fotos\\erros.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
