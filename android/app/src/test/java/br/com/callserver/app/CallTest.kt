@@ -35,7 +35,7 @@ import uniffi.call_mobile.CallPerson
 import uniffi.call_mobile.CallPhase
 
 fun inCall(name: String, me: Boolean = false, speaking: Boolean = false) = CallPerson(
-    name.lowercase(), name, name.take(2).uppercase(), me, speaking, false, false, false, 100u, 100u,
+    name.lowercase(), name, name.take(2).uppercase(), null, me, speaking, false, false, false, 100u, 100u,
     screen = false, screenSound = false, camera = false,
 )
 

@@ -19,10 +19,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,6 +54,12 @@ class Nav(tab: Int = 0, screens: List<String> = emptyList()) {
     private var index by mutableIntStateOf(tab)
     private val screens = mutableStateListOf(*screens.toTypedArray())
 
+    /** O cartão de perfil aberto por cima da tela. */
+    var card by mutableStateOf<CardOf?>(null)
+
+    /** A escolha do seu status está aberta. */
+    var status by mutableStateOf(false)
+
     val tab get() = Tab.entries[index]
     val top get() = screens.lastOrNull()
 
@@ -77,6 +85,12 @@ class Nav(tab: Int = 0, screens: List<String> = emptyList()) {
     fun addFriend() = push(ADD_FRIEND)
     fun join() = push(JOIN)
     fun account() = push(ACCOUNT)
+    fun profile() = push(PROFILE)
+
+    /** Abre o cartão de alguém; no de um grupo, ele mostra o cargo dela. */
+    fun card(user: String, guild: String? = null) {
+        card = CardOf(user, guild)
+    }
 
     fun back() {
         if (screens.isEmpty()) index = 0 else screens.removeAt(screens.lastIndex)
@@ -94,6 +108,7 @@ class Nav(tab: Int = 0, screens: List<String> = emptyList()) {
         const val ADD_FRIEND = "adicionar"
         const val JOIN = "convite"
         const val ACCOUNT = "conta"
+        const val PROFILE = "perfil"
         const val CALL = "chamada"
 
         val Saver = listSaver<Nav, Any>(
@@ -117,7 +132,9 @@ fun CallUi(store: Store, line: PhoneLine) = CallTheme {
                 Stage.ENTRANCE -> Outside(store) { EntranceScreen(store) }
                 Stage.OPENING -> Outside(store) { OpeningScreen(store) }
                 Stage.EMAIL -> Outside(store) { EmailScreen(store) }
-                Stage.HOME -> HomeScreens(store, line)
+                Stage.HOME -> CompositionLocalProvider(LocalPictures provides store.pictures) {
+                    HomeScreens(store, line)
+                }
             }
             // Acima das abas e da caixa de mensagem.
             SnackbarHost(
@@ -173,6 +190,16 @@ private fun HomeScreens(store: Store, line: PhoneLine) {
             }
         }
     }
+    // Quem liga aparece na frente de tudo.
+    nav.card?.takeIf { caller == null }?.let { of ->
+        CardSheet(store, nav, of) {
+            join {
+                placeCall(it)
+                nav.call()
+            }
+        }
+    }
+    if (nav.status && caller == null) StatusSheet(store, home.me.status) { nav.status = false }
     caller?.let { RingingScreen(it, call, store.app::declineCall, ::answer) }
 }
 
@@ -190,6 +217,7 @@ private fun TopScreen(
         top == Nav.ADD_FRIEND -> AddFriendScreen(store, nav)
         top == Nav.JOIN -> JoinScreen(store, nav)
         top == Nav.ACCOUNT -> AccountScreen(store, nav)
+        top == Nav.PROFILE -> ProfileScreen(store, nav, home)
         top == Nav.CALL -> CallScreen(store, line, nav)
         top.startsWith(Nav.CHAT) -> ChatScreen(store, nav, top.removePrefix(Nav.CHAT), home) {
             join {

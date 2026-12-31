@@ -52,7 +52,7 @@ fun ConversationsScreen(store: Store, nav: Nav, home: Home) {
                         ) { FillButton("Adicionar amigo") { nav.addFriend() } }
                     }
                 }
-                incoming(home.incoming, store)
+                incoming(home.incoming, store, nav)
                 if (home.conversations.isNotEmpty() && home.incoming.isNotEmpty()) {
                     // Sem pedidos em cima, o título da tela já diz.
                     item { Section("Conversas recentes") }
@@ -61,7 +61,7 @@ fun ConversationsScreen(store: Store, nav: Nav, home: Home) {
                     ConversationLine(it, times) { nav.chat(it.channel) }
                 }
                 friends(home.friends, store, nav) { leaving = it }
-                outgoing(home.outgoing, store)
+                outgoing(home.outgoing, store, nav)
             }
         }
     }
@@ -76,12 +76,12 @@ fun ConversationsScreen(store: Store, nav: Nav, home: Home) {
     }
 }
 
-private fun LazyListScope.incoming(people: List<Person>, store: Store) {
+private fun LazyListScope.incoming(people: List<Person>, store: Store, nav: Nav) {
     if (people.isEmpty()) return
     item { Section("Pedidos de amizade", people.size) }
     items(people, { "recebido-${it.id}" }) { person ->
         Column {
-            PersonLine(person)
+            PersonLine(person, "ver o perfil", { nav.card(person.id) })
             Row(
                 Modifier.fillMaxWidth().padding(start = 68.dp, end = 16.dp, bottom = 8.dp),
                 Arrangement.spacedBy(8.dp),
@@ -110,7 +110,7 @@ private fun ConversationLine(conversation: Conversation, times: Times, onOpen: (
             conversation.previewMine -> "Você: ${conversation.preview}"
             else -> conversation.preview
         },
-        leading = { Avatar(person.id, person.initials, person.online) },
+        leading = { Avatar(person) },
         strong = unread,
         onClickLabel = "abrir a conversa",
         onClick = onOpen,
@@ -142,17 +142,18 @@ private fun LazyListScope.friends(
             MoreMenu(
                 "Mais ações para ${person.name}",
                 "Conversar" to open,
+                "Ver perfil" to { nav.card(person.id) },
                 "Desfazer amizade" to { onUnfriend(person) },
             )
         }
     }
 }
 
-private fun LazyListScope.outgoing(people: List<Person>, store: Store) {
+private fun LazyListScope.outgoing(people: List<Person>, store: Store, nav: Nav) {
     if (people.isEmpty()) return
     item { Section("Pedidos enviados", people.size) }
     items(people, { "enviado-${it.id}" }) { person ->
-        PersonLine(person) {
+        PersonLine(person, "ver o perfil", { nav.card(person.id) }) {
             TextButton(
                 { store.act { dropRequest(person.id) } },
                 Modifier.semantics { contentDescription = "Cancelar o pedido para ${person.name}" },

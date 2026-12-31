@@ -6,6 +6,7 @@ import uniffi.call_mobile.AccountPage
 import uniffi.call_mobile.AppException
 import uniffi.call_mobile.Call
 import uniffi.call_mobile.CallAppInterface
+import uniffi.call_mobile.Card
 import uniffi.call_mobile.Chat
 import uniffi.call_mobile.ChatMessage
 import uniffi.call_mobile.CodeRequest
@@ -21,14 +22,20 @@ import uniffi.call_mobile.Home
 import uniffi.call_mobile.Kind
 import uniffi.call_mobile.OpenSession
 import uniffi.call_mobile.Person
+import uniffi.call_mobile.PictureKind
+import uniffi.call_mobile.Profile
+import uniffi.call_mobile.ProfileTexts
 import uniffi.call_mobile.Stage
+import uniffi.call_mobile.Status
 import uniffi.call_mobile.TextChannel
 import uniffi.call_mobile.Video
 import uniffi.call_mobile.VideoKind
 import uniffi.call_mobile.VoiceChannel
 
-fun person(name: String, online: Boolean = false) =
-    Person(name.lowercase(), name, name.lowercase(), name.take(2).uppercase(), online)
+fun person(name: String, online: Boolean = false) = Person(
+    name.lowercase(), name, name.lowercase(), name.take(2).uppercase(), null, online,
+    Status.AVAILABLE,
+)
 
 fun message(
     n: Int,
@@ -36,7 +43,7 @@ fun message(
     mine: Boolean = false,
     delivery: Delivery = Delivery.SENT,
 ) = ChatMessage(
-    "m$n", if (mine) "eu" else "ana", if (mine) "Eu" else "Ana", if (mine) "EU" else "AN", text,
+    "m$n", if (mine) "eu" else "ana", if (mine) "Eu" else "Ana", if (mine) "EU" else "AN", null, text,
     System.currentTimeMillis() - 1_000L * (1_000 - n), mine, true, Kind.TEXT, delivery,
 )
 
@@ -72,7 +79,7 @@ class FakeApp : CallAppInterface {
         true,
     )
     var chatNow: Chat? = Chat(
-        "c-ana", "Ana", person("Ana", online = true), listOf(message(1), message(2)),
+        "c-ana", null, "Ana", person("Ana", online = true), listOf(message(1), message(2)),
         loaded = true, hasOlder = false, typing = null, blocked = null, draft = "",
     )
 
@@ -85,6 +92,13 @@ class FakeApp : CallAppInterface {
             OpenSession("s3", "PC-QUARTO", "Usado há 5 dias", false),
         ),
     )
+    var cardNow: Card? = Card(person("Ana", online = true), true, null, Friendship.FRIEND)
+    var profileNow = Profile(
+        ProfileTexts("Só na paz", listOf("Celeste", "Hades"), "ana_joga"), null, 1_797_000_000_000,
+    )
+    var profileRefused: String? = null
+    var pictureNow = ByteArray(0)
+    var sentPicture = ByteArray(0)
     var callNow: Call? = null
     var ringingNow: Person? = null
     var cleaning = false
@@ -162,6 +176,24 @@ class FakeApp : CallAppInterface {
         note("confirmar e-mail $challenge $code")
     override suspend fun changePassword(password: String, new: String) =
         note("trocar senha $password $new")
+    override fun card(user: String, guild: String?) = cardNow.also { did += "cartão $user $guild" }
+    override suspend fun profile(user: String) = profileNow.also {
+        note("perfil $user")
+        profileRefused?.let { why -> throw AppException.Refused(why) }
+    }
+    override suspend fun saveProfile(texts: ProfileTexts): Profile {
+        note("salvar ${texts.about} ${texts.games} ${texts.steam}")
+        return Profile(texts, profileNow.banner, profileNow.sinceMs).also { profileNow = it }
+    }
+    override suspend fun setStatus(status: Status) = note("status $status")
+    override suspend fun picture(kind: PictureKind, picture: String) =
+        pictureNow.also { note("imagem $kind $picture") }
+    override suspend fun setPicture(kind: PictureKind, rgb: ByteArray): String? {
+        note("trocar $kind")
+        sentPicture = rgb
+        return "nova"
+    }
+    override suspend fun removePicture(kind: PictureKind) = note("tirar $kind")
     override suspend fun endSession(session: String) = note("encerrar $session")
     override suspend fun endOtherSessions() = note("encerrar os outros")
 }

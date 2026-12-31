@@ -10,7 +10,7 @@ Vai junto de: `nome-exibido/spec.md` (o nome exibido editável e a troca do `@` 
 ## Etapas
 
 1. **O perfil inteiro, menos o estilo do nome, no servidor e no Windows** (0.35.0). É o que está descrito aqui.
-2. **O mesmo no Android, menos o mini perfil**, que depende do mouse. Até lá, o app Android continua com as iniciais e ignora o evento novo.
+2. **O mesmo no Android, menos o mini perfil**, que depende do mouse (0.5.0 do Android). O que muda lá está em "No Android".
 3. **Nome exibido editável e estilo do nome.** O desenho do estilo está no fim desta spec.
 
 ## O que a pessoa vê
@@ -104,6 +104,28 @@ O que os testes não alcançam, com o app e o servidor desta versão e duas cont
 11. Trocar o status muda o desenho na outra conta na hora. Em Invisível, a outra conta vê a pessoa offline, também depois
     de as duas reabrirem o app.
 12. Em Ocupado, mensagem nova não toca som, e uma ligação toca.
+
+## No Android
+
+- **Você > Perfil** muda a foto, o banner e os textos; **Você > Status** abre a escolha do status. Sair com texto não
+  salvo pergunta antes.
+- **O cartão** sobe do pé da tela com um toque na foto de alguém nas mensagens e na chamada, na linha dos membros e dos
+  pedidos, no topo da conversa e em "Ver perfil" no menu do amigo e da mensagem. Se alguém liga, ele sai da frente.
+- **Escolher a imagem** usa o seletor de fotos do sistema, sem pedir permissão. Arrastar posiciona; dois dedos ou a barra
+  aproximam. A conta do recorte é a mesma do Windows (`call_core::crop`).
+- **O offline não ganha o anel cinza nas listas**, que já separam quem está online; o anel só aparece no cartão e em
+  você, quando está invisível.
+- **As últimas 200 imagens ficam no celular**, na pasta privada do app, e somem ao sair da conta.
+- O Ocupado não muda nada no celular, que ainda não toca som de mensagem.
+
+Conferir num aparelho de verdade, com duas contas amigas:
+
+1. Escolher uma foto da câmera, tirada em pé e em 200 megapixels: abre em pé, sem fechar o app.
+2. Arrastar e aproximar com dois dedos segue os dedos, sem a tela rolar junto.
+3. A foto, o banner e o status novos aparecem na outra conta sem reabrir o app.
+4. No modo avião, reabrir o app mostra as fotos já vistas.
+5. Com o cartão aberto, receber uma ligação mostra a tela de atender.
+6. Com o TalkBack, a foto numa mensagem diz de quem é e abre o cartão.
 
 ## Fora do escopo
 
