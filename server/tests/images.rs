@@ -326,12 +326,56 @@ async fn the_space_has_a_ceiling_for_all_and_for_each(db: PgPool) {
             .await
             .unwrap();
     };
-    grow(&s.ana, 200_000).await;
+    // Quanto pode estar ocupado para ainda caber uma imagem do maior tamanho.
+    let room = |cap: i32| cap - i32::try_from(MAX_BYTES).unwrap();
+    grow(&s.ana, room(5_400_000) + 1).await;
     assert_eq!(s.upload_status(&s.ana, &s.text, small()).await, StatusCode::CONFLICT);
+    grow(&s.ana, room(5_400_000)).await;
+    s.upload(&s.ana, &s.text, small()).await;
+
+    // A ana tem duas, e a bia, uma.
     s.upload(&s.bia, &s.text, small()).await;
-    grow(&s.ana, 22_000_000).await;
     let dm = s.dm().await;
+    grow(&s.ana, room(27_000_000) / 2).await;
+    grow(&s.bia, 1).await;
     assert_eq!(s.upload_status(&s.caio, &dm, small()).await, StatusCode::CONFLICT, "acabou");
+    grow(&s.bia, 0).await;
+    s.upload(&s.caio, &dm, small()).await;
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn an_image_counts_with_its_thumb(db: PgPool) {
+    let s = setup(db).await;
+    s.upload(&s.ana, &s.text, noisy(900, 700)).await;
+    let counted: (i32, i32, i32, i32) = sqlx::query_as(
+        "SELECT bytes, stored, octet_length(jpeg), octet_length(thumb)
+         FROM message_images JOIN message_image_files ON image_id = id",
+    )
+    .fetch_one(&s.db)
+    .await
+    .unwrap();
+    let (bytes, stored, jpeg, thumb) = counted;
+    assert_eq!((bytes, stored), (jpeg, jpeg + thumb));
+}
+
+#[sqlx::test(migrations = "../migrations")]
+async fn no_byte_is_lost_between_the_chunks(db: PgPool) {
+    let s = setup(db).await;
+    let image = s.upload(&s.ana, &s.text, small()).await;
+    // Em volta de dois pedaços exatos de 256 KB. O conteúdo não importa para quem entrega.
+    for size in [524_287, 524_288, 524_289] {
+        let file: Vec<u8> = (0..size).map(|i: u32| u8::try_from(i % 251).unwrap()).collect();
+        for sql in [
+            "UPDATE message_image_files SET jpeg = $1",
+            "UPDATE message_images SET bytes = octet_length($1)",
+        ] {
+            sqlx::query(sql).bind(&file).execute(&s.db).await.unwrap();
+        }
+        let uri = format!("/images/{}", image.id);
+        let (status, _, got) = s.raw(Some(&s.ana), "GET", &uri, vec![]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(got == file, "{size} bytes viraram {}", got.len());
+    }
 }
 
 #[sqlx::test(migrations = "../migrations")]

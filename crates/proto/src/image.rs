@@ -9,8 +9,8 @@ use crate::ImageId;
 
 /// Quantas imagens cabem numa mensagem.
 pub const MAX_IMAGES: usize = 4;
-/// O maior arquivo que o servidor recebe.
-pub const MAX_BYTES: usize = 5 * 1024 * 1024;
+/// O maior arquivo que o servidor recebe, 5 MB.
+pub const MAX_BYTES: usize = 5_242_880;
 /// O maior lado, em pixels.
 pub const MAX_SIDE: u32 = 4096;
 /// E o máximo de pixels: uma tela 4K inteira cabe com folga. É o que limita a memória de quem abre.

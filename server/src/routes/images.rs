@@ -10,7 +10,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
     response::Response,
 };
-use futures_util::stream;
+use futures_util::{StreamExt, stream};
 use proto::{ChannelId, ImageId, MessageId, MessageImage, UserId, image::MAX_BYTES};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -227,20 +227,13 @@ pub async fn get(
     let bytes = require_visible(&state, id, me).await?;
     // O primeiro pedaço já aqui: sem o arquivo, a resposta ainda pode ser um 404.
     let first = chunk(&state.db, id, 0).await?.ok_or(AppError::NotFound)?;
+    let starts = (0..bytes).step_by(CHUNK.unsigned_abs() as usize).skip(1);
     let db = state.db.clone();
-    let chunks = stream::try_unfold((Some(first), 0), move |(ready, from)| {
+    let rest = stream::iter(starts).then(move |from| {
         let db = db.clone();
-        async move {
-            if from >= bytes {
-                return Ok(None);
-            }
-            let part = match ready {
-                Some(part) => part,
-                None => chunk(&db, id, from).await?.ok_or(sqlx::Error::RowNotFound)?,
-            };
-            Ok::<_, sqlx::Error>(Some((Bytes::from(part), (None, from + CHUNK))))
-        }
+        async move { chunk(&db, id, from).await?.ok_or(sqlx::Error::RowNotFound) }
     });
+    let chunks = stream::once(async { Ok(first) }).chain(rest);
     let mut response = file_response("image/jpeg", Vec::new()).map(|_| Body::from_stream(chunks));
     response.headers_mut().insert(header::CONTENT_LENGTH, HeaderValue::from(bytes));
     Ok(response)
