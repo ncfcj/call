@@ -19,10 +19,18 @@ use crate::{
 };
 
 const PANEL_WIDTH: f32 = 440.0;
+/// O vídeo no painel: o menor tamanho que o YouTube recomenda.
+const VIDEO: iced::Size = iced::Size::new(480.0, 270.0);
+/// O menor lado que o YouTube aceita.
+const VIDEO_MIN: f32 = 200.0;
+/// O cartão do que toca, com o vídeo.
+const VIDEO_CARD_WIDTH: f32 = VIDEO.width + 24.0;
 /// O que o painel ocupa fora da lista, para o rodapé caber na janela menor: o que está sempre lá, o
 /// que toca, o andamento do envio e os envios que falharam.
 const PANEL_REST: f32 = 290.0;
 const NOW_PLAYING_HEIGHT: f32 = 178.0;
+/// A menor altura da lista.
+const LIST_MIN: f32 = 72.0;
 const UPLOADS_HEIGHT: f32 = 38.0;
 const FAILED_HEIGHT: f32 = 64.0;
 
@@ -57,10 +65,11 @@ pub enum MusicMsg {
     AddLink,
     /// O YouTube disse o título do vídeo, ou por que ele não serve.
     Titled(Result<Video, String>),
-    /// O que aconteceu na janela do vídeo.
+    /// O que aconteceu no player do YouTube.
     Video(youtube::Event),
-    /// Abre de novo a janela que a pessoa fechou.
-    OpenVideo,
+    /// Esconde o vídeo, e o som dele, só para quem pediu; ou mostra de novo.
+    HideVideo,
+    ShowVideo,
 }
 
 /// Por que uma música não foi para a biblioteca.
@@ -98,7 +107,7 @@ impl Drop for Playing {
     }
 }
 
-/// A janela do vídeo atual.
+/// O player do vídeo atual.
 struct Watching {
     viewer: Viewer,
     _events: iced::task::Handle,
@@ -111,8 +120,8 @@ pub(super) struct Music {
     rooms: HashMap<ChannelId, (GuildId, MusicPlayer, Instant)>,
     playing: Option<Playing>,
     watching: Option<Watching>,
-    /// A pessoa fechou a janela do vídeo: os próximos não a abrem sozinhos, até a fila acabar.
-    video_closed: bool,
+    /// A pessoa escondeu o vídeo: os próximos não aparecem sozinhos, até a fila acabar.
+    video_hidden: bool,
     link: String,
     /// Esperando o YouTube dizer o título do link.
     asking_title: bool,
@@ -131,7 +140,7 @@ impl Default for Music {
             rooms: HashMap::new(),
             playing: None,
             watching: None,
-            video_closed: false,
+            video_hidden: false,
             link: String::new(),
             asking_title: false,
             panel: None,
@@ -175,6 +184,17 @@ impl Music {
 
     pub(super) fn has_player(&self, channel: ChannelId) -> bool {
         self.rooms.contains_key(&channel)
+    }
+
+    /// Há um vídeo aberto neste aparelho?
+    pub(super) fn watching(&self) -> bool {
+        self.watching.is_some()
+    }
+
+    pub(super) fn cover_video(&self, covered: bool) {
+        if let Some(watching) = &self.watching {
+            watching.viewer.cover(covered);
+        }
     }
 }
 
@@ -286,23 +306,24 @@ impl Chat {
                 }
                 youtube::Event::Pause => return self.music_command(MusicCommand::Pause),
                 youtube::Event::Play => return self.music_command(MusicCommand::Play),
-                youtube::Event::Closed => self.close_video(),
                 youtube::Event::Failed(why) => {
-                    self.close_video();
+                    self.hide_video();
                     self.notify(why);
                 }
             },
-            MusicMsg::OpenVideo => {
-                self.music.video_closed = false;
+            MusicMsg::HideVideo => self.hide_video(),
+            MusicMsg::ShowVideo => {
+                self.music.video_hidden = false;
                 return self.sync_music();
             }
         }
         Task::none()
     }
 
-    fn close_video(&mut self) {
+    /// O YouTube não deixa tocar com o player fora da tela: escondido, ele fecha.
+    fn hide_video(&mut self) {
         self.music.watching = None;
-        self.music.video_closed = true;
+        self.music.video_hidden = true;
     }
 
     fn music_command(&self, command: MusicCommand) -> Task<Msg> {
@@ -410,7 +431,7 @@ impl Chat {
         let Some((sound, guild, now)) = wanted else {
             self.music.playing = None;
             self.music.watching = None;
-            self.music.video_closed = false;
+            self.music.video_hidden = false;
             return Task::none();
         };
         if now.video.is_some() {
@@ -435,9 +456,9 @@ impl Chat {
         task
     }
 
-    /// Mostra o vídeo de `now` na janela dele, abrindo-a se preciso.
+    /// Mostra o vídeo de `now`, abrindo o player se preciso.
     fn sync_video(&mut self, now: Now) -> Task<Msg> {
-        if self.music.video_closed {
+        if self.music.video_hidden {
             return Task::none();
         }
         if let Some(watching) = &self.music.watching {
@@ -445,8 +466,7 @@ impl Chat {
             return Task::none();
         }
         let (viewer, events) = Viewer::open(Show { now, volume: self.video_volume() });
-        let (task, handle) =
-            Task::run(events, |event| Msg::Music(MusicMsg::Video(event))).abortable();
+        let (task, handle) = events.map(|event| Msg::Music(MusicMsg::Video(event))).abortable();
         self.music.watching = Some(Watching { viewer, _events: handle.abort_on_drop() });
         task
     }
@@ -456,7 +476,7 @@ impl Chat {
         if self.controls.deafened { 0 } else { u8::try_from(volume).unwrap_or(100).min(100) }
     }
 
-    /// Leva para a janela do vídeo o volume da música, que muda por vários caminhos.
+    /// Leva para o player do vídeo o volume da música, que muda por vários caminhos.
     pub(super) fn sync_video_volume(&self) {
         if let Some(watching) = &self.music.watching {
             let volume = self.video_volume();
@@ -474,7 +494,37 @@ impl Chat {
         let at = self.music.panel?;
         let call = self.call.as_ref()?;
         let body = self.music_body(call.guild?, call);
-        Some(call_panel(at, self.window, PANEL_WIDTH, body))
+        let width = match (self.music.watching(), self.beside_video()) {
+            (false, _) => PANEL_WIDTH,
+            (true, false) => VIDEO_CARD_WIDTH + 24.0,
+            (true, true) => VIDEO_CARD_WIDTH + PANEL_WIDTH - 12.0,
+        };
+        Some(call_panel(at, self.window, width, body))
+    }
+
+    /// Numa janela baixa, a fila fica ao lado do vídeo: embaixo dele, não caberia.
+    fn beside_video(&self) -> bool {
+        let below = PANEL_REST + NOW_PLAYING_HEIGHT + VIDEO.height + LIST_MIN;
+        self.music.watching() && self.window.height < below
+    }
+
+    /// O vídeo com o painel fechado: pequeno, no pé da lista, para continuar à vista.
+    pub(super) fn small_video(&self) -> Option<Element<'_, Msg>> {
+        let call = self.call.as_ref().filter(|_| self.music.panel.is_none())?;
+        let watching = self.music.watching.as_ref()?;
+        let (guild, ..) = self.music.rooms.get(&call.channel)?;
+        let title = self.music.item_title(*guild, self.music.current(call.channel)?.1);
+        let width = self.side_width - 16.0;
+        let size = iced::Size::new(width, (width * 9.0 / 16.0).max(VIDEO_MIN));
+        let words = row![
+            container(one_line(title.to_owned(), title, 13.0, theme::BODY, None))
+                .width(Length::Fill),
+            small_button("Esconder", Some(Msg::Music(MusicMsg::HideVideo))),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+        let video = watching.viewer.slot(size);
+        Some(column![divider(), column![video, words].spacing(8).padding(8)].into())
     }
 
     fn music_body(&self, guild: GuildId, call: &Call) -> Element<'_, Msg> {
@@ -492,17 +542,23 @@ impl Chat {
             icon_button(X, "Fechar", Some(Msg::CloseMenu), Tone::Ghost),
         ]
         .align_y(iced::Alignment::Center);
-        let mut col = column![header].spacing(10);
+        let mut col = column![].spacing(10);
         if let Some(why) = blocked {
             col = col.push(text(why).size(12).color(muted));
         } else if self.controls.deafened {
             col = col.push(text("Você está sem som: só os outros ouvem.").size(12).color(muted));
         }
+        let mut video = None;
         let queue = self.music.rooms.get(&call.channel).map(|(_, player, at)| (player, *at));
         if let Some((player, heard)) = queue
             && let Some(now) = Now::new(player, heard)
         {
-            col = col.push(self.now_playing_card(guild, player, &now, free));
+            let card = self.now_playing_card(guild, player, &now, free);
+            if self.beside_video() {
+                video = Some(container(card).width(VIDEO_CARD_WIDTH));
+            } else {
+                col = col.push(card);
+            }
         }
         col = col.push(self.link_field(free));
         let count = queue.map_or(0, |(player, _)| player.items.len());
@@ -529,7 +585,8 @@ impl Chat {
             Tab::Queue => col.push(self.queue_list(guild, queue.map(|(player, _)| player), free)),
             Tab::Library => col.push(self.library(guild, queue.is_some(), free)),
         };
-        col.push(self.uploads_line(guild)).into()
+        let col = col.push(self.uploads_line(guild)).width(Length::Fill);
+        column![header, row![].push(video).push(col).spacing(12)].spacing(10).into()
     }
 
     /// Onde se cola um link do YouTube.
@@ -620,8 +677,24 @@ impl Chat {
                 .center_y(16)
                 .into(),
         };
+        let hidden = now.video.is_some() && self.music.video_hidden;
+        let video = self.music.watching.as_ref().map(|watching| watching.viewer.slot(VIDEO));
+        let hide = match (&video, hidden) {
+            (Some(_), _) => Some(("Esconder", MusicMsg::HideVideo)),
+            (None, true) => Some(("Mostrar o vídeo", MusicMsg::ShowVideo)),
+            (None, false) => None,
+        };
+        let title =
+            row![container(one_line(title.clone(), title, 16.0, bold(), None)).width(Length::Fill)]
+                .push(hide.map(|(label, msg)| small_button(label, Some(Msg::Music(msg)))))
+                .spacing(8)
+                .align_y(iced::Alignment::Center);
+        let silent = "Escondido, o vídeo não toca para você. Os outros continuam ouvindo.";
         container(
-            column![one_line(title.clone(), title, 16.0, bold(), None),]
+            column![]
+                .push(video)
+                .push(title)
+                .push(hidden.then(|| text(silent).size(12).color(muted)))
                 .push(
                     artist.map(|name| {
                         one_line(name.to_owned(), name, 13.0, theme::BODY, Some(muted))
@@ -633,11 +706,6 @@ impl Chat {
                         .align_y(iced::Alignment::Center),
                 )
                 .push(container(controls).center_x(Length::Fill))
-                .push(
-                    (now.video.is_some() && self.music.video_closed).then(|| {
-                        small_button("Abrir o vídeo", Some(Msg::Music(MusicMsg::OpenVideo)))
-                    }),
-                )
                 .push(
                     row![text("Volume para mim").size(12).color(muted), self.music_volume()]
                         .spacing(12)
@@ -693,11 +761,17 @@ impl Chat {
     fn song_list<'a>(&self, rows: impl Iterator<Item = Element<'a, Msg>>) -> Element<'a, Msg> {
         let playing = self.call.as_ref().is_some_and(|c| self.music.has_player(c.channel));
         let uploads = self.music.uploads.as_ref();
+        let playing = match (playing, self.music.watching()) {
+            (true, true) if self.beside_video() => 0.0,
+            (true, true) => NOW_PLAYING_HEIGHT + VIDEO.height + 8.0,
+            (true, false) => NOW_PLAYING_HEIGHT,
+            (false, _) => 0.0,
+        };
         let rest = PANEL_REST
-            + if playing { NOW_PLAYING_HEIGHT } else { 0.0 }
+            + playing
             + if uploads.is_some() { UPLOADS_HEIGHT } else { 0.0 }
             + if uploads.is_some_and(|u| !u.failed.is_empty()) { FAILED_HEIGHT } else { 0.0 };
-        let height = (self.window.height - rest).clamp(72.0, 320.0);
+        let height = (self.window.height - rest).clamp(LIST_MIN, 320.0);
         container(scroll(Column::with_children(rows).spacing(4)).spacing(8))
             .max_height(height)
             .into()
@@ -1011,23 +1085,45 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_video_stays_closed_until_asked_or_until_the_queue_ends() {
+    fn a_hidden_video_stays_hidden_until_asked_or_until_the_queue_ends() {
         let mut chat = chat();
-        let _ = chat.on_music(MusicMsg::Video(youtube::Event::Closed));
-        assert!(chat.music.video_closed);
+        let _ = chat.on_music(MusicMsg::HideVideo);
+        assert!(chat.music.video_hidden);
         let player = room(CHANNEL, true).player.unwrap();
         let now = Now::new(&player, Instant::now()).unwrap();
         assert_eq!(chat.sync_video(now.clone()).units(), 0);
         assert!(chat.music.watching.is_none());
-        chat.music.video_closed = false;
-        assert_eq!(chat.sync_video(now.clone()).units(), 1);
+        chat.music.video_hidden = false;
+        assert!(chat.sync_video(now.clone()).units() > 0);
         assert!(chat.music.watching.is_some());
-        assert_eq!(chat.sync_video(now).units(), 0, "a mesma janela");
+        assert_eq!(chat.sync_video(now).units(), 0, "o mesmo player");
 
-        let _ = chat.on_music(MusicMsg::Video(youtube::Event::Closed));
+        let _ = chat.on_music(MusicMsg::HideVideo);
         assert!(chat.music.watching.is_none());
         let _ = chat.sync_music();
-        assert!(!chat.music.video_closed, "a fila acabou");
+        assert!(!chat.music.video_hidden, "a fila acabou");
+    }
+
+    #[test]
+    fn the_open_video_is_always_somewhere_on_the_screen() {
+        let mut chat = chat();
+        let mut state = room(CHANNEL, true);
+        let video = Video { id: "aB3-_678901".into(), title: "Clipe".into() };
+        state.player.as_mut().unwrap().items[0].video = Some(video);
+        let _ = chat.player_changed(GUILD, state);
+        assert!(chat.small_video().is_none(), "a voz ainda não conectou");
+        let now = Now::new(&chat.music.rooms[&CHANNEL].1, Instant::now()).unwrap();
+        let _ = chat.sync_video(now);
+        assert!(chat.small_video().is_some(), "com o painel fechado, no pé da lista");
+        chat.music.panel = Some(Point::ORIGIN);
+        assert!(chat.small_video().is_none() && chat.music_panel().is_some());
+        chat.window.height = 600.0;
+        assert!(chat.beside_video());
+        chat.window.height = 1040.0;
+        assert!(!chat.beside_video());
+        let _ = chat.on_music(MusicMsg::HideVideo);
+        chat.music.panel = None;
+        assert!(chat.small_video().is_none());
     }
 
     #[test]

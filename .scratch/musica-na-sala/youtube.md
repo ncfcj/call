@@ -22,24 +22,30 @@ Este é o **protótipo**. Ele existe para responder a duas perguntas antes da bu
 ```
 link ─ app pede o título ao YouTube (oEmbed) ─ AddVideo ─▶ servidor (fila e relógio) ─ MUSIC_UPDATE ─▶ apps
                                                                       ▲                               │
-                                    VideoLength, Pause, Play ─────────┴── janela com o player oficial ◀┘
+                                    VideoLength, Pause, Play ─────────┴── player oficial, no painel ◀───┘
 ```
 
 - **O servidor não fala com o YouTube.** Ele guarda o id e o título e conta o tempo. A duração vem do
   primeiro app que abre o vídeo; até lá, vale 12 h. Fica a maior contada, porque durante um anúncio o player
   pode contar a do anúncio.
-- **Cada app mostra o player oficial numa janela própria,** que a pessoa move e estica. Ela não pega o foco
-  de quem está num jogo.
+- **Cada app mostra o player oficial dentro do painel Música,** em 480 x 270, acima do nome e dos controles. Numa
+  janela do Call baixa demais para tudo, a fila vai para o lado dele. (Pedido do Nilton em 30/12/2026; antes era
+  uma janela separada.)
+- **Fechou o painel:** o vídeo continua, pequeno, no pé da lista de grupos.
 - **Clicar no vídeo** pausa ou toca para a sala toda. A barra e os outros controles ficam no painel.
 - **Mais de 1,5 s fora do ponto da sala:** o player pula para o ponto certo, no máximo a cada 5 s.
-- **Fechou a janela:** só a pessoa deixa de ver, e o painel ganha o botão "Abrir o vídeo".
+- **Esconder:** o vídeo e o som param só para a pessoa, e o painel ganha o botão "Mostrar o vídeo". Os próximos
+  também ficam escondidos, até a fila acabar.
+- **Um menu ou diálogo aberto** esconde o vídeo por um instante, sem parar o som: a janela do player fica sempre
+  por cima do que o iced desenha. Vale também para a transmissão em tela cheia.
 - **O volume** é o da música, só seu. Sem som na chamada, o vídeo fica mudo.
 - O app 0.33.0, que não conhece vídeos, continua lendo a fila: `video` é um campo a mais no item.
 
-## Regras do YouTube que a janela cumpre
+## Regras do YouTube
 
-- O player é o oficial, inteiro e à vista, com 480 x 270 no mínimo, e nada por cima. Por isso ele não fica
-  dentro do painel, que abre menus e avisos sobre a tela, e a janela não tem botão de minimizar.
+- O player é o oficial, inteiro, sem nada por cima e com 200 x 200 no mínimo (480 x 270 é o recomendado).
+- Tocar com o player fora da tela é proibido (política III.I.9). Por isso Esconder também para o som, e o painel
+  fechado deixa o vídeo no pé da lista. Exceção conhecida: atrás de um diálogo ou da tela cheia, o som segue.
 - Não há como tocar só o som, nem baixar ou guardar o vídeo.
 - O app se identifica no `Referer` (`https://app.call.desktop/`). Sem isso, o player recusa (erro 153).
 
@@ -56,8 +62,8 @@ link ─ app pede o título ao YouTube (oEmbed) ─ AddVideo ─▶ servidor (fi
 - Testes automáticos: links, comandos, duração, avisos entre a página e o app.
 - `.github/workflows/youtube-windows.yml`: num Windows do GitHub, o player abre e aceita o app. Tocar ele
   não toca ali, nem no Edge comum: o YouTube pede para provar que não é um robô (visto em 26/12/2026).
-- **À mão, dois PCs com Windows:** eco com caixa de som; anúncio num dos dois; clicar no vídeo; fechar e abrir
-  a janela; compartilhar a tela inteira com som enquanto o vídeo toca.
+- **À mão, dois PCs com Windows:** eco com caixa de som; anúncio num dos dois; clicar no vídeo e
+  depois escrever no chat; esconder e mostrar; fechar e abrir o painel; compartilhar a tela inteira com som enquanto o vídeo toca.
 
 ## Se o protótipo for bem
 

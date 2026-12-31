@@ -1,27 +1,30 @@
-//! O vídeo do YouTube da fila da sala, no player oficial, numa janela própria. O YouTube exige o player à
-//! vista, sem nada por cima e com pelo menos 200 x 200: por isso não dá para tocar só o som.
+//! O vídeo do YouTube da fila da sala, no player oficial, dentro da janela do Call. O YouTube exige o player
+//! à vista, sem nada por cima e com pelo menos 200 x 200: por isso não dá para tocar só o som.
 //!
-//! A janela segue o ponto que o servidor conta, como o [`crate::music`] faz com as faixas. O que muda aqui
-//! vai para ela em até [`TICK_MS`]; o que a pessoa faz nela volta como [`Event`].
+//! O player é uma janela filha, presa no lugar que a interface reserva ([`Viewer::slot`]). O Windows a desenha
+//! por cima de tudo que o iced desenha: com um menu ou diálogo aberto, ela precisa sair da frente
+//! ([`Viewer::cover`]). Ela segue o ponto que o servidor conta, como o [`crate::music`] faz com as faixas: o que
+//! muda aqui vai para ela em até [`TICK_MS`]; o que a pessoa faz nela volta como [`Event`].
 
+mod slot;
 #[cfg(windows)]
 mod windows;
 
 use std::{
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicIsize},
     time::Instant,
 };
 
-use iced::futures::channel::mpsc::{UnboundedReceiver, unbounded};
+use iced::{Rectangle, Task, futures::channel::mpsc::unbounded};
 use proto::music::is_video_id;
 
 use crate::music::Now;
 
-/// De quanto em quanto tempo a janela lê o que mostrar.
+/// De quanto em quanto tempo o player lê o que mostrar.
 #[cfg(windows)]
 const TICK_MS: u32 = 250;
 
-/// O que a janela mostra.
+/// O que o player mostra.
 #[derive(Debug, Clone)]
 pub struct Show {
     pub now: Now,
@@ -40,50 +43,88 @@ pub enum Event {
     /// A pessoa clicou no vídeo.
     Pause,
     Play,
-    /// A pessoa fechou a janela.
-    Closed,
-    /// A janela não abriu, e por quê.
+    /// O player não abriu, e por quê.
     Failed(String),
 }
 
-/// A janela aberta. Ao soltar, ela fecha.
-pub struct Viewer(Arc<Mutex<Option<Show>>>);
+/// O que a interface e a thread do player dividem.
+struct Shared {
+    state: Mutex<State>,
+    /// A janela do player (`HWND`), ou 0 enquanto ela não existe.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    window: AtomicIsize,
+}
+
+struct State {
+    /// `None`: o player fecha.
+    show: Option<Show>,
+    /// O lugar dele na janela do Call, na medida do iced.
+    bounds: Option<Rectangle>,
+    covered: bool,
+}
+
+impl State {
+    /// Onde o player aparece agora.
+    fn place(&self) -> Option<Rectangle> {
+        self.bounds.filter(|_| self.show.is_some() && !self.covered)
+    }
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// O player aberto. Ao soltar, ele fecha.
+pub struct Viewer(Arc<Shared>);
 
 impl Viewer {
-    /// Abre a janela numa thread só dela: o WebView2 quer uma fila de mensagens do Windows, e a do app não
-    /// espera por ele.
-    pub fn open(show: Show) -> (Self, UnboundedReceiver<Event>) {
-        let show = Arc::new(Mutex::new(Some(show)));
+    /// Abre o player, com a tarefa que o liga à janela do Call e traz o que acontece nele. Ele fica numa thread
+    /// só dele: o WebView2 quer uma fila de mensagens do Windows, e a do app não espera por ele.
+    pub fn open(show: Show) -> (Self, Task<Event>) {
+        let state = State { show: Some(show), bounds: None, covered: false };
+        let shared = Arc::new(Shared { state: Mutex::new(state), window: AtomicIsize::new(0) });
         let (events, receiver) = unbounded();
         #[cfg(windows)]
-        {
-            let show = show.clone();
-            std::thread::spawn(move || {
-                if let Err(err) = windows::run(&show, &events) {
-                    log::error!("youtube: a janela não abriu ({err})");
-                    let why =
-                        "O player do YouTube não abriu. Confira se o WebView2 está instalado.";
-                    let _ = events.unbounded_send(Event::Failed(why.to_owned()));
-                }
-            });
-        }
+        let start = windows::start(shared.clone(), events);
         #[cfg(not(windows))]
-        let _ =
-            events.unbounded_send(Event::Failed("O YouTube só toca no app do Windows.".to_owned()));
-        (Self(show), receiver)
+        let start = {
+            let why = "O YouTube só toca no app do Windows.".to_owned();
+            let _ = events.unbounded_send(Event::Failed(why));
+            Task::none()
+        };
+        (Self(shared), Task::batch([start, Task::run(receiver, |event| event)]))
     }
 
-    /// Muda o que a janela mostra.
+    /// Muda o que o player mostra.
     pub fn update(&self, change: impl FnOnce(&mut Show)) {
-        if let Some(show) = &mut *self.0.lock().unwrap_or_else(PoisonError::into_inner) {
+        if let Some(show) = &mut self.0.state().show {
             change(show);
+        }
+    }
+
+    /// Tira o player da frente, sem parar o vídeo, enquanto algo do Call está por cima do lugar dele.
+    pub fn cover(&self, covered: bool) {
+        self.change(|state| state.covered = covered);
+    }
+
+    fn change(&self, change: impl FnOnce(&mut State)) {
+        let mut state = self.0.state();
+        let before = state.place();
+        change(&mut state);
+        let moved = state.place() != before;
+        drop(state);
+        if moved {
+            #[cfg(windows)]
+            windows::wake(&self.0);
         }
     }
 }
 
 impl Drop for Viewer {
     fn drop(&mut self) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.change(|state| state.show = None);
     }
 }
 
@@ -160,12 +201,22 @@ mod tests {
     }
 
     #[test]
-    fn dropping_the_viewer_closes_the_window() {
-        let (viewer, _events) = Viewer::open(show("aB3-_678901", true, 0, Instant::now()));
+    fn the_player_shows_only_in_a_place_with_nothing_over_it() {
+        let (viewer, _task) = Viewer::open(show("aB3-_678901", true, 0, Instant::now()));
         let shared = viewer.0.clone();
+        let place = || shared.state().place();
         viewer.update(|show| show.volume = 5);
-        assert_eq!(shared.lock().unwrap().as_ref().unwrap().volume, 5);
+        assert_eq!(shared.state().show.as_ref().unwrap().volume, 5);
+        assert_eq!(place(), None, "a interface ainda não desenhou o lugar");
+        let bounds = Rectangle { x: 10.0, y: 20.0, width: 480.0, height: 270.0 };
+        viewer.change(|state| state.bounds = Some(bounds));
+        assert_eq!(place(), Some(bounds));
+        viewer.cover(true);
+        assert_eq!(place(), None, "um menu abriu");
+        viewer.cover(false);
+        assert_eq!(place(), Some(bounds));
         drop(viewer);
-        assert!(shared.lock().unwrap().is_none());
+        assert_eq!(place(), None);
+        assert!(shared.state().show.is_none(), "a thread do player lê isto e fecha");
     }
 }

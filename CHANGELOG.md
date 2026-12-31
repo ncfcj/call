@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.35.0
+
+- O vídeo do YouTube agora toca dentro do painel Música, junto da fila e dos controles. Com o painel fechado, ele fica pequeno no pé da lista de grupos. O botão Esconder tira o vídeo e o som dele, só para você.
+
 ## 0.34.0
 
 - Sua conta agora tem e-mail: para entrar num aparelho novo, além da senha, o Call pede um código que chega nele, e outro código troca a senha esquecida. Quem já está dentro continua dentro, e só precisa dizer o e-mail uma vez.

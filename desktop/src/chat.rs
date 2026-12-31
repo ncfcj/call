@@ -3809,7 +3809,8 @@ impl Chat {
     }
 
     /// `update` é o que a aba Sobre mostra do atualizador.
-    pub fn view(&self, update: UpdateStatus) -> Element<'_, Msg> {
+    /// `covered`: o `main` mostra um diálogo por cima.
+    pub fn view(&self, update: UpdateStatus, covered: bool) -> Element<'_, Msg> {
         // Na tela cheia, a tela assistida ocupa tudo; os menus e diálogos continuam por cima.
         let base = match self.fullscreen.then(|| self.full_screen_view()).flatten() {
             Some(screen) => screen,
@@ -3875,8 +3876,13 @@ impl Chat {
             .or_else(|| self.volume_menu())
             .or_else(|| self.share_menu_view())
             .or_else(|| self.shortcut_menu_view())
-            .or_else(|| self.board_panel())
-            .or_else(|| self.music_panel());
+            .or_else(|| self.board_panel());
+        // O vídeo fica por cima de tudo na janela: some enquanto algo que não seja o painel dele abre.
+        let panel = menu.is_none().then(|| self.music_panel()).flatten();
+        let small = panel.is_none() && menu.is_none() && !self.fullscreen;
+        let clear = !covered && layers.len() == 1 && self.jump.is_none();
+        self.music.cover_video(!(clear && (panel.is_some() || small)));
+        let menu = menu.or(panel);
         if layers.len() == 1
             && let Some(menu) = menu
         {
@@ -3898,15 +3904,13 @@ impl Chat {
         if let Some((message, _)) = &self.toast {
             toasts = toasts.push(toast_card(message));
         }
-        layers.push(
-            container(toasts)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding(iced::Padding::new(16.0).top(108))
-                .align_right(Length::Fill)
-                .align_top(Length::Fill)
-                .into(),
-        );
+        let toasts = container(toasts).padding(iced::Padding::new(16.0).top(108));
+        let toasts = toasts.align_right(Length::Fill);
+        // Com o vídeo no painel, que os cobriria, vão para o pé da tela.
+        layers.push(match self.music.panel.is_some() && self.music.watching() {
+            true => toasts.align_bottom(Length::Fill).into(),
+            false => toasts.align_top(Length::Fill).into(),
+        });
         Stack::with_children(layers).into()
     }
 
