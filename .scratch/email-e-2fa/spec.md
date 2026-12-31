@@ -1,6 +1,6 @@
 # E-mail na conta, código por e-mail no login e sessões que não caem sozinhas
 
-Status: ready-for-human (pronta no código em 26/12/2026; falta a conta no Resend e a chave no servidor)
+Status: resolved (ligada em 30/12/2026; falta só o DMARC, no fim de janeiro)
 Prioridade: alta (41; urgente e importante) — segurança da conta, e você pediu alta
 Depende de: o ADR 0004 do envio de e-mail (issue 01 abaixo) e uma conta num serviço de envio.
 Vai junto de: `nome-exibido/spec.md` (o cadastro e a aba Conta), `perfil/spec.md` (a aba Conta),

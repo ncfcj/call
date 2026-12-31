@@ -2,7 +2,7 @@
 <resources>
     <!-- O fundo das telas (`Theme.kt`): a janela já abre na cor delas. O escuro está em values-night. -->
     <color name="background">#f1f4f5</color>
-    <color name="icon_background">#1e1f22</color>
+    <color name="icon_background">#171513</color>
     <style name="Theme.Call" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
     </style>

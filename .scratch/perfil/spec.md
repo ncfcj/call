@@ -133,7 +133,7 @@ Conferir num aparelho de verdade, com duas contas amigas:
   por grupo.
 - Moderação de imagem. Se for preciso, o dono de um grupo não tem hoje como tirar a foto de alguém.
 
-## Estilo do nome (terceira etapa, ainda não feita)
+## Estilo do nome (descartado pelo Nilton em 31/12/2026)
 
 - `font`: um de uma lista fixa de fontes embutidas no app (por exemplo: padrão, serifada,
   monoespaçada, arredondada). Nunca o nome de uma fonte qualquer do sistema: o servidor guarda

@@ -86,6 +86,12 @@ fn dot_bits(side: u32, count: usize) -> (Vec<u8>, Vec<u8>) {
 /// O ponto em `side` pixels, em RGBA.
 #[cfg(any(windows, test))]
 pub fn dot_pixels(side: u32, count: Option<usize>) -> Vec<u8> {
+    svg_pixels(&dot_svg(count), side)
+}
+
+/// Um SVG quadrado do app em `side` pixels, em RGBA.
+#[cfg(any(windows, test))]
+pub fn svg_pixels(svg: &str, side: u32) -> Vec<u8> {
     use resvg::{tiny_skia, usvg};
     let mut options = usvg::Options::default();
     // A Noto Sans Bold só com os dígitos e o "+" (licença em `assets/digits-OFL.txt`), dentro do
@@ -94,7 +100,7 @@ pub fn dot_pixels(side: u32, count: Option<usize>) -> Vec<u8> {
     if let Some(family) = options.fontdb.faces().next().and_then(|f| f.families.first()) {
         options.font_family = family.0.clone();
     }
-    let tree = usvg::Tree::from_str(&dot_svg(count), &options).expect("o SVG do ponto é válido");
+    let tree = usvg::Tree::from_str(svg, &options).expect("o SVG do app é válido");
     let mut pixmap = tiny_skia::Pixmap::new(side, side).expect("lado maior que zero");
     let scale = side as f32 / tree.size().width();
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());

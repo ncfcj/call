@@ -1,6 +1,6 @@
 # Etapa 4: a tela pelo Nexus
 
-Status: ready-for-agent
+Status: resolved
 
 Plano da Etapa 4 da [spec](spec.md), pedido pelo Nilton em 16/12/2026 depois da voz (v0.24.2).
 A Etapa 3 (rede ruim) ainda não foi feita. O que a tela precisa dela, NACK/RTX, pedido de

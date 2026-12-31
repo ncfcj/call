@@ -1,6 +1,6 @@
 # Medidor do microfone fora da chamada
 
-Status: needs-triage
+Status: wontfix (descartada pelo Nilton em 31/12/2026)
 Prioridade: média (30; rápido, de passagem) — o "Testar microfone" já cobre quase tudo; decidir na triagem se ainda vale ou se fecha [palpite]
 Depende de: 02
 

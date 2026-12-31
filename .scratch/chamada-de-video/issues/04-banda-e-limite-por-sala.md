@@ -1,6 +1,6 @@
 # Banda e limite de câmeras por sala
 
-Status: needs-info
+Status: wontfix (descartada pelo Nilton em 31/12/2026)
 Prioridade: alta
 Depende de: 02
 

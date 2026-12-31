@@ -1,6 +1,6 @@
 # A chamada privada direta entre os dois (P2P)
 
-Status: needs-triage
+Status: wontfix (descartada pelo Nilton em 23/12/2026)
 Prioridade: baixa (35; nem urgente nem importante) — com o LiveKit em casa, a chamada a dois já não custa nada a mais; o ganho é privacidade
 Depende de: `chamada-privada` (a chamada pelo LiveKit, que hoje é o caminho único).
 
