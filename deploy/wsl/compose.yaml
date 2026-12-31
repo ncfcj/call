@@ -77,6 +77,9 @@ services:
     environment:
       # As métricas só dentro do contêiner, para o healthcheck.
       TUNNEL_METRICS: 127.0.0.1:20241
+      # Por HTTP/2 (TCP), e não QUIC, o padrão: pelo QUIC, um pedido pode falhar com 502 sem chegar
+      # ao server nem aparecer no log (LEIA.md, seção 3.7).
+      TUNNEL_TRANSPORT_PROTOCOL: http2
     command: tunnel --no-autoupdate run
     healthcheck:
       test: ["CMD", "cloudflared", "tunnel", "ready"]
