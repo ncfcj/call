@@ -7,6 +7,7 @@ existir.
 
 ## 0.35.0
 
+- Transmitindo a tela ou uma janela, uma barra no alto dela troca a qualidade e o que você transmite, ou para a transmissão, sem abrir o Call. Ela some sozinha: para ver de novo, pare o mouse no alto da tela.
 - O vídeo do YouTube agora toca dentro do painel Música, junto da fila e dos controles. Com o painel fechado, ele fica pequeno no pé da lista de grupos. O botão Esconder tira o vídeo e o som dele, só para você.
 
 ## 0.34.0

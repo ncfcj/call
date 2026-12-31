@@ -70,6 +70,7 @@ use windows::{
                 },
                 RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices,
             },
+            Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState},
             WindowsAndMessaging::{
                 CallNextHookEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
                 DestroyWindow, DispatchMessageW, EndMenu, GA_ROOT, GW_OWNER, GWL_EXSTYLE,
@@ -104,8 +105,8 @@ use crate::{
 };
 
 use super::{
-    Admin, Asks, CUT_KEYS, Change, Focus, Guest, HOST_FIRST, Input, Key, OnAir, Pixels, Reveal,
-    Shared, Target, Under, absolute, pixel,
+    Admin, Asks, BAR_DWELL, CUT_KEYS, Change, Focus, Guest, HOST_FIRST, Input, Key, OnAir, Pixels,
+    Reveal, Shared, Target, Under, absolute, pixel,
 };
 
 /// Vai em tudo que o app injeta: o gancho do convidado não devolve o que veio do outro lado.
@@ -115,6 +116,8 @@ const STRIP_CLASS: PCWSTR = w!("CallControleRemoto");
 
 /// A largura e a altura da faixa e a altura dos botões, em 100% de escala.
 const WIDTH: i32 = 1000;
+/// Com menos botões, sem ninguém controlando.
+const BAR_WIDTH: i32 = 820;
 const HEIGHT: i32 = 52;
 const BUTTON: i32 = 34;
 /// O espaço entre dois botões, e entre os da transmissão e o do controle.
@@ -595,32 +598,51 @@ impl Strip {
     /// atalho do corte. `name` é quem controla e `app`, o processo do Call. Só devolve `Ok` com o
     /// corte funcionando.
     pub fn open(name: String, app: u32, shared: Arc<Shared>, asks: Asks) -> Result<Self, String> {
+        // Se demorar, o `tx` da thread falha e ela fecha a faixa sozinha.
+        let window = Self::start(Some(name), app, shared, asks)?
+            .0
+            .recv_timeout(OPEN_IN)
+            .map_err(|_| "a faixa com o botão de parar não abriu".to_owned())??;
+        Ok(Self { window })
+    }
+
+    /// O mesmo, sem esperar. Sem `guest`, ninguém controla: a faixa não tem atalho nem ganchos, que
+    /// atrasariam o mouse de quem joga, e fecha sozinha quando o `shared` acaba.
+    pub fn start(
+        guest: Option<String>,
+        app: u32,
+        shared: Arc<Shared>,
+        asks: Asks,
+    ) -> Result<Opening, String> {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("faixa do controle".into())
             .spawn(move || {
                 let on_air = shared.on_air();
                 let state = State {
-                    name,
+                    reveal: RefCell::new(new_reveal(guest.is_some())),
+                    guest,
                     source: RefCell::new(name_of(on_air.target)),
                     monitor: Cell::new(monitor_of(on_air.target)),
                     app,
                     shared,
                     asks,
                     shown: Cell::new((Admin::Quiet, on_air)),
-                    reveal: RefCell::new(Reveal::new(Instant::now())),
                     hovered: Cell::new(None),
                     menu: RefCell::default(),
                 };
                 strip_thread(state, &tx);
             })
             .map_err(|err| err.to_string())?;
-        // Se demorar, o `tx` da thread falha e ela fecha a faixa sozinha.
-        let window = rx
-            .recv_timeout(OPEN_IN)
-            .map_err(|_| "a faixa com o botão de parar não abriu".to_owned())??;
-        Ok(Self { window })
+        Ok(Opening(rx))
     }
+}
+
+/// Uma faixa abrindo: o `HWND`, ou o erro.
+pub struct Opening(mpsc::Receiver<Result<isize, String>>);
+
+fn new_reveal(controlled: bool) -> Reveal {
+    Reveal::new(Instant::now(), if controlled { Duration::ZERO } else { BAR_DWELL })
 }
 
 impl Drop for Strip {
@@ -632,8 +654,8 @@ impl Drop for Strip {
 }
 
 struct State {
-    /// Quem controla.
-    name: String,
+    /// Quem controla. Sem ninguém, a faixa é só a barra da transmissão.
+    guest: Option<String>,
     /// O nome do que está no ar.
     source: RefCell<String>,
     /// Onde a faixa está.
@@ -675,13 +697,14 @@ thread_local! {
 }
 
 fn strip_thread(state: State, opened: &mpsc::Sender<Result<isize, String>>) {
-    let monitor = state.monitor.get();
+    let (monitor, controlled) = (state.monitor.get(), state.guest.is_some());
     STATE.with(|s| {
         let _ = s.set(state);
     });
-    let (window, hooks) = match open_window(monitor) {
+    let (window, hooks) = match open_window(monitor, controlled) {
         Ok(open) => open,
         Err(err) => {
+            log::warn!("faixa: não abriu ({err})");
             let _ = opened.send(Err(err));
             return;
         }
@@ -700,25 +723,28 @@ fn strip_thread(state: State, opened: &mpsc::Sender<Result<isize, String>>) {
 }
 
 /// Onde a faixa fica no `monitor`: no alto e no meio. `None` se ele foi desligado.
-fn place_on(monitor: u64) -> Option<Pixels> {
+fn place_on(monitor: u64, controlled: bool) -> Option<Pixels> {
     let area = pixels(monitor_info(monitor)?.rcWork);
     let (mut dpi, mut dpi_y) = (96, 96);
     let monitor = HMONITOR(monitor as *mut _);
     let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi, &raw mut dpi_y) };
-    let width = scaled(WIDTH, dpi).min(area.width);
+    let width = if controlled { WIDTH } else { BAR_WIDTH };
+    let width = scaled(width, dpi).min(area.width);
     let x = area.x + (area.width - width) / 2;
     Some(Pixels { x, y: area.y, width, height: scaled(HEIGHT, dpi) })
 }
 
-/// A janela, o atalho e os ganchos, nessa ordem; ela só aparece com todos prontos.
-fn open_window(monitor: u64) -> Result<(HWND, [HHOOK; 2]), String> {
+/// A janela e, com alguém controlando (`controlled`), o atalho e os ganchos, nessa ordem; ela só
+/// aparece com todos prontos.
+fn open_window(monitor: u64, controlled: bool) -> Result<(HWND, Vec<HHOOK>), String> {
     let failed = |what: &str| {
         let what = what.to_owned();
         move |err: windows::core::Error| format!("{what} ({err})")
     };
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let place = place_on(monitor).ok_or("o monitor compartilhado não está mais ligado")?;
+        let place =
+            place_on(monitor, controlled).ok_or("o monitor compartilhado não está mais ligado")?;
 
         let module: HINSTANCE = GetModuleHandleW(None).map_err(failed("a faixa não abriu"))?.into();
         let class = WNDCLASSEXW {
@@ -735,7 +761,7 @@ fn open_window(monitor: u64) -> Result<(HWND, [HHOOK; 2]), String> {
         let window = CreateWindowExW(
             style,
             STRIP_CLASS,
-            w!("Controle remoto do Call"),
+            if controlled { w!("Controle remoto do Call") } else { w!("Transmissão do Call") },
             WS_POPUP,
             place.x,
             place.y,
@@ -747,6 +773,11 @@ fn open_window(monitor: u64) -> Result<(HWND, [HHOOK; 2]), String> {
             None,
         )
         .map_err(failed("a faixa com o botão de parar não abriu"))?;
+        if !controlled {
+            // Quem a mostra é o `show_or_hide`: pode haver um jogo em tela cheia.
+            SetTimer(Some(window), 1, 250, None);
+            return Ok((window, Vec::new()));
+        }
         // Da janela, e não da thread: arrastando a faixa, quem lê a fila é o Windows, e um atalho
         // da thread se perderia.
         let keys = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
@@ -765,7 +796,7 @@ fn open_window(monitor: u64) -> Result<(HWND, [HHOOK; 2]), String> {
         let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(host_mouse), Some(module), 0);
         let keys = SetWindowsHookExW(WH_KEYBOARD_LL, Some(host_keys), Some(module), 0);
         let hooks = match (mouse, keys) {
-            (Ok(mouse), Ok(keys)) => [mouse, keys],
+            (Ok(mouse), Ok(keys)) => vec![mouse, keys],
             (mouse, keys) => {
                 for hook in [mouse, keys].into_iter().flatten() {
                     let _ = UnhookWindowsHookEx(hook);
@@ -799,10 +830,15 @@ fn on_top(window: HWND) {
 /// Mostra ou esconde a faixa, conforme o mouse e o que ela tem a dizer ([`Reveal`]).
 fn show_or_hide(window: HWND) {
     let show = with_state(|state| {
-        let by_host = state.shared.since_host_moved().is_some_and(|ago| ago < HOST_FIRST);
+        let controlled = state.guest.is_some();
+        if !controlled && exclusive_game() {
+            return false;
+        }
+        let moved = || state.shared.since_host_moved().is_some_and(|ago| ago < HOST_FIRST);
+        let by_host = !controlled || moved();
         let menu = !state.menu.borrow().is_empty();
         let asking = menu || state.shown.get().0 != Admin::Quiet;
-        let near = pointer_near(window, state.monitor.get());
+        let near = pointer_near(window, state.monitor.get(), controlled);
         state.reveal.borrow_mut().shown(near, by_host, asking, Instant::now())
     });
     if show.unwrap_or(true) {
@@ -812,8 +848,14 @@ fn show_or_hide(window: HWND) {
     }
 }
 
-/// Se o ponteiro está na beirada de cima do monitor ou, com a faixa à vista, em cima dela.
-fn pointer_near(window: HWND, monitor: u64) -> bool {
+/// Um jogo em tela cheia exclusiva: uma janela por cima o minimizaria.
+fn exclusive_game() -> bool {
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|now| now == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
+
+/// Se o ponteiro está na beirada de cima do monitor ou, com a faixa à vista, em cima dela. Sem
+/// ninguém controlando, só vale a beirada onde a barra abre: os cantos ficam para os programas.
+fn pointer_near(window: HWND, monitor: u64, controlled: bool) -> bool {
     let (mut at, mut strip) = (POINT::default(), RECT::default());
     unsafe {
         // Falha na tela de bloqueio e na do UAC, que ficam noutra área do Windows.
@@ -821,8 +863,12 @@ fn pointer_near(window: HWND, monitor: u64) -> bool {
             return false;
         }
         let on_edge = monitor_info(monitor).is_some_and(|info| {
-            let screen = info.rcMonitor;
-            inside(RECT { bottom: screen.top + EDGE, ..screen }, at)
+            let mut edge = info.rcMonitor;
+            edge.bottom = edge.top + EDGE;
+            if let Some(bar) = place_on(monitor, controlled).filter(|_| !controlled) {
+                (edge.left, edge.right) = (bar.x, bar.x + bar.width);
+            }
+            inside(edge, at)
         });
         on_edge
             || IsWindowVisible(window).as_bool()
@@ -863,16 +909,17 @@ fn refresh(window: HWND) {
     }
 }
 
-/// O controle passou para outra tela ou janela: a faixa vai para o monitor dela e aparece de novo.
+/// Outra tela ou janela no ar: a faixa vai para o monitor dela e aparece de novo.
 fn follow(window: HWND, target: Target) {
     let monitor = monitor_of(target);
+    let controlled = with_state(|state| state.guest.is_some()).unwrap_or(true);
     let moved = with_state(|state| {
         state.source.replace(name_of(target));
-        state.reveal.replace(Reveal::new(Instant::now()));
+        state.reveal.replace(new_reveal(controlled));
         state.monitor.replace(monitor) != monitor
     });
     if moved == Some(true)
-        && let Some(to) = place_on(monitor)
+        && let Some(to) = place_on(monitor, controlled)
     {
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
         let _ = unsafe { SetWindowPos(window, None, to.x, to.y, to.width, to.height, flags) };
@@ -893,7 +940,7 @@ fn click(window: HWND, button: Button) {
 }
 
 fn ask(change: Change) {
-    log::info!("controle remoto: {change:?} pedido na faixa");
+    log::info!("faixa: {change:?} pedido");
     with_state(|state| (state.asks.change)(change));
 }
 
@@ -930,8 +977,8 @@ fn quality_rows(on_air: OnAir) -> Vec<Row> {
     Quality::choices(on_air.size).map(row).collect()
 }
 
-/// As telas e as janelas, menos as do Call.
-fn source_rows(now: Target, app: u32) -> Vec<Row> {
+/// As telas e as janelas, menos as do Call. Com alguém controlando, diz que o controle vai junto.
+fn source_rows(now: Target, app: u32, controlled: bool) -> Vec<Row> {
     let title = |text: &str| Row { text: text.to_owned(), change: None, current: false };
     let sources: Vec<_> = screen::listed()
         .into_iter()
@@ -939,7 +986,10 @@ fn source_rows(now: Target, app: u32) -> Vec<Row> {
             |s| !matches!(s.target(), Target::Window(w) if process_of(HWND(w as *mut _)) == app),
         )
         .collect();
-    let mut rows = vec![title("O controle vai junto com a troca")];
+    let mut rows = Vec::new();
+    if controlled {
+        rows.push(title("O controle vai junto com a troca"));
+    }
     for (name, window) in [("Telas", false), ("Janelas", true)] {
         if sources.iter().any(|s| s.window == window) {
             rows.push(title(name));
@@ -963,7 +1013,7 @@ fn choose(window: HWND, button: Button) {
     };
     let rows = with_state(|state| match button {
         Button::Quality => quality_rows(state.shown.get().1),
-        _ => source_rows(state.shown.get().1.target, state.app),
+        _ => source_rows(state.shown.get().1.target, state.app, state.guest.is_some()),
     });
     let Some(rows) = rows else { return };
     let before = unsafe { GetForegroundWindow() };
@@ -1225,17 +1275,23 @@ fn unit(window: HWND, size: i32) -> i32 {
 
 /// Os botões à vista e onde estão, da direita para a esquerda.
 fn buttons(window: HWND) -> Vec<(Button, RECT)> {
-    let admin = with_state(|state| state.shown.get().0).unwrap_or(Admin::Quiet);
-    placed(window, admin)
+    let shown = with_state(|state| (state.guest.is_some(), state.shown.get().0));
+    let (controlled, admin) = shown.unwrap_or((true, Admin::Quiet));
+    placed(window, controlled, admin)
 }
 
 /// Com uma pergunta das janelas de administrador, os botões da transmissão dão lugar a ela. O Liberar
 /// fica onde estava o que transmitir, longe dos dois que param: ele some sozinho, e um clique
 /// atrasado só abre um menu.
-fn placed(window: HWND, admin: Admin) -> Vec<(Button, RECT)> {
+fn placed(window: HWND, controlled: bool, admin: Admin) -> Vec<(Button, RECT)> {
     let mut area = RECT::default();
     let _ = unsafe { GetClientRect(window, &raw mut area) };
     let list: &[(Button, i32, i32)] = match admin {
+        _ if !controlled => &[
+            (Button::StopSharing, 148, GROUP_GAP),
+            (Button::Source, 180, GAP),
+            (Button::Quality, 118, GAP),
+        ],
         Admin::Quiet => &[
             (Button::StopControl, 132, GROUP_GAP),
             (Button::Source, 180, GAP),
@@ -1296,6 +1352,8 @@ unsafe extern "system" fn strip_proc(
 ) -> LRESULT {
     match msg {
         WM_HOTKEY => cut(window),
+        // O app largou a faixa: o controle ou a transmissão acabou.
+        WM_TIMER if with_state(|state| state.shared.ended()) == Some(true) => close(window),
         // Alt+F4 ou outro programa fechando: sem a faixa, não há controle.
         WM_CLOSE => cut(window),
         WM_LBUTTONDOWN => {
@@ -1362,7 +1420,10 @@ unsafe fn draw(window: HWND, dc: HDC, area: RECT, state: &State) {
         Target::Monitor(_) => "o seu computador",
         Target::Window(_) => "a sua janela",
     };
-    let label = format!("{} está controlando {what}", state.name);
+    let label = match &state.guest {
+        Some(name) => format!("{name} está controlando {what}"),
+        None => "Você está transmitindo".to_owned(),
+    };
     unsafe {
         fill(dc, area, PANEL);
         let pen = Pen::new(dc, window);
@@ -1372,6 +1433,10 @@ unsafe fn draw(window: HWND, dc: HDC, area: RECT, state: &State) {
             let (label, menu, ink, back, back_over) = match button {
                 Button::Quality => (quality.as_str(), true, TEXT, RAISED, HIGH),
                 Button::Source => (source.as_str(), true, TEXT, RAISED, HIGH),
+                // Um botão cheio por faixa, o que encerra o que ela anuncia.
+                Button::StopSharing if state.guest.is_none() => {
+                    ("Parar de transmitir", false, ON_DANGER, DANGER_FILL, DANGER_HOVER)
+                }
                 Button::StopSharing => ("Parar de transmitir", false, DANGER, RAISED, HIGH),
                 Button::Release => ("Liberar", false, ON_ACCENT, ACCENT, ACCENT_HOVER),
                 Button::StopControl => {
@@ -1392,6 +1457,10 @@ unsafe fn draw(window: HWND, dc: HDC, area: RECT, state: &State) {
             end = at.left;
         }
         let (title, hint) = match admin {
+            _ if state.guest.is_none() => {
+                let hint = "Para ver de novo, pare o mouse no alto da tela";
+                (label.as_str(), hint.to_owned())
+            }
             Admin::Quiet => (label.as_str(), format!("{CUT_KEYS} para o controle")),
             Admin::OutOfReach => {
                 let hint = "Sem isso, quem controla não consegue mexer nela.";
@@ -1527,8 +1596,8 @@ mod tests {
     };
     use windows::Win32::UI::Input::RIDEV_DEVNOTIFY;
     use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, HWND_MESSAGE, MF_STRING, PM_REMOVE, PeekMessageW, SW_MINIMIZE, SetCursorPos,
-        WINDOW_STYLE, WM_KEYDOWN, WM_RBUTTONUP, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        AppendMenuW, HWND_MESSAGE, IsWindow, MF_STRING, PM_REMOVE, PeekMessageW, SW_MINIMIZE,
+        SetCursorPos, WINDOW_STYLE, WM_KEYDOWN, WM_RBUTTONUP, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     use super::*;
@@ -1554,9 +1623,16 @@ mod tests {
 
     /// Clica no `button`, no lugar dele quando a faixa mostra `admin`.
     fn press_button(strip: &Strip, admin: Admin, button: Button) {
-        let window = HWND(strip.window as *mut _);
-        let area =
-            placed(window, admin).into_iter().find(|(b, _)| *b == button).expect("à vista").1;
+        press_in(strip.window, true, admin, button);
+    }
+
+    fn press_in(window: isize, controlled: bool, admin: Admin, button: Button) {
+        let window = HWND(window as *mut _);
+        let area = placed(window, controlled, admin)
+            .into_iter()
+            .find(|(b, _)| *b == button)
+            .expect("à vista")
+            .1;
         let at = LPARAM(((area.top + 1) << 16 | (area.left + 1)) as isize);
         unsafe { PostMessageW(Some(window), WM_LBUTTONDOWN, WPARAM(0), at) }.expect("o clique");
     }
@@ -1597,7 +1673,7 @@ mod tests {
         press(Key::ESC);
         settle();
         // Para cima, com nada escolhido, vai à última linha. A tela está sempre na lista.
-        let last = source_rows(target, 0).pop().and_then(|row| row.change);
+        let last = source_rows(target, 0, true).pop().and_then(|row| row.change);
         assert!(matches!(last, Some(Change::Source(_))), "{last:?}");
         assert_eq!(choose(Button::Source, &[UP]), Ok(last));
 
@@ -1689,6 +1765,51 @@ mod tests {
             pc.key(key, false);
         }
         assert_eq!(asked.recv_timeout(OPEN_IN), Ok(None), "o atalho corta com ela escondida");
+    }
+
+    /// A barra de quem só transmite: não usa o atalho do corte, some, volta com o mouse parado na
+    /// beirada, e fecha quando a transmissão acaba.
+    #[test]
+    #[ignore = "mexe no mouse"]
+    fn the_bar_shows_without_anyone_in_control() {
+        let _one = ONE_STRIP.lock();
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let monitor = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+        let monitor = monitor.0 as u64;
+        let screen = pixels(monitor_info(monitor).expect("o monitor").rcMonitor);
+        let to = |x, y| unsafe { SetCursorPos(x, y) }.expect("o mouse");
+        let center = screen.x + screen.width / 2;
+        to(center, screen.y + screen.height / 2);
+
+        let (buttons, asked) = asks();
+        let target = Target::Monitor(monitor);
+        let shared = Shared::new(on_air(target));
+        let opening = Strip::start(None, 0, shared.clone(), buttons).expect("a barra");
+        let window = opening.0.recv_timeout(OPEN_IN).expect("a barra").expect("a barra");
+        let visible = || unsafe { IsWindowVisible(HWND(window as *mut _)) }.as_bool();
+        settle();
+        assert!(visible(), "abre à vista");
+        // O atalho continua livre para a faixa do controle.
+        let control = Strip::open("a".into(), 0, Shared::new(on_air(target)), asks().0);
+        assert!(control.is_ok(), "{:?}", control.err());
+        drop(control);
+
+        press_in(window, false, Admin::Quiet, Button::StopSharing);
+        assert_eq!(asked.recv_timeout(OPEN_IN), Ok(Some(Change::Stop)));
+
+        std::thread::sleep(super::super::STRIP_FIRST);
+        settle();
+        assert!(!visible(), "some sozinha");
+        to(screen.x, screen.y);
+        std::thread::sleep(BAR_DWELL * 3);
+        assert!(!visible(), "o canto é dos programas");
+        to(center, screen.y);
+        std::thread::sleep(BAR_DWELL * 3);
+        assert!(visible(), "o mouse parou na beirada");
+
+        shared.cut.store(true, std::sync::atomic::Ordering::SeqCst);
+        settle();
+        assert!(!unsafe { IsWindow(Some(HWND(window as *mut _))) }.as_bool(), "fechou");
     }
 
     /// O nível de um programa comum.
