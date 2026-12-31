@@ -498,6 +498,9 @@ Baixar um número não apaga nada: quem já passou dele fica com o que tem e só
 As músicas que os grupos enviam moram no banco e, somadas, ocupam até 5.000 MB. Com o disco apertado,
 ponha um `MAX_MUSIC_MB` menor no `call.env`, do mesmo jeito. Uma música de 4 minutos ocupa uns 4 MB.
 
+As imagens das mensagens seguem a mesma regra, com o `MAX_IMAGES_MB` (também 5.000 MB sem a linha). Cada
+pessoa ocupa até um quinto disso, e cada imagem sai do banco junto com a mensagem dela, em 30 dias.
+
 ### 3.13 O e-mail da conta e o código na entrada
 
 Com a chave do Resend no `call.env`, o Call pede o e-mail no cadastro e manda um código a cada entrada
@@ -548,6 +551,9 @@ backups mais novos e, antes deles, um por semana de mais 4 semanas: cerca de um 
 
 As músicas dos grupos ficam de fora: são gigabytes que mudam pouco, e quem as enviou tem o arquivo.
 Depois de voltar um backup, a biblioteca de músicas começa vazia.
+
+As imagens das mensagens também ficam de fora, e duram só 30 dias. Depois de voltar um backup, as conversas
+mostram o lugar de cada imagem antiga, sem a imagem.
 
 ### 4.1 Escolher a pasta
 

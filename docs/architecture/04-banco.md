@@ -14,6 +14,10 @@ erDiagram
     guilds ||--o{ channels : "tem (CASCADE)"
     channels ||--o{ messages : "tem (CASCADE)"
     users |o--o{ messages : "escreve (SET NULL)"
+    channels ||--o{ message_images : "tem (CASCADE)"
+    messages |o--o{ message_images : "leva (CASCADE)"
+    users |o--o{ message_images : "enviou (SET NULL)"
+    message_images ||--o| message_image_files : "guarda (CASCADE)"
     guilds ||--o{ music_tracks : "tem (CASCADE)"
     users |o--o{ music_tracks : "enviou (SET NULL)"
     users ||--o{ refresh_tokens : "tem (CASCADE)"
@@ -99,6 +103,23 @@ erDiagram
         TIMESTAMPTZ created_at
         TIMESTAMPTZ edited_at
     }
+    message_images {
+        UUID id PK
+        UUID channel_id FK
+        UUID uploader_id FK "nulo se a conta for apagada"
+        UUID message_id FK "nulo até a mensagem ser enviada"
+        SMALLINT position "a ordem na mensagem"
+        INT width
+        INT height
+        INT bytes "o tamanho da imagem"
+        INT stored "a imagem e a miniatura, para os tetos"
+        TIMESTAMPTZ created_at
+    }
+    message_image_files {
+        UUID image_id PK,FK
+        BYTEA jpeg
+        BYTEA thumb "lado de até 640 px"
+    }
 ```
 
 ## Índices
@@ -123,5 +144,7 @@ erDiagram
   subida e a cada 6 h, em lotes de 1000, pelo tempo contido no próprio id (`retention.rs`).
 - **Foto e banner de perfil:** ficam em `users.avatar` e `users.banner`, fora da linha (TOAST): nunca
   peça `SELECT *` de `users`. Só `GET /avatars/{id}` e `GET /banners/{id}` leem essas colunas ([ADR 0005](../adr/0005-foto-de-perfil-em-pixels.md)).
-- **Músicas:** `music_tracks` é a única tabela que o backup diário leva vazia (`deploy/wsl/backup.sh`).
+- **Imagens das mensagens:** saem com a mensagem, pelo CASCADE. A que nenhuma mensagem levou some depois de
+  1 hora (`retention.rs`). O porquê do Postgres está no [ADR 0006](../adr/0006-imagens-das-mensagens-em-jpeg.md).
+- **Backup:** o diário leva vazias as tabelas `music_tracks` e `message_image_files` (`deploy/wsl/backup.sh`).
 - O fluxo dos refresh tokens está em [05-auth.md](05-auth.md).

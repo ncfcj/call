@@ -35,6 +35,10 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=server /call-server /usr/local/bin/
 ENV BIND_ADDR=0.0.0.0:10000 LOG_FORMAT=json
+# Todo bloco de memória de 1 MB ou mais volta ao sistema assim que é solto. Sem isto, a glibc guarda os
+# das imagens das mensagens: 12 envios de 9 MP deixaram o servidor em 245 MB, e o contêiner tem 256.
+# Com isto (e 4 envios por vez), o pico foi de 147 MB, e depois ele voltou a 58.
+ENV MALLOC_MMAP_THRESHOLD_=1048576
 EXPOSE 10000
 USER nobody
 CMD ["call-server"]

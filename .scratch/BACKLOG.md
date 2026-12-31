@@ -36,8 +36,8 @@ confirmar ou trocar.
 | # | O quê | Onde | Por que aqui |
 | --- | --- | --- | --- |
 | 25 | Controle remoto da tela, estilo TeamViewer | `acesso-a-tela-compartilhada/spec.md` | Você pediu para começar em 21/12; não depende mais do 18. alcance fechado em 21/12. Nexus pronto; permissão, mouse, teclado, corte e programas de administrador em ready-for-human; faltam os avisos dos limites do Windows. Em 26/12, também com só uma janela no ar; falta testar em dois PCs |
-| 10 | Imagens no chat | `imagens-no-chat/spec.md` | A mais pedida num chat. Começa pelo ADR 0003 de armazenamento, no disco de casa, que também serve ao 33 |
-| 33 | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | Divide a tabela, as rotas e o ADR com o 10; sai logo depois dele, ou junto. needs-triage |
+| 10 | Imagens no chat: feitas no servidor e no Windows (0.36.0); faltam ver e enviar no Android | `imagens-no-chat/spec.md` | Até lá, o celular mostra `[imagem]` no lugar de cada uma |
+| 33 | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | O 10 já saiu, com as imagens no Postgres (ADR 0006); arquivo maior pede outra decisão de armazenamento. needs-triage |
 | 9 | Perfil: foto, banner, status, sobre, jogos, Steam, cartão e mini perfil no Windows (feitos na 0.35.0); faltam o Android e o estilo do nome | `perfil/spec.md` | O estilo do nome sai junto do nome exibido |
 | 9 | Nome exibido editável nas Configurações; cadastro sem ele; trocar o `@` e o login | `nome-exibido/spec.md` | Junto do perfil; o login separado já saiu na v0.23.0. needs-triage |
 | 32 | App na bandeja do sistema: abrir o Call e sair da conta pelo ícone perto do relógio | `bandeja-do-sistema/spec.md` | Pedido seu; sem ela, fechar a janela perde mensagens e chamadas. needs-triage; fase 1 só o ícone e o menu. O sair da conta segue o 41 |

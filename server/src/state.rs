@@ -30,8 +30,9 @@ const MUSIC_UPLOADS: usize = 3;
 /// antes de virar JPEG.
 const PICTURE_UPLOADS: usize = 8;
 
-/// Quantas imagens das mensagens o servidor recebe ao mesmo tempo: cada uma ocupa até 5 MB.
-const IMAGE_UPLOADS: usize = 6;
+/// Quantas imagens das mensagens o servidor recebe ao mesmo tempo: cada uma ocupa até 5 MB
+/// ao chegar, e outro tanto ao ser guardada.
+const IMAGE_UPLOADS: usize = 4;
 
 /// Estado compartilhado entre os handlers. Clonar é barato (tudo pesado está atrás de `Arc`).
 #[derive(Clone)]

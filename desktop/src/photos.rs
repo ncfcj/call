@@ -66,7 +66,7 @@ impl Picture {
     }
 }
 
-fn flatten(image: &DynamicImage, back: iced::Color) -> RgbImage {
+pub fn flatten(image: &DynamicImage, back: iced::Color) -> RgbImage {
     let (pixels, back) = (image.to_rgba8(), back.into_rgba8());
     RgbImage::from_fn(pixels.width(), pixels.height(), |x, y| {
         let [r, g, b, a] = pixels.get_pixel(x, y).0;
@@ -78,18 +78,23 @@ fn flatten(image: &DynamicImage, back: iced::Color) -> RgbImage {
     })
 }
 
-/// Abre o arquivo escolhido, com limites de tamanho. O erro é a frase para a pessoa.
+/// Abre o arquivo escolhido para o recorte. O erro é a frase para a pessoa.
 pub fn open(path: &Path, back: iced::Color) -> Result<Picture, String> {
+    Ok(Picture::new(read(path)?, back))
+}
+
+/// Lê um arquivo de imagem que a pessoa escolheu, com limites de tamanho. O erro é a frase para ela.
+pub fn read(path: &Path) -> Result<DynamicImage, String> {
     let size = std::fs::metadata(path).map_err(|_| "Não consegui abrir esse arquivo.")?.len();
     if size > FILE_MAX {
         return Err("Essa imagem passa de 32 MB. Escolha uma menor.".to_owned());
     }
     let bytes = std::fs::read(path).map_err(|_| "Não consegui abrir esse arquivo.")?;
     let image = flash::decode(&bytes).map_err(|err| {
-        log::warn!("perfil: a imagem não abriu ({err})");
+        log::warn!("imagem: o arquivo não abriu ({err})");
         "Não consegui ler essa imagem. Escolha um arquivo PNG, JPG ou WebP."
     })?;
-    Ok(Picture::new(image, back))
+    Ok(image)
 }
 
 /// Abre o JPEG que o servidor mandou; só vale o formato e o tamanho combinados.

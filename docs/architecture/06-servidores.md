@@ -20,7 +20,7 @@ Implementado no servidor na Fase 1. O client ainda não usa. Todas as rotas exig
 | `PATCH /channels/{id}` | Dono | Renomeia |
 | `DELETE /channels/{id}` | Dono | Apaga, com as mensagens. Responde 204 |
 | `GET /channels/{id}/messages` | Membro | Histórico de um canal de texto (veja a paginação) |
-| `POST /channels/{id}/messages` | Membro | Grava uma mensagem num canal de texto. Responde 201 |
+| `POST /channels/{id}/messages` | Membro | Grava uma mensagem num canal de texto, com até 4 imagens (`images`). Responde 201 |
 
 Cada pessoa é dona de até 2 servidores (participar dos outros não conta), e cada servidor tem até 2
 canais de texto e 2 de voz, já contando os que nascem com ele. Passar do teto, inclusive ao

@@ -29,7 +29,7 @@ use proto::{
     Relationship, RestrictionTarget, Role, ServerEvent, SoundId, SoundKind, TimeoutDuration,
     TrackId, UpdateModerationRequest, User, UserId, VoiceState,
     guild::INVITE_NOTE_MAX,
-    message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
+    message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, message_content},
     sound::MAX_SECS,
 };
 
@@ -55,6 +55,7 @@ mod account;
 mod bar;
 mod board;
 mod card;
+mod images;
 mod list;
 mod messages;
 mod music;
@@ -68,6 +69,7 @@ use account::{AccountMsg, AccountPage};
 use bar::Place;
 use board::{Board, BoardMsg, call_panel};
 use card::{CardMsg, Cards, opens_card, peeks};
+use images::{ImageMsg, Images, Outgoing};
 use list::{SIDE_WIDTH, nav_row, side_clamp};
 use music::{Music, MusicMsg};
 pub(crate) use pieces::*;
@@ -97,8 +99,10 @@ pub enum Msg {
     Channels(GuildId, Res<Vec<Channel>>),
     Members(GuildId, Res<Vec<Member>>),
     Page(ChannelId, Page, Res<Vec<Message>>),
-    /// O texto volta para a caixa se o envio falhar.
-    Sent(String, Res<Message>),
+    /// O que foi escrito volta para a caixa se o envio falhar.
+    Sent(Outgoing, Res<Message>),
+    /// As imagens das mensagens: anexar, ver e salvar.
+    Image(ImageMsg),
     Joined(Res<Guild>),
     ChannelCreated(GuildId, ChannelKind, Res<Channel>),
     Left(GuildId, Res<()>),
@@ -397,6 +401,17 @@ pub enum Msg {
     Hud(bool),
 }
 
+impl Msg {
+    /// Um arquivo está sendo arrastado sobre a janela, ou deixou de estar.
+    pub fn dragging(over: bool) -> Self {
+        Self::Image(ImageMsg::Dragging(over))
+    }
+
+    pub fn dropped(path: std::path::PathBuf) -> Self {
+        Self::Image(ImageMsg::Dropped(path))
+    }
+}
+
 /// De onde vem um quadro de tela.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Feed {
@@ -653,6 +668,7 @@ pub struct Chat {
     /// Aviso curto e bom (ex.: convite copiado), no canto de cima à direita, até o instante.
     toast: Option<(String, Instant)>,
     draft: String,
+    images: Images,
     last_typing: Option<Instant>,
     loading_older: bool,
     forms: Forms,
@@ -840,6 +856,7 @@ impl Chat {
             notice: None,
             toast: None,
             draft: String::new(),
+            images: Images::default(),
             last_typing: None,
             loading_older: false,
             forms: Forms::default(),
@@ -1044,14 +1061,17 @@ impl Chat {
                 self.members.insert(guild, members);
             }
             Msg::Page(channel, page, Ok(messages)) => return self.on_page(channel, page, messages),
-            Msg::Sent(_, Ok(message)) => {
+            Msg::Image(msg) => return self.on_image(msg),
+            Msg::Sent(sent, Ok(message)) => {
+                self.images.sent(&sent);
                 if let Some(log) = self.logs.get_mut(&message.channel_id) {
                     log.merge([message]);
                 }
             }
-            Msg::Sent(content, Err(err)) => {
+            Msg::Sent(sent, Err(err)) => {
+                self.images.failed(&sent, self.selected_channel);
                 if self.draft.is_empty() {
-                    self.draft = content;
+                    self.draft = sent.text;
                 }
                 self.report(&err);
             }
@@ -1168,6 +1188,7 @@ impl Chat {
                 self.friend_menu = None;
                 self.dm_open = Some(user);
                 self.draft.clear();
+                self.images.detach();
                 if let Some(dm) = self.dms.iter().find(|d| d.user.id == user) {
                     return self.select_channel(dm.channel_id);
                 }
@@ -3147,12 +3168,35 @@ impl Chat {
             Msg::NewChannel(None)
         } else if self.forms.adding {
             Msg::Dialog(false)
+        } else if self.images.viewing() {
+            Msg::Image(ImageMsg::Close)
         } else if self.fullscreen && self.board.panel.is_none() && self.music.panel.is_none() {
             Msg::FullScreen(false)
         } else {
             Msg::CloseMenu
         };
         self.handle(close)
+    }
+
+    /// Algum diálogo está por cima da conversa.
+    fn dialog_open(&self) -> bool {
+        self.dm_call.as_ref().is_some_and(|c| c.ringing_me() && !c.mine)
+            || self.control_request().is_some()
+            || self.control_offered().is_some()
+            || self.control_offer.is_some()
+            || self.jump.is_some()
+            || self.quality_open
+            || self.share_picker.is_some()
+            || self.confirm.is_some()
+            || self.forms.friend_open
+            || self.invite.is_some()
+            || self.moderation_open.is_some()
+            || self.transfer.is_some()
+            || self.audio_dialog.is_some()
+            || self.restrictions.is_some()
+            || self.forms.channel.is_some()
+            || self.forms.adding
+            || self.images.viewing()
     }
 
     /// A janela de escolher o que transmitir está por cima de tudo: o teclado é dela.
@@ -3826,21 +3870,23 @@ impl Chat {
 
     fn send_message(&mut self) -> Task<Msg> {
         let Some(channel) = self.selected_channel else { return Task::none() };
-        if let Err(msg) = validate_message_content(&self.draft) {
+        if self.images.preparing() {
+            self.notify("As imagens ainda estão abrindo. Tente de novo em um instante.");
+            return Task::none();
+        }
+        if let Err(msg) = message_content(&self.draft, self.images.attached()) {
             if !self.draft.trim().is_empty() {
                 self.notify(msg);
             }
             return Task::none();
         }
-        let content = std::mem::take(&mut self.draft);
+        let text = std::mem::take(&mut self.draft);
+        let sending = self.images.take(channel, text);
         self.last_typing = None;
         // Quem responde já viu as novas.
         self.new_from = None;
-        let retry = content.clone();
-        self.call(
-            move |api| async move { api.send_message(channel, &content).await },
-            move |res| Msg::Sent(retry.clone(), res),
-        )
+        let retry = sending.clone();
+        self.call(move |api| images::send(api, sending), move |res| Msg::Sent(retry.clone(), res))
     }
 
     // --- Tela -------------------------------------------------------------------------------
@@ -3879,6 +3925,7 @@ impl Chat {
         // Os diálogos ficam por cima do app, um sobre o outro: Configurações, a lista de
         // transferência e o "tem certeza?".
         let mut layers: Vec<Element<'_, Msg>> = vec![base.into()];
+        layers.extend(self.images.viewer());
         if self.forms.adding {
             layers.push(modal(self.add_guild_dialog()));
         }
@@ -5687,9 +5734,7 @@ fn sync_texts(texts: &mut HashMap<MessageId, text_editor::Content>, messages: &[
     }
     texts.retain(|id, _| messages.iter().any(|m| m.id == *id));
     for message in messages {
-        texts
-            .entry(message.id)
-            .or_insert_with(|| text_editor::Content::with_text(&message.content));
+        texts.entry(message.id).or_insert_with(|| text_editor::Content::with_text(message.text()));
     }
 }
 
@@ -5807,6 +5852,11 @@ fn shortcut_key(event: iced::Event, _: iced::event::Status, _: iced::window::Id)
             key: Key::Character(key), modifiers, ..
         }) if modifiers.command() && !modifiers.shift() && !modifiers.alt() && key == "k" => {
             Some(Msg::Jump(true))
+        }
+        iced::Event::Keyboard(Event::KeyPressed {
+            key: Key::Character(key), modifiers, ..
+        }) if modifiers.command() && !modifiers.shift() && !modifiers.alt() && key == "v" => {
+            Some(Msg::Image(ImageMsg::Paste))
         }
         _ => None,
     }
