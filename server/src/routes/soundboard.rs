@@ -3,7 +3,6 @@
 
 use axum::{
     Json,
-    body::Bytes,
     extract::{Path, Query, State},
     http::StatusCode,
     response::Response,
@@ -26,6 +25,7 @@ use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
     state::AppState,
+    upload::Upload,
 };
 
 #[derive(sqlx::FromRow)]
@@ -97,8 +97,9 @@ pub async fn add(
     AuthUser(user): AuthUser,
     Path(guild): Path<GuildId>,
     Query(query): Query<AddQuery>,
-    body: Bytes,
+    body: Upload,
 ) -> AppResult<(StatusCode, Json<GuildSound>)> {
+    let body = body.bytes;
     guild_member(&state.db, guild, user).await?.require_not_timed_out()?;
     let name = clean_name(&query.name).map_err(AppError::Validation)?;
     check_pcm(&body, MAX_BYTES).map_err(AppError::Validation)?;
@@ -178,6 +179,7 @@ pub async fn get(
     Path((guild, sound)): Path<(GuildId, SoundId)>,
 ) -> AppResult<Response> {
     guild_member(&state.db, guild, user).await?;
+    state.limits.download.check(user)?;
     let pcm: Option<Vec<u8>> =
         sqlx::query_scalar("SELECT pcm FROM guild_sounds WHERE id = $1 AND guild_id = $2")
             .bind(sound.0)

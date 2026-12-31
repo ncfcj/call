@@ -30,7 +30,7 @@ caso() {
   printf '%s\n' "$@" >"$tmp/respostas"
   : >"$tmp/pedidos"
   local saida veio
-  saida=$(bash "$raiz/scripts/confere-commit.sh" "$parte" abc123 2>&1)
+  saida=$(bash "$raiz/scripts/confere-commit.sh" "$parte" "$alvo" 2>&1)
   veio=$?
   if [[ $veio == "$codigo" && $saida == *"$trecho"* ]]; then
     echo "  ok    $nome"
@@ -44,11 +44,14 @@ ci() { # ci <id> <status> <conclusão> [app]
 }
 lista() { local IFS=,; echo "{\"check_runs\":[$*]}"; }
 
-caso "o último da main" 0 "está na main" main '{"status":"identical"}'
-caso "um commit antigo da main" 0 "está na main" main '{"status":"behind"}'
-caso "um commit de outra branch" 1 "não está na main (ahead)" main '{"status":"ahead"}'
-caso "uma branch que divergiu" 1 "não está na main (diverged)" main '{"status":"diverged"}'
-caso "sem resposta sobre a main" 1 "" main erro
+alvo=v1.2.3
+caso "versão nova" 0 "ainda não saiu" tag '[]'
+caso "outra tag com o mesmo começo" 0 "ainda não saiu" tag '[{"ref":"refs/tags/v1.2.30"}]'
+caso "a tag já existe" 1 "já existe" tag '[{"ref":"refs/tags/v1.2.3"},{"ref":"refs/tags/v1.2.30"}]'
+caso "sem resposta sobre a tag" 1 "" tag erro
+alvo=v
+caso "Cargo.toml sem versão" 1 "Versão inválida" tag '[]'
+alvo=abc123
 
 passou=$(lista "$(ci 1 completed '"success"')")
 caso "CI verde" 0 "passou" ci "$passou"
