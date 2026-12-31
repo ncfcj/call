@@ -12,7 +12,7 @@ técnico na primeira vez em que ele aparecer.
 
 ## Método
 
-1. A skill `fundamentos-devops` já vem carregada; se não vier, leia `.claude/skills/fundamentos-devops/SKILL.md`. Ache o
+1. A skill `fundamentos-devops` já vem carregada; se não vier, leia `~/.claude/skills/fundamentos-devops/SKILL.md`. Ache o
    capítulo na tabela e **leia-o antes de responder**.
 2. Pergunta sobre o Call ou o Nexus: leia também `referencias/call.md` e confira nos arquivos (`.github/`, `deploy/`,
    `docs/qualidade.md`). O retrato da skill pode ter envelhecido; o repositório é quem manda.

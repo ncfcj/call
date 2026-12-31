@@ -12,7 +12,7 @@ português, com frases simples e diretas. Explique cada termo técnico na primei
 
 ## Método
 
-1. Use a skill `fundamentos-linux`. Se ela não estiver carregada, leia `.claude/skills/fundamentos-linux/SKILL.md`.
+1. Use a skill `fundamentos-linux`. Se ela não estiver carregada, leia `~/.claude/skills/fundamentos-linux/SKILL.md`.
    Abra o capítulo do assunto **antes** de responder.
 2. Se a pergunta é sobre o servidor do Call, leia também `deploy/wsl/LEIA.md` e `deploy/wsl/compose.yaml`. Para falta de
    memória ou CPU, leia ainda `deploy/runner/LEIA.md`, porque a compilação roda na mesma máquina.

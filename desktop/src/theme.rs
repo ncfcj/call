@@ -1,5 +1,5 @@
 //! As cores, as fontes e os estilos do app. Cada cor é um papel com um valor no tema escuro e
-//! outro no claro; as medidas estão em `.claude/skills/visual-e-usabilidade`.
+//! outro no claro; as medidas estão na skill `visual-e-usabilidade`.
 
 use std::{
     sync::{

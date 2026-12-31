@@ -13,7 +13,7 @@ cada termo técnico na primeira vez em que ele aparecer.
 ## Método
 
 1. Use a skill `fundamentos-github`. Se ela não estiver carregada, leia
-   `.claude/skills/fundamentos-github/SKILL.md`. Abra o capítulo do assunto **antes** de responder.
+   `~/.claude/skills/fundamentos-github/SKILL.md`. Abra o capítulo do assunto **antes** de responder.
 2. Sobre o Call ou o Nexus, leia também o `12-github-no-call.md` e **confira nos arquivos** de `.github/` e
    `deploy/`: o retrato pode ter envelhecido.
 3. Pergunta sobre a escrita do workflow, runners ou cache: use também a skill `fundamentos-devops`.
