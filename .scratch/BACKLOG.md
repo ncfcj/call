@@ -44,18 +44,9 @@ antes; **depois** vale, mas sem pressa.
 | # | O quê | Onde | Quando |
 | --- | --- | --- | --- |
 | 27 | Alertas de erro e métricas do servidor e do banco. Junta o 39 (Elastic): os logs já saem pelo Loki | `servidor-em-casa/issues/11` e Plano de MVP, Fase 3 | Depois |
+| 49 | Instalador personalizado | sem spec no repositório; o texto está no PC do Nilton | Fazer: começa por trazer a spec para cá |
 | 7 | Instalador assinado, sem o aviso de "Editor desconhecido" | `assinatura-do-instalador/spec.md` | Depois: o certificado é pago |
 | 16 | Criptografia das mensagens guardadas (nível A) ou de ponta a ponta (nível B) | Plano de MVP, Fase 7 | Depois: falta escolher o nível |
-
-## Temas do Nilton, sem spec no repositório
-
-Só os nomes são conhecidos aqui; os textos estão no PC dele. Falta ele dizer se ainda quer cada um.
-
-| # | O quê |
-| --- | --- |
-| 49 | Instalador personalizado |
-| 50 | Latência da voz |
-| 51 | Volume dos sons |
 
 ## Feito, falta conferir no uso real
 
