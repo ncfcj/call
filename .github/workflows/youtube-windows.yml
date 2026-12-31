@@ -44,6 +44,18 @@ jobs:
             $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
             [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
             $i.Save("$pwd\fotos\$nome.png")
+            Write-Output "== $nome (cada letra: 20 x 20 pontos, do escuro ao claro)"
+            for ($y = 0; $y -lt 660; $y += 20) {
+              $l = ""
+              for ($x = 0; $x -lt 960; $x += 20) {
+                $m = 0
+                for ($a = 2; $a -lt 20; $a += 4) { for ($b = 2; $b -lt 20; $b += 4) {
+                  $v = $i.GetPixel($x + $a, $y + $b).GetBrightness(); if ($v -gt $m) { $m = $v }
+                } }
+                $l += " .:-=+*#%@"[[int][Math]::Min(9, [Math]::Floor($m * 10))]
+              }
+              Write-Output "|$l|"
+            }
           }
           function Clique($x, $y) {
             [W.U]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -m 200
