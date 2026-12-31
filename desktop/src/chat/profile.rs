@@ -170,6 +170,8 @@ impl Chat {
                     }
                 }
             }
+            // Enviando, já não dá para voltar atrás: o Esc espera, como o botão.
+            ProfileMsg::CancelCrop if page.busy => {}
             ProfileMsg::CancelCrop => page.cropping = None,
             ProfileMsg::UseCrop => {
                 let Some(cropping) = page.cropping.as_mut().filter(|_| !page.busy) else {
@@ -344,9 +346,12 @@ impl Chat {
             container(photo).padding([12, 0]),
             settings_title("Sobre você"),
             about,
-            text("A foto e este texto aparecem para os seus amigos, para quem está num grupo ou já conversou com você e para quem recebe um pedido de amizade seu.")
-                .size(12)
-                .color(muted),
+            text(
+                "A foto e este texto aparecem para os seus amigos, para quem está num \
+                  grupo ou já conversou com você e para quem recebe um pedido de amizade seu."
+            )
+            .size(12)
+            .color(muted),
         ]
         // No fim: entrando no meio, ele empurraria a caixa de texto, que perderia o foco.
         .push(said(page.said.as_ref()))
@@ -668,6 +673,8 @@ mod tests {
 
         let _ = chat.on_profile(ProfileMsg::UseCrop);
         assert!(chat.profile.busy);
+        let _ = chat.escape();
+        assert!(chat.profile.cropping(), "enviando, o Esc espera");
         let _ = chat.on_profile(ProfileMsg::PhotoSaved(Err(api_error())));
         assert!(chat.profile.cropping.as_ref().unwrap().error.is_some(), "o recorte continua");
         let me = User { avatar: Some(AvatarId(Uuid::nil())), ..user(9, "Ana") };
