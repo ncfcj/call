@@ -2,7 +2,7 @@
 
 Uma seção por versão do app desktop, de até 5 itens de uma linha, escritos para quem usa: o que
 mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha na seção dela. A
-release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
+release (`.github/workflows/release.yml`) publica a seção da versão do `Cargo.toml` e falha se ela não
 existir.
 
 ## 0.36.0

@@ -92,9 +92,11 @@ impl UserSounds {
     }
 }
 
-/// O nome guardado: sem espaços nas pontas e com até [`NAME_MAX`] caracteres; vazio vira "som".
+/// O nome guardado: sem caracteres de controle (o `\0` quebraria o `TEXT` do Postgres), sem
+/// espaços nas pontas e com até [`NAME_MAX`] caracteres; vazio vira "som".
 pub fn clean_name(raw: &str) -> String {
-    let name: String = raw.trim().chars().take(NAME_MAX).collect();
+    let visible: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let name: String = visible.trim().chars().take(NAME_MAX).collect();
     if name.is_empty() { "som".to_owned() } else { name }
 }
 
@@ -158,5 +160,8 @@ mod tests {
         assert_eq!(SoundKind::Leave.as_str(), "leave");
         assert_eq!(clean_name("  "), "som");
         assert_eq!(clean_name(&"a".repeat(200)).len(), NAME_MAX);
+        // Caracteres de controle somem (o `\0` faria o Postgres recusar o TEXT e virar 500).
+        assert_eq!(clean_name("a\u{0}b\n"), "ab");
+        assert_eq!(clean_name("\u{0}\n\t"), "som");
     }
 }

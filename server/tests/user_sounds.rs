@@ -101,3 +101,48 @@ async fn upload_replace_reset_and_who_can_download(db: PgPool) {
     assert_eq!(mine, json!({"join": null, "leave": null}));
     assert_eq!(raw(&app, "GET", &new, vec![], &bia).await.0, StatusCode::NOT_FOUND);
 }
+
+/// G2: baixar sem parar bate num teto por conta. Puxar a mesma coisa em repetição puxaria
+/// gigabytes do banco e da banda; a folga é alta para não atrapalhar quem baixa de verdade.
+#[sqlx::test(migrations = "../migrations")]
+async fn downloads_are_rate_limited(db: PgPool) {
+    let app = app(db);
+    let ana = token(&app, "ana").await;
+    let (_, _, body) = raw(&app, "PUT", "/users/@me/sounds/join", tone(1.0), &ana).await;
+    let uri = format!("/user-sounds/{}", id(&body, "join")["id"].as_str().unwrap());
+
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        seen.push(raw(&app, "GET", &uri, vec![], &ana).await.0);
+    }
+    assert!(seen[..100].iter().all(|s| *s == StatusCode::OK), "a folga nunca barra");
+    assert!(seen.contains(&StatusCode::TOO_MANY_REQUESTS), "a repetição sem fim barra");
+}
+
+/// G1: os envios passam por um semáforo, então só um punhado ocupa memória ao mesmo tempo. Mais
+/// envios que vagas não falham nem travam: esperam a vez e todos terminam, porque a vaga é
+/// liberada no fim de cada um (sem vazamento de vaga).
+#[sqlx::test(migrations = "../migrations")]
+async fn many_uploads_at_once_all_finish(db: PgPool) {
+    let app = app(db);
+    // Seis contas (o cadastro é limitado por IP), cada uma enviando os dois sons de uma vez: doze
+    // envios ao mesmo tempo, mais que as vagas do semáforo.
+    let mut tokens = Vec::new();
+    for i in 0..6 {
+        tokens.push(token(&app, &format!("u{i}")).await);
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for t in tokens {
+        for kind in ["join", "leave"] {
+            let (app, sound, t) = (app.clone(), tone(1.0), t.clone());
+            let uri = format!("/users/@me/sounds/{kind}");
+            set.spawn(async move { raw(&app, "PUT", &uri, sound, &t).await.0 });
+        }
+    }
+    let mut ok = 0;
+    while let Some(res) = set.join_next().await {
+        assert_eq!(res.unwrap(), StatusCode::OK);
+        ok += 1;
+    }
+    assert_eq!(ok, 12, "todos os envios terminam");
+}

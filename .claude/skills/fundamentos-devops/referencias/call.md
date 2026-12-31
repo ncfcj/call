@@ -9,7 +9,7 @@ Retrato de 23/12/2026, lido no repositório e na aba Actions. **Confira antes de
 3. Fora do bloqueio: CodeQL, exe de teste do Windows, APK do Android, controle remoto e tela cheia no Windows.
 4. **Servidor:** "Deploy do servidor", por botão. Ele confere que o commit está na `main` e com `ci-ok` verde e cria um deployment. O servidor
    de casa consulta a cada minuto, compila, sobe, confere o `/health` e volta para a imagem anterior se não responder em 60 s.
-5. **Desktop:** tag `vX.Y.Z`. O workflow confere a versão, o `CHANGELOG.md`, a `main` e o `ci-ok`, monta e assina o instalador e publica com o `latest.json`,
+5. **Desktop:** workflow manual na `main`. Ele confere a versão, o `CHANGELOG.md` e o `ci-ok`, monta e assina o instalador e publica com a tag `vX.Y.Z` e o `latest.json`,
    que o aplicativo consulta.
 
 | Arquivo | O quê |
