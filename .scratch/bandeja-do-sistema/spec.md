@@ -36,7 +36,8 @@ Ajuda: `chamada-privada` (a chamada toca mesmo com a janela fechada).
 
 - Esconde a janela. Mensagens, chamadas e a chamada em andamento continuam.
 - Na primeira vez, um aviso conta que o Call continua aberto e como fechar de vez. É uma vez só, porque
-  o Windows 11 costuma guardar ícones novos atrás da setinha "^".
+  o Windows 11 guarda os ícones novos atrás da setinha "^" e, com o menu dela desligado, não os mostra
+  em lugar nenhum. O aviso e Configurações > Notificações dizem onde ligar o ícone (0.36.1).
 - Fecha o app, como antes, em três casos: o ajuste está desligado (Configurações > Notificações > "Ao
   fechar a janela"), ninguém entrou na conta, ou o ícone não pôde ser criado.
 - Uma chamada recebida mostra a janela, se "Mostrar a chamada recebida por cima dos outros apps" estiver

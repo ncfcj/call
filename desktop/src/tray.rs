@@ -12,6 +12,10 @@ use crate::single;
 #[cfg(windows)]
 pub use platform::Tray;
 
+/// O Windows 11 esconde todo ícone novo, e o app não tem como mudar isso: só a pessoa.
+pub const FIND_ICON: &str = "Não achou o ícone? O Windows pode ter escondido. Nas Configurações do \
+    Windows, em Personalização > Barra de tarefas > Outros ícones da bandeja do sistema, ligue o Call.";
+
 /// O que a pessoa pediu pelo ícone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]

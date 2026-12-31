@@ -23,7 +23,7 @@ function Confirm-Step([string]$Item) {
 }
 
 Start-Process $exe | Out-Null
-Write-Host "Entre na sua conta, se ele pedir. O ícone pode estar atrás da setinha '^'." -ForegroundColor Cyan
+Write-Host "Entre na sua conta, se ele pedir. Sem o ícone, ligue o Call em Configurações do Windows > Personalização > Barra de tarefas > Outros ícones da bandeja do sistema." -ForegroundColor Cyan
 Confirm-Step "o ícone do Call está ao lado do relógio, nítido, e a dica do mouse mostra o seu @"
 
 Read-Host "Minimize o Call e aperte Enter" | Out-Null

@@ -4526,6 +4526,7 @@ impl Chat {
                     a.stay_open = v;
                 },
             ),
+            text(tray::FIND_ICON).size(12).color(theme::c().muted),
         ]
         .spacing(4);
         scroll(content).width(Length::Fill).spacing(12).into()

@@ -531,12 +531,13 @@ fn close_window(state: &mut State) -> Task<Message> {
     settings::save(&saved);
     let notice = rfd::AsyncMessageDialog::new()
         .set_title("O Call continua aberto")
-        .set_description(
+        .set_description(format!(
             "Ele fica ao lado do relógio, e as mensagens e chamadas continuam chegando. Clique no \
-             ícone para abrir a janela.\n\nPara fechar de vez, clique nele com o botão direito e \
-             escolha \"Fechar o Call\". Para o X voltar a fechar o app, vá em Configurações > \
+             ícone para abrir a janela.\n\n{}\n\nPara fechar de vez, clique nele com o botão direito \
+             e escolha \"Fechar o Call\". Para o X voltar a fechar o app, vá em Configurações > \
              Notificações.",
-        )
+            tray::FIND_ICON,
+        ))
         .show();
     Task::batch([hide, Task::future(notice).discard()])
 }

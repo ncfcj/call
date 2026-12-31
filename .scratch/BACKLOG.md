@@ -61,7 +61,7 @@ Nada a programar, a não ser que o teste ache algum defeito.
 | Janela de transmitir e som da tela inteira (18) | 0.32.1 | Dois PCs |
 | Controle remoto (25), com teclado, só uma janela e a faixa | 0.34.0 | Dois PCs, com dois monitores |
 | Música na sala (46) | 0.34.0 | Dois PCs em redes diferentes, com caixa de som |
-| Ícone ao lado do relógio (32), perfil (9) e YouTube no painel (46) | 0.35.0, ainda não publicada | Uso no Windows |
+| Ícone ao lado do relógio (32), perfil (9) e YouTube no painel (46) | 0.35.0 | Uso no Windows |
 | Android: câmera, parar de assistir e volumes (42) | 0.4.1 | Aparelho real |
 | Android: perfil (9) e imagens nas conversas (10) | 0.5.0, ainda não publicada | Aparelho real |
 
