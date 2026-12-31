@@ -59,6 +59,7 @@ mod messages;
 mod music;
 mod people;
 mod pieces;
+mod profile;
 mod room;
 mod share;
 
@@ -68,6 +69,7 @@ use board::{Board, BoardMsg, call_panel};
 use list::{SIDE_WIDTH, nav_row, side_clamp};
 use music::{Music, MusicMsg};
 pub(crate) use pieces::*;
+use profile::{ProfileMsg, ProfilePage, opens_card, role_name};
 use share::SharePicker;
 
 /// O `ApiError` não é `Clone`, e as mensagens do iced precisam ser.
@@ -206,6 +208,8 @@ pub enum Msg {
     Music(MusicMsg),
     /// A aba Conta das Configurações.
     Account(AccountMsg),
+    /// O perfil: a aba, o recorte da foto, o cartão de alguém e as fotos que descem.
+    Profile(ProfileMsg),
     /// Um som baixado do servidor e, com `Some`, para tocar agora.
     SoundFetched(SoundId, Option<Chime>, Res<Vec<u8>>),
     ThresholdSaved,
@@ -443,18 +447,28 @@ pub enum Section {
     About,
     /// Quem está conectado e sair da conta.
     Account,
+    /// A sua foto e o "sobre".
+    Profile,
     /// O tema claro ou escuro.
     Look,
 }
 
 impl Section {
     /// Na ordem em que aparecem.
-    const ALL: [Self; 6] =
-        [Self::Account, Self::Audio, Self::Alerts, Self::Look, Self::Server, Self::About];
+    const ALL: [Self; 7] = [
+        Self::Account,
+        Self::Profile,
+        Self::Audio,
+        Self::Alerts,
+        Self::Look,
+        Self::Server,
+        Self::About,
+    ];
 
     fn name(self) -> &'static str {
         match self {
             Self::Account => "Conta",
+            Self::Profile => "Perfil",
             Self::Audio => "Áudio",
             Self::Alerts => "Notificações",
             Self::Look => "Aparência",
@@ -606,6 +620,9 @@ pub struct Chat {
     board: Board,
     music: Music,
     account: AccountPage,
+    profile: ProfilePage,
+    /// O cartão de perfil aberto.
+    card: Option<profile::Card>,
     /// O último som de entrada ou saída de cada pessoa.
     chime_throttle: chime::Throttle<UserId>,
     /// O último som de mensagem nova de cada conversa ou canal.
@@ -769,6 +786,8 @@ const INVITE_TOAST_TTL: Duration = Duration::from_secs(30);
 
 impl Chat {
     pub fn new(api: ApiClient, me: User) -> (Self, Task<Msg>) {
+        crate::photos::clear();
+        crate::photos::learn([&me]);
         let saved = settings::load();
         voice::set_input_mode(saved.input_mode);
         voice::set_noise_mode(saved.noise);
@@ -798,6 +817,8 @@ impl Chat {
             board: Board::default(),
             music: Music::default(),
             account: AccountPage::default(),
+            profile: ProfilePage::default(),
+            card: None,
             chime_throttle: chime::Throttle::default(),
             message_throttle: chime::Throttle::default(),
             typing: Typing::default(),
@@ -933,6 +954,7 @@ impl Chat {
     }
 
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
+        profile::learn_photos(&msg);
         let task = self.handle(msg);
         // Quem você assistia parou (ou você saiu da voz): a tela cheia acaba junto.
         let windowed = self.set_fullscreen(self.fullscreen);
@@ -2003,6 +2025,7 @@ impl Chat {
             }
             Msg::MessageUser(user) => {
                 self.member_menu = None;
+                self.card = None;
                 let _ = self.handle(Msg::OpenFriends);
                 return self.handle(Msg::OpenDm(user));
             }
@@ -2059,6 +2082,8 @@ impl Chat {
                 self.mic_level = None;
                 self.board.close_edit();
                 self.account.close_edit();
+                self.profile.close_edit();
+                self.card = None;
                 if let Some(section) = section {
                     self.section = section;
                     self.audio_dialog = Some(voice::devices());
@@ -2067,6 +2092,9 @@ impl Chat {
                     }
                     if section == Section::Account {
                         return self.on_account(AccountMsg::Load);
+                    }
+                    if section == Section::Profile {
+                        return self.load_my_profile();
                     }
                 }
             }
@@ -2215,6 +2243,7 @@ impl Chat {
             Msg::Board(msg) => return self.on_board(msg),
             Msg::Music(msg) => return self.on_music(msg),
             Msg::Account(msg) => return self.on_account(msg),
+            Msg::Profile(msg) => return self.on_profile(msg),
             Msg::SoundFetched(id, chime, res) => {
                 let clip = match res {
                     Ok(pcm) => Some(Arc::new(chime::from_pcm(&pcm))),
@@ -2392,6 +2421,7 @@ impl Chat {
                 }
             }
             Msg::CloseMenu => {
+                self.card = None;
                 self.share_menu = None;
                 self.shortcut_menu = None;
                 self.guild_menu = None;
@@ -3091,6 +3121,8 @@ impl Chat {
             Msg::CloseModeration
         } else if self.transfer.is_some() {
             Msg::CloseTransfer
+        } else if self.profile.cropping() {
+            Msg::Profile(ProfileMsg::CancelCrop)
         } else if self.audio_dialog.is_some() {
             Msg::Settings(None)
         } else if self.restrictions.is_some() {
@@ -3146,7 +3178,9 @@ impl Chat {
             true => iced::event::listen_with(share_key),
             false => iced::Subscription::none(),
         };
-        iced::Subscription::batch([call, held, capture, meter, escape, share])
+        let photos = iced::Subscription::run(crate::photos::wanted)
+            .map(|()| Msg::Profile(ProfileMsg::PhotosWanted));
+        iced::Subscription::batch([call, held, capture, meter, escape, share, photos])
     }
 
     // --- WebSocket --------------------------------------------------------------------------
@@ -3199,6 +3233,12 @@ impl Chat {
             ServerEvent::Hello { message_ttl_days, admin, .. } => {
                 self.message_ttl_days = message_ttl_days;
                 self.admin = admin;
+            }
+            // A foto nova já foi aprendida no `learn_photos`; falta o que é só seu.
+            ServerEvent::UserUpdate(user) => {
+                if user.id == self.me.id {
+                    self.me = user;
+                }
             }
             // A imagem desce antes: o clarão e ela aparecem sem espera no meio.
             ServerEvent::Flashbang { id } => {
@@ -3835,6 +3875,7 @@ impl Chat {
         if let Some((inputs, outputs)) = &self.audio_dialog {
             layers.push(modal(self.settings_dialog(inputs, outputs, update)));
         }
+        layers.extend(self.crop_layer());
         if let Some((guild, chosen)) = self.transfer {
             layers.push(modal(self.transfer_dialog(guild, chosen)));
         }
@@ -3879,7 +3920,8 @@ impl Chat {
             .or_else(|| self.share_menu_view())
             .or_else(|| self.shortcut_menu_view())
             .or_else(|| self.board_panel())
-            .or_else(|| self.music_panel());
+            .or_else(|| self.music_panel())
+            .or_else(|| self.card_view());
         if layers.len() == 1
             && let Some(menu) = menu
         {
@@ -4270,6 +4312,7 @@ impl Chat {
             (Section::Alerts, _) => (Section::Alerts, self.alerts_settings()),
             (Section::Look, _) => (Section::Look, self.look_settings()),
             (Section::Account, _) => (Section::Account, self.account_settings()),
+            (Section::Profile, _) => (Section::Profile, self.profile_settings()),
             (Section::About, _) => (Section::About, about_settings(update)),
         };
         let mut nav = column![
@@ -5132,8 +5175,8 @@ impl Chat {
         let flash = self.admin && relation == Relation::Friend;
         let rows = match relation {
             Relation::Incoming => 2.0,
-            Relation::Friend if can_call => 3.0,
-            Relation::Friend => 2.0,
+            Relation::Friend if can_call => 4.0,
+            Relation::Friend => 3.0,
             _ => 1.0,
         };
         Some(menu_at(
@@ -5143,7 +5186,12 @@ impl Chat {
                 let mut col = column![text(name.clone()).font(bold())].spacing(2);
                 match relation {
                     Relation::Friend => {
-                        col = col.push(person_items(user, can_call));
+                        col = col.push(person_items(user, can_call)).push(menu_entry(
+                            PEOPLE,
+                            "Ver perfil",
+                            Msg::Profile(ProfileMsg::Card(user)),
+                            false,
+                        ));
                         if flash {
                             col = col.push(flash_entry(user));
                         }

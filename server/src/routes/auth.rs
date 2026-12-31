@@ -16,7 +16,7 @@ use proto::{
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use super::users::{Account, find_account};
+use super::users::{Account, UserRow, find_account};
 use crate::{
     auth::{
         code::{self, PendingSignup, Purpose, Target},
@@ -176,14 +176,13 @@ async fn insert_user(
         }
     }
     inserted?;
-    Ok(User { id, username, display_name })
+    Ok(User { id, username, display_name, avatar: None })
 }
 
 #[derive(sqlx::FromRow)]
 struct LoginRow {
-    id: Uuid,
-    username: String,
-    display_name: String,
+    #[sqlx(flatten)]
+    user: UserRow,
     email: Option<String>,
     password_hash: String,
 }
@@ -191,10 +190,10 @@ struct LoginRow {
 /// A conta do login ou do e-mail digitado: o login não aceita `@`.
 async fn find_by_login(db: &PgPool, login: &str) -> sqlx::Result<Option<LoginRow>> {
     sqlx::query_as(if login.contains('@') {
-        "SELECT id, username, display_name, email, password_hash FROM users
+        "SELECT id, username, display_name, avatar_id, email, password_hash FROM users
          WHERE lower(email) = lower($1)"
     } else {
-        "SELECT id, username, display_name, email, password_hash FROM users WHERE login = $1"
+        "SELECT id, username, display_name, avatar_id, email, password_hash FROM users WHERE login = $1"
     })
     .bind(login)
     .fetch_optional(db)
@@ -219,7 +218,7 @@ pub async fn login(
     let row = find_by_login(&state.db, &login).await?;
     // Por conta também: quem tem muitos IPs não testa senhas de uma conta sem travar. A chave é a
     // conta, para o login e o e-mail somarem no mesmo limite.
-    let key = row.as_ref().map_or(login, |row| row.id.to_string());
+    let key = row.as_ref().map_or(login, |row| row.user.id.to_string());
     state.limits.login_account.check(key.clone())?;
 
     // Mesmo sem usuário, roda o Argon2 (contra um hash fictício) para não vazar pelo tempo.
@@ -231,9 +230,8 @@ pub async fn login(
     }
     // Acertou: zera o limite da conta, para erros anteriores não travarem quem sabe a senha.
     state.limits.login_account.clear(&key);
-    let LoginRow { id, username, display_name, email, .. } =
-        row.ok_or(AppError::InvalidCredentials)?;
-    let user = User { id: UserId(id), username, display_name };
+    let LoginRow { user, email, .. } = row.ok_or(AppError::InvalidCredentials)?;
+    let user = User::from(user);
 
     if let (Some(mailer), Some(email)) = (&state.mailer, &email) {
         if !req.two_factor {
@@ -312,7 +310,9 @@ pub async fn forgot_password(
     state.limits.code_ip.check(ip)?;
     let row = find_by_login(&state.db, &login).await?;
     let (user, target) = match &row {
-        Some(LoginRow { id, email: Some(email), .. }) => (Some(UserId(*id)), Target::Code(email)),
+        Some(LoginRow { user, email: Some(email), .. }) => {
+            (Some(UserId(user.id)), Target::Code(email))
+        }
         _ => (None, Target::Nobody),
     };
     let request =

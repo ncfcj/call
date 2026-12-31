@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::UserId;
+use crate::{AvatarId, UserId};
 
 /// Usuário como os outros o veem. Nunca inclui o hash da senha nem o login: o `username` é o
 /// nome público (`@nome`), e o login é só da pessoa.
@@ -16,6 +16,9 @@ pub struct User {
     pub id: UserId,
     pub username: String,
     pub display_name: String,
+    /// A foto (`GET /avatars/{id}`); `None` mostra as iniciais. O id muda a cada troca.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<AvatarId>,
 }
 
 /// `POST /auth/register`

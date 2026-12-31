@@ -13,15 +13,16 @@ use std::sync::{
 };
 
 use proto::{
-    Account, AuthResponse, ChangeEmailRequest, ChangePasswordRequest, Channel, ChannelId,
+    Account, AuthResponse, AvatarId, ChangeEmailRequest, ChangePasswordRequest, Channel, ChannelId,
     ChannelRestriction, CodeSent, CreateChannelRequest, CreateGuildRequest, CreateInviteRequest,
     CreateMessageRequest, Dm, ErrorResponse, FlashId, ForgotPasswordRequest, FriendRequest, Guild,
     GuildId, GuildSound, HealthResponse, Invite, LoginRequest, MarkReadRequest, Member, Message,
-    MessageId, MessagesQuery, MusicCommand, MusicTrack, MySounds, OpenDmRequest, ReadState,
-    RegisterRequest, Relationship, RenameSoundRequest, ResendCodeRequest, ResetPasswordRequest,
-    Role, Session, SetRoleRequest, SoundId, SoundKind, TimeoutDuration, TimeoutRequest, TrackId,
-    TransferOwnershipRequest, UpdateModerationRequest, User, UserId, VerifyCodeRequest,
-    VoiceTokenResponse, WsTicketResponse, auth::DEVICE_HEADER,
+    MessageId, MessagesQuery, MusicCommand, MusicTrack, MySounds, OpenDmRequest, Profile,
+    ReadState, RegisterRequest, Relationship, RenameSoundRequest, ResendCodeRequest,
+    ResetPasswordRequest, Role, Session, SetRoleRequest, SoundId, SoundKind, TimeoutDuration,
+    TimeoutRequest, TrackId, TransferOwnershipRequest, UpdateModerationRequest,
+    UpdateProfileRequest, User, UserId, VerifyCodeRequest, VoiceTokenResponse, WsTicketResponse,
+    auth::DEVICE_HEADER,
 };
 use reqwest::{Method, StatusCode, header::HeaderValue};
 use serde::{Serialize, de::DeserializeOwned};
@@ -445,6 +446,35 @@ impl ApiClient {
     pub async fn user_sound(&self, id: SoundId) -> ApiResult<Vec<u8>> {
         let resp = self.send(Method::GET, &format!("/user-sounds/{id}"), None::<&()>).await?;
         Ok(resp.bytes().await?.to_vec())
+    }
+
+    // --- Perfil -------------------------------------------------------------------------------
+
+    /// `PUT /users/@me/avatar`: `rgb` no formato de `proto::profile`.
+    pub async fn set_avatar(&self, rgb: Vec<u8>) -> ApiResult<User> {
+        Ok(self.send_bytes(Method::PUT, "/users/@me/avatar", rgb).await?.json().await?)
+    }
+
+    /// `DELETE /users/@me/avatar`: volta às iniciais.
+    pub async fn remove_avatar(&self) -> ApiResult<User> {
+        self.json(Method::DELETE, "/users/@me/avatar", None::<&()>).await
+    }
+
+    /// `GET /avatars/{id}`: o JPEG da foto.
+    pub async fn avatar(&self, id: AvatarId) -> ApiResult<Vec<u8>> {
+        let resp = self.send(Method::GET, &format!("/avatars/{id}"), None::<&()>).await?;
+        Ok(resp.bytes().await?.to_vec())
+    }
+
+    /// `GET /users/{id}/profile`
+    pub async fn profile(&self, user: UserId) -> ApiResult<Profile> {
+        self.get(&format!("/users/{user}/profile")).await
+    }
+
+    /// `PATCH /users/@me/profile`
+    pub async fn update_profile(&self, about: String) -> ApiResult<Profile> {
+        let body = UpdateProfileRequest { about };
+        self.json(Method::PATCH, "/users/@me/profile", Some(&body)).await
     }
 
     // --- Quadro de áudios ---------------------------------------------------------------------

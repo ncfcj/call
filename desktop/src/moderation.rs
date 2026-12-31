@@ -170,7 +170,12 @@ mod tests {
     }
 
     fn member(n: u128, role: Role) -> Member {
-        let user = User { id: id(n), username: format!("u{n}"), display_name: format!("U{n}") };
+        let user = User {
+            id: id(n),
+            username: format!("u{n}"),
+            display_name: format!("U{n}"),
+            avatar: None,
+        };
         Member { user, is_owner: n == OWNER, role, timeout_until: None }
     }
 

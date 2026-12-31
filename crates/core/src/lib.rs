@@ -6,6 +6,7 @@
 mod backoff;
 mod call;
 mod call_clock;
+pub mod crop;
 mod input_mode;
 mod messages;
 mod read_marks;

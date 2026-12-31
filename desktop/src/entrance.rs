@@ -532,6 +532,7 @@ mod tests {
             id: proto::UserId(uuid::Uuid::nil()),
             username: "ana".into(),
             display_name: "Ana".into(),
+            avatar: None,
         }
     }
 

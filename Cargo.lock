@@ -926,6 +926,7 @@ dependencies = [
  "futures-util",
  "hmac 0.13.0",
  "http-body-util",
+ "image",
  "jsonwebtoken",
  "proto",
  "rand 0.10.4",

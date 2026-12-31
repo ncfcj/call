@@ -18,7 +18,7 @@ type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
 const BIA: UserId = UserId(Uuid::from_u128(2));
 
 fn bia(relation: Relation) -> Relationship {
-    let user = User { id: BIA, username: "bia".into(), display_name: "Bia".into() };
+    let user = User { id: BIA, username: "bia".into(), display_name: "Bia".into(), avatar: None };
     Relationship { user, relation, online: false }
 }
 
