@@ -358,6 +358,23 @@ mod tests {
     }
 
     #[test]
+    fn escape_closes_the_jump_and_nothing_below_it() {
+        let me = User {
+            id: UserId(Uuid::nil()),
+            username: "ana".into(),
+            display_name: "Ana".into(),
+            avatar: None,
+            status: Default::default(),
+        };
+        let mut chat = Chat::new(ApiClient::new("http://localhost"), me).0;
+        chat.audio_dialog = Some((Vec::new(), Vec::new()));
+        let _ = chat.handle(Msg::Jump(true));
+        let _ = chat.handle(Msg::JumpText("ger".into()));
+        let _ = chat.escape();
+        assert!(chat.jump.is_none() && chat.audio_dialog.is_some());
+    }
+
+    #[test]
     fn the_bar_says_who_is_speaking() {
         assert_eq!(speaking_label(&[], false), None);
         assert_eq!(speaking_label(&["Bruno"], false).unwrap(), "Bruno falando");
