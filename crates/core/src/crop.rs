@@ -63,10 +63,11 @@ impl Crop {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // de 0 ao lado da imagem
     pub fn square(&self) -> Square {
         let side = self.side().floor().max(1.0);
-        let corner = |center: f32, size: f32| (center - side / 2.0).round().clamp(0.0, size - side);
+        // O `keep_inside` já garante que o canto cai dentro da imagem.
+        let corner = |center: f32| (center - side / 2.0).round();
         Square {
-            x: corner(self.center.0, self.width) as u32,
-            y: corner(self.center.1, self.height) as u32,
+            x: corner(self.center.0) as u32,
+            y: corner(self.center.1) as u32,
             side: side as u32,
         }
     }
@@ -104,6 +105,33 @@ mod tests {
         crop.set_zoom(2.0);
         crop.drag(-10.0, 20.0, 100.0);
         assert_eq!(crop.square(), Square { x: 140, y: 30, side: 100 });
+        let mut tall = Crop::new(200, 400);
+        tall.drag(0.0, 10.0, 100.0);
+        assert_eq!(tall.square(), Square { x: 0, y: 80, side: 200 });
+    }
+
+    #[test]
+    fn dragging_past_the_edge_does_not_accumulate() {
+        let mut crop = Crop::new(400, 200);
+        crop.set_zoom(2.0);
+        crop.drag(-9999.0, -9999.0, 100.0);
+        crop.drag(10.0, 10.0, 100.0);
+        assert_eq!(crop.square(), Square { x: 290, y: 90, side: 100 }, "volta no mesmo instante");
+    }
+
+    #[test]
+    fn tiny_images_stay_inside_too() {
+        for (width, height) in [(1, 1), (3, 1), (5, 7), (301, 299)] {
+            for zoom in [1.0, 1.7, 3.3, ZOOM_MAX] {
+                for far in [-9999.0, 9999.0] {
+                    let mut crop = Crop::new(width, height);
+                    crop.set_zoom(zoom);
+                    crop.drag(far, far, 100.0);
+                    let Square { x, y, side } = crop.square();
+                    assert!(side >= 1 && x + side <= width && y + side <= height, "{crop:?}");
+                }
+            }
+        }
     }
 
     #[test]
