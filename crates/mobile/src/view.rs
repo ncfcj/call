@@ -60,7 +60,71 @@ pub struct Person {
     pub name: String,
     pub username: String,
     pub initials: String,
+    /// O id da foto, que muda a cada troca. Ausente, valem as iniciais.
+    pub photo: Option<String>,
     pub online: bool,
+    /// Só diz algo de quem está online. O invisível só aparece em você.
+    pub status: Status,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Status {
+    Available,
+    Away,
+    Busy,
+    Invisible,
+}
+
+impl From<proto::profile::Status> for Status {
+    fn from(status: proto::profile::Status) -> Self {
+        use proto::profile::Status as Theirs;
+        match status {
+            Theirs::Available => Self::Available,
+            Theirs::Away => Self::Away,
+            Theirs::Busy => Self::Busy,
+            Theirs::Invisible => Self::Invisible,
+        }
+    }
+}
+
+impl From<Status> for proto::profile::Status {
+    fn from(status: Status) -> Self {
+        match status {
+            Status::Available => Self::Available,
+            Status::Away => Self::Away,
+            Status::Busy => Self::Busy,
+            Status::Invisible => Self::Invisible,
+        }
+    }
+}
+
+/// O que o cartão de alguém mostra antes de o perfil chegar, e que muda com ele aberto.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Card {
+    pub person: Person,
+    /// Dá para saber se ela está online: é sua amiga ou está num grupo com você.
+    pub seen: bool,
+    /// O cargo no grupo de onde o cartão abriu: "Dono", "Moderador" ou nada.
+    pub role: Option<String>,
+    pub friendship: Friendship,
+}
+
+/// O resto do perfil, que só vem quando alguém o abre.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Profile {
+    pub texts: ProfileTexts,
+    /// O id do banner, que muda a cada troca.
+    pub banner: Option<String>,
+    /// Quando a conta foi criada.
+    pub since_ms: i64,
+}
+
+/// O que a pessoa escreve no perfil; vazio onde ela não escreveu.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ProfileTexts {
+    pub about: String,
+    pub games: Vec<String>,
+    pub steam: String,
 }
 
 /// A aba Conversas, e o que as outras abas mostram de fora.
@@ -184,6 +248,7 @@ pub struct CallPerson {
     pub id: String,
     pub name: String,
     pub initials: String,
+    pub photo: Option<String>,
     pub me: bool,
     pub speaking: bool,
     pub muted: bool,
@@ -206,6 +271,8 @@ pub struct CallPerson {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct Chat {
     pub channel: String,
+    /// O grupo do canal; ausente numa conversa privada.
+    pub guild: Option<String>,
     pub title: String,
     /// A outra pessoa, numa conversa privada.
     pub person: Option<Person>,
@@ -228,6 +295,8 @@ pub struct ChatMessage {
     pub author_id: Option<String>,
     pub author: String,
     pub initials: String,
+    /// A foto de agora, também nas mensagens antigas.
+    pub photo: Option<String>,
     pub text: String,
     pub at_ms: i64,
     pub mine: bool,

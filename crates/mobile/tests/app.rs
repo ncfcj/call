@@ -34,6 +34,8 @@ use tokio::task::JoinHandle;
 
 #[path = "app/call.rs"]
 mod call;
+#[path = "app/profile.rs"]
+mod profile;
 
 static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 
