@@ -19,12 +19,18 @@ fn paint(window: &dyn iced::window::Window, count: usize) {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
-    use windows::Win32::UI::WindowsAndMessaging::{CreateIcon, DestroyIcon, HICON, SM_CXSMICON};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateIcon, DestroyIcon, HICON, IsWindowVisible, SM_CXSMICON,
+    };
     use windows::core::w;
 
     let Ok(handle) = window.window_handle() else { return };
     let RawWindowHandle::Win32(win32) = handle.as_raw() else { return };
     let hwnd = HWND(win32.hwnd.get() as *mut _);
+    // Escondida, a janela não tem botão na barra: o ponto volta com ela.
+    if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+        return;
+    }
     // O winit já inicia o COM (OLE) na thread da janela, onde este callback roda.
     let done = unsafe {
         CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER).and_then(
@@ -52,9 +58,11 @@ fn paint(window: &dyn iced::window::Window, count: usize) {
 #[cfg(not(windows))]
 fn paint(_: &dyn iced::window::Window, _: usize) {}
 
-/// O ponto em SVG: o círculo do `assets/dot.svg` com o número em branco (acima de 9, "9+").
+/// O ponto em SVG: o círculo do `assets/dot.svg`, com o número em branco (acima de 9, "9+") se
+/// houver um.
 #[cfg(any(windows, test))]
-fn dot_svg(count: usize) -> String {
+fn dot_svg(count: Option<usize>) -> String {
+    let Some(count) = count else { return include_str!("../assets/dot.svg").to_owned() };
     let (label, size) = if count > 9 { ("9+".to_owned(), 8) } else { (count.to_string(), 11) };
     let dot = include_str!("../assets/dot.svg").trim_end().trim_end_matches("</svg>");
     format!(
@@ -67,6 +75,17 @@ fn dot_svg(count: usize) -> String {
 /// bytes), zerada porque a transparência vai no alfa, e a XOR em BGRA de 32 bits.
 #[cfg(any(windows, test))]
 fn dot_bits(side: u32, count: usize) -> (Vec<u8>, Vec<u8>) {
+    let mut xor = dot_pixels(side, Some(count));
+    for pixel in xor.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let side = side as usize;
+    (vec![0; side.div_ceil(16) * 2 * side], xor)
+}
+
+/// O ponto em `side` pixels, em RGBA.
+#[cfg(any(windows, test))]
+pub fn dot_pixels(side: u32, count: Option<usize>) -> Vec<u8> {
     use resvg::{tiny_skia, usvg};
     let mut options = usvg::Options::default();
     // A Noto Sans Bold só com os dígitos e o "+" (licença em `assets/digits-OFL.txt`), dentro do
@@ -79,17 +98,14 @@ fn dot_bits(side: u32, count: usize) -> (Vec<u8>, Vec<u8>) {
     let mut pixmap = tiny_skia::Pixmap::new(side, side).expect("lado maior que zero");
     let scale = side as f32 / tree.size().width();
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
-    let side = side as usize;
-    let and = vec![0; side.div_ceil(16) * 2 * side];
-    let xor = pixmap
+    pixmap
         .pixels()
         .iter()
         .flat_map(|p| {
             let c = p.demultiply();
-            [c.blue(), c.green(), c.red(), c.alpha()]
+            [c.red(), c.green(), c.blue(), c.alpha()]
         })
-        .collect();
-    (and, xor)
+        .collect()
 }
 
 #[cfg(test)]
@@ -110,9 +126,9 @@ mod tests {
 
     #[test]
     fn the_dot_shows_the_count_up_to_nine() {
-        assert!(dot_svg(3).starts_with("<svg"));
-        assert!(dot_svg(3).ends_with(">3</text></svg>"));
-        assert!(dot_svg(12).ends_with(">9+</text></svg>"));
+        assert!(dot_svg(Some(3)).starts_with("<svg"));
+        assert!(dot_svg(Some(3)).ends_with(">3</text></svg>"));
+        assert!(dot_svg(Some(12)).ends_with(">9+</text></svg>"));
         // A fonte embutida desenha o número em branco por cima do vermelho.
         assert!(dot_bits(32, 3).1.chunks(4).any(|p| p == [0xFF, 0xFF, 0xFF, 0xFF]));
     }

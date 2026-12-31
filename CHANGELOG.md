@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão da tag e falha se ela não
 existir.
 
+## 0.36.0
+
+- O Call agora tem um ícone ao lado do relógio do Windows. Fechar a janela no X não fecha mais o app: ele fica ali, recebendo mensagens e chamadas, e um clique no ícone traz a janela de volta. Para fechar de vez, clique no ícone com o botão direito e escolha "Fechar o Call". Se preferir o X como antes, mude em Configurações > Notificações.
+- Abrir o Call com ele já aberto traz a janela que já existe, em vez de abrir outra.
+
 ## 0.35.0
 
 - Transmitindo a tela ou uma janela, uma barra no alto dela troca a qualidade e o que você transmite, ou para a transmissão, sem abrir o Call. Ela some sozinha: para ver de novo, pare o mouse no alto da tela.
