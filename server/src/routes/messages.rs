@@ -7,15 +7,16 @@ use chrono::{DateTime, Utc};
 use proto::{
     AvatarId, ChannelId, CreateMessageRequest, Message, MessageId, MessageKind, MessagesQuery,
     ServerEvent, Status, User, UserId,
-    message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, validate_message_content},
+    message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, message_content},
 };
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
     access::{MessagePlace, channel_rights, message_place},
     auth::AuthUser,
     error::{AppError, AppResult},
-    routes::friends::are_friends,
+    routes::{friends::are_friends, images},
     state::AppState,
 };
 
@@ -61,6 +62,7 @@ impl From<MessageRow> for Message {
                 "call_ended" => MessageKind::CallEnded,
                 _ => MessageKind::Text,
             },
+            images: Vec::new(),
         }
     }
 }
@@ -146,20 +148,22 @@ pub async fn list(
             rows
         }
     };
-    Ok(Json(rows.into_iter().map(Message::from).collect()))
+    let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+    let mut images = images::of_messages(&state.db, &ids).await?;
+    let with_images = |row: MessageRow| {
+        let images = images.remove(&row.id).unwrap_or_default();
+        Message { images, ..Message::from(row) }
+    };
+    Ok(Json(rows.into_iter().map(with_images).collect()))
 }
 
-/// `POST /channels/{id}/messages`: grava a mensagem e depois a envia, como `MESSAGE_CREATE`,
-/// a quem está inscrito no servidor pelo WebSocket (numa conversa privada, aos dois). Gravar antes garante que um client que
-/// reconecta acha no histórico tudo o que já foi difundido.
-pub async fn create(
-    State(state): State<AppState>,
-    AuthUser(user): AuthUser,
-    Path(channel): Path<ChannelId>,
-    Json(req): Json<CreateMessageRequest>,
-) -> AppResult<(StatusCode, Json<Message>)> {
-    state.limits.message.check(user)?;
-    let place = text_channel(&state, channel, user).await?;
+/// Exige que `user` possa escrever em `channel` agora.
+pub(super) async fn writable_place(
+    state: &AppState,
+    channel: ChannelId,
+    user: UserId,
+) -> AppResult<MessagePlace> {
+    let place = text_channel(state, channel, user).await?;
     match &place {
         MessagePlace::Guild(access) => {
             access.guild.require_not_timed_out()?;
@@ -173,9 +177,28 @@ pub async fn create(
             }
         }
     }
-    validate_message_content(&req.content).map_err(AppError::Validation)?;
+    Ok(place)
+}
 
-    let message = insert(&state, channel, user, &req.content, "text").await?;
+/// `POST /channels/{id}/messages`: grava a mensagem e depois a envia, como `MESSAGE_CREATE`,
+/// a quem está inscrito no servidor pelo WebSocket (numa conversa privada, aos dois). Gravar antes garante que um client que
+/// reconecta acha no histórico tudo o que já foi difundido.
+pub async fn create(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(channel): Path<ChannelId>,
+    Json(req): Json<CreateMessageRequest>,
+) -> AppResult<(StatusCode, Json<Message>)> {
+    state.limits.message.check(user)?;
+    let place = writable_place(&state, channel, user).await?;
+    let content = message_content(&req.content, req.images.len()).map_err(AppError::Validation)?;
+
+    let mut tx = state.db.begin().await?;
+    let mut message = insert(&mut tx, channel, user, content, "text").await?;
+    if !req.images.is_empty() {
+        message.images = images::attach(&mut tx, message.id, channel, user, &req.images).await?;
+    }
+    tx.commit().await?;
     let event = ServerEvent::MessageCreate(message.clone());
     match place {
         MessagePlace::Guild(access) => state.hub.publish(access.guild.guild_id, &event, None),
@@ -185,7 +208,7 @@ pub async fn create(
 }
 
 async fn insert(
-    state: &AppState,
+    db: &mut PgConnection,
     channel: ChannelId,
     author: UserId,
     content: &str,
@@ -206,7 +229,7 @@ async fn insert(
     .bind(author.0)
     .bind(content)
     .bind(kind)
-    .fetch_one(&state.db)
+    .fetch_one(db)
     .await?;
     Ok(Message::from(row))
 }
@@ -229,7 +252,8 @@ pub async fn record_call(
     } else {
         (format!("Chamada perdida de {name}"), "call_missed")
     };
-    let message = insert(state, channel, caller, &content, kind).await?;
+    let mut db = state.db.acquire().await?;
+    let message = insert(&mut db, channel, caller, &content, kind).await?;
     state.hub.send_to(&[caller, callee], &ServerEvent::MessageCreate(message));
     Ok(())
 }

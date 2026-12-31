@@ -102,5 +102,6 @@ pub fn msg(n: u128, channel: u128, author: u128) -> Message {
         created_at: at(i64::try_from(n).unwrap()),
         edited_at: None,
         kind: MessageKind::Text,
+        images: Vec::new(),
     }
 }

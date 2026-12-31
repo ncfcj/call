@@ -11,6 +11,7 @@ pub mod friend;
 pub mod guild;
 pub mod health;
 pub mod ids;
+pub mod image;
 pub mod message;
 pub mod music;
 pub mod profile;
@@ -34,7 +35,10 @@ pub use guild::{
     UpdateChannelRequest, UpdateGuildRequest, UpdateModerationRequest,
 };
 pub use health::{HealthResponse, HealthStatus};
-pub use ids::{AvatarId, ChannelId, FlashId, GuildId, MessageId, SoundId, TrackId, UserId};
+pub use ids::{
+    AvatarId, ChannelId, FlashId, GuildId, ImageId, MessageId, SoundId, TrackId, UserId,
+};
+pub use image::MessageImage;
 pub use message::{
     CreateMessageRequest, MarkReadRequest, Message, MessageKind, MessagesQuery, ReadState,
 };

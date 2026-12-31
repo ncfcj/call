@@ -34,6 +34,7 @@ id_type!(SoundId);
 id_type!(FlashId);
 id_type!(TrackId);
 id_type!(AvatarId);
+id_type!(ImageId);
 
 #[cfg(test)]
 mod tests {

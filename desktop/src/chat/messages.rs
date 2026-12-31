@@ -71,6 +71,24 @@ impl Chat {
         }
     }
 
+    /// Dá para escrever na conversa aberta, e ela está à vista?
+    pub(super) fn can_write_here(&self) -> bool {
+        let Some(channel) = self.selected_channel.filter(|c| self.chat_visible(*c)) else {
+            return false;
+        };
+        if self.friends_open {
+            return self.dm_open.is_some_and(|user| self.is_friend(user));
+        }
+        let open = self.selected_guild.and_then(|guild| {
+            Some((guild, self.channels.get(&guild)?.iter().find(|c| c.id == channel)?))
+        });
+        open.is_some_and(|(guild, channel)| self.blocked(guild, channel).is_none())
+    }
+
+    pub(super) fn is_friend(&self, user: UserId) -> bool {
+        friends::relation_with(&self.friends, user) == Relation::Friend
+    }
+
     /// O histórico, o "digitando" e a caixa de texto. `blocked` é o aviso na caixa desligada.
     pub(super) fn conversation<'a>(
         &'a self,
@@ -139,16 +157,19 @@ impl Chat {
                 continue;
             }
             let id = message.id;
-            let body: Element<'a, Msg> = match self.texts.get(&id) {
-                Some(content) => text_editor(content)
-                    .on_action(move |action| Msg::Select(id, action))
-                    .padding(0)
-                    .size(15)
-                    .line_height(iced::Pixels(22.0))
-                    .style(message_text_style)
-                    .into(),
-                None => text(&message.content).size(15).line_height(iced::Pixels(22.0)).into(),
-            };
+            let words = (!message.text().is_empty()).then(|| -> Element<'a, Msg> {
+                match self.texts.get(&id) {
+                    Some(content) => text_editor(content)
+                        .on_action(move |action| Msg::Select(id, action))
+                        .padding(0)
+                        .size(15)
+                        .line_height(iced::Pixels(22.0))
+                        .style(message_text_style)
+                        .into(),
+                    None => text(message.text()).size(15).line_height(iced::Pixels(22.0)).into(),
+                }
+            });
+            let body = column![].push(words).push(self.images.of(message, fit)).spacing(4);
             let prev = i.checked_sub(1).map(|p| &messages[p]);
             // Depois de um registro de chamada, o nome do autor volta.
             let starts = first_of_new
@@ -194,14 +215,22 @@ impl Chat {
             Some(why) => text_input(why, &self.draft),
             None => text_input(placeholder, &self.draft).on_input(Msg::Draft).on_submit(Msg::Send),
         };
+        let field = field.id(images::FIELD).size(15).padding([11, 14]).style(field_style);
+        let attach = blocked.is_none().then(images::pick_button);
+        let tray = blocked.is_none().then(|| self.images.tray()).flatten();
         column![
             // Ancorado embaixo: mensagem nova aparece, e carregar as antigas não pula a leitura.
             scroll(list).anchor_bottom().height(Length::Fill).width(Length::Fill),
             container(text(typing_label(&typing).unwrap_or_default()).size(12).color(muted))
                 .padding([0.0, margin])
                 .height(18),
-            container(field.size(15).padding([11, 14]).style(field_style))
-                .padding(iced::Padding::new(margin).top(4)),
+            container(
+                column![]
+                    .push(tray)
+                    .push(row![].push(attach).push(field).spacing(8).align_y(iced::Center))
+                    .spacing(8),
+            )
+            .padding(iced::Padding::new(margin).top(4)),
         ]
         .width(Length::Fill)
         .into()
@@ -318,6 +347,7 @@ mod tests {
             created_at: chrono::Utc::now(),
             edited_at: None,
             kind: MessageKind::Text,
+            images: Vec::new(),
         }
     }
 

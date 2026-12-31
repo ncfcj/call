@@ -1,5 +1,6 @@
 //! Retenção: apaga de vez as mensagens mais velhas que `MESSAGE_TTL_DAYS`, os convites que não
-//! dão mais entrada, os refresh tokens que não valem mais e os códigos de e-mail vencidos.
+//! dão mais entrada, os refresh tokens que não valem mais, os códigos de e-mail vencidos e as imagens
+//! que nenhuma mensagem levou.
 
 use std::time::Duration;
 
@@ -34,6 +35,10 @@ pub async fn run(db: PgPool, ttl_days: u32) {
         match purge_codes(&db).await {
             Ok(deleted) => tracing::info!(deleted, "expurgo de códigos de e-mail"),
             Err(err) => tracing::error!(error = ?err, "falha no expurgo de códigos de e-mail"),
+        }
+        match purge_images(&db).await {
+            Ok(deleted) => tracing::info!(deleted, "expurgo de imagens sem mensagem"),
+            Err(err) => tracing::error!(error = ?err, "falha no expurgo de imagens sem mensagem"),
         }
     }
 }
@@ -97,6 +102,18 @@ pub async fn purge_codes(db: &PgPool) -> sqlx::Result<u64> {
         .execute(db)
         .await
         .map(|r| r.rows_affected())
+}
+
+/// Apaga as imagens enviadas há mais de 1 hora que nenhuma mensagem levou. As outras vão junto com a
+/// mensagem delas. Devolve quantas apagou.
+pub async fn purge_images(db: &PgPool) -> sqlx::Result<u64> {
+    sqlx::query(
+        "DELETE FROM message_images
+         WHERE message_id IS NULL AND created_at <= now() - interval '1 hour'",
+    )
+    .execute(db)
+    .await
+    .map(|r| r.rows_affected())
 }
 
 /// Menor UUIDv7 possível em `at`: os 48 bits mais altos são o tempo em milissegundos.

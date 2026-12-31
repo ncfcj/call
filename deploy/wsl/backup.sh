@@ -5,7 +5,8 @@
 #                                                 contagens com o banco call (o teste mensal)
 # Guarda os 7 backups mais novos (os diários) e, antes deles, o mais novo de cada uma das 4 semanas
 # anteriores (os semanais). Apaga o resto.
-# As músicas dos grupos ficam de fora: são gigabytes que mudam pouco, e quem as enviou tem o arquivo.
+# As músicas dos grupos e os arquivos das imagens das mensagens ficam de fora: são gigabytes, e quem
+# os enviou costuma ter o original.
 #
 # A configuração fica no ~/call-env/backup.env, criado pelo instalar-backup.sh:
 #   CALL_BACKUP_DIR       a pasta dos dumps (padrão /mnt/d/call-backups)
@@ -50,7 +51,8 @@ fazer_backup() {
     local final=$CALL_BACKUP_DIR/call-$data.dump
     parcial=$final.parcial
     if ! db pg_dump -U postgres --format=custom \
-        --exclude-table-data=public.music_tracks call >"$parcial"; then
+        --exclude-table-data=public.music_tracks \
+        --exclude-table-data=public.message_image_files call >"$parcial"; then
         echo "O pg_dump falhou: nenhum backup novo." >&2
         exit 1
     fi
@@ -103,13 +105,13 @@ podar() {
     done
 }
 
-# Uma linha "tabela contagem" por tabela do schema public do banco $1, em ordem. Sem a das músicas,
-# que o backup leva vazia.
+# Uma linha "tabela contagem" por tabela do schema public do banco $1, em ordem. Sem as que o
+# backup leva vazias.
 contagens() {
     local consulta
     consulta=$(db psql -U postgres -d "$1" -tAc "SELECT string_agg(format('SELECT %L, count(*) \
 FROM public.%I', tablename, tablename), ' UNION ALL ') FROM pg_tables WHERE schemaname = 'public' \
-AND tablename <> 'music_tracks'")
+AND tablename NOT IN ('music_tracks', 'message_image_files')")
     if [[ -n $consulta ]]; then
         db psql -U postgres -d "$1" -tA -F ' ' -c "$consulta" | LC_ALL=C sort
     fi

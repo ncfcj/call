@@ -104,6 +104,12 @@ pub struct Limits {
     pub avatar: RateLimit<UserId>,
     /// Baixar fotos. Folga para o app, que pede de uma vez as de um servidor que abriu.
     pub avatar_download: RateLimit<UserId>,
+    /// Enviar imagens para as mensagens: 20 de uma vez, e depois uma a cada 30 s.
+    pub image: RateLimit<UserId>,
+    /// Baixar miniaturas. Folga para o app, que pede de uma vez as da conversa que abriu.
+    pub image_thumb: RateLimit<UserId>,
+    /// Abrir imagens inteiras, de até 10 MB.
+    pub image_download: RateLimit<UserId>,
     /// Mudar os textos do perfil.
     pub profile: RateLimit<UserId>,
     /// Trocar o status; cada troca vai a todos que veem a pessoa.
@@ -152,6 +158,9 @@ impl Default for Limits {
             user_sound: RateLimit::new(10, secs(360)),
             avatar: RateLimit::new(10, secs(360)),
             avatar_download: RateLimit::new(300, Duration::from_millis(200)),
+            image: RateLimit::new(20, secs(30)),
+            image_thumb: RateLimit::new(300, Duration::from_millis(200)),
+            image_download: RateLimit::new(30, secs(2)),
             profile: RateLimit::new(10, secs(30)),
             status: RateLimit::new(10, secs(5)),
             guild_sound: RateLimit::new(10, secs(360)),

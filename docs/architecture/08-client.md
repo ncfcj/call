@@ -99,3 +99,14 @@ Uma mensagem chega por três caminhos que se sobrepõem: a página inicial do hi
   mostra o aviso dos outros por 8 s, ou até chegar a mensagem da pessoa.
 - **Membros:** uma mensagem de um autor que ainda não está na lista recarrega os membros. É o
   caso de quem entrou pelo convite mas nunca abriu o WebSocket.
+
+### Imagens
+
+- O `desktop/src/pictures.rs` abre a imagem escolhida, colada ou arrastada, e a reduz até caber nos limites de
+  `proto::image`. O que sobe é um JPEG novo, sem os metadados do arquivo.
+- As imagens esperam na bandeja, em cima do campo. No envio, elas sobem uma a uma, e a mensagem vai no fim com
+  os ids. Se algo falhar, o texto e as imagens voltam para o campo.
+- A conversa baixa só as miniaturas do que está carregado, com um teto na memória (`desktop/src/chat/images.rs`).
+  A imagem inteira só desce quando alguém a abre.
+- Uma mensagem só de imagens leva o texto `[imagem]`, para os apps que ainda não as mostram. O
+  `Message::text()` esconde esse texto dos que mostram.

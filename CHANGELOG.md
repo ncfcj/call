@@ -7,6 +7,7 @@ existir.
 
 ## 0.36.0
 
+- Imagens nas conversas: mande até 4 por mensagem nos canais, nas salas e nas conversas privadas. Use o botão ao lado do campo, cole com Ctrl+V ou arraste para a janela. Clique numa imagem para ver inteira, ampliar com a roda do mouse e salvar.
 - Ícone novo: um C feito das barras que aparecem quando alguém fala.
 
 ## 0.35.0

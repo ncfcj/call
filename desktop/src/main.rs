@@ -26,6 +26,7 @@ mod nexus_screen;
 mod nexus_voice;
 mod pace;
 mod photos;
+mod pictures;
 mod ptt;
 mod remote;
 mod ringtone;
@@ -704,6 +705,9 @@ fn subscription(state: &State) -> Subscription<Message> {
             iced::window::Event::Opened { size, .. } | iced::window::Event::Resized(size) => {
                 Some(chat::Msg::WindowSize(size))
             }
+            iced::window::Event::FileHovered(_) => Some(chat::Msg::dragging(true)),
+            iced::window::Event::FilesHoveredLeft => Some(chat::Msg::dragging(false)),
+            iced::window::Event::FileDropped(path) => Some(chat::Msg::dropped(path)),
             _ => None,
         }),
     ])

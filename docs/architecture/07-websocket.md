@@ -53,7 +53,7 @@ Formato no fio: `{"t": "<TIPO>", "d": {...}}`.
 | `HELLO` | `heartbeat_interval_ms`, `user_id`, `message_ttl_days`, `admin` (só para o administrador do Call) | Logo após o upgrade |
 | `HEARTBEAT_ACK` | | Resposta ao `HEARTBEAT` |
 | `SUBSCRIBED` | `guild_id`, `online` | Resposta ao `SUBSCRIBE`, com quem está online no servidor |
-| `MESSAGE_CREATE` | a `Message` inteira | Depois de `POST /channels/{id}/messages` gravar a mensagem |
+| `MESSAGE_CREATE` | a `Message` inteira, com o id e o tamanho das imagens | Depois de `POST /channels/{id}/messages` gravar a mensagem |
 | `TYPING_START` | `guild_id`, `channel_id`, `user_id` | Alguém começou a digitar |
 | `PRESENCE_UPDATE` | `guild_id`, `user_id`, `status` | Alguém ficou `online` ou `offline` no servidor |
 | `USER_UPDATE` | o `User` inteiro | Alguém que você vê trocou a foto ou o status; vai também aos outros aparelhos da pessoa. A imagem vem de `GET /avatars/{id}` |

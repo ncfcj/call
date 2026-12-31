@@ -1,6 +1,31 @@
 # Envio de imagens nos canais de texto
 
-Status: needs-triage
+Status: feito no servidor e no app do Windows (0.36.0); falta o Android
+
+> **Como ficou (31/12/2026).** Esta seção vale mais que o resto do texto, que é a proposta de 09/12/2026.
+>
+> - **Onde fica:** no Postgres, como os sons e as músicas, e não no disco. Os motivos e a validação estão no
+>   [ADR 0006](../../docs/adr/0006-imagens-das-mensagens-em-jpeg.md). As tabelas são `message_images` e
+>   `message_image_files`, só de imagens: arquivos (33) terão prazo e regras próprios.
+> - **Rotas:** `POST /channels/{id}/images`, `GET /images/{id}` e `GET /images/{id}/thumb`; a mensagem leva os
+>   ids em `images`. Vale em canais, na conversa das salas e nas privadas.
+> - **Limites:** 4 por mensagem. O app abre PNG, JPEG e WebP de até 32 MB e reduz até caber em 5 MB, 4096 px de
+>   lado e 9 milhões de pixels. `MAX_IMAGES_MB` (5000) para todos, e um quinto disso por pessoa.
+> - **Entrou a mais:** colar com Ctrl+V.
+> - **Ficou de fora:** GIF animado, apagar mensagem (e a imagem com ela), nome do arquivo, cache em disco no app
+>   e o fuzzing. O app web não existe mais.
+> - **Android:** ver e enviar ficam para um PR próprio. Até lá, o celular mostra `[imagem]`.
+> - **Ordem de publicação:** o servidor antes do app. A migração só acrescenta tabelas.
+>
+> **Conferir no Windows** (a nuvem não alcança):
+>
+> 1. Arrastar uma e várias fotos do Explorer para a janela: o aviso aparece, e elas entram na bandeja.
+> 2. Win+Shift+S e Ctrl+V no campo: o recorte entra na bandeja. Ctrl+V com texto continua colando texto.
+> 3. O botão abre o seletor do Windows e aceita várias imagens.
+> 4. Uma foto de celular tirada de lado aparece em pé.
+> 5. Abrir a imagem, ampliar com a roda, arrastar, salvar e fechar com Esc.
+> 6. Numa chamada, mandar 4 fotos grandes: a voz não pode picotar.
+
 Prioridade: média (10; importante, não urgente) — a mais pedida num chat; o ADR 0003 de armazenamento abre também os arquivos (33)
 Depende de: o ADR 0003 de armazenamento de arquivos (issue 01 de `arquivos-no-chat`), que decide
 para as duas specs. O pipeline de imagem segue a regra do avatar da spec `perfil`: se o perfil vier

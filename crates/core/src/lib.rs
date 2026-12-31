@@ -9,6 +9,7 @@ mod call_clock;
 pub mod crop;
 mod input_mode;
 mod messages;
+pub mod picture;
 mod read_marks;
 mod typing;
 pub mod ui;

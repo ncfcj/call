@@ -128,8 +128,7 @@ impl Chat {
             let wait = center(text("Abrindo a conversa…").color(theme::c().muted));
             return Some(column![page_header(CHAT, &person.display_name, space()), wait].into());
         };
-        let friends = friend.is_some_and(|r| r.relation == Relation::Friend);
-        let blocked = (!friends).then_some("Vocês não são mais amigos");
+        let blocked = (!self.is_friend(user)).then_some("Vocês não são mais amigos");
         let name = person.display_name.clone();
         let call = self
             .dm_call
@@ -145,7 +144,7 @@ impl Chat {
         // Tocando para você nesta conversa, ligar atende.
         let free =
             self.dm_call.as_ref().is_none_or(|c| c.channel == dm.channel_id && c.ringing_me());
-        let place = (friends && free).then_some(Msg::PlaceCall(dm.channel_id));
+        let place = (blocked.is_none() && free).then_some(Msg::PlaceCall(dm.channel_id));
         let profile = row![
             self.face(person, 24.0),
             text!("@{}", person.username).size(12).color(theme::c().muted),
