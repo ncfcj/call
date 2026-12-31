@@ -22,6 +22,7 @@ use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
     state::AppState,
+    upload::Upload,
 };
 
 /// Quanto a imagem espera o app da pessoa baixar.
@@ -90,11 +91,12 @@ pub async fn throw(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(target): Path<UserId>,
-    image: Bytes,
+    image: Upload,
 ) -> AppResult<(StatusCode, Json<FlashId>)> {
     if !is_admin(&state, user).await? {
         return Err(AppError::Forbidden("só um administrador do Call pode fazer isso"));
     }
+    let image = image.bytes;
     check_image(&image).map_err(AppError::Validation)?;
     if !state.hub.is_online(target) {
         return Err(AppError::Conflict("essa pessoa não está com o Call aberto"));
@@ -113,6 +115,7 @@ pub async fn image(
     AuthUser(user): AuthUser,
     Path(id): Path<FlashId>,
 ) -> AppResult<Response> {
+    state.limits.download.check(user)?;
     let image = state.flashbangs.get_at(id, user, Instant::now()).ok_or(AppError::NotFound)?;
     let headers = [
         (header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream")),

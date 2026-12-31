@@ -3974,7 +3974,7 @@ impl Chat {
             layers.extend(self.peek_view());
         }
         if let Some(query) = &self.jump {
-            layers.push(modal(self.jump_dialog(query)));
+            layers.push(dismissible_modal(self.jump_dialog(query), Msg::Jump(false)));
         }
         // Os avisos ficam no canto de cima, à direita, por cima de tudo (até dos diálogos): o erro e,
         // embaixo dele, o verde. Abaixo da barra e do cabeçalho, para não cobrir os botões deles.

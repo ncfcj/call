@@ -112,11 +112,21 @@ cargo packager --release -p call-desktop   # gera o ...-setup.exe no target, em 
 ```
 
 Teste: `scripts\teste-instalador.ps1`; com `-Sandbox`, instala num Windows Sandbox, uma máquina
-limpa e sem GPU (precisa do recurso `Containers-DisposableClientVM`). Uma release sai ao enviar uma tag `vX.Y.Z` igual à versão do
-`Cargo.toml` (`.github/workflows/release.yml`). O commit da tag precisa estar na `main` com o `ci-ok`
-verde; se a CI dele ainda estiver rodando, a release espera
-(`scripts/confere-commit.sh`; teste em `scripts/teste-confere-commit.sh`). As novidades da release saem da seção da versão
-no `CHANGELOG.md` (até 5 itens curtos): cada PR que sobe a versão acrescenta a sua linha, e o CI e
+limpa e sem GPU (precisa do recurso `Containers-DisposableClientVM`).
+
+Para lançar uma versão, pelo navegador ou pelo celular, com tudo já na `main`:
+
+1. Se a versão depende de algo novo no servidor, publique-o antes: Actions >
+   [Deploy do servidor](https://github.com/ncfcj/call/actions/workflows/deploy-servidor.yml) > Run workflow.
+2. Actions > [Release Windows](https://github.com/ncfcj/call/actions/workflows/release.yml) >
+   Run workflow, na `main`. Leva cerca de 20 minutos.
+3. Confira se a [versão mais nova](https://github.com/ncfcj/call/releases/latest) é a que você lançou.
+
+**Não crie tag nem release à mão.** O workflow (`release.yml`) usa a versão do `Cargo.toml` e o
+último commit da `main`, e cria a tag `vX.Y.Z` só no fim. Ele para se a tag já existir e espera o
+`ci-ok` do commit (`scripts/confere-commit.sh`; teste em `scripts/teste-confere-commit.sh`).
+
+As novidades da release saem da seção da versão no `CHANGELOG.md` (até 5 itens curtos): cada PR que sobe a versão acrescenta a sua linha, e o CI e
 a release falham sem ela (`scripts\notas-da-versao.ps1`; teste em
 `scripts\teste-notas-da-versao.ps1`). O app instalado confere a release mais nova ao
 abrir e a cada 6 h. Na abertura, fora de uma chamada, atualiza sozinho numa tela com as
