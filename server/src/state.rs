@@ -26,6 +26,11 @@ pub const EMPTY_ROOM_GRACE: Duration = Duration::from_secs(20);
 /// Quantas músicas o servidor recebe ao mesmo tempo: cada uma ocupa até 9,6 MB de memória.
 const MUSIC_UPLOADS: usize = 3;
 
+/// Quantos envios de arquivo pequenos (sons, quadro de áudios, flashbang) o servidor recebe ao
+/// mesmo tempo. Cada corpo fica inteiro na memória enquanto chega (no máximo 2 MB, a flashbang),
+/// então o pior caso é este número vezes o maior corpo. Ver [`crate::upload`].
+const FILE_UPLOADS: usize = 8;
+
 /// Estado compartilhado entre os handlers. Clonar é barato (tudo pesado está atrás de `Arc`).
 #[derive(Clone)]
 pub struct AppState {
@@ -55,6 +60,9 @@ pub struct AppState {
     pub players: Arc<Players>,
     /// As vagas de envio de música.
     pub music_uploads: Arc<Semaphore>,
+    /// As vagas de envio de arquivo pequeno (sons, quadro de áudios, flashbang): bufferizar o corpo
+    /// de um envio exige uma vaga, para a memória não estourar com muitos envios ao mesmo tempo.
+    pub uploads: Arc<Semaphore>,
     pub limits: Arc<Limits>,
     /// Quantos servidores e canais cada pessoa pode ter, e o espaço das músicas.
     pub caps: Caps,
@@ -96,6 +104,7 @@ impl AppState {
             calls: Arc::default(),
             players: Arc::default(),
             music_uploads: Arc::new(Semaphore::new(MUSIC_UPLOADS)),
+            uploads: Arc::new(Semaphore::new(FILE_UPLOADS)),
             limits: Arc::default(),
             caps: Caps::default(),
             client_ip_header: None,

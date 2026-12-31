@@ -2,7 +2,6 @@
 
 use axum::{
     Json,
-    body::Bytes,
     extract::{Path, Query, State},
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
@@ -19,6 +18,7 @@ use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
     state::AppState,
+    upload::Upload,
 };
 
 /// O pico de todo som guardado (metade da escala): um áudio estourado de propósito chega no
@@ -94,8 +94,9 @@ pub async fn upload(
     AuthUser(user): AuthUser,
     Path(raw): Path<String>,
     Query(query): Query<UploadQuery>,
-    body: Bytes,
+    body: Upload,
 ) -> AppResult<Json<MySounds>> {
+    let body = body.bytes;
     let kind = kind(&raw)?;
     state.limits.user_sound.check(user)?;
     check_pcm(&body, MAX_BYTES).map_err(AppError::Validation)?;
@@ -137,6 +138,7 @@ pub async fn get(
     AuthUser(user): AuthUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Response> {
+    state.limits.download.check(user)?;
     let pcm: Option<Vec<u8>> = sqlx::query_scalar(
         "SELECT s.pcm FROM user_sounds s
          WHERE s.id = $1 AND (s.user_id = $2 OR EXISTS (

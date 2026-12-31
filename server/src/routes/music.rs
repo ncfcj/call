@@ -196,6 +196,7 @@ pub async fn get(
     Query(query): Query<ChunkQuery>,
 ) -> AppResult<Response> {
     guild_member(&state.db, guild, user).await?;
+    state.limits.download.check(user)?;
     let bytes = |packets: u32| packets as usize * PACKET_BYTES;
     let first =
         i32::try_from(bytes(query.from.min(MAX_PACKETS)) + 1).map_err(anyhow::Error::from)?;

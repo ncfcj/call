@@ -110,6 +110,10 @@ pub struct Limits {
     pub music_command: RateLimit<UserId>,
     /// Flashbangs em cada pessoa (a chave é quem recebe): uma a cada 20 s.
     pub flashbang: RateLimit<UserId>,
+    /// Baixar arquivo (música em pedaços, sons, quadro de áudios, flashbang). Folga alta para
+    /// quem entra num servidor (baixa vários sons de uma vez) e para a música tocando; o teto
+    /// corta é a repetição sem fim, que puxaria gigabytes do banco e da banda.
+    pub download: RateLimit<UserId>,
 }
 
 impl Default for Limits {
@@ -143,6 +147,7 @@ impl Default for Limits {
             music_track: RateLimit::new(100, secs(60)),
             music_command: RateLimit::new(20, Duration::from_millis(500)),
             flashbang: RateLimit::new(1, secs(20)),
+            download: RateLimit::new(120, Duration::from_millis(250)),
         }
     }
 }
