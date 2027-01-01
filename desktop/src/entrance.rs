@@ -37,7 +37,6 @@ pub enum Field {
     Login,
     /// O nome público (`@nome`), só no cadastro.
     Username,
-    DisplayName,
     Email,
     /// Na senha esquecida, a nova.
     Password,
@@ -48,7 +47,6 @@ pub enum Field {
 struct Form {
     login: String,
     username: String,
-    display_name: String,
     email: String,
     password: String,
     code: String,
@@ -271,7 +269,8 @@ impl Entrance {
                 let req = RegisterRequest {
                     login,
                     username: form.username.trim().to_owned(),
-                    display_name: form.display_name.trim().to_owned(),
+                    // Nasce igual ao nome de usuário.
+                    display_name: String::new(),
                     password,
                     email,
                 };
@@ -373,7 +372,9 @@ impl Entrance {
                     .push(self.field("Login", Field::Login).id(FIRST_FIELD))
                     .push(hint("Só você sabe o login. Os outros veem o nome de usuário."))
                     .push(self.field("Nome de usuário (o @ que os outros veem)", Field::Username))
-                    .push(self.field("Nome de exibição", Field::DisplayName))
+                    .push(hint(
+                        "O nome que aparece nas conversas você escolhe depois, em Configurações.",
+                    ))
                     .push(self.field("E-mail", Field::Email))
                     .push(hint("Você confirma com um código. Só você o vê."))
                     .push(self.field("Senha", Field::Password)),
@@ -500,7 +501,6 @@ impl Form {
         match field {
             Field::Login => &self.login,
             Field::Username => &self.username,
-            Field::DisplayName => &self.display_name,
             Field::Email => &self.email,
             Field::Password => &self.password,
             Field::Code => &self.code,
@@ -511,7 +511,6 @@ impl Form {
         match field {
             Field::Login => &mut self.login,
             Field::Username => &mut self.username,
-            Field::DisplayName => &mut self.display_name,
             Field::Email => &mut self.email,
             Field::Password => &mut self.password,
             Field::Code => &mut self.code,

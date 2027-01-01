@@ -28,6 +28,9 @@ pub const ABOUT_MAX_LINES: usize = 6;
 
 /// O maior nome que a Steam aceita.
 pub const STEAM_MAX: usize = 32;
+
+/// O nome exibido. Quem tem um maior, de quando iam até 64, fica com ele até trocar.
+pub const DISPLAY_NAME_MAX: usize = 32;
 pub const GAMES_MAX: usize = 6;
 pub const GAME_MAX: usize = 40;
 
@@ -151,6 +154,23 @@ pub fn clean_steam(raw: &str) -> Result<String, &'static str> {
     clean_line(raw, STEAM_MAX).ok_or("o nome na Steam passa de 32 caracteres")
 }
 
+/// O nome exibido, numa linha só e sem o que não se vê.
+pub fn clean_display_name(raw: &str) -> Result<String, &'static str> {
+    let seen: String = raw.chars().filter(|&c| !is_invisible(c)).collect();
+    let name = clean_line(&seen, DISPLAY_NAME_MAX).ok_or("o nome passa de 32 caracteres")?;
+    if name.chars().all(is_mark) {
+        return Err("escreva um nome para os outros verem");
+    }
+    if name.starts_with(['@', '＠', '﹫']) {
+        return Err("o nome exibido não pode começar com @");
+    }
+    let chars: Vec<char> = name.chars().collect();
+    if chars.windows(3).any(|three| three.iter().all(|&c| is_mark(c))) {
+        return Err("o nome tem acentos demais numa letra só");
+    }
+    Ok(name)
+}
+
 /// Um texto numa linha só, com um espaço entre as palavras; `None` se passa de `max` caracteres.
 fn clean_line(raw: &str, max: usize) -> Option<String> {
     let words = raw.split_whitespace().map(|word| word.replace(is_hidden, ""));
@@ -160,6 +180,19 @@ fn clean_line(raw: &str, max: usize) -> Option<String> {
 
 fn is_hidden(c: char) -> bool {
     c.is_control() || is_direction_mark(c)
+}
+
+/// Os que não desenham nada, ou só um vazio: dois nomes diferentes pareceriam iguais.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200d}'
+        | '\u{2060}'..='\u{2064}' | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}'
+        | '\u{e0000}'..='\u{e007f}')
+}
+
+/// Os que se empilham na letra anterior, sem ocupar lugar.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}'
+        | '\u{20d0}'..='\u{20ff}' | '\u{fe00}'..='\u{fe0f}' | '\u{fe20}'..='\u{fe2f}')
 }
 
 /// Os caracteres que mudam a direção do texto. O árabe e o hebraico não precisam deles.
@@ -186,6 +219,34 @@ mod tests {
         assert!(clean_about(&format!("{max}é")).is_err());
         assert!(clean_about(&["a"; ABOUT_MAX_LINES].join("\n")).is_ok());
         assert!(clean_about(&["a"; ABOUT_MAX_LINES + 1].join("\n")).is_err());
+    }
+
+    #[test]
+    fn a_display_name_is_one_clean_line() {
+        for (raw, clean) in [
+            ("  Nilton\n  Costa ", "Nilton Costa"),
+            ("Ni\u{200b}l\u{202e}ton\u{3164}", "Nilton"),
+            ("Zoë 🔥", "Zoë 🔥"),
+            ("❤\u{fe0f} 1\u{fe0f}\u{20e3}", "❤\u{fe0f} 1\u{fe0f}\u{20e3}"),
+            ("a@b", "a@b"),
+        ] {
+            assert_eq!(clean_display_name(raw).as_deref(), Ok(clean), "{raw:?}");
+        }
+        for empty in ["", "  \n", "\u{200b}\u{3164}", "\u{301}", "\u{fe0f}"] {
+            assert!(clean_display_name(empty).unwrap_err().contains("escreva"), "{empty:?}");
+        }
+        for at in ["@nilton", " \u{200b}@nilton", "＠nilton"] {
+            assert!(clean_display_name(at).unwrap_err().contains('@'), "{at:?}");
+        }
+    }
+
+    #[test]
+    fn a_display_name_has_a_limit_of_characters_and_marks() {
+        let max = "é".repeat(DISPLAY_NAME_MAX);
+        assert_eq!(clean_display_name(&format!(" {max} ")), Ok(max.clone()));
+        assert!(clean_display_name(&format!("{max}é")).unwrap_err().contains("32"));
+        assert!(clean_display_name("a\u{301}\u{302}b\u{303}").is_ok());
+        assert!(clean_display_name("a\u{301}\u{302}\u{303}").unwrap_err().contains("acentos"));
     }
 
     #[test]

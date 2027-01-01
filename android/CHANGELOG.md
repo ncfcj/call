@@ -5,6 +5,11 @@ fica em `gradle.properties` (`callVersao`) e não segue a do Windows. A release
 (`.github/workflows/release-android.yml`) publica a seção da versão, e o app a mostra antes de
 atualizar.
 
+## 0.6.0
+
+- Troque os seus nomes em Você > Conta: o nome que aparece nas conversas, o @ e o login com que você entra. O @ pode mudar uma vez a cada 30 dias, e o antigo fica guardado por esse tempo, para ninguém se passar por você.
+- Criar a conta ficou mais curto: ela começa com o nome igual ao @, e você troca quando quiser.
+
 ## 0.5.0
 
 - Perfil: em Você > Perfil, escolha a sua foto e um banner, escreva sobre você e conte os seus jogos favoritos e o seu nome na Steam. As fotos aparecem no app inteiro.

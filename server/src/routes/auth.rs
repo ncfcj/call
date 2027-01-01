@@ -9,11 +9,12 @@ use proto::{
     AuthResponse, CodeSent, ForgotPasswordRequest, LoginRequest, RegisterRequest,
     ResendCodeRequest, ResetPasswordRequest, Status, User, UserId, VerifyCodeRequest,
     auth::{
-        EMAIL_MAX_LEN, mask_email, normalize_username, validate_display_name, validate_email,
-        validate_login, validate_password, validate_username,
+        EMAIL_MAX_LEN, mask_email, normalize_username, validate_email, validate_login,
+        validate_password, validate_username,
     },
+    profile::clean_display_name,
 };
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::users::{Account, UserRow, find_account};
@@ -72,11 +73,14 @@ pub async fn register(
     state.limits.register.check(ip)?;
     let login = normalize_username(&req.login);
     let username = normalize_username(&req.username);
-    let display_name = req.display_name.trim().to_owned();
     let email = req.email.trim();
     validate_username(&username).map_err(AppError::Validation)?;
     validate_login(&login, &username).map_err(AppError::Validation)?;
-    validate_display_name(&display_name).map_err(AppError::Validation)?;
+    // Os apps de antes da 0.37.0 ainda o pedem no cadastro.
+    let display_name = match req.display_name.trim() {
+        "" => username.clone(),
+        typed => clean_display_name(typed).map_err(AppError::Validation)?,
+    };
     validate_password(&req.password).map_err(AppError::Validation)?;
     if state.mailer.is_some() {
         if email.is_empty() {
@@ -121,20 +125,42 @@ pub async fn register(
 /// Avisa já no formulário que um nome não está livre. Quem garante é o índice único, no
 /// [`insert_user`].
 async fn refuse_taken_names(db: &PgPool, login: &str, username: &str) -> AppResult<()> {
-    // O nome público antigo de uma conta virou o login dela: ninguém novo o usa como `@`.
-    let (username_taken, login_taken): (bool, bool) = sqlx::query_as(
+    if username_taken(db, username, None).await? {
+        return Err(AppError::UsernameTaken);
+    }
+    let login_taken: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE login = $1)")
+            .bind(login)
+            .fetch_one(db)
+            .await?;
+    if login_taken { Err(LOGIN_TAKEN) } else { Ok(()) }
+}
+
+/// O `@` é de alguém, ou está guardado para quem o usava, que não é `me`.
+pub(super) async fn username_taken(
+    db: impl PgExecutor<'_>,
+    username: &str,
+    me: Option<UserId>,
+) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM users WHERE username = $1)
-                    OR EXISTS (SELECT 1 FROM retired_usernames WHERE username = $1),
-                EXISTS (SELECT 1 FROM users WHERE login = $2)",
+             OR EXISTS (SELECT 1 FROM retired_usernames WHERE username = $1
+                 AND user_id IS DISTINCT FROM $2 AND (free_at IS NULL OR free_at > now()))",
     )
     .bind(username)
-    .bind(login)
+    .bind(me.map(|me| me.0))
     .fetch_one(db)
-    .await?;
-    match (username_taken, login_taken) {
-        (true, _) => Err(AppError::UsernameTaken),
-        (_, true) => Err(LOGIN_TAKEN),
-        _ => Ok(()),
+    .await
+}
+
+/// A recusa do banco a um nome repetido, como a pessoa a lê.
+pub(super) fn name_taken(err: sqlx::Error) -> AppError {
+    match err.as_database_error().and_then(|err| err.constraint()) {
+        Some("users_username_key") => AppError::UsernameTaken,
+        Some("users_login_key") => LOGIN_TAKEN,
+        // Outro cadastro confirmou o mesmo e-mail antes.
+        Some("users_email_key") => AppError::InvalidCode,
+        _ => err.into(),
     }
 }
 
@@ -154,7 +180,7 @@ async fn insert_user(
 ) -> AppResult<User> {
     let PendingSignup { login, username, display_name, password_hash } = signup;
     let id = UserId(Uuid::now_v7());
-    let inserted = sqlx::query(
+    sqlx::query(
         "INSERT INTO users (id, login, username, display_name, password_hash, email)
          VALUES ($1, $2, $3, $4, $5, $6)",
     )
@@ -165,17 +191,8 @@ async fn insert_user(
     .bind(password_hash)
     .bind(email)
     .execute(&mut **tx)
-    .await;
-    if let Err(sqlx::Error::Database(err)) = &inserted {
-        match err.constraint() {
-            Some("users_username_key") => return Err(AppError::UsernameTaken),
-            Some("users_login_key") => return Err(LOGIN_TAKEN),
-            // Outro cadastro confirmou o mesmo e-mail antes.
-            Some("users_email_key") => return Err(AppError::InvalidCode),
-            _ => {}
-        }
-    }
-    inserted?;
+    .await
+    .map_err(name_taken)?;
     Ok(User { id, username, display_name, avatar: None, status: Status::default() })
 }
 

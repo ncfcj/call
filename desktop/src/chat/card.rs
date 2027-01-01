@@ -213,9 +213,13 @@ impl Chat {
         let lists = std::iter::once(&mut self.me)
             .chain(self.members.values_mut().flatten().map(|m| &mut m.user))
             .chain(self.friends.iter_mut().map(|r| &mut r.user))
-            .chain(self.dms.iter_mut().map(|d| &mut d.user));
+            .chain(self.dms.iter_mut().map(|d| &mut d.user))
+            .chain(self.dm_call.iter_mut().map(|call| &mut call.peer));
         for known in lists.filter(|known| known.id == user.id) {
             known.clone_from(user);
+        }
+        for log in self.logs.values_mut() {
+            log.update_author(user);
         }
         for card in self.cards.of(user.id) {
             card.user.clone_from(user);

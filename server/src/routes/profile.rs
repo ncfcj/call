@@ -162,9 +162,9 @@ pub async fn set_status(
     Ok(own)
 }
 
-/// Manda a foto e o status novos a quem vê a pessoa. Aos aparelhos dela vai o status que ela
-/// escolheu, que os outros podem não saber.
-async fn announce(state: &AppState, me: UserId) -> AppResult<Json<User>> {
+/// Manda os nomes, a foto e o status novos a quem vê a pessoa. Aos aparelhos dela vai o status
+/// que ela escolheu, que os outros podem não saber.
+pub(super) async fn announce(state: &AppState, me: UserId) -> AppResult<Json<User>> {
     let own = find_me(&state.db, me).await?.ok_or(AppError::Unauthorized)?;
     let mut audience = who_sees(&state.db, me).await?;
     audience.retain(|user| *user != me);

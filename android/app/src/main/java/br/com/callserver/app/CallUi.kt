@@ -222,7 +222,7 @@ private fun TopScreen(
         top == null -> TabScreen(store, nav, home)
         top == Nav.ADD_FRIEND -> AddFriendScreen(store, nav)
         top == Nav.JOIN -> JoinScreen(store, nav)
-        top == Nav.ACCOUNT -> AccountScreen(store, nav)
+        top == Nav.ACCOUNT -> AccountScreen(store, nav, home)
         top == Nav.PROFILE -> ProfileScreen(store, nav, home)
         top == Nav.CALL -> CallScreen(store, line, nav)
         top.startsWith(Nav.CHAT) -> ChatScreen(store, nav, top.removePrefix(Nav.CHAT), home) {

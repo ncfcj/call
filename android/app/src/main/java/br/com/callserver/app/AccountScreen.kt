@@ -21,16 +21,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import uniffi.call_mobile.AccountPage
 import uniffi.call_mobile.AppException
+import uniffi.call_mobile.CallAppInterface
+import uniffi.call_mobile.Home
 
 /** O que se troca na conta: uma coisa por vez. */
-private enum class Change(val title: String) { Email("Trocar o e-mail"), Password("Trocar a senha") }
+private enum class Change(val title: String) {
+    Name("Trocar o nome exibido"),
+    Username("Trocar o nome de usuário"),
+    Login("Trocar o login"),
+    Email("Trocar o e-mail"),
+    Password("Trocar a senha"),
+}
 
-/** O e-mail, a senha e os aparelhos com a conta aberta. */
+/** Os nomes, o e-mail, a senha e os aparelhos com a conta aberta. */
 @Composable
-fun AccountScreen(store: Store, nav: Nav) {
+fun AccountScreen(store: Store, nav: Nav, home: Home) {
     var changing by rememberSaveable { mutableStateOf<Change?>(null) }
     var page by remember { mutableStateOf<AccountPage?>(null) }
     var failed by remember { mutableStateOf<String?>(null) }
@@ -61,12 +70,32 @@ fun AccountScreen(store: Store, nav: Nav) {
             .verticalScroll(rememberScrollState())
         val now = page
         when {
+            change == Change.Name -> Form(body) {
+                DisplayNameForm(store, home.me.name) { done("Nome trocado. Os outros já veem o novo.") }
+            }
+
+            change == Change.Username -> Form(body) {
+                UniqueNameForm(
+                    store, "Nome de usuário novo",
+                    "Letras minúsculas, números, _ e ponto. Dá para trocar uma vez a cada 30 dias, " +
+                        "e o antigo fica guardado por esse tempo.",
+                    { name, password -> changeUsername(name, password) },
+                ) { done("Nome trocado. Os outros já veem o novo.") }
+            }
+
+            change == Change.Login -> Form(body) {
+                UniqueNameForm(
+                    store, "Login novo", "É com ele que você entra. Ninguém mais o vê.",
+                    { name, password -> changeLogin(name, password) },
+                ) { done("Login trocado. Use o novo para entrar.") }
+            }
+
             change == Change.Email -> Form(body) { EmailForm(store) { done("E-mail trocado.") } }
             change == Change.Password -> Form(body) {
                 PasswordForm(store) { done("Senha trocada. Os outros aparelhos saíram da conta.") }
             }
 
-            now != null -> Column(body) { Page(store, now, ::reload) { changing = it } }
+            now != null -> Column(body) { Page(store, home, now, ::reload) { changing = it } }
             else -> Centered {
                 failed?.let {
                     Empty("Não consegui abrir a conta", it) { FillButton("Tentar de novo", onClick = ::reload) }
@@ -81,24 +110,31 @@ private fun Form(modifier: Modifier, content: @Composable ColumnScope.() -> Unit
     Column(modifier.padding(16.dp), Arrangement.spacedBy(12.dp), content = content)
 
 @Composable
-private fun Page(store: Store, page: AccountPage, reload: () -> Unit, change: (Change) -> Unit) {
+private fun Page(
+    store: Store,
+    home: Home,
+    page: AccountPage,
+    reload: () -> Unit,
+    change: (Change) -> Unit,
+) {
     // Também no erro: o aparelho pode ter saído por outro caminho.
-    fun end(action: suspend uniffi.call_mobile.CallAppInterface.() -> Unit) = store.act {
+    fun end(action: suspend CallAppInterface.() -> Unit) = store.act {
         try {
             action()
         } finally {
             reload()
         }
     }
-    page.email?.let {
-        Line("E-mail", subtitle = it, onClickLabel = "trocar", onClick = { change(Change.Email) }) {
+    @Composable
+    fun Changeable(title: String, now: String, what: Change) =
+        Line(title, subtitle = now, onClickLabel = "trocar", onClick = { change(what) }) {
             Text("Trocar", color = Colors.accentText)
         }
-    }
-    Line(
-        "Senha", subtitle = "••••••••", onClickLabel = "trocar",
-        onClick = { change(Change.Password) },
-    ) { Text("Trocar", color = Colors.accentText) }
+    Changeable("Nome exibido", home.me.name, Change.Name)
+    Changeable("Nome de usuário", "@${home.me.username}", Change.Username)
+    Changeable("Login", "${page.login}, só você vê", Change.Login)
+    page.email?.let { Changeable("E-mail", it, Change.Email) }
+    Changeable("Senha", "••••••••", Change.Password)
     Section("Aparelhos com a conta aberta")
     for (session in page.sessions) {
         Line(session.device, subtitle = if (session.current) "Este aparelho" else session.used) {
@@ -110,6 +146,54 @@ private fun Page(store: Store, page: AccountPage, reload: () -> Unit, change: (C
             Text("Encerrar todos os outros")
         }
     }
+}
+
+@Composable
+private fun DisplayNameForm(store: Store, now: String, onDone: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(now) }
+    val asking = rememberAsking()
+    val ready = name.isNotBlank()
+    fun submit() {
+        if (!ready) return
+        asking.ask(store) {
+            changeDisplayName(name)
+            onDone()
+        }
+    }
+    Field(
+        "Nome exibido", name, { name = it }, !asking.busy,
+        hint = "É o que aparece nas conversas e nas salas.",
+        capitalization = KeyboardCapitalization.Words,
+        onDone = ::submit,
+    )
+    ErrorText(asking.error)
+    SubmitButton("Salvar", asking, ready, ::submit)
+}
+
+/** O `@` ou o login: pedem a senha, porque ninguém mais pode ter o mesmo. */
+@Composable
+private fun UniqueNameForm(
+    store: Store,
+    label: String,
+    hint: String,
+    onName: suspend CallAppInterface.(name: String, password: String) -> Unit,
+    onDone: () -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val asking = rememberAsking()
+    val ready = name.isNotBlank() && password.isNotEmpty()
+    fun submit() {
+        if (!ready) return
+        asking.ask(store) {
+            onName(name, password)
+            onDone()
+        }
+    }
+    Field(label, name, { name = it }, !asking.busy, hint = hint)
+    Password("Senha atual", password, { password = it }, !asking.busy, false, ::submit)
+    ErrorText(asking.error)
+    SubmitButton("Salvar", asking, ready, ::submit)
 }
 
 @Composable

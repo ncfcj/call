@@ -21,13 +21,15 @@ erDiagram
     guilds ||--o{ music_tracks : "tem (CASCADE)"
     users |o--o{ music_tracks : "enviou (SET NULL)"
     users ||--o{ refresh_tokens : "tem (CASCADE)"
+    users |o--o{ retired_usernames : "usava (SET NULL)"
     users |o--o{ email_codes : "pede (CASCADE)"
     email_codes ||--o| pending_signups : "guarda (CASCADE)"
 
     users {
         UUID id PK
         TEXT username UK "2 a 32 caracteres"
-        TEXT display_name "1 a 64 caracteres"
+        TEXT display_name "1 a 32 caracteres; até 64 nas contas antigas"
+        TIMESTAMPTZ username_changed_at "nulo até a primeira troca"
         TEXT login UK "o nome de entrar, privado"
         TEXT email UK "confirmado; nulo até adicionar"
         TEXT password_hash "Argon2id"
@@ -77,6 +79,11 @@ erDiagram
         TIMESTAMPTZ created_at
         TIMESTAMPTZ sent_at
         TIMESTAMPTZ expires_at "10 min"
+    }
+    retired_usernames {
+        TEXT username PK "o @ antigo, guardado para quem o usava"
+        UUID user_id FK
+        TIMESTAMPTZ free_at "30 dias depois da troca; nulo é nunca"
     }
     pending_signups {
         UUID code_id PK,FK

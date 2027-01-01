@@ -76,7 +76,7 @@ fun YouScreen(store: Store, nav: Nav, home: Home) {
             )
             Line(
                 "Conta",
-                subtitle = "E-mail, senha e aparelhos",
+                subtitle = "Nomes, e-mail, senha e aparelhos",
                 onClickLabel = "abrir",
                 onClick = nav::account,
             )

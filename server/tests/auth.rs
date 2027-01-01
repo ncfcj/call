@@ -47,7 +47,7 @@ async fn invalid_input_is_a_validation_error(db: PgPool) {
     let cases = [
         body("entra", "a", "X", "senha-forte-1"),
         body("entra", "com espaco", "X", "senha-forte-1"),
-        body("entra", "fulano", "  ", "senha-forte-1"),
+        body("entra", "fulano", "@beltrano", "senha-forte-1"),
         body("entra", "fulano", "X", "curta"),
         body("e", "fulano", "X", "senha-forte-1"),
         body("com espaco", "fulano", "X", "senha-forte-1"),

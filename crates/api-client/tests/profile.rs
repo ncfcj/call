@@ -8,7 +8,10 @@ use axum::{
     extract::{Request, State},
     response::{IntoResponse, Response},
 };
-use proto::{AvatarId, ProfileDetails, Status, UserId};
+use proto::{
+    AvatarId, ChangeDisplayNameRequest, ChangeLoginRequest, ChangeUsernameRequest, ProfileDetails,
+    Status, UserId,
+};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -36,6 +39,9 @@ async fn any(State(seen): State<Seen>, req: Request) -> Response {
         });
         return Json(profile).into_response();
     }
+    if path.ends_with("/login") {
+        return Json(json!({"login": "nova", "email": null})).into_response();
+    }
     Json(user).into_response()
 }
 
@@ -60,6 +66,13 @@ async fn profile_routes_send_the_right_requests() {
     assert_eq!(api.update_profile(&details).await.unwrap().user.id, USER);
     assert_eq!(api.set_status(Status::Busy).await.unwrap().id, USER);
 
+    let name = ChangeDisplayNameRequest { display_name: "Ana".into() };
+    assert_eq!(api.change_display_name(&name).await.unwrap().id, USER);
+    let username = ChangeUsernameRequest { username: "ana".into(), password: "p".into() };
+    assert_eq!(api.change_username(&username).await.unwrap().id, USER);
+    let login = ChangeLoginRequest { login: "nova".into(), password: "p".into() };
+    assert_eq!(api.change_login(&login).await.unwrap().login, "nova");
+
     let expected = [
         ("PUT", "/users/@me/avatar".to_owned(), vec![1, 2, 3]),
         ("DELETE", "/users/@me/avatar".to_owned(), vec![]),
@@ -74,6 +87,9 @@ async fn profile_routes_send_the_right_requests() {
             br#"{"about":"oi","games":["Hades"],"steam":"ana_s"}"#.to_vec(),
         ),
         ("PUT", "/users/@me/status".to_owned(), br#"{"status":"busy"}"#.to_vec()),
+        ("PUT", "/users/@me/display-name".to_owned(), br#"{"display_name":"Ana"}"#.to_vec()),
+        ("PUT", "/users/@me/username".to_owned(), br#"{"username":"ana","password":"p"}"#.to_vec()),
+        ("PUT", "/users/@me/login".to_owned(), br#"{"login":"nova","password":"p"}"#.to_vec()),
     ];
     let seen = seen.lock().unwrap().clone();
     let seen: Vec<_> = seen.iter().map(|(m, p, b)| (m.as_str(), p.clone(), b.clone())).collect();

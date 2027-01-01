@@ -10,6 +10,7 @@ mod health;
 pub(crate) mod images;
 pub(crate) mod messages;
 mod music;
+mod names;
 mod profile;
 mod reads;
 mod soundboard;
@@ -53,6 +54,9 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/logout", post(auth::logout))
         .route("/users/@me", get(users::me))
         .route("/users/@me/account", get(account::get))
+        .route("/users/@me/display-name", put(names::change_display_name))
+        .route("/users/@me/username", put(names::change_username))
+        .route("/users/@me/login", put(names::change_login))
         .route("/users/@me/email", put(account::change_email))
         .route("/users/@me/email/verify", post(account::verify_email))
         .route("/users/@me/password", put(account::change_password))

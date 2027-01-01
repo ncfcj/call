@@ -5,6 +5,11 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão do `Cargo.toml` e falha se ela não
 existir.
 
+## 0.37.0
+
+- Troque os seus nomes em Configurações > Conta: o nome que aparece nas conversas, o @ e o login com que você entra. O nome novo aparece na hora para todos. O @ pode mudar uma vez a cada 30 dias, e o antigo fica guardado por esse tempo, para ninguém se passar por você.
+- Criar a conta ficou mais curto: ela começa com o nome igual ao @, e você troca quando quiser.
+
 ## 0.36.0
 
 - Imagens nas conversas: mande até 4 por mensagem nos canais, nas salas e nas conversas privadas. Use o botão ao lado do campo, cole com Ctrl+V ou arraste para a janela. Clique numa imagem para ver inteira, ampliar com a roda do mouse e salvar.
