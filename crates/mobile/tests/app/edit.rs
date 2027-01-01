@@ -92,3 +92,35 @@ async fn what_changed_with_the_app_closed_shows_when_it_opens(db: PgPool) {
     let bia = Device::open(&server, dir, phone);
     bia.until("a lista", |a| a.home().unwrap().conversations[0].preview == "um!").await;
 }
+
+/// A busca de quem volta pede a página maior: com a de 50, o app acharia que não há nada antes dela.
+#[sqlx::test(migrator = "MIGRATIONS")]
+async fn a_chat_with_many_messages_comes_back_whole(db: PgPool) {
+    let server = Server::start(db).await;
+    let ana = Device::registered(&server, "ana").await;
+    let bia = Device::registered(&server, "bia").await;
+    let channel = ana.befriend(&bia).await;
+    say(&ana, &channel, "a primeira").await;
+    bia.until("receber", |_| bia.texts(&channel).len() == 1).await;
+    bia.app.show_chat(Some(channel.clone()));
+    bia.app.back();
+    let (dir, phone) = (bia.dir, bia.phone);
+    drop(bia.app);
+    // Direto no banco, para não esbarrar no limite de envio.
+    for n in 0..60 {
+        sqlx::query(
+            "INSERT INTO messages (id, channel_id, author_id, content)
+             SELECT $1, channel_id, author_id, $2 FROM messages WHERE content = 'a primeira'",
+        )
+        .bind(uuid::Uuid::now_v7())
+        .bind(format!("a {n}"))
+        .execute(&server.db)
+        .await
+        .unwrap();
+    }
+
+    let bia = Device::open(&server, dir, phone);
+    bia.app.show_chat(Some(channel.clone()));
+    bia.until("todas", |_| bia.texts(&channel).len() == 61).await;
+    assert_eq!(bia.texts(&channel)[0], "a primeira");
+}
