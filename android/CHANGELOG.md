@@ -8,6 +8,8 @@ atualizar.
 ## 0.6.0
 
 - Links nas conversas: toque para abrir no navegador. Para copiar, segure o dedo na mensagem. Se o link leva a um site diferente do que aparece escrito, o Call mostra o de verdade e pergunta antes.
+- Troque os seus nomes em Você > Conta: o nome que aparece nas conversas, o @ e o login com que você entra. O @ pode mudar uma vez a cada 30 dias, e o antigo fica guardado por esse tempo, para ninguém se passar por você.
+- Criar a conta ficou mais curto: ela começa com o nome igual ao @, e você troca quando quiser.
 
 ## 0.5.0
 

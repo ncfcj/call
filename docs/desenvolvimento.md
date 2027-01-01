@@ -254,7 +254,7 @@ o servidor não pede e-mail nem código.
 | Rota | Auth | O que faz |
 | --- | --- | --- |
 | `GET /health` | | Status da API e do banco |
-| `POST /auth/register` | | Cadastro: pede o `login` (privado), o `username` (o `@` público), a senha e o `email`. Manda o código e responde 202 com `CodeSent`; a conta só existe depois dele. Num servidor sem envio de e-mail, cria a conta na hora (201) |
+| `POST /auth/register` | | Cadastro: pede o `login` (privado), o `username` (o `@` público, que também é o primeiro nome exibido), a senha e o `email`. Manda o código e responde 202 com `CodeSent`; a conta só existe depois dele. Num servidor sem envio de e-mail, cria a conta na hora (201) |
 | `POST /auth/login` | | Entra pelo `login` ou pelo e-mail. A conta com e-mail recebe um código (202 com `CodeSent`); a conta sem e-mail entra só com a senha (200). 426 para um app antigo, que não sabe pedir o código |
 | `POST /auth/verify` | | Recebe `{challenge, code}` do cadastro ou da entrada e abre a sessão |
 | `POST /auth/resend` | | Manda outro código do mesmo pedido, de 60 em 60 s |
@@ -262,7 +262,9 @@ o servidor não pede e-mail nem código.
 | `POST /auth/refresh` | cookie | Troca o refresh token (rotação) e emite um access token novo |
 | `POST /auth/logout` | cookie | Revoga a sessão e apaga o cookie (204) |
 | `GET /users/@me` | Bearer | Usuário logado |
-| `GET /users/@me/account` | Bearer | O e-mail da conta |
+| `GET /users/@me/account` | Bearer | O login e o e-mail da conta, que só a própria pessoa vê |
+| `PUT /users/@me/display-name` | Bearer | Troca o nome exibido |
+| `PUT /users/@me/username`, `PUT /users/@me/login` | Bearer | Troca o `@` (uma vez a cada 30 dias; 409 antes disso) ou o login, com a senha. 10 trocas por hora, somando o nome exibido |
 | `PUT /users/@me/email`, `POST /users/@me/email/verify` | Bearer | Adiciona ou troca o e-mail (trocar pede a senha) e o confirma com o código |
 | `PUT /users/@me/password` | Bearer | Troca a senha e encerra as outras sessões |
 | `GET/DELETE /users/@me/sessions`, `DELETE /users/@me/sessions/{id}` | Bearer | Os aparelhos em que a conta está aberta; encerra todos os outros, ou um |

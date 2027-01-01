@@ -337,6 +337,9 @@ impl State {
         for known in lists.filter(|known| known.id == user.id) {
             known.clone_from(user);
         }
+        for log in self.logs.values_mut() {
+            log.update_author(user);
+        }
     }
 
     /// Alguém como está agora. O autor de uma mensagem fica de fora: ele vem como era quando a

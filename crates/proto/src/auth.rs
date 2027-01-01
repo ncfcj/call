@@ -33,6 +33,8 @@ pub struct RegisterRequest {
     pub login: String,
     /// O nome público (`@nome`).
     pub username: String,
+    /// Só os apps de antes da 0.37.0 o pedem; vazio, a conta nasce com ele igual ao `username`.
+    #[serde(default)]
     pub display_name: String,
     pub password: String,
     /// Ausente nos apps de antes do e-mail na conta.
@@ -99,6 +101,28 @@ pub struct ChangePasswordRequest {
     pub new_password: String,
 }
 
+/// `PUT /users/@me/display-name`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangeDisplayNameRequest {
+    pub display_name: String,
+}
+
+/// `PUT /users/@me/username`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangeUsernameRequest {
+    pub username: String,
+    /// A senha atual.
+    pub password: String,
+}
+
+/// `PUT /users/@me/login`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangeLoginRequest {
+    pub login: String,
+    /// A senha atual.
+    pub password: String,
+}
+
 /// `PUT /users/@me/email`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChangeEmailRequest {
@@ -111,6 +135,9 @@ pub struct ChangeEmailRequest {
 /// `GET /users/@me/account`: o que só a própria pessoa vê da conta dela.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
+    /// Ausente num servidor de antes da 0.37.0.
+    #[serde(default)]
+    pub login: String,
     pub email: Option<String>,
 }
 
@@ -141,7 +168,8 @@ pub struct AuthResponse {
 }
 
 pub const USERNAME_LEN: std::ops::RangeInclusive<usize> = 2..=32;
-pub const DISPLAY_NAME_LEN: std::ops::RangeInclusive<usize> = 1..=64;
+/// De quantos em quantos dias dá para trocar o `@`. O antigo fica guardado pelo mesmo tempo.
+pub const USERNAME_EVERY_DAYS: i32 = 30;
 pub const EMAIL_MAX_LEN: usize = 254;
 /// Algarismos do código do e-mail.
 pub const CODE_LEN: usize = 6;
@@ -213,18 +241,16 @@ pub fn mask_email(email: &str) -> String {
     format!("{}***@{}***.{suffix}", start(local), start(host))
 }
 
-pub fn validate_display_name(display_name: &str) -> Result<(), &'static str> {
-    if !DISPLAY_NAME_LEN.contains(&display_name.trim().chars().count()) {
-        return Err("o nome de exibição precisa ter de 1 a 64 caracteres");
-    }
-    Ok(())
-}
-
 pub fn validate_password(password: &str) -> Result<(), &'static str> {
     if !PASSWORD_LEN.contains(&password.chars().count()) {
         return Err("a senha precisa ter de 8 a 128 caracteres");
     }
     Ok(())
+}
+
+/// O login para mostrar sem entregar: a janela pode estar sendo transmitida.
+pub fn mask_login(login: &str) -> String {
+    format!("{}***", login.chars().take(2).collect::<String>())
 }
 
 #[cfg(test)]
@@ -264,6 +290,7 @@ mod tests {
     fn masked_email_keeps_only_a_hint() {
         assert_eq!(mask_email("nilo@exemplo.com"), "ni***@ex***.com");
         assert_eq!(mask_email("a@b.co"), "a***@b***.co");
+        assert_eq!(mask_login("nilton"), "ni***");
         assert_eq!(mask_email("ana@mail.exemplo.com.br"), "an***@ma***.br");
     }
 
@@ -277,6 +304,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(register.email, "");
+        let new: RegisterRequest =
+            serde_json::from_str(r#"{"login":"l","username":"ana","password":"x"}"#).unwrap();
+        assert_eq!(new.display_name, "", "o app novo não o pede");
         // E o app novo com o servidor de antes do e-mail.
         let id = Uuid::nil();
         let auth: AuthResponse = serde_json::from_str(&format!(
@@ -316,9 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn display_name_and_password_rules() {
-        assert!(validate_display_name("Nilton Costa").is_ok());
-        assert!(validate_display_name("   ").is_err());
+    fn password_rules() {
         assert!(validate_password("12345678").is_ok());
         assert!(validate_password("1234567").is_err());
     }

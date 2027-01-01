@@ -104,14 +104,14 @@ sequenceDiagram
     participant DB as Postgres
 
     alt register
-        C->>A: POST /auth/register {username, display_name, password}
+        C->>A: POST /auth/register {login, username, password}
         A->>A: normalize_username + validate_* (proto)
         A->>P: hash(password)
         A->>DB: INSERT users
         Note over A,DB: violação de UNIQUE → 409 username_taken
     else login
-        C->>A: POST /auth/login {username, password}
-        A->>DB: SELECT users WHERE username
+        C->>A: POST /auth/login {login, password}
+        A->>DB: SELECT users WHERE login
         A->>P: verify(password, hash ou None)
         Note over A,P: sem usuário, compara com um hash fictício<br/>(mesmo tempo de resposta) → 401 invalid_credentials
     end

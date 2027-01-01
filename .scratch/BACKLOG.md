@@ -32,7 +32,6 @@ antes; **depois** vale, mas sem pressa.
 | # | O quê | Onde | Quando |
 | --- | --- | --- | --- |
 | 42 | Android: avisos de mensagem e de chamada com o app fechado (push) | `app-android/spec.md`, etapa 1 | Fazer: sem isso o celular não toca. Depende de o Nilton criar o projeto no Firebase |
-| 48 | Trocar o nome exibido, o `@` e o login; cadastro sem o nome exibido | `nome-exibido/spec.md` | Fazer: hoje ninguém consegue trocar |
 | 15 | Lembrar o tamanho e a posição da janela | Plano de MVP, Fase 6 (6c) | Fazer: pequeno |
 | 56 | Android: o que só existe no desktop (gestão do grupo) e tablets | `app-android/spec.md`, etapa 6 | Depois |
 | 24 | App em outros idiomas | `selecao-de-idioma/spec.md` | Depois |
@@ -63,6 +62,7 @@ Nada a programar, a não ser que o teste ache algum defeito.
 | Ícone ao lado do relógio (32), perfil (9) e YouTube no painel (46) | 0.35.0, ainda não publicada | Uso no Windows |
 | Android: câmera, parar de assistir e volumes (42) | 0.4.1 | Aparelho real |
 | Android: perfil (9) e imagens nas conversas (10) | 0.5.0, ainda não publicada | Aparelho real |
+| Trocar o nome exibido, o `@` e o login (48) | 0.37.0 e Android 0.6.0, ainda não publicadas | Windows e aparelho real: trocar e ver o nome novo no outro aparelho |
 
 ## Com data
 

@@ -109,7 +109,7 @@ async fn the_account_only_exists_after_the_code(db: PgPool) {
     assert_eq!(r.body["user"]["username"], "ana");
     assert_eq!(r.body["email_required"], false);
     let account = call(&app, "GET", "/users/@me/account", None, Some(token(&r)), None).await;
-    assert_eq!(account.body, json!({"email": "Ana@Exemplo.com"}));
+    assert_eq!(account.body, json!({"login": "login_ana", "email": "Ana@Exemplo.com"}));
     // Ninguém mais o vê.
     let me = call(&app, "GET", "/users/@me", None, Some(token(&r)), None).await;
     assert!(!me.body.to_string().contains("Exemplo"), "{}", me.body);
@@ -324,7 +324,7 @@ async fn an_old_account_enters_with_the_password_and_adds_an_email(db: PgPool) {
     assert_eq!(r.body["email_required"], true);
 
     let ana = Some(token(&r));
-    let body = json!({"email": "ana@exemplo.com"});
+    let body = json!({"login": "login_ana", "email": "ana@exemplo.com"});
     let sent = call(&app, "PUT", "/users/@me/email", Some(body), ana, None).await;
     assert_eq!(sent.status, StatusCode::ACCEPTED, "{}", sent.body);
     assert_eq!(sent.body["email_hint"], "an***@ex***.com");
@@ -339,7 +339,10 @@ async fn an_old_account_enters_with_the_password_and_adds_an_email(db: PgPool) {
     assert_invalid_code(&post(&app, "/auth/verify", confirm.clone()).await);
 
     let r = call(&app, "POST", uri, Some(confirm), ana, None).await;
-    assert_eq!((r.status, &r.body), (StatusCode::OK, &json!({"email": "ana@exemplo.com"})));
+    assert_eq!(
+        (r.status, &r.body),
+        (StatusCode::OK, &json!({"login": "login_ana", "email": "ana@exemplo.com"}))
+    );
     let next = refreshed.refresh_cookie.as_deref();
     let r = call(&app, "POST", "/auth/refresh", None, None, next).await;
     assert_eq!(r.body["email_required"], false);

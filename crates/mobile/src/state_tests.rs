@@ -825,7 +825,11 @@ fn a_new_photo_and_status_reach_every_list() {
     state.connection = Some(Connection::Online);
     state.set_guilds(vec![guild(1, BIA)]);
     state.members.insert(gid(1), vec![member(ME), member(ANA), member(BIA)]);
-    let ana = User { status: proto::profile::Status::Busy, ..with_photo(ANA, 90) };
+    let ana = User {
+        status: proto::profile::Status::Busy,
+        display_name: "Ana Maria".into(),
+        ..with_photo(ANA, 90)
+    };
     assert_eq!(state.apply(ServerEvent::UserUpdate(ana), at(0)), []);
     let me = User { status: proto::profile::Status::Away, ..with_photo(ME, 91) };
     state.apply(ServerEvent::UserUpdate(me), at(0));
@@ -837,8 +841,9 @@ fn a_new_photo_and_status_reach_every_list() {
     }
     let chat = state.chat(cid(20), at(0)).unwrap();
     assert_eq!(chat.person.unwrap().photo, photo(90));
-    let shown: Vec<_> = chat.messages.into_iter().map(|m| m.photo).collect();
-    assert_eq!(shown, [photo(91), photo(90)], "também nas mensagens antigas");
+    let shown: Vec<_> = chat.messages.into_iter().map(|m| (m.author, m.photo)).collect();
+    let mine = ("Eu Mesmo".to_owned(), photo(91));
+    assert_eq!(shown, [mine, ("Ana Maria".to_owned(), photo(90))], "também nas mensagens antigas");
     state.enqueue(cid(20), "indo".into(), at(9));
     let sending = state.chat(cid(20), at(0)).unwrap().messages.pop().unwrap();
     assert_eq!(sending.photo, photo(91));
@@ -846,7 +851,7 @@ fn a_new_photo_and_status_reach_every_list() {
     let members = state.guild_page(gid(1)).unwrap().members;
     let photos: Vec<_> =
         members.iter().map(|m| (m.person.name.as_str(), &m.person.photo)).collect();
-    assert_eq!(photos, [("Eu Mesmo", &photo(91)), ("Ana", &photo(90)), ("bia", &None)]);
+    assert_eq!(photos, [("Eu Mesmo", &photo(91)), ("Ana Maria", &photo(90)), ("bia", &None)]);
 }
 
 #[test]
