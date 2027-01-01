@@ -13,7 +13,8 @@ use std::sync::{
 };
 
 use proto::{
-    Account, AuthResponse, AvatarId, ChangeEmailRequest, ChangePasswordRequest, Channel, ChannelId,
+    Account, AuthResponse, AvatarId, ChangeDisplayNameRequest, ChangeEmailRequest,
+    ChangeLoginRequest, ChangePasswordRequest, ChangeUsernameRequest, Channel, ChannelId,
     ChannelRestriction, CodeSent, CreateChannelRequest, CreateGuildRequest, CreateInviteRequest,
     CreateMessageRequest, Dm, ErrorResponse, FlashId, ForgotPasswordRequest, FriendRequest, Guild,
     GuildId, GuildSound, HealthResponse, ImageId, Invite, LoginRequest, MarkReadRequest, Member,
@@ -362,6 +363,21 @@ impl ApiClient {
     /// `GET /users/@me/account`
     pub async fn account(&self) -> ApiResult<Account> {
         self.get("/users/@me/account").await
+    }
+
+    /// `PUT /users/@me/display-name`
+    pub async fn change_display_name(&self, req: &ChangeDisplayNameRequest) -> ApiResult<User> {
+        self.json(Method::PUT, "/users/@me/display-name", Some(req)).await
+    }
+
+    /// `PUT /users/@me/username`: o `@`.
+    pub async fn change_username(&self, req: &ChangeUsernameRequest) -> ApiResult<User> {
+        self.json(Method::PUT, "/users/@me/username", Some(req)).await
+    }
+
+    /// `PUT /users/@me/login`
+    pub async fn change_login(&self, req: &ChangeLoginRequest) -> ApiResult<Account> {
+        self.json(Method::PUT, "/users/@me/login", Some(req)).await
     }
 
     /// `PUT /users/@me/email`: manda o código para o endereço novo.

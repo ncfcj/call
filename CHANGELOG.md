@@ -7,6 +7,8 @@ existir.
 
 ## 0.37.0
 
+- Troque os seus nomes em Configurações > Conta: o nome que aparece nas conversas, o @ e o login com que você entra. O nome novo aparece na hora para todos. O @ pode mudar uma vez a cada 30 dias, e o antigo fica guardado por esse tempo, para ninguém se passar por você.
+- Criar a conta ficou mais curto: ela começa com o nome igual ao @, e você troca quando quiser.
 - Edite e apague as suas mensagens: pare o mouse numa mensagem sua e use o lápis ou a lixeira que aparecem à direita. Todos veem a mudança na hora. A editada ganha a marca "editada", e a apagada some com as imagens.
 
 ## 0.36.0

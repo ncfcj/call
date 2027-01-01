@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
-use proto::{Message, MessageId, MessageKind, UserId};
+use proto::{Message, MessageId, MessageKind, User, UserId};
 
 /// Histórico carregado de um canal, em ordem cronológica e sem duplicatas.
 ///
@@ -99,6 +99,14 @@ impl MessageLog {
         self.merge(page);
     }
 
+    /// Alguém mudou de nome ou de foto: vale também no que já está carregado.
+    pub fn update_author(&mut self, user: &User) {
+        let authors = self.messages.iter_mut().filter_map(|m| m.author.as_mut());
+        for author in authors.filter(|author| author.id == user.id) {
+            author.clone_from(user);
+        }
+    }
+
     /// Esquece as mensagens de antes de `limit`: o prazo delas acabou, e o servidor já as apagou.
     pub fn forget_before(&mut self, limit: DateTime<Utc>) {
         self.messages.retain(|m| m.created_at >= limit);
@@ -173,6 +181,28 @@ mod tests {
             kind: Default::default(),
             images: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_new_name_reaches_the_loaded_messages_of_that_person() {
+        let user = |id, name: &str| User {
+            id: UserId(Uuid::from_u128(id)),
+            username: "u".into(),
+            display_name: name.into(),
+            avatar: None,
+            status: Default::default(),
+        };
+        let from = |n, author| Message { author, ..msg(n) };
+        let page =
+            vec![from(1, Some(user(1, "Ana"))), from(2, Some(user(2, "Bia"))), from(3, None)];
+        let mut log = MessageLog::from_latest(page, false);
+        log.update_author(&user(1, "Ana Maria"));
+        let names: Vec<_> = log
+            .messages()
+            .iter()
+            .map(|m| m.author.as_ref().map(|a| a.display_name.as_str()))
+            .collect();
+        assert_eq!(names, [Some("Ana Maria"), Some("Bia"), None]);
     }
 
     fn by(n: u128, author: u128) -> Message {

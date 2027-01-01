@@ -159,14 +159,12 @@ impl Device {
     async fn registered(server: &Server, name: &str) -> Self {
         let device = Self::new(server);
         let login = format!("login_{name}");
-        let shown = name.to_uppercase();
-        let entered = device
-            .app
-            .register(login, name.into(), shown, String::new(), PASSWORD.clone())
-            .await
-            .unwrap();
+        let entered =
+            device.app.register(login, name.into(), String::new(), PASSWORD.clone()).await.unwrap();
         assert_eq!(entered, None, "sem envio de e-mail, a conta abre na hora");
         device.online().await;
+        // Nome diferente do @: se uma tela trocar um pelo outro, o teste percebe.
+        device.app.change_display_name(name.to_uppercase()).await.unwrap();
         device
     }
 
@@ -604,7 +602,7 @@ async fn the_code_from_the_email_creates_and_opens_the_account(db: PgPool) {
     let ana = Device::new(&server);
     let sent = ana
         .app
-        .register("login_ana".into(), "ana".into(), "Ana".into(), email.into(), PASSWORD.clone())
+        .register("login_ana".into(), "ana".into(), email.into(), PASSWORD.clone())
         .await
         .unwrap()
         .unwrap();
@@ -664,8 +662,8 @@ async fn a_forgotten_password_is_changed_by_the_email(db: PgPool) {
     let (server, inbox) = server_with_mail(db).await;
     let email = "ana@exemplo.com";
     let ana = Device::new(&server);
-    let form = ("login_ana".into(), "ana".into(), "Ana".into(), email.into(), PASSWORD.clone());
-    let sent = ana.app.register(form.0, form.1, form.2, form.3, form.4).await.unwrap().unwrap();
+    let form = ("login_ana".into(), "ana".into(), email.into(), PASSWORD.clone());
+    let sent = ana.app.register(form.0, form.1, form.2, form.3).await.unwrap().unwrap();
     ana.app.verify(sent.challenge, inbox.code(email).await).await.unwrap();
 
     let other = Device::new(&server);
@@ -680,6 +678,31 @@ async fn a_forgotten_password_is_changed_by_the_email(db: PgPool) {
     // A senha nova vale: com ela, dá para trocar por outra.
     other.app.change_password(PASSWORD.clone(), new.clone()).await.unwrap_err();
     other.app.change_password(new, PASSWORD.clone()).await.unwrap();
+}
+
+#[sqlx::test(migrator = "MIGRATIONS")]
+async fn the_names_of_the_account_change_here_and_there(db: PgPool) {
+    let server = Server::start(db).await;
+    let ana = Device::registered(&server, "ana").await;
+    let other = Device::new(&server);
+    other.app.login("login_ana".into(), PASSWORD.clone()).await.unwrap();
+    other.online().await;
+    let me = |a: &CallApp| a.home().map(|home| (home.me.name, home.me.username)).unwrap();
+    assert_eq!(me(&other.app), ("ANA".into(), "ana".into()));
+
+    ana.app.change_display_name("Ana Maria".into()).await.unwrap();
+    assert_eq!(me(&ana.app).0, "Ana Maria");
+    ana.app.change_username("ana.maria".into(), format!("{}x", *PASSWORD)).await.unwrap_err();
+    ana.app.change_username("ana.maria".into(), PASSWORD.clone()).await.unwrap();
+    let new = ("Ana Maria".to_owned(), "ana.maria".to_owned());
+    assert_eq!(me(&ana.app), new);
+    other.until("saber dos nomes", |a| me(a) == new).await;
+
+    ana.app.change_login("segredo".into(), PASSWORD.clone()).await.unwrap();
+    assert_eq!(ana.app.account().await.unwrap().login, "se***");
+    let third = Device::new(&server);
+    third.app.login("login_ana".into(), PASSWORD.clone()).await.unwrap_err();
+    third.app.login("segredo".into(), PASSWORD.clone()).await.unwrap();
 }
 
 #[sqlx::test(migrator = "MIGRATIONS")]

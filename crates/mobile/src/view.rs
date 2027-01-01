@@ -27,6 +27,8 @@ pub struct CodeRequest {
 /// O que só você vê da sua conta.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AccountPage {
+    /// Com o fim escondido.
+    pub login: String,
     /// Com o meio escondido. Ausente se o servidor não manda e-mails.
     pub email: Option<String>,
     /// Este aparelho vem primeiro.

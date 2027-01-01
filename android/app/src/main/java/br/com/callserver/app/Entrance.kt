@@ -31,7 +31,6 @@ import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import uniffi.call_mobile.CallAppInterface
@@ -49,7 +48,6 @@ fun EntranceScreen(store: Store) {
     var step by rememberSaveable { mutableStateOf(Entering.Login) }
     var login by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
-    var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     // Fora do estado salvo: o Android o grava em disco.
     var password by remember { mutableStateOf("") }
@@ -92,13 +90,13 @@ fun EntranceScreen(store: Store) {
 
     val register = step == Entering.Register
     val ready = login.isNotBlank() && (password.isNotEmpty() || step == Entering.Forgot) &&
-        (!register || username.isNotBlank() && name.isNotBlank() && email.isNotBlank())
+        (!register || username.isNotBlank() && email.isNotBlank())
     fun submit() {
         if (!ready) return
         asking.ask(store) {
             val request = when (step) {
                 Entering.Login -> login(login, password)
-                Entering.Register -> register(login, username, name, email, password)
+                Entering.Register -> register(login, username, email, password)
                 Entering.Forgot -> forgotPassword(login)
             }
             sent = request?.let(::SentCode)
@@ -139,11 +137,8 @@ fun EntranceScreen(store: Store) {
         if (register) {
             Field(
                 "Nome de usuário", username, { username = it }, !asking.busy,
-                hint = "O @ que os outros veem: letras minúsculas, números, _ e ponto.",
-            )
-            Field(
-                "Nome de exibição", name, { name = it }, !asking.busy,
-                capitalization = KeyboardCapitalization.Words,
+                hint = "O @ que os outros veem: letras minúsculas, números, _ e ponto. O nome " +
+                    "que aparece nas conversas você escolhe depois, em Você > Conta.",
             )
             EmailField(email, { email = it }, !asking.busy, "Você confirma com um código. Só você o vê.")
         }

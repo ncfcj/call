@@ -69,6 +69,7 @@ async fn old_accounts_keep_logging_in_and_get_a_new_public_name(db: PgPool) {
     let r = call(&app, "POST", "/auth/login", Some(body), None, None).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_ne!(r.body["user"]["username"], "ana");
+    let token = r.body["access_token"].as_str().unwrap().to_owned();
 
     // O nome antigo fica reservado: ninguém novo se passa pela ana.
     let body = json!({
@@ -78,4 +79,29 @@ async fn old_accounts_keep_logging_in_and_get_a_new_public_name(db: PgPool) {
     let r = call(&app, "POST", "/auth/register", Some(body), None, None).await;
     assert_eq!(r.status, StatusCode::CONFLICT);
     assert_eq!(r.body["code"], "username_taken");
+
+    // Mas a própria ana o tem de volta, depois de trocar o login.
+    let put = async |what: &str, body: serde_json::Value| {
+        let uri = format!("/users/@me/{what}");
+        call(&app, "PUT", &uri, Some(body), Some(&token), None).await
+    };
+    let back = json!({"username": "ana", "password": "senha-forte-1"});
+    let r = put("username", back.clone()).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "ainda é o login dela");
+    assert!(r.body["message"].as_str().unwrap().contains("troque o login antes"));
+    let login = json!({"login": "ana.entra", "password": "senha-forte-1"});
+    assert_eq!(put("login", login).await.status, StatusCode::OK);
+    let r = put("username", back).await;
+    assert_eq!((r.status, &r.body["username"]), (StatusCode::OK, &json!("ana")));
+
+    // Se ela o largar de novo, ele continua só dela, sem prazo.
+    sqlx::query("UPDATE users SET username_changed_at = NULL").execute(&db).await.unwrap();
+    let other = json!({"username": "ana.nova", "password": "senha-forte-1"});
+    assert_eq!(put("username", other).await.status, StatusCode::OK);
+    let free_at: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT free_at FROM retired_usernames WHERE username = 'ana'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(free_at, None);
 }

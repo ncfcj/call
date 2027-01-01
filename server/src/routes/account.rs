@@ -1,4 +1,5 @@
-//! A conta de quem está logado: o e-mail, a senha e as sessões abertas.
+//! A conta de quem está logado: o e-mail, a senha e as sessões abertas. Os nomes ficam em
+//! [`super::names`].
 
 use axum::{
     Json,
@@ -28,13 +29,14 @@ use crate::{
 };
 
 #[derive(sqlx::FromRow)]
-struct Secrets {
-    email: Option<String>,
-    password_hash: String,
+pub(super) struct Secrets {
+    pub login: String,
+    pub email: Option<String>,
+    pub password_hash: String,
 }
 
-async fn secrets(db: &PgPool, user: UserId) -> AppResult<Secrets> {
-    sqlx::query_as("SELECT email, password_hash FROM users WHERE id = $1")
+pub(super) async fn secrets(db: &PgPool, user: UserId) -> AppResult<Secrets> {
+    sqlx::query_as("SELECT login, email, password_hash FROM users WHERE id = $1")
         .bind(user.0)
         .fetch_optional(db)
         .await?
@@ -43,7 +45,12 @@ async fn secrets(db: &PgPool, user: UserId) -> AppResult<Secrets> {
 
 /// Pede a senha de novo antes de algo grave, com o mesmo limite por conta da entrada. Não é um
 /// `401`: ele faria o app achar que a sessão acabou.
-async fn confirm(state: &AppState, user: UserId, password: String, hash: String) -> AppResult<()> {
+pub(super) async fn confirm(
+    state: &AppState,
+    user: UserId,
+    password: String,
+    hash: String,
+) -> AppResult<()> {
     let key = user.to_string();
     state.limits.login_account.check(key.clone())?;
     if !password::verify(password, Some(hash)).await? {
@@ -58,7 +65,8 @@ pub async fn get(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
 ) -> AppResult<Json<Account>> {
-    Ok(Json(Account { email: secrets(&state.db, user).await?.email }))
+    let Secrets { login, email, .. } = secrets(&state.db, user).await?;
+    Ok(Json(Account { login, email }))
 }
 
 /// `PUT /users/@me/email`: manda o código para o endereço novo, que só passa a valer no
@@ -71,7 +79,7 @@ pub async fn change_email(
     let mailer = state.mailer()?;
     let email = req.email.trim();
     validate_email(email).map_err(AppError::Validation)?;
-    let Secrets { email: current, password_hash } = secrets(&state.db, user).await?;
+    let Secrets { email: current, password_hash, .. } = secrets(&state.db, user).await?;
     let mut mine = false;
     if let Some(current) = current {
         confirm(&state, user, req.password, password_hash).await?;
@@ -104,7 +112,7 @@ pub async fn verify_email(
     if checked.user != Some(user) {
         return Err(AppError::InvalidCode);
     }
-    let old = secrets(&state.db, user).await?.email;
+    let Secrets { login, email: old, .. } = secrets(&state.db, user).await?;
     let mut tx = state.db.begin().await?;
     code::consume(&mut tx, checked.id).await?;
     let updated = sqlx::query("UPDATE users SET email = $2 WHERE id = $1")
@@ -126,7 +134,7 @@ pub async fn verify_email(
     if let (Some(mailer), Some(old)) = (&state.mailer, old) {
         mail::deliver(mailer.clone(), old, Mail::EmailChanged);
     }
-    Ok(Json(Account { email: Some(checked.email) }))
+    Ok(Json(Account { login, email: Some(checked.email) }))
 }
 
 /// `PUT /users/@me/password`: as outras sessões acabam, e a de quem trocou continua.
@@ -136,7 +144,7 @@ pub async fn change_password(
     Json(req): Json<ChangePasswordRequest>,
 ) -> AppResult<StatusCode> {
     validate_password(&req.new_password).map_err(AppError::Validation)?;
-    let Secrets { email, password_hash } = secrets(&state.db, access.user).await?;
+    let Secrets { email, password_hash, .. } = secrets(&state.db, access.user).await?;
     confirm(&state, access.user, req.password, password_hash).await?;
     let hash = password::hash(req.new_password).await?;
     let mut tx = state.db.begin().await?;

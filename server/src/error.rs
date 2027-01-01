@@ -12,6 +12,9 @@ pub enum AppError {
     Validation(&'static str),
     #[error("esse nome de usuário já está em uso")]
     UsernameTaken,
+    /// Quando dá para trocar de novo.
+    #[error("o @ muda uma vez a cada 30 dias; o seu pode mudar de novo em {}", .0.format("%d/%m/%Y"))]
+    UsernameChangedRecently(chrono::DateTime<chrono::Utc>),
     #[error("usuário ou senha incorretos")]
     InvalidCredentials,
     #[error("código errado ou vencido; confira o último e-mail ou peça outro")]
@@ -60,7 +63,9 @@ impl AppError {
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
             Self::Forbidden(_) | Self::TimedOut(_) => (StatusCode::FORBIDDEN, ErrorCode::Forbidden),
             Self::NotFound => (StatusCode::NOT_FOUND, ErrorCode::NotFound),
-            Self::Conflict(_) | Self::CapReached(_) => (StatusCode::CONFLICT, ErrorCode::Conflict),
+            Self::Conflict(_) | Self::CapReached(_) | Self::UsernameChangedRecently(_) => {
+                (StatusCode::CONFLICT, ErrorCode::Conflict)
+            }
             Self::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, ErrorCode::RateLimited),
             Self::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal),
         }

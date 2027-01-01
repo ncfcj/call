@@ -92,6 +92,7 @@ class FakeApp : CallAppInterface {
 
     var codeNow: CodeRequest? = null
     var accountNow = AccountPage(
+        "en***",
         "ni***@ex***.com",
         listOf(
             OpenSession("s1", "Galaxy", "Usado agora", true),
@@ -180,10 +181,9 @@ class FakeApp : CallAppInterface {
     override suspend fun register(
         login: String,
         username: String,
-        displayName: String,
         email: String,
         password: String,
-    ) = codeNow.also { note("cadastrar $login $username $displayName $email $password") }
+    ) = codeNow.also { note("cadastrar $login $username $email $password") }
     override suspend fun verify(challenge: String, code: String) = note("código $challenge $code")
     override suspend fun resendCode(challenge: String) = note("outro código $challenge")
     override suspend fun forgotPassword(login: String) =
@@ -191,6 +191,11 @@ class FakeApp : CallAppInterface {
     override suspend fun resetPassword(challenge: String, code: String, password: String) =
         note("senha esquecida $challenge $code $password")
     override suspend fun account() = accountNow
+    override suspend fun changeDisplayName(name: String) = note("trocar nome $name")
+    override suspend fun changeUsername(username: String, password: String) =
+        note("trocar @ $username $password")
+    override suspend fun changeLogin(login: String, password: String) =
+        note("trocar login $login $password")
     override suspend fun changeEmail(email: String, password: String) =
         code().also { note("trocar e-mail $email $password") }
     override suspend fun verifyEmail(challenge: String, code: String) =
