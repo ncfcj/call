@@ -18,34 +18,36 @@ pub struct Link {
     pub real_site: Option<String>,
 }
 
-/// Os links de `text`, na ordem em que aparecem.
+/// Os links de `text`, na ordem em que aparecem. Cada trecho sem espaço tem no máximo um.
 pub fn find(text: &str) -> Vec<Link> {
     let mut links = Vec::new();
-    let mut from = 0;
-    while let Some(start) = next_start(text, from) {
-        let run = &text[start..];
-        let run = &run[..run.find(ends_link).unwrap_or(run.len())];
-        from = start + run.len();
-        let written = trim_end(run);
-        links.extend(parse(written).map(|(url, real_site)| Link {
-            range: start..start + written.len(),
-            url,
-            real_site,
-        }));
+    let mut at = 0;
+    for piece in text.split_inclusive(ends_link) {
+        let run = piece.strip_suffix(ends_link).unwrap_or(piece);
+        if let Some(from) = link_start(run) {
+            let written = trim_end(&run[from..]);
+            let start = at + from;
+            links.extend(parse(written).map(|(url, real_site)| Link {
+                range: start..start + written.len(),
+                url,
+                real_site,
+            }));
+        }
+        at += piece.len();
     }
     links
 }
 
-/// O próximo lugar, a partir de `from`, em que um link pode começar.
-fn next_start(text: &str, from: usize) -> Option<usize> {
-    let mut before = text[..from].chars().next_back();
-    for (i, c) in text[from..].char_indices() {
-        let rest = &text[from + i..];
+/// Onde o link de `run` começa.
+fn link_start(run: &str) -> Option<usize> {
+    let mut before = None;
+    for (i, c) in run.char_indices() {
+        let rest = &run[i..];
         // No meio de uma palavra ou de outro endereço (`ftp://www.`, `eu@www.`), não começa nada.
-        let apart = before.is_none_or(|b| !b.is_alphanumeric());
+        let apart = before.is_none_or(|b: char| !b.is_alphanumeric());
         let site = before.is_none_or(|b| !matches!(b, '/' | '\\' | '.' | '@' | '-' | '_'));
         if apart && (scheme_len(rest).is_some() || site && starts_with(rest, "www.")) {
-            return Some(from + i);
+            return Some(i);
         }
         before = Some(c);
     }
@@ -71,28 +73,26 @@ fn ends_link(c: char) -> bool {
 }
 
 /// Tira do fim a pontuação da frase. Um `)` só fica se abriu dentro do link, como nos da Wikipédia.
-fn trim_end(mut link: &str) -> &str {
+fn trim_end(link: &str) -> &str {
     let count = |c| link.matches(c).count();
     let mut round = (count('('), count(')'));
     let mut square = (count('['), count(']'));
     let mut curly = (count('{'), count('}'));
-    while let Some(last) = link.chars().next_back() {
+    for (i, last) in link.char_indices().rev() {
         let pair = match last {
-            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '’' | '…' | '*' => None,
-            ')' => Some(&mut round),
-            ']' => Some(&mut square),
-            '}' => Some(&mut curly),
-            _ => break,
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '’' | '…' | '*' => continue,
+            ')' => &mut round,
+            ']' => &mut square,
+            '}' => &mut curly,
+            _ => return &link[..i + last.len_utf8()],
         };
-        if let Some((open, close)) = pair {
-            if close <= open {
-                break;
-            }
-            *close -= 1;
+        let (open, close) = pair;
+        if close <= open {
+            return &link[..i + last.len_utf8()];
         }
-        link = &link[..link.len() - last.len_utf8()];
+        *close -= 1;
     }
-    link
+    ""
 }
 
 /// O endereço que `written` abre e, se não for o que está escrito, o site dele.
