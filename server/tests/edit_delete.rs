@@ -204,7 +204,7 @@ async fn only_the_author_changes_a_message(db: PgPool) {
     let elsewhere = Message { channel_id: ChannelId(s.voice.parse().unwrap()), ..m.clone() };
     assert_eq!(s.edit(&s.bia, &elsewhere, "oi").await.status, StatusCode::NOT_FOUND);
     assert_eq!(s.delete(&s.bia, &elsewhere).await, StatusCode::NOT_FOUND);
-    assert_eq!(s.history(&s.bia, &s.geral).await, [m.clone()]);
+    assert_eq!(s.history(&s.bia, &s.geral).await, std::slice::from_ref(&m));
 
     // De uma conta apagada, a mensagem não é de ninguém.
     sqlx::query("UPDATE messages SET author_id = NULL").execute(&s.db).await.unwrap();

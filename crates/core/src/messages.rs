@@ -288,7 +288,7 @@ mod tests {
         assert!(short.messages().is_empty(), "apagaram todas");
 
         // Todo o histórico carregado continua assim.
-        let mut whole = MessageLog { has_older: false, ..log.clone() };
+        let mut whole = MessageLog { has_older: false, ..log };
         whole.refresh(vec![msg(5), msg(6)], true, Some(id(5)));
         assert_eq!((whole.messages().len(), whole.has_older), (6, false));
     }
