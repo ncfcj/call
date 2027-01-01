@@ -1,11 +1,13 @@
-//! Entrar, criar a conta e cuidar dela: o e-mail, a senha e os aparelhos com a conta aberta.
+//! Entrar, criar a conta e cuidar dela: os nomes, o e-mail, a senha e os aparelhos com a conta
+//! aberta.
 
 use api_client::Entry;
 use chrono::Utc;
 use proto::{
-    ChangeEmailRequest, ChangePasswordRequest, CodeSent, ForgotPasswordRequest, LoginRequest,
-    RegisterRequest, ResendCodeRequest, ResetPasswordRequest, VerifyCodeRequest,
-    auth::{CODE_LEN, CODE_RESEND_SECS, RESET_CODE_LEN, mask_email},
+    ChangeDisplayNameRequest, ChangeEmailRequest, ChangeLoginRequest, ChangePasswordRequest,
+    ChangeUsernameRequest, CodeSent, ForgotPasswordRequest, LoginRequest, RegisterRequest,
+    ResendCodeRequest, ResetPasswordRequest, VerifyCodeRequest,
+    auth::{CODE_LEN, CODE_RESEND_SECS, RESET_CODE_LEN, mask_email, mask_login},
 };
 use uuid::Uuid;
 
@@ -37,10 +39,11 @@ impl CallApp {
         &self,
         login: String,
         username: String,
-        display_name: String,
         email: String,
         password: String,
     ) -> AppResult<Option<CodeRequest>> {
+        // O nome exibido nasce igual ao `username`.
+        let display_name = String::new();
         let form = RegisterRequest { login, username, display_name, password, email };
         let sent = self.enter(|api| async move { api.register(&form).await }).await?;
         Ok(sent.map(|sent| code_request(sent, CODE_LEN)))
@@ -90,11 +93,38 @@ impl CallApp {
                 current: session.current,
             };
             Ok(AccountPage {
+                login: mask_login(&account.login),
                 email: account.email.as_deref().map(mask_email),
                 sessions: session.api.sessions().await?.into_iter().map(open).collect(),
             })
         })
         .await
+    }
+
+    pub async fn change_display_name(&self, name: String) -> AppResult<()> {
+        let req = ChangeDisplayNameRequest { display_name: name };
+        self.act(|core, session| async move {
+            let me = session.api.change_display_name(&req).await?;
+            core.know(&session, &me);
+            Ok(())
+        })
+        .await
+    }
+
+    /// O `@`, que os outros veem.
+    pub async fn change_username(&self, username: String, password: String) -> AppResult<()> {
+        let req = ChangeUsernameRequest { username, password };
+        self.act(|core, session| async move {
+            let me = session.api.change_username(&req).await?;
+            core.know(&session, &me);
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn change_login(&self, login: String, password: String) -> AppResult<()> {
+        let req = ChangeLoginRequest { login, password };
+        self.act(|_, session| async move { session.api.change_login(&req).await.map(drop) }).await
     }
 
     /// Manda o código para o endereço novo. A conta que ainda não tem e-mail não precisa da senha.

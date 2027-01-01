@@ -27,6 +27,7 @@ pub enum Mail {
     /// Alguém quis usar, num cadastro ou em outra conta, o e-mail de uma conta que já existe.
     AlreadyInUse,
     PasswordChanged,
+    LoginChanged,
     /// Para o endereço antigo.
     EmailChanged,
 }
@@ -43,6 +44,7 @@ impl Mail {
             Self::ResetCode(code) => format!("{code} é o código para trocar a sua senha"),
             Self::AlreadyInUse => "Este e-mail já tem uma conta no Call".to_owned(),
             Self::PasswordChanged => "A senha da sua conta no Call foi trocada".to_owned(),
+            Self::LoginChanged => "O login da sua conta no Call foi trocado".to_owned(),
             Self::EmailChanged => "O e-mail da sua conta no Call foi trocado".to_owned(),
         }
     }
@@ -92,6 +94,13 @@ impl Mail {
                     .to_owned(),
                 "Se não foi você, troque a senha agora no Call, em Esqueci a senha.".to_owned(),
             ],
+            Self::LoginChanged => vec![
+                "O login da sua conta no Call acabou de ser trocado. O antigo não entra mais."
+                    .to_owned(),
+                "Se não foi você, alguém sabe a sua senha: troque-a agora no Call, em Esqueci a \
+                 senha, com este e-mail no lugar do login."
+                    .to_owned(),
+            ],
             Self::EmailChanged => vec![
                 "O e-mail da sua conta no Call acabou de ser trocado, e este endereço não vale \
                  mais para entrar."
@@ -106,7 +115,10 @@ impl Mail {
             Self::SignupCode(c) | Self::LoginCode(c) | Self::EmailCode(c) | Self::ResetCode(c) => {
                 Some(c)
             }
-            Self::AlreadyInUse | Self::PasswordChanged | Self::EmailChanged => None,
+            Self::AlreadyInUse
+            | Self::PasswordChanged
+            | Self::LoginChanged
+            | Self::EmailChanged => None,
         }
     }
 

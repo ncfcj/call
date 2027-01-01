@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -126,18 +128,17 @@ class ScreensTest {
     }
 
     @Test
-    fun `cadastrar pede os cinco campos`() {
+    fun `cadastrar pede os quatro campos`() {
         app.stageNow = Stage.ENTRANCE
         start()
         tap("Criar conta")
         field("Login").performTextInput("nilo")
         field("Nome de usuário").performTextInput("nilo.x")
-        field("Nome de exibição").performTextInput("Nilo")
         field("E-mail").performTextInput("nilo@exemplo.com")
         field("Senha").performTextInput("segredo123")
         ui.onAllNodesWithText("Criar conta")[1].performClick()
         ui.waitForIdle()
-        assertEquals(listOf("cadastrar nilo nilo.x Nilo nilo@exemplo.com segredo123"), app.did)
+        assertEquals(listOf("cadastrar nilo nilo.x nilo@exemplo.com segredo123"), app.did)
     }
 
     @Test
@@ -240,6 +241,37 @@ class ScreensTest {
         ui.waitForIdle()
         assertEquals("confirmar e-mail d 123456", app.did.last())
         ui.onNodeWithText("Aparelhos com a conta aberta").assertIsDisplayed()
+    }
+
+    @Test
+    fun `na conta se trocam o nome, o arroba e o login`() {
+        start()
+        tap("Você")
+        tap("Conta")
+        ui.onNodeWithText("en***, só você vê").assertIsDisplayed()
+
+        tap("Nome exibido")
+        field("Nome exibido").assertTextContains(app.homeNow!!.me.name)
+        field("Nome exibido").performTextReplacement("Nilo Costa")
+        tap("Salvar")
+        assertEquals("trocar nome Nilo Costa", app.did.last())
+
+        tap("Nome de usuário")
+        field("Nome de usuário novo").performTextInput("nilo.c")
+        field("Senha atual").performTextInput("segredo123")
+        app.refuse = "esse nome de usuário já está em uso"
+        tap("Salvar")
+        ui.onNodeWithText("Esse nome de usuário já está em uso").assertIsDisplayed()
+        app.refuse = null
+        tap("Salvar")
+        assertEquals("trocar @ nilo.c segredo123", app.did.last())
+
+        tap("Login")
+        field("Login novo").performTextInput("outro")
+        field("Senha atual").performTextInput("segredo123")
+        tap("Salvar")
+        assertEquals("trocar login outro segredo123", app.did.last())
+        ui.onNodeWithText("Aparelhos com a conta aberta").assertExists()
     }
 
     @Test

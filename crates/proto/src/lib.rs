@@ -21,9 +21,9 @@ pub mod voice;
 pub mod ws;
 
 pub use auth::{
-    Account, AuthResponse, ChangeEmailRequest, ChangePasswordRequest, CodeSent,
-    ForgotPasswordRequest, LoginRequest, RegisterRequest, ResendCodeRequest, ResetPasswordRequest,
-    Session, User, VerifyCodeRequest,
+    Account, AuthResponse, ChangeDisplayNameRequest, ChangeEmailRequest, ChangeLoginRequest,
+    ChangePasswordRequest, ChangeUsernameRequest, CodeSent, ForgotPasswordRequest, LoginRequest,
+    RegisterRequest, ResendCodeRequest, ResetPasswordRequest, Session, User, VerifyCodeRequest,
 };
 pub use dm::{CallEndReason, Dm, OpenDmRequest};
 pub use error::{ErrorCode, ErrorResponse};

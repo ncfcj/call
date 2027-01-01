@@ -112,6 +112,8 @@ pub struct Limits {
     pub image_download: RateLimit<UserId>,
     /// Mudar os textos do perfil.
     pub profile: RateLimit<UserId>,
+    /// Trocar o nome exibido, o `@` ou o login: 10 por hora.
+    pub names: RateLimit<UserId>,
     /// Trocar o status; cada troca vai a todos que veem a pessoa.
     pub status: RateLimit<UserId>,
     /// Adicionar um som ao quadro de áudios: 10 por hora.
@@ -162,6 +164,7 @@ impl Default for Limits {
             image_thumb: RateLimit::new(300, Duration::from_millis(200)),
             image_download: RateLimit::new(30, secs(2)),
             profile: RateLimit::new(10, secs(30)),
+            names: RateLimit::new(10, secs(360)),
             status: RateLimit::new(10, secs(5)),
             guild_sound: RateLimit::new(10, secs(360)),
             sound_play: RateLimit::new(1, secs(PLAY_EVERY_SECS)),
