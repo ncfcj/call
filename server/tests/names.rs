@@ -137,7 +137,7 @@ async fn the_username_changes_once_a_month_and_the_old_one_is_kept(db: PgPool) {
     let r = change_username(&app, &ana, "ana.3").await;
     assert_eq!((r.status, &r.body["code"]), (StatusCode::CONFLICT, &json!("conflict")));
     let when = (chrono::Utc::now() + chrono::Days::new(30)).format("%d/%m/%Y").to_string();
-    assert!(r.body["message"].as_str().unwrap().contains(&when), "{}", r.body);
+    assert!(r.body["message"].as_str().unwrap().contains(&when));
 
     // Ninguém se passa pela ana, nem na conta nova nem trocando.
     assert_eq!(change_username(&app, &bia, "ana").await.body["code"], "username_taken");

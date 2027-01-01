@@ -690,7 +690,7 @@ async fn the_names_of_the_account_change_here_and_there(db: PgPool) {
 
     ana.app.change_display_name("Ana Maria".into()).await.unwrap();
     assert_eq!(me(&ana.app).0, "Ana Maria");
-    ana.app.change_username("ana.maria".into(), "errada".into()).await.unwrap_err();
+    ana.app.change_username("ana.maria".into(), format!("{}x", *PASSWORD)).await.unwrap_err();
     ana.app.change_username("ana.maria".into(), PASSWORD.clone()).await.unwrap();
     let new = ("Ana Maria".to_owned(), "ana.maria".to_owned());
     assert_eq!(me(&ana.app), new);
