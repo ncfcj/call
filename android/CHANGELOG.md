@@ -5,6 +5,10 @@ fica em `gradle.properties` (`callVersao`) e não segue a do Windows. A release
 (`.github/workflows/release-android.yml`) publica a seção da versão, e o app a mostra antes de
 atualizar.
 
+## 0.6.0
+
+- Links nas conversas: toque para abrir no navegador. Para copiar, segure o dedo na mensagem. Se o link leva a um site diferente do que aparece escrito, o Call mostra o de verdade e pergunta antes.
+
 ## 0.5.0
 
 - Perfil: em Você > Perfil, escolha a sua foto e um banner, escreva sobre você e conte os seus jogos favoritos e o seu nome na Steam. As fotos aparecem no app inteiro.

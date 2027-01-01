@@ -10,7 +10,6 @@ antes; **depois** vale, mas sem pressa.
 
 | # | O quê | Onde | Quando |
 | --- | --- | --- | --- |
-| 34 | Links clicáveis nas mensagens | `links-no-chat/spec.md` | Fazer: pequeno e esperado em qualquer chat |
 | 52 | Editar e apagar as próprias mensagens | sem spec; Plano de MVP, "Pendências conhecidas" | Fazer: hoje não há como apagar nem uma imagem enviada por engano |
 | 33 | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | Fazer, depois das imagens |
 | 47 | Som de mensagem: silenciar uma conversa ou um grupo, e escolher o som | `som-de-mensagem/issues/02` | Fazer só o silenciar |

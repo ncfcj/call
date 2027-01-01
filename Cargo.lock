@@ -185,7 +185,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "api-client"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "axum",
  "futures",
@@ -862,16 +862,17 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "call-core"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "chrono",
  "proto",
+ "url",
  "uuid",
 ]
 
 [[package]]
 name = "call-desktop"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "api-client",
  "arboard",
@@ -888,6 +889,7 @@ dependencies = [
  "nexus-cliente",
  "nexus-proto",
  "nexus-video",
+ "open",
  "proto",
  "resvg 0.50.0",
  "rfd",
@@ -905,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "call-mobile"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -935,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "call-server"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -971,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "call-voice"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "audioadapter-buffers",
  "call-core",
@@ -3413,6 +3415,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "is-docker"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "928bae27f42bc99b60d9ac7334e3a21d10ad8f1835a4e12ec3ec0464765ed1b3"
+dependencies = [
+ "once_cell",
+]
+
+[[package]]
+name = "is-wsl"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "173609498df190136aa7dea1a91db051746d339e18476eed5ca40521f02d7aa5"
+dependencies = [
+ "is-docker",
+ "once_cell",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4774,6 +4795,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "open"
+version = "5.4.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d8c8b8e725ad26404d6896eb2f064294a0a7b4f1d9120210d85544684c4ca95"
+dependencies = [
+ "dunce",
+ "is-wsl",
+ "libc",
+]
+
+[[package]]
 name = "openh264"
 version = "0.9.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5231,7 +5263,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "proto"
-version = "0.36.0"
+version = "0.37.0"
 dependencies = [
  "chrono",
  "serde",

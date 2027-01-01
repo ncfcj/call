@@ -100,6 +100,14 @@ Uma mensagem chega por três caminhos que se sobrepõem: a página inicial do hi
 - **Membros:** uma mensagem de um autor que ainda não está na lista recarrega os membros. É o
   caso de quem entrou pelo convite mas nunca abriu o WebSocket.
 
+### Links
+
+- O que é um link, e qual endereço ele abre, está em `call_core::links`, comum ao Windows e ao Android. Só `http`
+  e `https`, sempre pelo endereço que passou pelo parser de URL.
+- No desktop, o `text_editor` desenha e seleciona o texto, e o widget `Linked` (`desktop/src/chat/links.rs`) acha o
+  link embaixo do mouse. No Android, o miolo manda os links em cada `ChatMessage`, e a tela é o `Links.kt`.
+- Se o site de destino não é o que se lê na mensagem, o app mostra o de verdade antes de abrir.
+
 ### Imagens
 
 - O `desktop/src/pictures.rs` abre a imagem escolhida, colada ou arrastada, e a reduz até caber nos limites de
