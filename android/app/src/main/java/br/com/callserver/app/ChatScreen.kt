@@ -523,7 +523,7 @@ private fun TextBar(
     onChange: (TextFieldValue) -> Unit,
     label: String,
     onEnter: () -> Unit,
-    field: Modifier = Modifier,
+    modifier: Modifier = Modifier,
     above: @Composable () -> Unit = {},
     before: @Composable () -> Unit = {},
     action: @Composable (Modifier) -> Unit,
@@ -539,7 +539,7 @@ private fun TextBar(
             TextField(
                 value,
                 onChange,
-                field.weight(1f).border(1.dp, Colors.fieldBorder, CORNER).onPreviewKeyEvent {
+                modifier.weight(1f).border(1.dp, Colors.fieldBorder, CORNER).onPreviewKeyEvent {
                     // Só num teclado de verdade (DeX, Bluetooth): no da tela, Enter quebra linha.
                     val typed = it.nativeKeyEvent.deviceId > KeyCharacterMap.VIRTUAL_KEYBOARD &&
                         it.key == Key.Enter && !it.isShiftPressed

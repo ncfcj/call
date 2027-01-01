@@ -91,7 +91,7 @@ impl MessageLog {
         self.messages.retain(|m| {
             Some(m.id) > newest
                 || page.iter().any(|new| new.id == m.id)
-                || (Some(m.id) < oldest && !gap)
+                || ((..oldest).contains(&Some(m.id)) && !gap)
         });
         if gap || !page_full {
             self.has_older = page_full;

@@ -29,7 +29,7 @@ impl ReadMarks {
         read: BTreeMap<ChannelId, MessageId>,
         newest: BTreeMap<ChannelId, MessageId>,
     ) -> Self {
-        Self { read, newest, ..Self::default() }
+        Self { read, newest, asked: None, told: None }
     }
 
     pub fn read(&self) -> &BTreeMap<ChannelId, MessageId> {
