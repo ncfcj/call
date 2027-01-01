@@ -6,16 +6,19 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -28,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import uniffi.call_mobile.CallApp
+import uniffi.call_mobile.ChatMessage
 import uniffi.call_mobile.Connection
 import uniffi.call_mobile.Delivery
 import uniffi.call_mobile.Stage
@@ -315,6 +319,101 @@ class ScreensTest {
         app.refuse = null
         tap("Não deu para buscar as anteriores. Tentar de novo")
         asked(4)
+    }
+
+    private fun tapMessage(text: String) = tapIcon("Ana, ", text)
+
+    /** A linha de uma mensagem, pelo que o leitor de tela diz dela. */
+    private fun tapIcon(author: String, text: String) {
+        ui.onNode(hasContentDescription(author, true) and hasContentDescription(text, true))
+            .performClick()
+        ui.waitForIdle()
+    }
+
+    private fun openChat(vararg messages: ChatMessage) {
+        app.chatNow = app.chatNow!!.copy(messages = messages.toList())
+        start()
+        tap("oi, bora jogar?")
+    }
+
+    @Test
+    fun `so a propria mensagem mostra editar e apagar, conforme o que pode`() {
+        openChat(
+            message(1, "da ana"),
+            message(2, "minha", mine = true, edited = true),
+            message(3, "só apagar", mine = true, canEdit = false),
+            message(4, "nada", mine = true, canEdit = false, canDelete = false),
+        )
+        fun actions() = listOf("Copiar", "Editar", "Apagar")
+            .filter { ui.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+        tapMessage("da ana")
+        assertEquals(listOf("Copiar"), actions())
+        tapIcon("Eu, ", "minha, editada")
+        assertEquals(listOf("Copiar", "Editar", "Apagar"), actions())
+        tapIcon("Eu, ", "só apagar")
+        assertEquals(listOf("Copiar", "Apagar"), actions())
+        tapIcon("Eu, ", "nada")
+        assertEquals(listOf("Copiar"), actions())
+    }
+
+    @Test
+    fun `editar usa a caixa de texto e devolve o rascunho`() {
+        openChat(message(1), message(2, "bom dai", mine = true))
+        field("Mensagem").performTextInput("pela metade")
+        tapIcon("Eu, ", "bom dai")
+        tap("Editar")
+        ui.onNodeWithText("Editando a mensagem").assertIsDisplayed()
+        val box = ui.onNode(hasSetTextAction())
+        box.assertIsFocused()
+        box.performTextReplacement("bom dia")
+        // Recusada, o texto fica na caixa.
+        app.refuse = "sem conexão"
+        tapIcon("Salvar")
+        ui.onNodeWithText("Sem conexão").assertIsDisplayed()
+        ui.onNode(hasSetTextAction()).assertTextContains("bom dia")
+        app.refuse = null
+        tapIcon("Salvar")
+        assertEquals("editar m2: bom dia", app.did.last())
+        ui.onNode(hasSetTextAction()).assertTextContains("pela metade")
+    }
+
+    @Test
+    fun `cancelar, salvar sem mudar e o voltar saem da edicao sem mandar nada`() {
+        openChat(message(1), message(2, "oi", mine = true))
+        val before = app.did.size
+        val leave = listOf({ tapIcon("Cancelar a edição") }, { tapIcon("Salvar") }, { back() })
+        for (out in leave) {
+            tapIcon("Eu, ", "oi")
+            tap("Editar")
+            out()
+            ui.onAllNodesWithText("Editando a mensagem").assertCountEquals(0)
+        }
+        assertEquals(before, app.did.size)
+        // Vazia, só com imagem.
+        tapIcon("Eu, ", "oi")
+        tap("Editar")
+        ui.onNode(hasSetTextAction()).performTextReplacement(" ")
+        ui.onNodeWithContentDescription("Salvar").assertIsNotEnabled()
+        // Apagada no computador, a edição não tem mais o que mudar.
+        change { chatNow = chatNow!!.copy(messages = listOf(message(1))) }
+        ui.onAllNodesWithText("Editando a mensagem").assertCountEquals(0)
+    }
+
+    @Test
+    fun `apagar pergunta antes e mostra a recusa`() {
+        openChat(message(1), message(2, "ops", mine = true))
+        tapIcon("Eu, ", "ops")
+        tap("Apagar")
+        ui.onNodeWithText("Ela some para todos", substring = true).assertIsDisplayed()
+        tap("Cancelar")
+        assertFalse(app.did.any { it.startsWith("apagar") })
+        tap("Apagar")
+        app.refuse = "Sem conexão"
+        ui.onAllNodesWithText("Apagar").onLast().performClick()
+        ui.waitForIdle()
+        assertEquals("apagar m2 de c-ana", app.did.last())
+        ui.onNodeWithText("Sem conexão").assertIsDisplayed()
+        app.refuse = null // a tela avisa ao fechar, e esse aviso não é recusado
     }
 
     @Test

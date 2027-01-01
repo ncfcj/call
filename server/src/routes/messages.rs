@@ -6,7 +6,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use proto::{
     AvatarId, ChannelId, CreateMessageRequest, Message, MessageId, MessageKind, MessagesQuery,
-    ServerEvent, Status, User, UserId,
+    ServerEvent, Status, UpdateMessageRequest, User, UserId,
     message::{MESSAGES_PAGE_DEFAULT, MESSAGES_PAGE_MAX, message_content},
 };
 use sqlx::PgConnection;
@@ -94,6 +94,11 @@ const SELECT_MESSAGE: &str = "SELECT m.id, m.channel_id, m.content, m.created_at
         m.kind, u.id AS author_id, u.username, u.display_name, u.avatar_id
     FROM messages m LEFT JOIN users u ON u.id = m.author_id";
 
+/// O mesmo, da linha `m` que um `INSERT` ou `UPDATE ... RETURNING *` acabou de gravar.
+const SELECT_WRITTEN: &str = "SELECT m.id, m.channel_id, m.content, m.created_at, m.edited_at,
+        m.kind, u.id AS author_id, u.username, u.display_name, u.avatar_id
+    FROM m LEFT JOIN users u ON u.id = m.author_id";
+
 /// Canal (de texto, ou o chat de um canal de voz) em que o usuário é membro, ou conversa privada
 /// em que ele participa.
 async fn text_channel(
@@ -171,13 +176,17 @@ pub(super) async fn writable_place(
                 return Err(AppError::Forbidden("Você não pode escrever neste canal"));
             }
         }
-        MessagePlace::Dm { other } => {
-            if !are_friends(&state.db, user, *other).await? {
-                return Err(AppError::Forbidden("Vocês não são mais amigos"));
-            }
-        }
+        MessagePlace::Dm { other } => require_friends(state, user, *other).await?,
     }
     Ok(place)
+}
+
+async fn require_friends(state: &AppState, user: UserId, other: UserId) -> AppResult<()> {
+    if are_friends(&state.db, user, other).await? {
+        Ok(())
+    } else {
+        Err(AppError::Forbidden("Vocês não são mais amigos"))
+    }
 }
 
 /// `POST /channels/{id}/messages`: grava a mensagem e depois a envia, como `MESSAGE_CREATE`,
@@ -200,11 +209,99 @@ pub async fn create(
     }
     tx.commit().await?;
     let event = ServerEvent::MessageCreate(message.clone());
-    match place {
-        MessagePlace::Guild(access) => state.hub.publish(access.guild.guild_id, &event, None),
-        MessagePlace::Dm { other } => state.hub.send_to(&[user, other], &event),
-    }
+    publish(&state, &place, user, &event);
     Ok((StatusCode::CREATED, Json(message)))
+}
+
+/// Manda o evento a quem vê a conversa de `place`, inclusive `user`.
+fn publish(state: &AppState, place: &MessagePlace, user: UserId, event: &ServerEvent) {
+    match place {
+        MessagePlace::Guild(access) => state.hub.publish(access.guild.guild_id, event, None),
+        MessagePlace::Dm { other } => state.hub.send_to(&[user, *other], event),
+    }
+}
+
+/// Exige que `message` seja uma mensagem de texto de `user` em `channel`, num lugar em que ele
+/// pode mexer nas próprias mensagens.
+async fn own_message(
+    state: &AppState,
+    channel: ChannelId,
+    message: MessageId,
+    user: UserId,
+) -> AppResult<MessagePlace> {
+    let place = text_channel(state, channel, user).await?;
+    let (author, kind): (Option<Uuid>, String) =
+        sqlx::query_as("SELECT author_id, kind FROM messages WHERE id = $1 AND channel_id = $2")
+            .bind(message.0)
+            .bind(channel.0)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or(AppError::NotFound)?;
+    // O autor do registro de uma chamada é quem ligou, mas o registro é dos dois.
+    if author != Some(user.0) || kind != "text" {
+        return Err(AppError::Forbidden("você só pode mudar as suas próprias mensagens"));
+    }
+    if let MessagePlace::Guild(access) = &place
+        && !channel_rights(&state.db, access).await?.can_modify
+    {
+        return Err(AppError::Forbidden("você não pode mudar mensagens neste canal"));
+    }
+    Ok(place)
+}
+
+/// `PATCH /channels/{id}/messages/{message}`: troca o texto da própria mensagem e avisa com
+/// `MESSAGE_UPDATE`. A data, a ordem, as imagens e o prazo dela não mudam.
+pub async fn update(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path((channel, id)): Path<(ChannelId, MessageId)>,
+    Json(req): Json<UpdateMessageRequest>,
+) -> AppResult<Json<Message>> {
+    state.limits.message.check(user)?;
+    let place = own_message(&state, channel, id, user).await?;
+    // Um texto novo chega aos outros como uma mensagem: quem não pode falar com eles não edita.
+    match &place {
+        MessagePlace::Guild(access) => access.guild.require_not_timed_out()?,
+        MessagePlace::Dm { other } => require_friends(&state, user, *other).await?,
+    }
+    let images = images::of_messages(&state.db, &[id.0]).await?.remove(&id.0).unwrap_or_default();
+    let content = message_content(&req.content, images.len()).map_err(AppError::Validation)?;
+
+    let row: Option<MessageRow> = sqlx::query_as(&format!(
+        "WITH m AS (
+            UPDATE messages SET content = $2, edited_at = clock_timestamp()
+            WHERE id = $1 RETURNING *
+        ) {SELECT_WRITTEN}"
+    ))
+    .bind(id.0)
+    .bind(content)
+    .fetch_optional(&state.db)
+    .await?;
+    let message = Message { images, ..Message::from(row.ok_or(AppError::NotFound)?) };
+    publish(&state, &place, user, &ServerEvent::MessageUpdate(message.clone()));
+    Ok(Json(message))
+}
+
+/// `DELETE /channels/{id}/messages/{message}`: apaga a própria mensagem de vez, com as imagens, e
+/// avisa com `MESSAGE_DELETE`. Vale também de timeout e depois do fim da amizade: só tira o que é seu.
+pub async fn delete(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path((channel, id)): Path<(ChannelId, MessageId)>,
+) -> AppResult<StatusCode> {
+    let place = own_message(&state, channel, id, user).await?;
+    let deleted =
+        sqlx::query("DELETE FROM messages WHERE id = $1").bind(id.0).execute(&state.db).await?;
+    if deleted.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    publish(
+        &state,
+        &place,
+        user,
+        &ServerEvent::MessageDelete { channel_id: channel, message_id: id },
+    );
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn insert(
@@ -214,16 +311,12 @@ async fn insert(
     content: &str,
     kind: &str,
 ) -> AppResult<Message> {
-    let row: MessageRow = sqlx::query_as(
+    let row: MessageRow = sqlx::query_as(&format!(
         "WITH m AS (
             INSERT INTO messages (id, channel_id, author_id, content, kind)
-            VALUES ($1, $2, $3, $4, $5)
-            RETURNING id, channel_id, author_id, content, created_at, edited_at, kind
-        )
-        SELECT m.id, m.channel_id, m.content, m.created_at, m.edited_at, m.kind,
-            u.id AS author_id, u.username, u.display_name, u.avatar_id
-        FROM m LEFT JOIN users u ON u.id = m.author_id",
-    )
+            VALUES ($1, $2, $3, $4, $5) RETURNING *
+        ) {SELECT_WRITTEN}"
+    ))
     .bind(Uuid::now_v7())
     .bind(channel.0)
     .bind(author.0)

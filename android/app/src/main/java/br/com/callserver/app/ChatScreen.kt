@@ -1,6 +1,7 @@
 package br.com.callserver.app
 
 import android.view.KeyCharacterMap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -98,6 +102,12 @@ fun ChatScreen(
         Gone("Esta conversa não está mais na sua lista.", nav)
         return
     }
+    val draft = rememberSaveable(channel, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(chat.draft.atEnd())
+    }
+    var editing by rememberSaveable(channel) { mutableStateOf<String?>(null) }
+    // Apagada em outro aparelho, ou sem a permissão: a edição acaba sozinha.
+    val edited = chat.messages.find { it.id == editing && it.canEdit }
     Screen(
         { ChatTitle(chat, nav) },
         nav::back,
@@ -118,7 +128,7 @@ fun ChatScreen(
                         Empty("Nada por aqui ainda", "Mande a primeira mensagem.")
                     }
 
-                    else -> Messages(store, nav, chat)
+                    else -> Messages(store, nav, chat) { editing = it }
                 }
             }
             Text(
@@ -132,10 +142,13 @@ fun ChatScreen(
                 overflow = TextOverflow.Ellipsis,
             )
             val blocked = chat.blocked
-            if (blocked != null) {
-                Text(blocked, Modifier.fillMaxWidth().padding(16.dp), color = Colors.muted)
-            } else {
-                Composer(store, chat)
+            when {
+                edited != null -> key(edited.id) { Editor(store, channel, edited) { editing = null } }
+
+                blocked != null ->
+                    Text(blocked, Modifier.fillMaxWidth().padding(16.dp), color = Colors.muted)
+
+                else -> Composer(store, chat, draft)
             }
         }
     }
@@ -176,13 +189,14 @@ private fun ChatTitle(chat: Chat, nav: Nav) {
 private const val NEAR = 10
 
 @Composable
-private fun Messages(store: Store, nav: Nav, chat: Chat) {
+private fun Messages(store: Store, nav: Nav, chat: Chat, onEdit: (message: String) -> Unit) {
     // De baixo para cima: a mais nova fica presa ao pé, e o teclado não a esconde.
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val messages = remember(chat.messages) { chat.messages.asReversed() }
     val times = Times(now = System.currentTimeMillis())
     var selected by remember { mutableStateOf<String?>(null) }
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     val olderFailed = loadOlder(store, chat, list)
 
     // Quem está no fim acompanha as novas; quem subiu para ler fica onde está.
@@ -215,6 +229,11 @@ private fun Messages(store: Store, nav: Nav, chat: Chat) {
                         onSelect = { selected = message.id.takeIf { it != selected } },
                         onCard = message.authorId?.let { { nav.card(it, chat.guild) } },
                         onImage = { nav.images(chat.channel, message.id, it) },
+                        onEdit = {
+                            selected = null
+                            onEdit(message.id)
+                        },
+                        onDelete = { deleting = message.id },
                         store,
                     )
                 }
@@ -241,6 +260,14 @@ private fun Messages(store: Store, nav: Nav, chat: Chat) {
                 containerColor = Colors.raised,
             ) { Glyph(R.drawable.ic_down, "Ir para a mensagem mais nova") }
         }
+    }
+    deleting?.takeIf { id -> messages.any { it.id == id } }?.let { id ->
+        Confirm(
+            "Apagar a mensagem?",
+            "Ela some para todos. Não dá para desfazer.",
+            "Apagar",
+            { deleting = null },
+        ) { store.act { deleteMessage(chat.channel, id) } }
     }
 }
 
@@ -293,6 +320,8 @@ private fun MessageRow(
     /** `null` numa conta apagada, que não tem perfil. */
     onCard: (() -> Unit)?,
     onImage: (index: Int) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
     store: Store,
 ) {
     val context = LocalContext.current
@@ -360,6 +389,13 @@ private fun MessageRow(
                     )
                 }
                 MessageImages(message, onImage)
+                if (message.edited) {
+                    Text(
+                        "editada",
+                        color = Colors.muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
         if (message.delivery == Delivery.FAILED) {
@@ -378,6 +414,8 @@ private fun MessageRow(
                         onSelect()
                     }) { Text("Copiar") }
                 }
+                if (message.canEdit) TextButton(onEdit) { Text("Editar") }
+                if (message.canDelete) TextButton(onDelete) { Text("Apagar") }
                 if (onCard != null) TextButton(onCard) { Text("Ver perfil") }
             }
         }
@@ -393,11 +431,12 @@ private fun Actions(content: @Composable FlowRowScope.() -> Unit) = FlowRow(
     content = content,
 )
 
+private fun String.atEnd() = TextFieldValue(this, TextRange(length))
+
+/** Manda a próxima mensagem. O rascunho mora fora daqui: uma edição toma este lugar e o devolve. */
 @Composable
-private fun Composer(store: Store, chat: Chat) {
-    var value by rememberSaveable(chat.channel, stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue(chat.draft, TextRange(chat.draft.length)))
-    }
+private fun Composer(store: Store, chat: Chat, draft: MutableState<TextFieldValue>) {
+    var value by draft
     val opening = store.opening.collectAsStateWithLifecycle().value[chat.channel] ?: 0
     // Enquanto uma imagem abre, a mensagem espera por ela.
     val ready = opening == 0 && (value.text.isNotBlank() || chat.attached.isNotEmpty())
@@ -410,49 +449,116 @@ private fun Composer(store: Store, chat: Chat) {
             store.notice(refused.text().replaceFirstChar(Char::uppercase))
         }
     }
-    Surface(color = Colors.panel) {
-        Column {
-            Tray(chat.attached, opening) { store.app.detach(chat.channel, it) }
-            Row(
-                Modifier.fillMaxWidth().padding(8.dp),
-                Arrangement.spacedBy(4.dp),
-                Alignment.Bottom,
-            ) {
-                AttachButton(store, chat, Modifier.padding(bottom = 4.dp))
-                TextField(
-                    value,
-                    {
-                        if (it.text != value.text) store.app.draft(chat.channel, it.text)
-                        value = it
-                    },
-                    Modifier.weight(1f).border(1.dp, Colors.fieldBorder, CORNER).onPreviewKeyEvent {
-                        // Só num teclado de verdade (DeX, Bluetooth): no da tela, Enter quebra linha.
-                        val typed = it.nativeKeyEvent.deviceId > KeyCharacterMap.VIRTUAL_KEYBOARD &&
-                            it.key == Key.Enter && !it.isShiftPressed
-                        if (typed && it.type == KeyEventType.KeyDown) send()
-                        typed
-                    },
-                    placeholder = { Text("Mensagem") },
-                    maxLines = 5,
-                    shape = CORNER,
-                    keyboardOptions =
-                        KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Colors.raised,
-                        unfocusedContainerColor = Colors.raised,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
-                )
-                GlyphButton(
-                    R.drawable.ic_send,
-                    "Enviar",
-                    Modifier.padding(bottom = 4.dp),
-                    enabled = ready,
-                    tint = Colors.accentText,
-                    onClick = ::send,
-                )
+    TextBar(
+        value,
+        {
+            if (it.text != value.text) store.app.draft(chat.channel, it.text)
+            value = it
+        },
+        "Mensagem",
+        ::send,
+        above = { Tray(chat.attached, opening) { store.app.detach(chat.channel, it) } },
+        before = { AttachButton(store, chat, Modifier.padding(bottom = 4.dp)) },
+    ) { modifier ->
+        GlyphButton(
+            R.drawable.ic_send, "Enviar", modifier, ready, Colors.accentText, onClick = ::send,
+        )
+    }
+}
+
+/** Muda o texto de uma mensagem sua, no lugar do [Composer]. */
+@Composable
+private fun Editor(store: Store, channel: String, message: ChatMessage, onClose: () -> Unit) {
+    var value by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(message.text.atEnd())
+    }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    BackHandler(onBack = onClose)
+    // Só o texto muda: sem imagem, a mensagem não pode ficar vazia.
+    val ready = !saving && (value.text.isNotBlank() || message.images.isNotEmpty())
+    fun save() {
+        if (!ready) return
+        if (value.text == message.text) return onClose()
+        saving = true
+        scope.launch {
+            try {
+                store.app.editMessage(channel, message.id, value.text)
+                onClose()
+            } catch (refused: AppException) {
+                store.notice(refused.text().replaceFirstChar(Char::uppercase))
+            } finally {
+                saving = false
             }
+        }
+    }
+    TextBar(
+        value,
+        { value = it },
+        "Mensagem editada",
+        ::save,
+        Modifier.focusRequester(focus),
+        above = {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Editando a mensagem", Modifier.weight(1f), color = Colors.muted)
+                GlyphButton(R.drawable.ic_close, "Cancelar a edição", onClick = onClose)
+            }
+        },
+    ) { modifier ->
+        GlyphButton(
+            R.drawable.ic_check, "Salvar", modifier, ready, Colors.accentText, onClick = ::save,
+        )
+    }
+}
+
+/** O campo de texto do pé da conversa, com o que vem em cima, antes e depois dele. */
+@Composable
+private fun TextBar(
+    value: TextFieldValue,
+    onChange: (TextFieldValue) -> Unit,
+    label: String,
+    onEnter: () -> Unit,
+    field: Modifier = Modifier,
+    above: @Composable () -> Unit = {},
+    before: @Composable () -> Unit = {},
+    action: @Composable (Modifier) -> Unit,
+) = Surface(color = Colors.panel) {
+    Column {
+        above()
+        Row(
+            Modifier.fillMaxWidth().padding(8.dp),
+            Arrangement.spacedBy(4.dp),
+            Alignment.Bottom,
+        ) {
+            before()
+            TextField(
+                value,
+                onChange,
+                field.weight(1f).border(1.dp, Colors.fieldBorder, CORNER).onPreviewKeyEvent {
+                    // Só num teclado de verdade (DeX, Bluetooth): no da tela, Enter quebra linha.
+                    val typed = it.nativeKeyEvent.deviceId > KeyCharacterMap.VIRTUAL_KEYBOARD &&
+                        it.key == Key.Enter && !it.isShiftPressed
+                    if (typed && it.type == KeyEventType.KeyDown) onEnter()
+                    typed
+                },
+                placeholder = { Text(label) },
+                maxLines = 5,
+                shape = CORNER,
+                keyboardOptions =
+                    KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Colors.raised,
+                    unfocusedContainerColor = Colors.raised,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                ),
+            )
+            action(Modifier.padding(bottom = 4.dp))
         }
     }
 }

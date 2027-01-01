@@ -5,6 +5,10 @@ fica em `gradle.properties` (`callVersao`) e não segue a do Windows. A release
 (`.github/workflows/release-android.yml`) publica a seção da versão, e o app a mostra antes de
 atualizar.
 
+## 0.6.0
+
+- Edite e apague as suas mensagens: toque numa mensagem sua e escolha Editar ou Apagar. Todos veem a mudança na hora, e a apagada some com as imagens.
+
 ## 0.5.0
 
 - Perfil: em Você > Perfil, escolha a sua foto e um banner, escreva sobre você e conte os seus jogos favoritos e o seu nome na Steam. As fotos aparecem no app inteiro.

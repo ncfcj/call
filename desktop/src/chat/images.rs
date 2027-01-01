@@ -118,7 +118,8 @@ impl Chat {
             }
             ImageMsg::Picked(files) => return self.attach_files(files),
             ImageMsg::Paste => {
-                if self.dialog_open() || !self.can_write_here() {
+                // Editando uma mensagem, o Ctrl+V é do texto dela.
+                if self.dialog_open() || self.editing.is_some() || !self.can_write_here() {
                     return Task::none();
                 }
                 return Task::perform(heavy(pictures::from_clipboard), |found| {
@@ -276,6 +277,11 @@ impl Images {
 
     pub(super) fn viewing(&self) -> bool {
         self.viewer.is_some()
+    }
+
+    /// Fecha a imagem aberta, se ela era de uma mensagem que não existe mais.
+    pub(super) fn close_if_of(&mut self, gone: &Message) {
+        self.viewer.take_if(|viewer| gone.images.contains(&viewer.image));
     }
 
     /// Tira da caixa o que vai com `text`.
@@ -505,7 +511,7 @@ pub(super) fn pick_button<'a>() -> Element<'a, Msg> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use uuid::Uuid;
 
     use super::*;
@@ -527,7 +533,7 @@ mod tests {
     }
 
     /// Um amigo e a conversa aberta com ele.
-    fn chat() -> Chat {
+    pub fn chat() -> Chat {
         let user = |n: u128| User {
             id: UserId(Uuid::from_u128(n)),
             username: "u".into(),

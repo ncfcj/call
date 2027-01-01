@@ -34,6 +34,8 @@ use tokio::task::JoinHandle;
 
 #[path = "app/call.rs"]
 mod call;
+#[path = "app/edit.rs"]
+mod edit;
 #[path = "app/images.rs"]
 mod images;
 #[path = "app/profile.rs"]

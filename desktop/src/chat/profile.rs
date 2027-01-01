@@ -590,7 +590,9 @@ pub(super) fn learn_photos(msg: &Msg) {
             ServerEvent::UserUpdate(user) | ServerEvent::CallRing { caller: user, .. } => {
                 photos::learn([user]);
             }
-            ServerEvent::MessageCreate(message) => photos::learn(&message.author),
+            ServerEvent::MessageCreate(message) | ServerEvent::MessageUpdate(message) => {
+                photos::learn(&message.author);
+            }
             ServerEvent::GuildMemberAdd { member, .. } => photos::learn([&member.user]),
             ServerEvent::FriendUpdate(rel) => photos::learn([&rel.user]),
             _ => {}

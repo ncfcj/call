@@ -889,3 +889,128 @@ fn a_status_survives_the_trip_to_the_server_and_back() {
     }
     assert_eq!(Status::from(proto::profile::Status::Busy), Status::Busy);
 }
+
+// --- Editar e apagar ------------------------------------------------------------------------
+
+fn edit(message: Message, text: &str) -> ServerEvent {
+    let edited_at = Some(at(1000));
+    ServerEvent::MessageUpdate(Message { content: text.into(), edited_at, ..message })
+}
+
+fn erase(n: u128, channel: u128) -> ServerEvent {
+    ServerEvent::MessageDelete { channel_id: cid(channel), message_id: mid(n) }
+}
+
+#[test]
+fn an_edit_changes_the_message_in_place_and_is_no_news() {
+    let mut state = talking();
+    assert_eq!(state.apply(edit(msg(5, 20, ANA), "melhor"), at(9)), []);
+    let rows = state.chat(cid(20), at(9)).unwrap().messages;
+    let seen: Vec<_> = rows.iter().map(|m| (m.text.as_str(), m.edited)).collect();
+    assert_eq!(seen, [("msg 4", false), ("melhor", true)]);
+    assert_eq!(unread(&state), 0);
+    assert_eq!(state.home().unwrap().conversations[0].preview, "melhor");
+    // De uma conversa que não está no celular, não há o que mudar.
+    assert_eq!(state.apply(edit(msg(5, 21, ANA), "x"), at(9)), []);
+}
+
+#[test]
+fn a_deleted_message_leaves_and_the_last_one_asks_what_is_left() {
+    let mut state = talking();
+    state.apply(ServerEvent::MessageCreate(msg(6, 20, ANA)), at(6));
+    assert_eq!(unread(&state), 1);
+    assert_eq!(state.apply(erase(4, 20), at(7)), [], "uma do meio");
+    assert_eq!(texts(&state, 20), ["msg 5", "msg 6"]);
+    assert_eq!(state.apply(erase(6, 20), at(7)), [Effect::Dms]);
+    assert_eq!((texts(&state, 20), unread(&state)), (vec!["msg 5".to_owned()], 0));
+    assert_eq!(state.set_dms(vec![dm(20, ANA, Some(5))]), [Effect::Reads]);
+    assert_eq!(state.home().unwrap().conversations[0].preview, "msg 5");
+}
+
+#[test]
+fn a_deleted_message_takes_the_dot_of_the_channel_with_it() {
+    let mut state = in_guild();
+    let dot = |s: &State| s.guild_page(gid(1)).unwrap().text[0].unread;
+    for n in [5, 6] {
+        state.apply(ServerEvent::MessageCreate(msg(n, 10, ANA)), at(0));
+    }
+    assert_eq!(state.apply(erase(5, 10), at(0)), []);
+    assert!(dot(&state));
+    assert_eq!(state.apply(erase(6, 10), at(0)), [Effect::Reads]);
+    assert!(!dot(&state));
+}
+
+#[test]
+fn only_your_own_texts_can_change_and_only_while_you_may() {
+    let mut state = in_guild();
+    let call = Message { kind: MessageKind::CallMissed, ..msg(3, 10, ME) };
+    state.page(cid(10), Page::Latest, vec![msg(1, 10, ANA), msg(2, 10, ME), call]);
+    state.enqueue(cid(10), "saindo".into(), at(0));
+    let can = |s: &State, channel, secs| -> Vec<_> {
+        let rows = s.chat(cid(channel), at(secs)).unwrap().messages;
+        rows.iter().map(|m| (m.can_edit, m.can_delete)).collect()
+    };
+    const NO: (bool, bool) = (false, false);
+    assert_eq!(can(&state, 10, 0), [NO, (true, true), NO, NO]);
+
+    // De castigo, só apagar; sem a permissão do canal, nada. Não poder escrever não conta.
+    state.members.get_mut(&gid(1)).unwrap()[0].timeout_until = Some(at(60));
+    assert_eq!(can(&state, 10, 59)[1], (false, true));
+    assert_eq!(can(&state, 10, 60)[1], (true, true));
+    state.channels.get_mut(&gid(1)).unwrap()[1].can_send = false;
+    assert_eq!(can(&state, 10, 60)[1], (true, true));
+    state.channels.get_mut(&gid(1)).unwrap()[1].can_modify = false;
+    assert_eq!(can(&state, 10, 60)[1], NO);
+
+    let mut state = talking();
+    assert_eq!(can(&state, 20, 0), [(true, true), NO]);
+    state.relate(Relationship { relation: Relation::None, ..friend(ANA, true) });
+    assert_eq!(can(&state, 20, 0), [(false, true), NO], "não são mais amigos");
+}
+
+#[test]
+fn back_online_the_open_chat_is_fetched_again_and_the_others_when_opened() {
+    let mut state = talking();
+    state.dms.push(dm(21, BIA, Some(3)));
+    state.page(cid(21), Page::Latest, vec![msg(2, 21, BIA), msg(3, 21, BIA)]);
+    state.open(Some(cid(20)));
+    let effects = state.connected();
+    assert!(effects.contains(&Effect::Refresh(cid(20), Some(mid(5)))));
+    assert!(!effects.contains(&Effect::After(cid(20), mid(5))));
+    assert!(effects.contains(&Effect::After(cid(21), mid(3))));
+
+    // Enquanto isso, apagaram a 4 e chegou a 6.
+    state.apply(ServerEvent::MessageCreate(msg(6, 20, ANA)), at(6));
+    state.page(cid(20), Page::Refresh(Some(mid(5))), vec![msg(5, 20, ANA)]);
+    assert_eq!(texts(&state, 20), ["msg 5", "msg 6"]);
+    assert!(!state.chat(cid(20), at(0)).unwrap().has_older);
+
+    assert_eq!(state.open(Some(cid(21))), [Effect::Refresh(cid(21), Some(mid(3)))]);
+    assert_eq!(state.open(Some(cid(21))), [], "uma vez por conexão");
+    assert_eq!(state.open(None), []);
+}
+
+#[test]
+fn a_full_refresh_says_there_is_more_and_confirms_what_was_sent() {
+    let mut state = talking();
+    state.enqueue(cid(20), "chegou?".into(), at(6));
+    let mut page: Vec<_> = (10..109).map(|n| msg(n, 20, ANA)).collect();
+    page.push(Message { content: "chegou?".into(), ..msg(109, 20, ME) });
+    state.page(cid(20), Page::Refresh(Some(mid(5))), page);
+    assert!(state.chat(cid(20), at(0)).unwrap().has_older);
+    assert_eq!(
+        texts(&state, 20).len(),
+        100,
+        "a fila se esvaziou, e o que ficou antes do buraco saiu"
+    );
+}
+
+#[test]
+fn a_last_message_deleted_while_offline_is_noticed_in_the_list() {
+    let mut state = talking();
+    let gone = Effect::Refresh(cid(20), Some(mid(5)));
+    assert_eq!(state.set_dms(vec![dm(20, ANA, Some(4))]), [gone.clone(), Effect::Reads]);
+    assert_eq!(state.set_dms(vec![dm(20, ANA, None)]), [gone, Effect::Reads]);
+    assert_eq!(state.set_dms(vec![dm(20, ANA, Some(5))]), [Effect::Reads]);
+    assert_eq!(state.set_dms(vec![dm(20, ANA, Some(6))]), [Effect::Reads], "a 6 vem depois");
+}

@@ -14,6 +14,8 @@ pub struct ReadMarks {
     /// O que o servidor já sabe. `None` até a primeira lista dele chegar: um servidor antigo não
     /// guarda as marcas, e não há a quem contar.
     told: Option<BTreeMap<ChannelId, MessageId>>,
+    /// O `newest` de quando a lista do servidor foi pedida ([`Self::before_sync`]).
+    asked: Option<BTreeMap<ChannelId, MessageId>>,
 }
 
 fn advance(marks: &mut BTreeMap<ChannelId, MessageId>, channel: ChannelId, message: MessageId) {
@@ -27,7 +29,7 @@ impl ReadMarks {
         read: BTreeMap<ChannelId, MessageId>,
         newest: BTreeMap<ChannelId, MessageId>,
     ) -> Self {
-        Self { read, newest, told: None }
+        Self { read, newest, ..Self::default() }
     }
 
     pub fn read(&self) -> &BTreeMap<ChannelId, MessageId> {
@@ -67,9 +69,28 @@ impl ReadMarks {
         }
     }
 
+    /// A mensagem foi apagada. Se era a mais nova, só o servidor sabe se sobrou outra não lida:
+    /// devolve se é preciso pedir a lista dele.
+    pub fn retract(&mut self, channel: ChannelId, message: MessageId) -> bool {
+        let newest = self.newest.get(&channel) == Some(&message);
+        if newest {
+            self.newest.remove(&channel);
+        }
+        newest
+    }
+
+    /// A lista do servidor foi pedida. Ela vale no lugar da mensagem mais nova conhecida até aqui,
+    /// que pode ter sido apagada sem este aparelho saber; o que chegar depois do pedido fica.
+    pub fn before_sync(&mut self) {
+        self.asked = Some(self.newest.clone());
+    }
+
     /// A lista do servidor, a cada conexão. O que ela não sabe volta a ser devido: um aviso
     /// anterior pode ter se perdido.
     pub fn sync(&mut self, states: &[ReadState]) {
+        if let Some(asked) = self.asked.take() {
+            self.newest.retain(|channel, newest| asked.get(channel) != Some(newest));
+        }
         let mut told = BTreeMap::new();
         for state in states {
             if let Some(read) = state.read {
@@ -172,6 +193,30 @@ mod tests {
         assert_eq!(marks.take_untold(), [], "o servidor já sabe");
         marks.saw(c(3), Some(m(1)));
         assert_eq!(marks.take_untold(), [(c(3), m(1))]);
+    }
+
+    #[test]
+    fn a_deleted_message_stops_being_unread_unless_there_is_another() {
+        let mut marks = ReadMarks::default();
+        marks.arrived(c(1), m(5));
+        assert!(!marks.retract(c(1), m(4)), "a mais nova continua lá");
+        assert!(marks.is_unread(c(1)));
+        assert!(marks.retract(c(1), m(5)));
+        assert!(!marks.is_unread(c(1)));
+        marks.sync(&[state(1, Some(1), Some(3))]);
+        assert!(marks.is_unread(c(1)), "sobrou a 3");
+    }
+
+    #[test]
+    fn the_list_drops_what_was_deleted_while_offline_but_not_what_just_arrived() {
+        let mut marks = ReadMarks::default();
+        marks.arrived(c(1), m(5));
+        marks.arrived(c(2), m(5));
+        marks.before_sync();
+        marks.arrived(c(2), m(7));
+        marks.sync(&[state(1, Some(1), None), state(2, Some(1), None)]);
+        assert!(!marks.is_unread(c(1)), "apagaram a 5");
+        assert!(marks.is_unread(c(2)), "a 7 chegou durante a busca");
     }
 
     #[test]

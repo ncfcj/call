@@ -45,9 +45,12 @@ fun message(
     mine: Boolean = false,
     delivery: Delivery = Delivery.SENT,
     images: List<ChatImage> = emptyList(),
+    edited: Boolean = false,
+    canEdit: Boolean = mine && delivery == Delivery.SENT,
+    canDelete: Boolean = mine && delivery == Delivery.SENT,
 ) = ChatMessage(
     "m$n", if (mine) "eu" else "ana", if (mine) "Eu" else "Ana", if (mine) "EU" else "AN", null, text,
-    images, System.currentTimeMillis() - 1_000L * (1_000 - n), mine, true, Kind.TEXT, delivery,
+    images, System.currentTimeMillis() - 1_000L * (1_000 - n), mine, canEdit, canDelete, edited, true, Kind.TEXT, delivery,
 )
 
 /** Um miolo de mentira: devolve o que o teste puser e anota o que a tela mandou fazer. */
@@ -159,6 +162,10 @@ class FakeApp : CallAppInterface {
     override suspend fun thumb(image: String) = thumbNow(image)
     override suspend fun image(image: String) = imageNow(image).also { note("inteira $image") }
     override fun visitGuild(guild: String) = note("membros de $guild")
+    override suspend fun editMessage(channel: String, message: String, text: String) =
+        note("editar $message: $text")
+    override suspend fun deleteMessage(channel: String, message: String) =
+        note("apagar $message de $channel")
     override suspend fun loadOlder(channel: String) = note("anteriores")
     override suspend fun openDm(user: String) = "c-$user".also { note("conversa com $user") }
     override suspend fun addFriend(username: String) = note("pedir $username")

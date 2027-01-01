@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão do `Cargo.toml` e falha se ela não
 existir.
 
+## 0.37.0
+
+- Edite e apague as suas mensagens: pare o mouse numa mensagem sua e use o lápis ou a lixeira que aparecem à direita. Todos veem a mudança na hora. A editada ganha a marca "editada", e a apagada some com as imagens.
+
 ## 0.36.0
 
 - Imagens nas conversas: mande até 4 por mensagem nos canais, nas salas e nas conversas privadas. Use o botão ao lado do campo, cole com Ctrl+V ou arraste para a janela. Clique numa imagem para ver inteira, ampliar com a roda do mouse e salvar.

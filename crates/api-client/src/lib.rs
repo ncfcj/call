@@ -21,8 +21,8 @@ use proto::{
     OpenDmRequest, Profile, ProfileDetails, ReadState, RegisterRequest, Relationship,
     RenameSoundRequest, ResendCodeRequest, ResetPasswordRequest, Role, Session, SetRoleRequest,
     SetStatusRequest, SoundId, SoundKind, Status, TimeoutDuration, TimeoutRequest, TrackId,
-    TransferOwnershipRequest, UpdateModerationRequest, User, UserId, VerifyCodeRequest,
-    VoiceTokenResponse, WsTicketResponse, auth::DEVICE_HEADER,
+    TransferOwnershipRequest, UpdateMessageRequest, UpdateModerationRequest, User, UserId,
+    VerifyCodeRequest, VoiceTokenResponse, WsTicketResponse, auth::DEVICE_HEADER,
 };
 use reqwest::{Method, StatusCode, header::HeaderValue};
 use serde::{Serialize, de::DeserializeOwned};
@@ -831,6 +831,28 @@ impl ApiClient {
     ) -> ApiResult<Message> {
         let body = CreateMessageRequest { content: content.to_owned(), images };
         self.json(Method::POST, &format!("/channels/{channel}/messages"), Some(&body)).await
+    }
+
+    /// Troca o texto de uma mensagem sua.
+    pub async fn edit_message(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        content: &str,
+    ) -> ApiResult<Message> {
+        let body = UpdateMessageRequest { content: content.to_owned() };
+        let path = format!("/channels/{channel}/messages/{message}");
+        self.json(Method::PATCH, &path, Some(&body)).await
+    }
+
+    /// Apaga uma mensagem sua, com as imagens. Se outro aparelho já a apagou, tanto melhor.
+    pub async fn delete_message(&self, channel: ChannelId, message: MessageId) -> ApiResult<()> {
+        let path = format!("/channels/{channel}/messages/{message}");
+        match self.send(Method::DELETE, &path, None::<&()>).await {
+            // Num servidor antigo, sem a rota, o 404 vem sem corpo, e continua sendo erro.
+            Ok(_) | Err(ApiError::Api { status: 404, .. }) => Ok(()),
+            Err(err) => Err(err),
+        }
     }
 
     /// `POST /channels/{id}/images`: `jpeg` no formato de `proto::image`.

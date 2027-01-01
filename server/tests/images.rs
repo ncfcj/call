@@ -458,3 +458,25 @@ async fn a_read_only_channel_takes_no_image(db: PgPool) {
     assert_eq!(s.upload_status(&s.bia, &s.text, small()).await, StatusCode::FORBIDDEN);
     assert_eq!(s.sees(&s.bia, image).await, SEES);
 }
+
+#[sqlx::test(migrations = "../migrations")]
+async fn deleting_the_message_deletes_its_images_and_editing_keeps_them(db: PgPool) {
+    let s = setup(db).await;
+    let image = s.upload(&s.ana, &s.text, small()).await;
+    let sent = s.post(&s.ana, &s.text, "olha", &[image]).await.body;
+    let uri = format!("/channels/{}/messages/{}", s.text, sent["id"].as_str().unwrap());
+
+    // Com imagem, o texto pode sair; a imagem fica.
+    let edited = send(&s.app, &s.ana, "PATCH", &uri, Some(json!({"content": " "}))).await;
+    assert_eq!(edited.status, StatusCode::OK, "{}", edited.body);
+    let edited: Message = serde_json::from_value(edited.body).unwrap();
+    assert_eq!((edited.content.as_str(), edited.text()), (IMAGE_ONLY, ""));
+    assert_eq!(edited.images, [image]);
+    assert_eq!(s.history(&s.bia, &s.text).await, [edited]);
+    assert_eq!(s.sees(&s.bia, image).await, SEES);
+
+    assert_eq!(send(&s.app, &s.ana, "DELETE", &uri, None).await.status, StatusCode::NO_CONTENT);
+    let gone = (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND);
+    assert_eq!(s.sees(&s.ana, image).await, gone);
+    assert_eq!((s.count("message_images").await, s.count("message_image_files").await), (0, 0));
+}
