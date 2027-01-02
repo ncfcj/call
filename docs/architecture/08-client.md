@@ -107,6 +107,14 @@ apagada não volta, nem por uma página pedida antes de ela sumir.
   fazer vem de `call_core::MayChange`, a mesma regra do Android; quem decide é o servidor.
 - A caixa de editar toma o lugar do texto e fecha sozinha se a mensagem sumir ou se você não puder mais mudá-la.
 
+### Links
+
+- O que é um link, e qual endereço ele abre, está em `call_core::links`, comum ao Windows e ao Android. Só `http`
+  e `https`, sempre pelo endereço que passou pelo parser de URL.
+- No desktop, o `text_editor` desenha e seleciona o texto, e o widget `Linked` (`desktop/src/chat/links.rs`) acha o
+  link embaixo do mouse. No Android, o miolo manda os links em cada `ChatMessage`, e a tela é o `Links.kt`.
+- Se o site de destino não é o que se lê na mensagem, o app mostra o de verdade antes de abrir.
+
 ### Imagens
 
 - O `desktop/src/pictures.rs` abre a imagem escolhida, colada ou arrastada, e a reduz até caber nos limites de

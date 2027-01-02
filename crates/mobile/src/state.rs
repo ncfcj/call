@@ -22,8 +22,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     call::{Call, Private},
     view::{
-        Card, Chat, ChatImage, ChatMessage, Connection, Conversation, Delivery, Friendship,
-        GuildItem, GuildMember, GuildPage, Home, Kind, Person, TextChannel, VoiceChannel,
+        Card, Chat, ChatImage, ChatLink, ChatMessage, Connection, Conversation, Delivery,
+        Friendship, GuildItem, GuildMember, GuildPage, Home, Kind, Person, TextChannel,
+        VoiceChannel,
     },
 };
 
@@ -988,6 +989,7 @@ impl State {
                 initials: ui::initials(&author),
                 author,
                 text: m.text().to_owned(),
+                links: ChatLink::all(m.text()),
                 images: chat_images(&m.images),
                 at_ms: m.created_at.timestamp_millis(),
                 mine: m.author.as_ref().is_some_and(|a| self.is_me(a.id)),
@@ -1013,6 +1015,7 @@ impl State {
                 author: me.clone(),
                 photo: my_photo.clone(),
                 text: o.text.clone(),
+                links: ChatLink::all(&o.text),
                 images: chat_images(&o.images),
                 at_ms: o.at.timestamp_millis(),
                 mine: true,

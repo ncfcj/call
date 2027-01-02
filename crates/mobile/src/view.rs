@@ -307,6 +307,39 @@ impl From<&proto::MessageImage> for ChatImage {
     }
 }
 
+/// Um link no texto de uma mensagem.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ChatLink {
+    /// O trecho no texto, nas unidades do Kotlin (UTF-16): de `start` até antes de `end`.
+    pub start: u32,
+    pub end: u32,
+    /// O endereço validado, que é o que o app abre.
+    pub url: String,
+    /// O site de destino, quando não é o que se lê na mensagem: o app pergunta antes de abrir.
+    pub real_site: Option<String>,
+}
+
+impl ChatLink {
+    pub(crate) fn all(text: &str) -> Vec<Self> {
+        // Anda junto com os links, que vêm na ordem: contar do começo a cada um seria refazer tudo.
+        let (mut bytes, mut units) = (0, 0usize);
+        let mut position = |to: usize| {
+            units += text[bytes..to].encode_utf16().count();
+            bytes = to;
+            u32::try_from(units).unwrap_or(u32::MAX)
+        };
+        call_core::links::find(text)
+            .into_iter()
+            .map(|link| Self {
+                start: position(link.range.start),
+                end: position(link.range.end),
+                url: link.url,
+                real_site: link.real_site,
+            })
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct ChatMessage {
     /// Estável enquanto a mensagem é a mesma: serve de chave da lista.
@@ -319,6 +352,7 @@ pub struct ChatMessage {
     pub photo: Option<String>,
     /// Vazio numa mensagem só com imagens.
     pub text: String,
+    pub links: Vec<ChatLink>,
     pub images: Vec<ChatImage>,
     pub at_ms: i64,
     pub mine: bool,

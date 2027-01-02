@@ -10,6 +10,7 @@ use api_client::{ApiClient, ApiError};
 use call_core::{
     AutoThreshold, CallClocks, ConnState, InputKind, InputMode, MayChange, MessageLog, ReadMarks,
     Typing, VoiceControls,
+    links::Link,
     ui::{away_label, call_time_label, initials, starts_group, typing_label},
 };
 use iced::{
@@ -57,6 +58,7 @@ mod board;
 mod card;
 mod edit;
 mod images;
+mod links;
 mod list;
 mod messages;
 mod music;
@@ -72,6 +74,7 @@ use board::{Board, BoardMsg, call_panel};
 use card::{CardMsg, Cards, opens_card, peeks};
 use edit::EditMsg;
 use images::{ImageMsg, Images, Outgoing};
+use links::{LinkMsg, Words};
 use list::{SIDE_WIDTH, nav_row, side_clamp};
 use music::{Music, MusicMsg};
 pub(crate) use pieces::*;
@@ -108,6 +111,8 @@ pub enum Msg {
     Image(ImageMsg),
     /// Editar e apagar as suas mensagens.
     Edit(EditMsg),
+    /// Os links das mensagens: abrir e copiar.
+    Link(LinkMsg),
     Joined(Res<Guild>),
     ChannelCreated(GuildId, ChannelKind, Res<Channel>),
     Left(GuildId, Res<()>),
@@ -629,7 +634,7 @@ pub struct Chat {
     online: HashMap<GuildId, HashSet<UserId>>,
     logs: HashMap<ChannelId, MessageLog>,
     /// O texto selecionável de cada mensagem do canal aberto (só dele, para não pesar).
-    texts: HashMap<MessageId, text_editor::Content>,
+    texts: HashMap<MessageId, Words>,
     /// A mensagem sua que você está mudando.
     editing: Option<edit::Editing>,
     /// Até onde você leu cada canal e conversa privada, guardado também no `config.txt`.
@@ -726,6 +731,8 @@ pub struct Chat {
     volume_open: Option<(String, Point)>,
     member_menu: Option<MemberMenu>,
     channel_menu: Option<(ChannelId, Point)>,
+    /// O link do menu do botão direito, e onde ele abriu.
+    link_menu: Option<(Link, Point)>,
     restrictions: Option<RestrictionsDialog>,
     guild_menu: Option<(GuildId, Point)>,
     confirm: Option<Confirm>,
@@ -897,6 +904,7 @@ impl Chat {
             volume_open: None,
             member_menu: None,
             channel_menu: None,
+            link_menu: None,
             restrictions: None,
             guild_menu: None,
             confirm: None,
@@ -1287,10 +1295,11 @@ impl Chat {
             Msg::OpenChannel(guild, channel) => return self.open_channel(guild, channel),
             Msg::LoadOlder => return self.load_older(),
             Msg::Select(id, action) => {
-                if let Some(content) = self.texts.get_mut(&id) {
-                    select(content, action);
+                if let Some(words) = self.texts.get_mut(&id) {
+                    words.select(action);
                 }
             }
+            Msg::Link(msg) => return self.on_link(msg),
             Msg::Draft(value) => {
                 self.draft = value;
                 // Avisa que está digitando no máximo a cada 7 s.
@@ -2483,6 +2492,7 @@ impl Chat {
                 self.volume_open = None;
                 self.member_menu = None;
                 self.channel_menu = None;
+                self.link_menu = None;
                 self.friend_menu = None;
                 self.board.panel = None;
                 self.music.panel = None;
@@ -4014,6 +4024,7 @@ impl Chat {
             .guild_menu_view()
             .or_else(|| self.member_menu_view())
             .or_else(|| self.channel_menu_view())
+            .or_else(|| self.link_menu_view())
             .or_else(|| self.friend_menu_view())
             .or_else(|| self.volume_menu())
             .or_else(|| self.share_menu_view())
@@ -5781,20 +5792,13 @@ fn follow(frames: &mut Frames, feed: Feed, wanted: Option<(String, screen::Feed)
 }
 
 /// Acompanha o canal aberto: cria o texto das mensagens novas e solta o das que saíram.
-fn sync_texts(texts: &mut HashMap<MessageId, text_editor::Content>, messages: &[Message]) {
+fn sync_texts(texts: &mut HashMap<MessageId, Words>, messages: &[Message]) {
     if messages.len() == texts.len() && messages.iter().all(|m| texts.contains_key(&m.id)) {
         return;
     }
     texts.retain(|id, _| messages.iter().any(|m| m.id == *id));
     for message in messages {
-        texts.entry(message.id).or_insert_with(|| text_editor::Content::with_text(message.text()));
-    }
-}
-
-/// Só a seleção vale no texto de uma mensagem: digitar, colar ou apagar não muda nada.
-fn select(content: &mut text_editor::Content, action: text_editor::Action) {
-    if !action.is_edit() {
-        content.perform(action);
+        texts.entry(message.id).or_insert_with(|| Words::new(message.text()));
     }
 }
 
@@ -5984,7 +5988,6 @@ mod tests {
     }
 
     use super::*;
-    use iced::widget::text_editor::{Action, Edit};
     use proto::ChannelId;
     use uuid::Uuid;
 
@@ -6027,15 +6030,5 @@ mod tests {
         assert_eq!(ids, [msg(2).id, msg(3).id]);
         sync_texts(&mut texts, &[]);
         assert!(texts.is_empty());
-    }
-
-    #[test]
-    fn message_text_can_be_selected_but_not_edited() {
-        let mut content = text_editor::Content::with_text("olá mundo");
-        select(&mut content, Action::Edit(Edit::Insert('x')));
-        select(&mut content, Action::Edit(Edit::Delete));
-        assert_eq!(content.text(), "olá mundo");
-        select(&mut content, Action::SelectAll);
-        assert_eq!(content.selection().as_deref(), Some("olá mundo"));
     }
 }

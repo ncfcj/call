@@ -9,6 +9,7 @@ import uniffi.call_mobile.CallAppInterface
 import uniffi.call_mobile.Card
 import uniffi.call_mobile.Chat
 import uniffi.call_mobile.ChatImage
+import uniffi.call_mobile.ChatLink
 import uniffi.call_mobile.ChatMessage
 import uniffi.call_mobile.Chosen
 import uniffi.call_mobile.CodeRequest
@@ -45,12 +46,13 @@ fun message(
     mine: Boolean = false,
     delivery: Delivery = Delivery.SENT,
     images: List<ChatImage> = emptyList(),
+    links: List<ChatLink> = emptyList(),
     edited: Boolean = false,
     canEdit: Boolean = mine && delivery == Delivery.SENT,
     canDelete: Boolean = mine && delivery == Delivery.SENT,
 ) = ChatMessage(
     "m$n", if (mine) "eu" else "ana", if (mine) "Eu" else "Ana", if (mine) "EU" else "AN", null, text,
-    images, System.currentTimeMillis() - 1_000L * (1_000 - n), mine, canEdit, canDelete, edited, true, Kind.TEXT, delivery,
+    links, images, System.currentTimeMillis() - 1_000L * (1_000 - n), mine, canEdit, canDelete, edited, true, Kind.TEXT, delivery,
 )
 
 /** Um miolo de mentira: devolve o que o teste puser e anota o que a tela mandou fazer. */

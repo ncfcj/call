@@ -16,15 +16,6 @@ pub(super) enum Fit {
     Side,
 }
 
-/// O texto de uma mensagem: parece texto comum, mas dá para selecionar e copiar.
-fn message_text_style(theme: &iced::Theme, status: text_editor::Status) -> text_editor::Style {
-    text_editor::Style {
-        background: iced::Color::TRANSPARENT.into(),
-        border: Border::default(),
-        ..text_editor::default(theme, status)
-    }
-}
-
 /// Onde começam as mensagens novas: a posição da primeira e quantas são.
 fn first_new(messages: &[Message], from: Option<MessageId>, me: UserId) -> Option<(usize, usize)> {
     let count = call_core::unread_count(messages, from, me);
@@ -160,13 +151,7 @@ impl Chat {
             let id = message.id;
             let words = (!message.text().is_empty()).then(|| -> Element<'a, Msg> {
                 match self.texts.get(&id) {
-                    Some(content) => text_editor(content)
-                        .on_action(move |action| Msg::Select(id, action))
-                        .padding(0)
-                        .size(15)
-                        .line_height(iced::Pixels(22.0))
-                        .style(message_text_style)
-                        .into(),
+                    Some(words) => words.view(id),
                     None => text(message.text()).size(15).line_height(iced::Pixels(22.0)).into(),
                 }
             });
