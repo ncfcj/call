@@ -386,6 +386,31 @@ fn an_image_never_shows_as_its_stand_in_text() {
 }
 
 #[test]
+fn links_come_with_their_place_in_utf_16() {
+    let mut state = talking();
+    let text = "🎉 é https://a.com/x, 🎉 www.b.com e https://\u{430}.com";
+    state.page(cid(20), Page::Latest, vec![Message { content: text.into(), ..msg(6, 20, ANA) }]);
+    let last = state.chat(cid(20), at(6)).unwrap().messages.pop().unwrap();
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let seen: Vec<_> = last
+        .links
+        .iter()
+        .map(|l| {
+            let place = &units[l.start as usize..l.end as usize];
+            (String::from_utf16(place).unwrap(), l.url.as_str(), l.real_site.as_deref())
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("https://a.com/x".to_owned(), "https://a.com/x", None),
+            ("www.b.com".to_owned(), "https://www.b.com/", None),
+            ("https://\u{430}.com".to_owned(), "https://xn--80a.com/", Some("xn--80a.com")),
+        ]
+    );
+}
+
+#[test]
 fn leaving_a_guild_drops_its_chosen_images() {
     let mut state = in_guild();
     state.attach(cid(10), picture(1));

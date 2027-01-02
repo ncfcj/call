@@ -8,6 +8,7 @@ mod call;
 mod call_clock;
 pub mod crop;
 mod input_mode;
+pub mod links;
 mod messages;
 pub mod picture;
 mod read_marks;

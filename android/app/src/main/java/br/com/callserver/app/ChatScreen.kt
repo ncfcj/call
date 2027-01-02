@@ -55,8 +55,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -73,6 +75,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import uniffi.call_mobile.AppException
 import uniffi.call_mobile.Chat
+import uniffi.call_mobile.ChatLink
 import uniffi.call_mobile.ChatMessage
 import uniffi.call_mobile.Delivery
 import uniffi.call_mobile.Home
@@ -184,6 +187,7 @@ private fun Messages(store: Store, nav: Nav, chat: Chat) {
     val times = Times(now = System.currentTimeMillis())
     var selected by remember { mutableStateOf<String?>(null) }
     val olderFailed = loadOlder(store, chat, list)
+    val onLink = openLinks(store::notice)
 
     // Quem está no fim acompanha as novas; quem subiu para ler fica onde está.
     val newest = messages.first()
@@ -215,6 +219,7 @@ private fun Messages(store: Store, nav: Nav, chat: Chat) {
                         onSelect = { selected = message.id.takeIf { it != selected } },
                         onCard = message.authorId?.let { { nav.card(it, chat.guild) } },
                         onImage = { nav.images(chat.channel, message.id, it) },
+                        onLink,
                         store,
                     )
                 }
@@ -293,6 +298,7 @@ private fun MessageRow(
     /** `null` numa conta apagada, que não tem perfil. */
     onCard: (() -> Unit)?,
     onImage: (index: Int) -> Unit,
+    onLink: (ChatLink) -> Unit,
     store: Store,
 ) {
     val context = LocalContext.current
@@ -316,6 +322,13 @@ private fun MessageRow(
         Row(
             Modifier.semantics(mergeDescendants = true) {
                 contentDescription = "${message.author}, $time: ${message.spoken()}$state"
+                // O leitor de tela lê a mensagem inteira de uma vez: os links viram ações dela.
+                customActions = message.links.map { link ->
+                    CustomAccessibilityAction("Abrir ${link.url}") {
+                        onLink(link)
+                        true
+                    }
+                }
             },
             Arrangement.spacedBy(12.dp),
         ) {
@@ -350,13 +363,15 @@ private fun MessageRow(
                 ) {
                     val quiet = message.kind == Kind.CALL || message.delivery == Delivery.SENDING
                     if (message.kind == Kind.CALL) Glyph(R.drawable.ic_call, null, Colors.muted)
-                    Text(
-                        message.text,
+                    MessageText(
+                        message,
                         color = when {
                             message.delivery == Delivery.FAILED -> Colors.danger
                             quiet -> Colors.muted
                             else -> Colors.text
                         },
+                        onSelect,
+                        onLink,
                     )
                 }
                 MessageImages(message, onImage)
@@ -378,6 +393,13 @@ private fun MessageRow(
                         onSelect()
                     }) { Text("Copiar") }
                 }
+                message.links.singleOrNull()?.takeIf { it.end - it.start < message.text.length.toUInt() }
+                    ?.let { link ->
+                        TextButton({
+                            context.copy(link.url)
+                            onSelect()
+                        }) { Text("Copiar link") }
+                    }
                 if (onCard != null) TextButton(onCard) { Text("Ver perfil") }
             }
         }

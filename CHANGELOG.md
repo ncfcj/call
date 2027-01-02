@@ -7,6 +7,7 @@ existir.
 
 ## 0.37.0
 
+- Links nas conversas: clique para abrir no navegador, ou use o botão direito para copiar. Se o link leva a um site diferente do que aparece escrito, o Call mostra o de verdade antes de abrir.
 - Troque os seus nomes em Configurações > Conta: o nome que aparece nas conversas, o @ e o login com que você entra. O nome novo aparece na hora para todos. O @ pode mudar uma vez a cada 30 dias, e o antigo fica guardado por esse tempo, para ninguém se passar por você.
 - Criar a conta ficou mais curto: ela começa com o nome igual ao @, e você troca quando quiser.
 
