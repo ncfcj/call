@@ -50,8 +50,8 @@ stateDiagram-v2
 Ao receber o `HELLO` (`on_connected`, em `desktop/src/chat.rs`), o client:
 
 1. manda `SUBSCRIBE` para cada servidor da lista;
-2. busca em cada canal já aberto o que chegou depois da última mensagem
-   (`?after=<id>`, de 100 em 100);
+2. busca de novo, em cada canal já aberto, as 100 mensagens mais novas, que valem no lugar das que
+   estavam na tela: trazem o que chegou, mudou ou foi apagado enquanto a conexão estava caída;
 3. recarrega a lista de membros, para incluir quem entrou enquanto a conexão estava caída.
 
 Quando a conexão cai, a presença é zerada, porque não dá para saber quem está online. A espera
@@ -89,7 +89,8 @@ O que já foi visto fica na memória, com um teto, e o cartão abre com isso enq
 
 Uma mensagem chega por três caminhos que se sobrepõem: a página inicial do histórico, o
 `MESSAGE_CREATE` e a recarga depois de reconectar. O `MessageLog` junta tudo em ordem de id
-(UUIDv7), sem duplicar.
+(UUIDv7), sem duplicar. Entre duas versões da mesma mensagem, fica a editada por último, e a que foi
+apagada não volta, nem por uma página pedida antes de ela sumir.
 
 - O envio é por `POST`. A resposta já entra no log, e o eco do WebSocket não duplica.
 - "Carregar mensagens antigas" busca `?before=<mais antiga>` e mantém a posição de leitura.
@@ -99,6 +100,12 @@ Uma mensagem chega por três caminhos que se sobrepõem: a página inicial do hi
   mostra o aviso dos outros por 8 s, ou até chegar a mensagem da pessoa.
 - **Membros:** uma mensagem de um autor que ainda não está na lista recarrega os membros. É o
   caso de quem entrou pelo convite mas nunca abriu o WebSocket.
+
+### Editar e apagar
+
+- Os botões aparecem com o mouse em cima de uma mensagem sua (`desktop/src/chat/edit.rs`). O que você pode
+  fazer vem de `call_core::MayChange`, a mesma regra do Android; quem decide é o servidor.
+- A caixa de editar toma o lugar do texto e fecha sozinha se a mensagem sumir ou se você não puder mais mudá-la.
 
 ### Links
 

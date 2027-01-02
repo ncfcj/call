@@ -8,8 +8,8 @@ use std::{
 
 use api_client::{ApiClient, ApiError};
 use call_core::{
-    AutoThreshold, CallClocks, ConnState, InputKind, InputMode, MessageLog, ReadMarks, Typing,
-    VoiceControls,
+    AutoThreshold, CallClocks, ConnState, InputKind, InputMode, MayChange, MessageLog, ReadMarks,
+    Typing, VoiceControls,
     links::Link,
     ui::{away_label, call_time_label, initials, starts_group, typing_label},
 };
@@ -56,6 +56,7 @@ mod account;
 mod bar;
 mod board;
 mod card;
+mod edit;
 mod images;
 mod links;
 mod list;
@@ -71,6 +72,7 @@ use account::{AccountMsg, AccountPage};
 use bar::Place;
 use board::{Board, BoardMsg, call_panel};
 use card::{CardMsg, Cards, opens_card, peeks};
+use edit::EditMsg;
 use images::{ImageMsg, Images, Outgoing};
 use links::{LinkMsg, Words};
 use list::{SIDE_WIDTH, nav_row, side_clamp};
@@ -89,8 +91,9 @@ pub enum Page {
     Latest,
     /// `before=`: o botão de carregar as antigas.
     Older,
-    /// `after=`: o que chegou enquanto a conexão estava caída.
-    After,
+    /// As mais novas de novo, depois de a conexão cair, com a última que havia: traz o que chegou, e
+    /// também o que foi editado e apagado.
+    Refresh(Option<MessageId>),
 }
 
 #[derive(Debug, Clone)]
@@ -106,6 +109,8 @@ pub enum Msg {
     Sent(Outgoing, Res<Message>),
     /// As imagens das mensagens: anexar, ver e salvar.
     Image(ImageMsg),
+    /// Editar e apagar as suas mensagens.
+    Edit(EditMsg),
     /// Os links das mensagens: abrir e copiar.
     Link(LinkMsg),
     Joined(Res<Guild>),
@@ -514,6 +519,7 @@ pub enum Confirm {
     Unfriend(UserId),
     DeleteSound(GuildId, SoundId),
     DeleteTrack(GuildId, TrackId),
+    DeleteMessage(ChannelId, MessageId),
 }
 
 /// Uma ação de moderação sobre alguém, já escolhida no menu.
@@ -629,6 +635,8 @@ pub struct Chat {
     logs: HashMap<ChannelId, MessageLog>,
     /// O texto selecionável de cada mensagem do canal aberto (só dele, para não pesar).
     texts: HashMap<MessageId, Words>,
+    /// A mensagem sua que você está mudando.
+    editing: Option<edit::Editing>,
     /// Até onde você leu cada canal e conversa privada, guardado também no `config.txt`.
     marks: ReadMarks,
     /// A janela está em foco: só assim a conversa aberta conta como lida.
@@ -834,6 +842,7 @@ impl Chat {
             online: HashMap::new(),
             logs: HashMap::new(),
             texts: HashMap::new(),
+            editing: None,
             marks: ReadMarks::restore(saved.read.clone(), BTreeMap::new()),
             focused: true,
             // Diferente de tudo: a primeira conta acerta o que uma sessão anterior deixou.
@@ -986,6 +995,7 @@ impl Chat {
     pub fn update(&mut self, msg: Msg) -> Task<Msg> {
         profile::learn_photos(&msg);
         let task = self.handle(msg);
+        self.check_editing();
         // Quem você assistia parou (ou você saiu da voz): a tela cheia acaba junto.
         let windowed = self.set_fullscreen(self.fullscreen);
         let feeds = self.follow_screens();
@@ -1072,6 +1082,7 @@ impl Chat {
             }
             Msg::Page(channel, page, Ok(messages)) => return self.on_page(channel, page, messages),
             Msg::Image(msg) => return self.on_image(msg),
+            Msg::Edit(msg) => return self.on_edit(msg),
             Msg::Sent(sent, Ok(message)) => {
                 self.images.sent(&sent);
                 if let Some(log) = self.logs.get_mut(&message.channel_id) {
@@ -1136,7 +1147,7 @@ impl Chat {
             | Msg::DmOpened(Err(err)) => self.report(&err),
             Msg::Dms(Ok(list)) => {
                 self.dms = list;
-                return self.call(|api| async move { api.reads().await }, Msg::Reads);
+                return self.load_reads();
             }
             Msg::Reads(res) => {
                 match res {
@@ -3198,6 +3209,8 @@ impl Chat {
             Msg::Dialog(false)
         } else if self.images.viewing() {
             Msg::Image(ImageMsg::Close)
+        } else if self.editing.is_some() && !self.fullscreen {
+            Msg::Edit(EditMsg::Cancel)
         } else if self.fullscreen && self.board.panel.is_none() && self.music.panel.is_none() {
             Msg::FullScreen(false)
         } else {
@@ -3307,12 +3320,12 @@ impl Chat {
         self.online.clear();
         // Diz ao servidor onde está na voz (se ele reiniciou, é assim que fica sabendo).
         self.send_voice_state();
-        let catch_up = self.logs.keys().map(|&channel| self.catch_up(channel));
+        let missed = self.logs.iter().map(|(&channel, log)| self.refresh(channel, log));
         // Quem entrou nos servidores enquanto a conexão estava caída.
         let members = self.members.keys().map(|&guild| self.load_members(guild));
         // A presença dos amigos e os pedidos que chegaram com a conexão caída.
         let friends = [self.load_friends(), self.load_dms()].into_iter();
-        let tasks: Vec<_> = catch_up.chain(members).chain(friends).collect();
+        let tasks: Vec<_> = missed.chain(members).chain(friends).collect();
         Task::batch([Task::batch(tasks), self.reload_boards(), self.reload_music()])
     }
 
@@ -3459,6 +3472,10 @@ impl Chat {
                 }
                 return task;
             }
+            ServerEvent::MessageUpdate(message) => self.message_edited(message),
+            ServerEvent::MessageDelete { channel_id, message_id } => {
+                return self.message_deleted(channel_id, message_id);
+            }
             ServerEvent::ReadUpdate { channel_id, message_id } => {
                 self.marks.told_elsewhere(channel_id, message_id);
             }
@@ -3558,6 +3575,7 @@ impl Chat {
             ),
             Some(Confirm::DeleteSound(guild, sound)) => self.delete_sound(guild, sound),
             Some(Confirm::DeleteTrack(guild, track)) => self.delete_track(guild, track),
+            Some(Confirm::DeleteMessage(channel, message)) => self.delete_message(channel, message),
             None => Task::none(),
         }
     }
@@ -3617,6 +3635,11 @@ impl Chat {
 
     fn load_dms(&self) -> Task<Msg> {
         self.call(|api| async move { api.dms().await }, Msg::Dms)
+    }
+
+    fn load_reads(&mut self) -> Task<Msg> {
+        self.marks.before_sync();
+        self.call(|api| async move { api.reads().await }, Msg::Reads)
     }
 
     /// Carrega a página mais recente das conversas com mensagem depois da última lida, para
@@ -3854,13 +3877,10 @@ impl Chat {
         self.fetch(channel, Page::Older, q)
     }
 
-    /// Busca, página a página, tudo o que chegou depois da última mensagem carregada.
-    fn catch_up(&self, channel: ChannelId) -> Task<Msg> {
-        let Some(after) = self.logs.get(&channel).and_then(MessageLog::newest_id) else {
-            return Task::none();
-        };
-        let q = MessagesQuery { after: Some(after), limit: Some(MESSAGES_PAGE_MAX), before: None };
-        self.fetch(channel, Page::After, q)
+    /// Busca de novo as mensagens mais novas de uma conversa já carregada.
+    fn refresh(&self, channel: ChannelId, log: &MessageLog) -> Task<Msg> {
+        let q = MessagesQuery { limit: Some(MESSAGES_PAGE_MAX), ..Default::default() };
+        self.fetch(channel, Page::Refresh(log.newest_id()), q)
     }
 
     fn on_page(&mut self, channel: ChannelId, page: Page, messages: Vec<Message>) -> Task<Msg> {
@@ -3884,13 +3904,11 @@ impl Chat {
                     log.merge_older(messages, len == MESSAGES_PAGE_DEFAULT as usize);
                 }
             }
-            Page::After => {
+            Page::Refresh(newest) => {
                 if let Some(log) = self.logs.get_mut(&channel) {
-                    log.merge(messages);
+                    log.refresh(messages, len == MESSAGES_PAGE_MAX as usize, newest);
                 }
-                if len == MESSAGES_PAGE_MAX as usize {
-                    return self.catch_up(channel);
-                }
+                self.renew_texts(channel);
             }
         }
         Task::none()
@@ -4922,6 +4940,11 @@ impl Chat {
                 let (title, body) = self.delete_track_text(guild, track);
                 (title, body, "Apagar")
             }
+            Confirm::DeleteMessage(..) => (
+                "Apagar a mensagem?".to_owned(),
+                "Ela some para todos. Não dá para desfazer.".to_owned(),
+                "Apagar",
+            ),
         };
         container(
             column![

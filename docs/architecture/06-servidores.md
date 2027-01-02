@@ -21,6 +21,8 @@ Implementado no servidor na Fase 1. O client ainda não usa. Todas as rotas exig
 | `DELETE /channels/{id}` | Dono | Apaga, com as mensagens. Responde 204 |
 | `GET /channels/{id}/messages` | Membro | Histórico de um canal de texto (veja a paginação) |
 | `POST /channels/{id}/messages` | Membro | Grava uma mensagem num canal de texto, com até 4 imagens (`images`). Responde 201 |
+| `PATCH /channels/{id}/messages/{message}` | Autor | Muda o texto da mensagem, sem mudar a data nem a ordem |
+| `DELETE /channels/{id}/messages/{message}` | Autor | Apaga a mensagem de vez, com as imagens. Responde 204 |
 
 Cada pessoa é dona de até 2 servidores (participar dos outros não conta), e cada servidor tem até 2
 canais de texto e 2 de voz, já contando os que nascem com ele. Passar do teto, inclusive ao
@@ -32,7 +34,8 @@ Quem não é membro recebe **404**, e não 403, para não revelar que o servidor
 Um membro que tenta uma ação de dono recebe **403** com `code: "forbidden"`.
 
 O envio de mensagens é por REST. Depois de gravar, o servidor distribui o `MESSAGE_CREATE`
-pelo WebSocket a quem está inscrito no servidor ([07-websocket.md](07-websocket.md)).
+pelo WebSocket a quem está inscrito no servidor ([07-websocket.md](07-websocket.md)). Editar e apagar
+fazem o mesmo, com o `MESSAGE_UPDATE` e o `MESSAGE_DELETE`.
 
 ## Paginação do histórico
 
@@ -41,9 +44,9 @@ padrão é 50. A resposta vem sempre em ordem cronológica, da mais antiga para 
 
 | Query | Devolve | Uso no client |
 | --- | --- | --- |
-| Sem cursor | As `limit` mais recentes | Abrir o canal |
+| Sem cursor | As `limit` mais recentes | Abrir o canal e, ao reconectar, renovar a conversa |
 | `before=<id>` | As `limit` imediatamente anteriores | Rolar o histórico para cima |
-| `after=<id>` | As `limit` imediatamente posteriores | Recuperar o que perdeu ao reconectar |
+| `after=<id>` | As `limit` imediatamente posteriores | No Android, ao reconectar, o que chegou nas conversas fechadas |
 
 Os cursores funcionam porque o UUIDv7 é ordenável por tempo. Mandar `before` e `after` juntos
 dá 422.

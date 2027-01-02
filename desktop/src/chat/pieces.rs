@@ -44,6 +44,7 @@ icons! {
     NEXT = "next",
     OFFLINE = "offline",
     PAUSE = "pause",
+    PENCIL = "pencil",
     PEOPLE = "people",
     PERSON_PLUS = "person-plus",
     PHONE = "phone",

@@ -55,6 +55,13 @@ pub struct CreateMessageRequest {
     pub images: Vec<ImageId>,
 }
 
+/// `PATCH /channels/{id}/messages/{message}`: o texto novo de uma mensagem sua. As imagens ficam.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateMessageRequest {
+    /// Pode ficar vazio se a mensagem tiver imagem.
+    pub content: String,
+}
+
 /// `PUT /channels/{id}/read`: a última mensagem que você viu.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkReadRequest {

@@ -76,14 +76,14 @@ import uniffi.call_mobile.Delivery
 import uniffi.call_mobile.Size as PixelSize
 import uniffi.call_mobile.uploadSize
 
-/** O que se ouve de uma mensagem: o texto e quantas imagens há com ele. */
+/** O que se ouve de uma mensagem: o texto, quantas imagens há com ele e se ele mudou. */
 fun ChatMessage.spoken(): String {
     val count = when (images.size) {
         0 -> null
         1 -> "1 imagem"
         else -> "${images.size} imagens"
     }
-    return listOfNotNull(text.ifEmpty { null }, count).joinToString(", ")
+    return listOfNotNull(text.ifEmpty { null }, count, "editada".takeIf { edited }).joinToString(", ")
 }
 
 /** Uma miniatura, cortada para encher o espaço. Enquanto ela não vem, o lugar já é o dela. */

@@ -141,7 +141,7 @@ impl GuildAccess {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChannelRights {
     pub can_send: bool,
-    /// Editar e apagar as próprias mensagens. Nenhuma rota usa ainda: a edição é spec própria.
+    /// Editar e apagar as próprias mensagens.
     pub can_modify: bool,
 }
 

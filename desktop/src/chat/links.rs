@@ -69,7 +69,6 @@ impl Words {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn text(&self) -> &str {
         &self.marked.0.0
     }

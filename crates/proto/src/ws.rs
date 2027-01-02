@@ -76,6 +76,14 @@ pub enum ServerEvent {
     VoiceStateUpdate(VoiceState),
     /// Mensagem nova num canal de texto do servidor.
     MessageCreate(Message),
+    /// O autor mudou o texto de uma mensagem. Chega a quem recebe o `MESSAGE_CREATE` dela. Clients
+    /// antigos ignoram.
+    MessageUpdate(Message),
+    /// O autor apagou uma mensagem, com as imagens: tire-a da conversa. Clients antigos ignoram.
+    MessageDelete {
+        channel_id: ChannelId,
+        message_id: MessageId,
+    },
     /// Alguém começou a digitar. O client mostra o aviso por uns 8 s.
     TypingStart {
         guild_id: GuildId,

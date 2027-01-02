@@ -114,6 +114,7 @@ impl Chat {
             );
         }
         let messages = log.map(MessageLog::messages).unwrap_or_default();
+        let may_change = self.may_change(channel_id);
         let new = self
             .new_from
             .filter(|(channel, _)| *channel == channel_id)
@@ -154,7 +155,17 @@ impl Chat {
                     None => text(message.text()).size(15).line_height(iced::Pixels(22.0)).into(),
                 }
             });
-            let body = column![].push(words).push(self.images.of(message, fit)).spacing(4);
+            let editor = self.editing.as_ref().filter(|e| e.message == id);
+            let words = editor.map(edit::Editing::view).or(words);
+            let edited = message.edited_at.is_some() && editor.is_none();
+            let body = column![]
+                .push(words)
+                .push(self.images.of(message, fit))
+                .push(edited.then(|| text("editada").size(12).color(muted)))
+                .spacing(4);
+            let may = may_change.of(message, self.me.id);
+            let body =
+                if editor.is_some() { body.into() } else { edit::with_actions(body, id, may) };
             let prev = i.checked_sub(1).map(|p| &messages[p]);
             // Depois de um registro de chamada, o nome do autor volta.
             let starts = first_of_new

@@ -267,10 +267,13 @@ impl Core {
                 });
             }),
             Effect::Dms => api.dms().await.map(|r| self.update(&session, |s| s.set_dms(r))),
-            Effect::Reads => match api.reads().await {
-                Ok(reads) => Ok(Some(reads)),
-                Err(ApiError::Api { status: 404, .. } | ApiError::Status(404)) => Ok(None),
-                Err(err) => Err(err),
+            Effect::Reads => {
+                lock(&session.state).marks.before_sync();
+                match api.reads().await {
+                    Ok(reads) => Ok(Some(reads)),
+                    Err(ApiError::Api { status: 404, .. } | ApiError::Status(404)) => Ok(None),
+                    Err(err) => Err(err),
+                }
             }
             .map(|reads| {
                 self.update(&session, |s| {
@@ -298,6 +301,10 @@ impl Core {
                     before: None,
                 };
                 self.messages(&session, channel, Page::After, q).await
+            }
+            Effect::Refresh(channel, newest) => {
+                let q = MessagesQuery { limit: Some(MESSAGES_PAGE_MAX), ..Default::default() };
+                self.messages(&session, channel, Page::Refresh(newest), q).await
             }
             Effect::Subscribe(_)
             | Effect::Notice(_)
@@ -928,6 +935,36 @@ impl CallApp {
             });
             self.tidy();
         }
+    }
+
+    /// Troca o texto de uma mensagem sua.
+    pub async fn edit_message(
+        &self,
+        channel: String,
+        message: String,
+        text: String,
+    ) -> AppResult<()> {
+        let (channel, message) = (known(&channel)?, known(&message)?);
+        self.act(move |core, session| async move {
+            let edited = session.api.edit_message(channel, message, &text).await?;
+            core.update(&session, |s| {
+                s.edited(edited);
+                Vec::new()
+            });
+            Ok(())
+        })
+        .await
+    }
+
+    /// Apaga uma mensagem sua, para todos.
+    pub async fn delete_message(&self, channel: String, message: String) -> AppResult<()> {
+        let (channel, message) = (known(&channel)?, known(&message)?);
+        self.act(move |core, session| async move {
+            session.api.delete_message(channel, message).await?;
+            core.update(&session, |s| s.deleted(channel, message));
+            Ok(())
+        })
+        .await
     }
 
     /// Busca as mensagens de antes das que já estão na conversa.

@@ -41,6 +41,7 @@ pub use ids::{
 pub use image::MessageImage;
 pub use message::{
     CreateMessageRequest, MarkReadRequest, Message, MessageKind, MessagesQuery, ReadState,
+    UpdateMessageRequest,
 };
 pub use music::{MusicCommand, MusicPlayer, MusicTrack, QueueItem, Video};
 pub use profile::{Profile, ProfileDetails, SetStatusRequest, Status};

@@ -1,6 +1,6 @@
 # Backlog
 
-Revisado em 31/12/2026, com a v0.34.0 publicada e a 0.35.0 pronta na `main`. Aqui fica só o que falta
+Revisado em 01/01/2027, com a v0.36.0 do Windows e a 0.5.0 do Android publicadas. Aqui fica só o que falta
 fazer. O que já saiu está no `CHANGELOG.md`, nos PRs e nas specs com `Status: resolved`.
 
 O número identifica o item e não é reaproveitado. O Nilton decidiu em 31/12/2026 o que fica. **Fazer** vem
@@ -10,7 +10,6 @@ antes; **depois** vale, mas sem pressa.
 
 | # | O quê | Onde | Quando |
 | --- | --- | --- | --- |
-| 52 | Editar e apagar as próprias mensagens | sem spec; Plano de MVP, "Pendências conhecidas" | Fazer: hoje não há como apagar nem uma imagem enviada por engano |
 | 33 | Arquivos no chat, com prazo menor que o das mensagens | `arquivos-no-chat/spec.md` | Fazer, depois das imagens |
 | 47 | Som de mensagem: silenciar uma conversa ou um grupo, e escolher o som | `som-de-mensagem/issues/02` | Fazer só o silenciar |
 | 19 | Mensagens de voz, de até 1 minuto | `mensagens-de-voz/spec.md` | Depois |
@@ -59,9 +58,11 @@ Nada a programar, a não ser que o teste ache algum defeito.
 | Janela de transmitir e som da tela inteira (18) | 0.32.1 | Dois PCs |
 | Controle remoto (25), com teclado, só uma janela e a faixa | 0.34.0 | Dois PCs, com dois monitores |
 | Música na sala (46) | 0.34.0 | Dois PCs em redes diferentes, com caixa de som |
-| Ícone ao lado do relógio (32), perfil (9) e YouTube no painel (46) | 0.35.0, ainda não publicada | Uso no Windows |
+| Ícone ao lado do relógio (32), perfil (9) e YouTube no painel (46) | 0.35.0 | Uso no Windows |
+| Imagens nas conversas (10) | 0.36.0 | Uso no Windows: arrastar, colar, escolher e salvar |
+| Editar e apagar mensagens (52) | 0.37.0 do Windows e 0.6.0 do Android, ainda não publicadas | Duas contas, e o celular: `editar-e-apagar-mensagens/spec.md` |
 | Android: câmera, parar de assistir e volumes (42) | 0.4.1 | Aparelho real |
-| Android: perfil (9) e imagens nas conversas (10) | 0.5.0, ainda não publicada | Aparelho real |
+| Android: perfil (9) e imagens nas conversas (10) | 0.5.0 | Aparelho real |
 | Trocar o nome exibido, o `@` e o login (48) | 0.37.0 e Android 0.6.0, ainda não publicadas | Windows e aparelho real: trocar e ver o nome novo no outro aparelho |
 
 ## Com data

@@ -54,6 +54,8 @@ Formato no fio: `{"t": "<TIPO>", "d": {...}}`.
 | `HEARTBEAT_ACK` | | Resposta ao `HEARTBEAT` |
 | `SUBSCRIBED` | `guild_id`, `online` | Resposta ao `SUBSCRIBE`, com quem está online no servidor |
 | `MESSAGE_CREATE` | a `Message` inteira, com o id e o tamanho das imagens | Depois de `POST /channels/{id}/messages` gravar a mensagem |
+| `MESSAGE_UPDATE` | a `Message` inteira, com o `edited_at` | O autor mudou o texto |
+| `MESSAGE_DELETE` | `channel_id`, `message_id` | O autor apagou a mensagem, e as imagens com ela |
 | `TYPING_START` | `guild_id`, `channel_id`, `user_id` | Alguém começou a digitar |
 | `PRESENCE_UPDATE` | `guild_id`, `user_id`, `status` | Alguém ficou `online` ou `offline` no servidor |
 | `USER_UPDATE` | o `User` inteiro | Alguém que você vê trocou a foto ou o status; vai também aos outros aparelhos da pessoa. A imagem vem de `GET /avatars/{id}` |
@@ -63,7 +65,8 @@ Formato no fio: `{"t": "<TIPO>", "d": {...}}`.
 | `ERROR` | `code`, `message` | Um evento do client foi recusado. A conexão continua aberta |
 
 O envio de mensagens é por REST, e não pelo WebSocket. A mensagem é gravada antes de ser
-difundida, então quem reconecta acha no histórico (`?after=<último id>`) tudo o que perdeu.
+difundida, então quem reconecta acha no histórico tudo o que perdeu. A página mais nova (e não só a
+`?after=<último id>`) mostra também o que foi editado ou apagado enquanto isso.
 
 ## Inscrição por servidor e presença
 

@@ -356,6 +356,11 @@ pub struct ChatMessage {
     pub images: Vec<ChatImage>,
     pub at_ms: i64,
     pub mine: bool,
+    /// Dá para mudar o texto dela: é sua, e você pode mexer nela agora.
+    pub can_edit: bool,
+    pub can_delete: bool,
+    /// O texto já mudou depois de enviada.
+    pub edited: bool,
     /// Mostra o autor e a hora: mudou quem fala, ou passou um tempo.
     pub starts_group: bool,
     pub kind: Kind,

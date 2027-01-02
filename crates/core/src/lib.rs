@@ -22,7 +22,7 @@ pub use call_clock::CallClocks;
 pub use input_mode::{
     AutoThreshold, Gate, HANGOVER_MS, InputKind, InputMode, THRESHOLD_OFF_DB, level_db,
 };
-pub use messages::{MessageLog, unread_count};
+pub use messages::{MayChange, MessageLog, unread_count};
 pub use read_marks::ReadMarks;
 pub use typing::Typing;
 pub use voice_controls::VoiceControls;

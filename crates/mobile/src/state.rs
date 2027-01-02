@@ -6,7 +6,9 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use call_core::{CallClocks, MessageLog, ReadMarks, Typing, VoiceControls, ui, unread_count};
+use call_core::{
+    CallClocks, MayChange, MessageLog, ReadMarks, Typing, VoiceControls, ui, unread_count,
+};
 use chrono::{DateTime, Duration, Utc};
 use proto::{
     AvatarId, Channel, ChannelId, ChannelKind, ClientEvent, Dm, Guild, GuildId, ImageId, Member,
@@ -44,6 +46,9 @@ pub enum Effect {
     Latest(ChannelId),
     /// O que chegou depois desta mensagem.
     After(ChannelId, MessageId),
+    /// As mais recentes, no lugar das que já estão no celular: traz o que foi editado e apagado. Leva
+    /// a última que havia.
+    Refresh(ChannelId, Option<MessageId>),
     /// Um aviso curto para a pessoa.
     Notice(String),
     /// Mandar este evento ao servidor.
@@ -77,6 +82,8 @@ pub enum Page {
     Latest,
     Older,
     After,
+    /// A resposta de [`Effect::Refresh`], com a mesma última mensagem.
+    Refresh(Option<MessageId>),
 }
 
 /// Uma mensagem que ainda não saiu do celular.
@@ -102,6 +109,9 @@ pub struct State {
     pub friends: Vec<Relationship>,
     pub dms: Vec<Dm>,
     pub logs: HashMap<ChannelId, MessageLog>,
+    /// As conversas em que algo pode ter sido editado ou apagado sem conexão. Atualizam ao abrir:
+    /// atualizar todas a cada volta ao app gastaria os dados móveis.
+    pub(crate) stale: HashSet<ChannelId>,
     /// Até onde você leu cada canal e conversa privada.
     pub marks: ReadMarks,
     pub drafts: HashMap<ChannelId, String>,
@@ -160,13 +170,22 @@ impl State {
         let mut effects = vec![Effect::Guilds, Effect::Friends, Effect::Dms];
         effects.extend(self.tell_voice());
         effects.extend(self.guilds.iter().map(|g| Effect::Subscribe(g.id)));
-        effects.extend(self.logs.iter().map(|(&channel, log)| match log.newest_id() {
+        self.stale = self.logs.keys().copied().collect();
+        let open = self.open.and_then(|channel| self.refresh(channel));
+        effects.extend(self.stale.iter().map(|&channel| match self.logs[&channel].newest_id() {
             Some(newest) => Effect::After(channel, newest),
             None => Effect::Latest(channel),
         }));
+        effects.extend(open);
         effects.extend(self.members.keys().map(|&guild| Effect::Members(guild)));
         effects.extend(self.channels.keys().map(|&guild| Effect::Channels(guild)));
         effects
+    }
+
+    /// Busca de novo as mensagens que já estão no celular.
+    fn refresh(&mut self, channel: ChannelId) -> Option<Effect> {
+        self.stale.remove(&channel);
+        self.logs.get(&channel).map(|log| Effect::Refresh(channel, log.newest_id()))
     }
 
     /// Sem conexão, não dá para saber quem está online nem digitando.
@@ -217,6 +236,10 @@ impl State {
                 return self.ensure_member(guild_id, user_id);
             }
             ServerEvent::MessageCreate(message) => return self.message(message),
+            ServerEvent::MessageUpdate(message) => self.edited(message),
+            ServerEvent::MessageDelete { channel_id, message_id } => {
+                return self.deleted(channel_id, message_id);
+            }
             ServerEvent::ReadUpdate { channel_id, message_id } => {
                 self.marks.told_elsewhere(channel_id, message_id);
             }
@@ -325,6 +348,29 @@ impl State {
         effects
     }
 
+    /// O texto de uma mensagem mudou.
+    pub fn edited(&mut self, message: Message) {
+        if let Some(log) = self.logs.get_mut(&message.channel_id) {
+            log.update(message);
+        }
+    }
+
+    /// Uma mensagem foi apagada. Se era a última, só o servidor sabe qual passou a ser.
+    pub fn deleted(&mut self, channel: ChannelId, message: MessageId) -> Vec<Effect> {
+        if let Some(log) = self.logs.get_mut(&channel) {
+            log.remove(message);
+        }
+        let unread = self.marks.retract(channel, message);
+        if self.dms.iter().any(|d| d.last_message_id == Some(message)) {
+            // As conversas trazem junto até onde você leu.
+            vec![Effect::Dms]
+        } else if unread {
+            vec![Effect::Reads]
+        } else {
+            Vec::new()
+        }
+    }
+
     // --- Pessoas ----------------------------------------------------------------------------
 
     /// Alguém mudou de foto ou de status: vale em todas as listas.
@@ -392,12 +438,20 @@ impl State {
 
     // --- Mensagens --------------------------------------------------------------------------
 
-    /// Junta mensagens numa conversa já carregada. As suas que ainda constavam como não enviadas
-    /// saem da fila: a resposta do servidor pode ter se perdido no caminho.
+    /// Junta mensagens numa conversa já carregada.
     fn merge(&mut self, channel: ChannelId, messages: Vec<Message>) {
-        let Some(log) = self.logs.get_mut(&channel) else { return };
+        self.confirm_sent(channel, &messages);
+        if let Some(log) = self.logs.get_mut(&channel) {
+            log.merge(messages);
+        }
+    }
+
+    /// As suas que ainda constavam como não enviadas saem da fila: a resposta do servidor pode ter
+    /// se perdido no caminho.
+    fn confirm_sent(&mut self, channel: ChannelId, messages: &[Message]) {
+        let Some(log) = self.logs.get(&channel) else { return };
         let me = self.me.as_ref().map(|me| me.id);
-        for message in &messages {
+        for message in messages {
             let mine = message.author.as_ref().map(|a| a.id) == me;
             if mine
                 && Some(message.id) > log.newest_id()
@@ -410,7 +464,6 @@ impl State {
                 self.outbox.remove(i);
             }
         }
-        log.merge(messages);
     }
 
     pub fn page(&mut self, channel: ChannelId, page: Page, messages: Vec<Message>) -> Vec<Effect> {
@@ -430,6 +483,12 @@ impl State {
             Page::Older => {
                 if let Some(log) = self.logs.get_mut(&channel) {
                     log.merge_older(messages, count == PAGE);
+                }
+            }
+            Page::Refresh(newest) => {
+                self.confirm_sent(channel, &messages);
+                if let Some(log) = self.logs.get_mut(&channel) {
+                    log.refresh(messages, count == MESSAGES_PAGE_MAX as usize, newest);
                 }
             }
             Page::After => {
@@ -454,7 +513,14 @@ impl State {
     pub fn open(&mut self, channel: Option<ChannelId>) -> Vec<Effect> {
         self.open = channel;
         self.settle();
-        channel.filter(|c| !self.logs.contains_key(c)).map(Effect::Latest).into_iter().collect()
+        let Some(channel) = channel else { return Vec::new() };
+        if !self.logs.contains_key(&channel) {
+            vec![Effect::Latest(channel)]
+        } else if self.stale.contains(&channel) {
+            self.refresh(channel).into_iter().collect()
+        } else {
+            Vec::new()
+        }
     }
 
     /// O que está na tela fica lido.
@@ -572,13 +638,22 @@ impl State {
     /// As conversas do servidor. Busca as mensagens das que ainda não estão no celular, e até
     /// onde você leu cada uma.
     pub fn set_dms(&mut self, dms: Vec<Dm>) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for dm in &dms {
+            match self.logs.get(&dm.channel_id).map(MessageLog::newest_id) {
+                None if dm.last_message_id.is_some() => {
+                    effects.push(Effect::Latest(dm.channel_id));
+                }
+                // A última que o celular tem foi apagada: a lista mostraria ela ainda.
+                Some(newest) if newest > dm.last_message_id => {
+                    effects.extend(self.refresh(dm.channel_id));
+                }
+                _ => {}
+            }
+        }
         self.dms = dms;
-        let pages = self
-            .dms
-            .iter()
-            .filter(|d| d.last_message_id.is_some() && !self.logs.contains_key(&d.channel_id))
-            .map(|d| Effect::Latest(d.channel_id));
-        pages.chain([Effect::Reads]).collect()
+        effects.push(Effect::Reads);
+        effects
     }
 
     /// Até onde você leu, segundo o servidor. `None` se ele é antigo e não guarda isso.
@@ -838,7 +913,7 @@ impl State {
 
     pub fn chat(&self, channel: ChannelId, now: DateTime<Utc>) -> Option<Chat> {
         let typing = self.typing.active(channel, millis(now));
-        let (guild, title, person, names, blocked);
+        let (guild, title, person, names, blocked, may);
         if let Some(dm) = self.dms.iter().find(|d| d.channel_id == channel) {
             guild = None;
             title = dm.user.display_name.clone();
@@ -846,6 +921,7 @@ impl State {
             names = typing.iter().map(|_| dm.user.display_name.clone()).collect::<Vec<_>>();
             blocked = (self.relation(dm.user.id) != Relation::Friend)
                 .then(|| "Vocês precisam ser amigos para conversar.".to_owned());
+            may = MayChange::in_private(blocked.is_none());
         } else {
             let c = self.channel(channel)?;
             guild = Some(c.guild_id.to_string());
@@ -857,6 +933,7 @@ impl State {
                 .and_then(|me| self.member(c.guild_id, me))
                 .and_then(|m| m.timeout_until)
                 .is_some_and(|until| until > now);
+            may = MayChange::in_guild(c.can_modify, timeout);
             blocked = if timeout {
                 Some("Você está silenciado neste grupo por enquanto.".to_owned())
             } else if c.can_send {
@@ -871,7 +948,7 @@ impl State {
             guild,
             title,
             person,
-            messages: self.rows(channel),
+            messages: self.rows(channel, may),
             loaded: log.is_some(),
             has_older: log.is_some_and(|l| l.has_older),
             typing: ui::typing_label(&names),
@@ -895,7 +972,7 @@ impl State {
         photos
     }
 
-    fn rows(&self, channel: ChannelId) -> Vec<ChatMessage> {
+    fn rows(&self, channel: ChannelId, may: MayChange) -> Vec<ChatMessage> {
         let messages = self.logs.get(&channel).map(MessageLog::messages).unwrap_or_default();
         let photos = self.photos(messages);
         let photo = |id: UserId| photos.get(&id).copied().flatten().map(|id| id.to_string());
@@ -904,6 +981,7 @@ impl State {
         for m in messages {
             let author =
                 m.author.as_ref().map_or("Conta apagada", |a| a.display_name.as_str()).to_owned();
+            let may = self.my_id().map(|me| may.of(m, me));
             rows.push(ChatMessage {
                 id: m.id.to_string(),
                 author_id: m.author.as_ref().map(|a| a.id.to_string()),
@@ -915,6 +993,9 @@ impl State {
                 images: chat_images(&m.images),
                 at_ms: m.created_at.timestamp_millis(),
                 mine: m.author.as_ref().is_some_and(|a| self.is_me(a.id)),
+                can_edit: may.is_some_and(|may| may.edit),
+                can_delete: may.is_some_and(|may| may.delete),
+                edited: m.edited_at.is_some(),
                 starts_group: ui::starts_group(previous, m),
                 kind: match m.kind {
                     MessageKind::Text => Kind::Text,
@@ -938,6 +1019,9 @@ impl State {
                 images: chat_images(&o.images),
                 at_ms: o.at.timestamp_millis(),
                 mine: true,
+                can_edit: false,
+                can_delete: false,
+                edited: false,
                 starts_group: !rows.last().is_some_and(|r| r.mine),
                 kind: Kind::Text,
                 delivery: if o.failed { Delivery::Failed } else { Delivery::Sending },
