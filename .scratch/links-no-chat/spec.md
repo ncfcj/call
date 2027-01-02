@@ -1,6 +1,6 @@
 # Links no chat
 
-Status: feito no app do Windows (0.37.0) e no Android (0.6.0); falta conferir nos dois aparelhos
+Status: feito no app do Windows (0.37.0) e no Android (0.6.0); endereço sem `https://` desde a 0.37.1 e a 0.6.1
 
 Depende de: nada
 Bloqueia: nada
@@ -15,6 +15,12 @@ de texto, na conversa das salas e nas conversas privadas, no Windows e no Androi
 A regra é uma só para os dois apps: `crates/core/src/links.rs`.
 
 - `http://` e `https://`, em maiúsculas ou minúsculas, e `www.` sem o protocolo, que abre como `https://`.
+- Um site sem protocolo nem `www.`, como `google.com`, que também abre como `https://` (pedido do Nilton em
+  02/01/2027). Ele é reconhecido pela terminação:
+  - as mais usadas bastam (`.com`, `.br`, `.tv`, `.gg`, `.io`), e também `.com.ar`, `.co.za` e parecidas;
+  - as que também são palavra ou arquivo (`.me`, `.to`, `.de`, `.rs`, `.link`) só contam com um caminho depois,
+    como `wa.me/55`. Sem isso, "ok.de boa" e "main.rs" virariam link;
+  - e-mail, nome de arquivo, número de versão e endereço IP sem `http://` são texto comum.
 - O link vai até o primeiro espaço, aspas ou `<` `>`. A pontuação do fim da frase fica de fora. Um `)` só
   entra se abriu dentro do link, como nos da Wikipédia.
 - Qualquer outro protocolo (`javascript:`, `file:`, `ftp:`, `mailto:`) é texto comum.

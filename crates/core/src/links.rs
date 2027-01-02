@@ -24,8 +24,8 @@ pub fn find(text: &str) -> Vec<Link> {
     let mut at = 0;
     for piece in text.split_inclusive(ends_link) {
         let run = piece.strip_suffix(ends_link).unwrap_or(piece);
-        if let Some(from) = link_start(run) {
-            let written = trim_end(&run[from..]);
+        if let Some((from, len)) = link_start(run) {
+            let written = trim_end(&run[from..from + len]);
             let start = at + from;
             links.extend(parse(written).map(|(url, real_site)| Link {
                 range: start..start + written.len(),
@@ -38,8 +38,29 @@ pub fn find(text: &str) -> Vec<Link> {
     links
 }
 
-/// Onde o link de `run` começa.
-fn link_start(run: &str) -> Option<usize> {
+/// Terminações que bastam para reconhecer um site sem o protocolo, como `google.com`.
+///
+/// Não é a lista de todas as que existem: muitas são palavras ou arquivos (`.de`, `.me`, `.rs`,
+/// `.zip`), e uma frase sem espaço depois do ponto viraria link.
+const SITE_ENDINGS: &[&str] = &[
+    "com", "net", "org", "edu", "gov", "info", "biz", "app", "dev", "io", "ai", "tv", "gg", "xyz",
+    "site", "online", "store", "shop", "tech", "cloud", "blog", "wiki", "br", "pt", "us", "uk",
+    "ca", "fr", "it", "es", "nl", "be", "ch", "ru", "jp", "kr", "cn", "in", "au", "co", "ly", "fm",
+    "ee",
+];
+
+/// As que são também palavra ou arquivo, ou pouco usadas: só contam com um caminho depois, como em
+/// `wa.me/55` e `kick.link/x`.
+const ENDINGS_WITH_PATH: &[&str] = &[
+    "ac", "ag", "am", "at", "cc", "cl", "cx", "cz", "de", "dk", "do", "eu", "fi", "gd", "gl", "gr",
+    "id", "ie", "im", "is", "la", "lt", "me", "mx", "no", "nu", "nz", "pe", "pl", "pw", "ro", "rs",
+    "se", "sh", "so", "st", "to", "uy", "vc", "ws", "art", "chat", "club", "design", "fun",
+    "games", "life", "link", "live", "media", "news", "page", "pro", "social", "space", "top",
+    "video", "world", "zone",
+];
+
+/// Onde o link de `run` começa, e até onde ele pode ir.
+fn link_start(run: &str) -> Option<(usize, usize)> {
     let mut before = None;
     for (i, c) in run.char_indices() {
         let rest = &run[i..];
@@ -47,11 +68,46 @@ fn link_start(run: &str) -> Option<usize> {
         let apart = before.is_none_or(|b: char| !b.is_alphanumeric());
         let site = before.is_none_or(|b| !matches!(b, '/' | '\\' | '.' | '@' | '-' | '_'));
         if apart && (scheme_len(rest).is_some() || site && starts_with(rest, "www.")) {
-            return Some(i);
+            return Some((i, rest.len()));
+        }
+        // Depois de `:`, pode ser o resto de outro protocolo (`mailto:`).
+        if apart
+            && site
+            && before != Some(':')
+            && let Some(len) = bare_site_len(rest)
+        {
+            return Some((i, len));
         }
         before = Some(c);
     }
     None
+}
+
+/// Até onde vai o link, se `text` começa com um site sem o protocolo.
+fn bare_site_len(text: &str) -> Option<usize> {
+    let site = text.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '.').next()?;
+    let site = site.trim_end_matches(['.', '-']);
+    let after = &text[site.len()..];
+    // Um e-mail, um nome de arquivo ou um trecho de código.
+    if after.starts_with(['@', '_', '\\', '(', '=']) {
+        return None;
+    }
+    let (name, ending) = site.rsplit_once('.')?;
+    if name.split('.').any(str::is_empty) {
+        return None;
+    }
+    let is_in = |list: &[&str], ending: &str| list.iter().any(|e| e.eq_ignore_ascii_case(ending));
+    // `loja.com.ar`, `loja.co.za`: o país depois de uma destas não deixa dúvida.
+    let second = name.rsplit_once('.').is_some_and(|(_, second)| {
+        ending.len() == 2 && is_in(&["com", "co", "net", "org", "gov", "edu"], second)
+    });
+    let path = after.strip_prefix('/').is_some_and(|p| p.starts_with(char::is_alphanumeric));
+    let known = is_in(SITE_ENDINGS, ending) || second || path && is_in(ENDINGS_WITH_PATH, ending);
+    if !known {
+        return None;
+    }
+    let port = after.strip_prefix(':').is_some_and(|p| p.starts_with(|c: char| c.is_ascii_digit()));
+    Some(if port || after.starts_with(['/', '?', '#']) { text.len() } else { site.len() })
 }
 
 fn starts_with(text: &str, prefix: &str) -> bool {
@@ -107,8 +163,10 @@ fn parse(written: &str) -> Option<(String, Option<String>)> {
     if !url.username().is_empty() || url.password().is_some() {
         return None;
     }
-    // Sem o protocolo, "www." só é um site com mais dois pedaços depois dele.
-    if scheme.is_none() && !matches!(url.host()?, Host::Domain(d) if d.split('.').count() > 2) {
+    // "www." só é um site com mais dois pedaços depois dele.
+    let least = if starts_with(written, "www.") { 3 } else { 2 };
+    if scheme.is_none() && !matches!(url.host()?, Host::Domain(d) if d.split('.').count() >= least)
+    {
         return None;
     }
     let rest = &written[scheme.unwrap_or(0)..];
@@ -160,6 +218,70 @@ mod tests {
         );
         assert_eq!(written("(www.a.com)"), ["www.a.com"]);
         for text in ["www.", "www...", "www.exemplo", "www.com", "awww.que.fofo", "eu@www.a.com"] {
+            assert!(find(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_site_without_the_protocol_opens_as_https() {
+        assert_eq!(found("google.com"), [("google.com", "https://google.com/".to_owned())]);
+        for site in [
+            "Google.com",
+            "globo.com.br",
+            "x.com",
+            "twitch.tv/alguem",
+            "youtu.be/abc?t=1",
+            "meu-site.dev:8080/x",
+            "google.com?q=oi",
+            "a.com#fim",
+            "loja.com.ar",
+            "loja.co.za",
+            "wa.me/5511",
+            "amzn.to/x",
+            "docs.rs/url",
+            "app.link/x",
+        ] {
+            assert_eq!(written(&format!("veja {site} agora")), [site]);
+            assert_eq!(written(&format!("({site}).")), [site]);
+            assert!(find(site)[0].real_site.is_none(), "{site}");
+        }
+        assert_eq!(written("google.com,youtube.com"), ["google.com"]);
+        assert_eq!(written("google.com:entra lá"), ["google.com"]);
+        assert_eq!(written("**google.com** e google.com..."), ["google.com", "google.com"]);
+        // O segundo "о" é cirílico.
+        assert!(find("go\u{43e}gle.com")[0].real_site.is_some());
+    }
+
+    #[test]
+    fn a_dot_in_the_sentence_is_not_a_site() {
+        for text in [
+            "cheguei.vem logo",
+            "ok.de boa",
+            "fala.me",
+            "entra no google.com.vou ver",
+            "a.b.vi",
+            "main.rs",
+            "leia.me/",
+            "foto.zip foto.zip/x",
+            "app.link",
+            "node.js/x",
+            "versão 1.2.3 de 10.50",
+            ".com",
+            "a..com",
+            "olha...google.com",
+            "com",
+            "eu@gmail.com",
+            "joao.silva@gmail.com",
+            "joao.com@gmail.com",
+            "@google.com",
+            "pasta/site.com",
+            "C:\\site.com",
+            "site.com\\pasta",
+            "site.com_velho",
+            "socket.io(x)",
+            "site.com=1",
+            "google.com:1@outro.com",
+        ] {
             assert!(find(text).is_empty(), "{text}");
         }
     }
@@ -248,5 +370,7 @@ mod tests {
         assert_eq!(written(&long), ["https://a.com/"]);
         assert_eq!(find(&"https://a@".repeat(20_000)).len(), 0);
         assert_eq!(find(&"www.a.com ".repeat(1_000)).len(), 1_000);
+        assert_eq!(find(&"a.b".repeat(5_000)).len(), 0);
+        assert_eq!(find(&"a,".repeat(5_000)).len(), 0);
     }
 }

@@ -5,6 +5,10 @@ mudou, sem detalhe técnico. Cada PR que sobe a versão acrescenta a sua linha n
 release (`.github/workflows/release.yml`) publica a seção da versão do `Cargo.toml` e falha se ela não
 existir.
 
+## 0.37.1
+
+- Endereços escritos sem https://, como google.com ou twitch.tv/canal, agora também viram link nas conversas.
+
 ## 0.37.0
 
 - Links nas conversas: clique para abrir no navegador, ou use o botão direito para copiar. Se o link leva a um site diferente do que aparece escrito, o Call mostra o de verdade antes de abrir.
