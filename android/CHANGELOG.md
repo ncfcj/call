@@ -5,6 +5,10 @@ fica em `gradle.properties` (`callVersao`) e não segue a do Windows. A release
 (`.github/workflows/release-android.yml`) publica a seção da versão, e o app a mostra antes de
 atualizar.
 
+## 0.6.1
+
+- Endereços escritos sem https://, como google.com ou twitch.tv/canal, agora também viram link nas conversas.
+
 ## 0.6.0
 
 - Links nas conversas: toque para abrir no navegador. Para copiar, segure o dedo na mensagem. Se o link leva a um site diferente do que aparece escrito, o Call mostra o de verdade e pergunta antes.

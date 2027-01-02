@@ -17,7 +17,7 @@ Write-Host "O app vai abrir. Faça os passos abaixo e feche a janela para respon
 Write-Host "  1. Num canal, mande: veja https://example.com/a. e www.example.com (fim). Os dois ficam sublinhados, sem o ponto e sem o parêntese."
 Write-Host "  2. Com o mouse em cima de um link, o cursor vira a mãozinha. Clique: o navegador padrão abre, e o Call continua aberto."
 Write-Host "  3. Botão direito no link: Abrir link e Copiar link. Copie e cole no Bloco de Notas."
-Write-Host "  4. Mande: javascript:alert(1) file:///C:/Windows. Nada fica sublinhado nem abre."
+Write-Host "  4. Mande: google.com twitch.tv/teste. Os dois são links. Depois mande: ok.de boa, eu@gmail.com javascript:alert(1) file:///C:/Windows. Nada fica sublinhado nem abre."
 Write-Host "  5. Mande: http://2130706433. O clique não abre: o menu mostra antes o site de verdade, 127.0.0.1."
 Write-Host "  6. Arraste o mouse por cima de uma mensagem com link e aperte Ctrl+C: o trecho é copiado, e o navegador não abre."
 Write-Host "  7. Repita o clique num link no chat de uma sala e numa conversa privada."
@@ -26,6 +26,7 @@ cargo run -q -p call-desktop
 
 $itens = @(
     "os links aparecem sublinhados, sem a pontuação da frase",
+    "google.com, sem https://, também é link",
     "o clique abre o navegador padrão",
     "o botão direito abre e copia o link",
     "javascript: e file: são texto comum",

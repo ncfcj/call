@@ -185,7 +185,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "api-client"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "axum",
  "futures",
@@ -862,7 +862,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "call-core"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "chrono",
  "proto",
@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "call-desktop"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "api-client",
  "arboard",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "call-mobile"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "call-server"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -973,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "call-voice"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "audioadapter-buffers",
  "call-core",
@@ -5263,7 +5263,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "proto"
-version = "0.37.0"
+version = "0.37.1"
 dependencies = [
  "chrono",
  "serde",
